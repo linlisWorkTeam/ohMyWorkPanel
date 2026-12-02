@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/ohmyworkpanel-项目文档与发布记录
+title: ohMyWorkPanel 项目文档与发布记录
+scope: []
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: c3762be6f411f333ca74dfe2543c56f1
+kk_ordinal: 2
+kk_cards:
+    architecture_design:
+        id: 374d984101123bbb4db4c85dd361fcc0
+        title: ohMyWorkPanel 项目文档与发布记录
+    coding_conventions:
+        id: edfd7a0b4102d2f58e11c39269fc9352
+        title: ohMyWorkPanel 项目文档与发布记录
+    overview:
+        id: c3762be6f411f333ca74dfe2543c56f1
+        title: ohMyWorkPanel 项目文档与发布记录
+    tech_stack:
+        id: 182205cd060b780647c02d4f7144950c
+        title: ohMyWorkPanel 项目文档与发布记录

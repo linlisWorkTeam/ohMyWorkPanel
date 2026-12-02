@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/superpowers-sdd-任务文档与评审记录
+title: Superpowers SDD 任务文档与评审记录
+scope: []
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: eabecfddef12ca26d679065ff1fed072
+kk_ordinal: 5
+kk_cards:
+    architecture_design:
+        id: cd3c3f88e582d4c1497cc6b7f565af0e
+        title: Superpowers SDD 任务文档与评审记录
+    overview:
+        id: eabecfddef12ca26d679065ff1fed072
+        title: Superpowers SDD 任务文档与评审记录
+    tech_stack:
+        id: f7b2a87b71a500c07b546760188c0c73
+        title: Superpowers SDD 任务文档与评审记录
+    unique_setup_and_commands:
+        id: 75751e4452129ec71bda9a094fbef519
+        title: Superpowers SDD 任务文档与评审记录
