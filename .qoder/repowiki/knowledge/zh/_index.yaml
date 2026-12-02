@@ -1,0 +1,101 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: zh-CN
+commit: 14f005c7d4598d3ffc13f240a08887f18f28b345
+branch: main
+exported_at: "2026-12-02T15:25:57Z"
+modules:
+    ohmyworkpanel-工作区根:
+        dir_name: ohMyWorkPanel 工作区根
+        title: ohMyWorkPanel 工作区根
+        scope: []
+        source_files: []
+        children:
+            - ohmyworkpanel-工作区根/发布灰度与-ai-贡献门禁脚本集
+            - ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+            - ohmyworkpanel-工作区根/ohmyworkpanel-项目文档与发布记录
+            - ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端
+            - ohmyworkpanel-工作区根/openspec-行为契约与变更管理
+            - ohmyworkpanel-工作区根/superpowers-sdd-任务文档与评审记录
+        depends_on: []
+        related_to: []
+    ohmyworkpanel-工作区根/发布灰度与-ai-贡献门禁脚本集:
+        dir_name: 发布、灰度与 AI 贡献门禁脚本集
+        title: 发布、灰度与 AI 贡献门禁脚本集
+        scope: []
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: ohmyworkpanel-工作区根/openspec-行为契约与变更管理
+    ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri:
+        dir_name: ohMyWorkPanel 前端应用（React + Tauri）
+        title: ohMyWorkPanel 前端应用（React + Tauri）
+        scope: []
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    ohmyworkpanel-工作区根/ohmyworkpanel-项目文档与发布记录:
+        dir_name: ohMyWorkPanel 项目文档与发布记录
+        title: ohMyWorkPanel 项目文档与发布记录
+        scope: []
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端:
+        dir_name: ohMyWorkPanel Tauri 桌面端后端
+        title: ohMyWorkPanel Tauri 桌面端后端
+        scope: []
+        source_files: []
+        children:
+            - ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端/sqlite-持久化层与内存文件系统
+            - ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端/tauri-桌面端构建与打包配置
+        depends_on: []
+        related_to:
+            - path: ohmyworkpanel-工作区根/openspec-行为契约与变更管理
+            - path: ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+    ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端/sqlite-持久化层与内存文件系统:
+        dir_name: SQLite 持久化层与内存文件系统
+        title: SQLite 持久化层与内存文件系统
+        scope: []
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端/tauri-桌面端构建与打包配置:
+        dir_name: Tauri 桌面端构建与打包配置
+        title: Tauri 桌面端构建与打包配置
+        scope: []
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+    ohmyworkpanel-工作区根/openspec-行为契约与变更管理:
+        dir_name: OpenSpec 行为契约与变更管理
+        title: OpenSpec 行为契约与变更管理
+        scope: []
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+    ohmyworkpanel-工作区根/superpowers-sdd-任务文档与评审记录:
+        dir_name: Superpowers SDD 任务文档与评审记录
+        title: Superpowers SDD 任务文档与评审记录
+        scope: []
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    root:
+        dir_name: LinlisWorkPanel
+        title: LinlisWorkPanel
+        scope: []
+        source_files: []
+        children:
+            - ohmyworkpanel-工作区根
+        depends_on: []
+        related_to: []

@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/发布灰度与-ai-贡献门禁脚本集
+title: 发布、灰度与 AI 贡献门禁脚本集
+scope: []
+source_files: []
+depends_on: []
+related_to:
+    - path: ohmyworkpanel-工作区根/openspec-行为契约与变更管理
+kk_module_id: 9d6cfadcfa771a12432cbf7cbc17cc66
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: ad3ff6843ecaed50e4a6058d37c95898
+        title: 发布、灰度与 AI 贡献门禁脚本集
+    coding_conventions:
+        id: d9bcc72ba141b195366cff77b79eac69
+        title: 发布、灰度与 AI 贡献门禁脚本集
+    overview:
+        id: 9d6cfadcfa771a12432cbf7cbc17cc66
+        title: 发布、灰度与 AI 贡献门禁脚本集
+    tech_stack:
+        id: e3b850f958e85af4992ae6c93dfb8f5e
+        title: 发布、灰度与 AI 贡献门禁脚本集
+    unique_setup_and_commands:
+        id: 2d7beda39f129f55b030a7c229b43732
+        title: 发布、灰度与 AI 贡献门禁脚本集

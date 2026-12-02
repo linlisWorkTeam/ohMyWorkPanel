@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端
+title: ohMyWorkPanel Tauri 桌面端后端
+scope: []
+source_files: []
+depends_on: []
+related_to:
+    - path: ohmyworkpanel-工作区根/openspec-行为契约与变更管理
+    - path: ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+kk_module_id: 3d66f4b44697e02eb11cc58957adc831
+kk_cards:
+    architecture_design:
+        id: 610c1c68418d7461500f74d342f68296
+        title: ohMyWorkPanel Tauri 桌面端后端
+    coding_conventions:
+        id: af7dd204da2cb481950f835e97577d07
+        title: ohMyWorkPanel Tauri 桌面端后端
+    overview:
+        id: 3d66f4b44697e02eb11cc58957adc831
+        title: ohMyWorkPanel Tauri 桌面端后端
+    tech_stack:
+        id: 91fb2ac2472acba9c15fd9ec4546e471
+        title: ohMyWorkPanel Tauri 桌面端后端
+    unique_setup_and_commands:
+        id: 0bb635572d66befdc957fc6feb2bc140
+        title: ohMyWorkPanel Tauri 桌面端后端

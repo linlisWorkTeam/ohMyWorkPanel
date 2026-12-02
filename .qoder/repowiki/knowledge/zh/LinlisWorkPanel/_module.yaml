@@ -1,0 +1,45 @@
+schema_version: 1
+module_path: root
+title: LinlisWorkPanel
+scope: []
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: a9cca5cb0cb8242d7bc67d9a8d059b3e
+kk_cards:
+    build_system:
+        id: b47b7ccbbf8a079bc09edabd99fc6b72
+        title: pnpm + Vite + Tauri 2 多端构建与 CI/CD 门禁
+    business_term:
+        id: 14cfb0fad2f1f65532777f19ec78ce13
+        title: 业务术语表
+        entity_key: 业务术语表
+    configuration_system:
+        id: e6d18937ae826c4aa1a2af8134c9f315
+        title: ohMyWorkPanel 配置系统：环境变量 + Tauri/Vite 构建配置 + JSON Manifest 分层
+    dependency_management:
+        id: ecc966771a68d621f3e589e46ba32064
+        title: pnpm + Cargo 双语言依赖管理
+    error_handling:
+        id: 3a627630debff94ea3a8e25aa9c62d92
+        title: ohMyWorkPanel 错误处理体系：Rust 领域枚举 + AppResult 字符串 + 前端 reportError 回调
+    external_dependency:
+        id: eaa7c08005c26fc6d36156ed9cea2735
+        title: SQLite 本地数据库
+        entity_key: sqlite-本地数据库
+    frontend_style:
+        id: da2519f9f4d00cdb3d5d924615d1164b
+        title: ohMyWorkPanel 前端主题与样式体系（CSS Variables + 多主题 + 设计令牌）
+    logging_system:
+        id: 901980e491263e2d7150ae6af9557531
+        title: ohMyWorkPanel 日志系统：基于 SQLite 的结构化日志与前端 LogsPanel
+kk_repo_cards:
+    - build_system
+    - business_term
+    - configuration_system
+    - dependency_management
+    - error_handling
+    - external_dependency
+    - external_dependency
+    - frontend_style
+    - logging_system

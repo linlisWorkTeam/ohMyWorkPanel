@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端/tauri-桌面端构建与打包配置
+title: Tauri 桌面端构建与打包配置
+scope: []
+source_files: []
+depends_on: []
+related_to:
+    - path: ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+kk_module_id: c81ca395ccf2de83976d191e2e77ff28
+kk_cards:
+    architecture_design:
+        id: 3c334dfec1cf09ea9065d6418940188c
+        title: Tauri 桌面端构建与打包配置
+    coding_conventions:
+        id: d11763c9d5028ce3c80dba8eeed83ffd
+        title: Tauri 桌面端构建与打包配置
+    overview:
+        id: c81ca395ccf2de83976d191e2e77ff28
+        title: Tauri 桌面端构建与打包配置
+    tech_stack:
+        id: af7d05698477c1e7839f24b385754d2b
+        title: Tauri 桌面端构建与打包配置
+    unique_setup_and_commands:
+        id: 01a09725a3a7c0d15958289209b5a01c
+        title: Tauri 桌面端构建与打包配置

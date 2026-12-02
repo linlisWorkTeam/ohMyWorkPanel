@@ -1,0 +1,26 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/openspec-行为契约与变更管理
+title: OpenSpec 行为契约与变更管理
+scope: []
+source_files: []
+depends_on: []
+related_to:
+    - path: ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+kk_module_id: d92c49a569cf425b2cd34e6440322725
+kk_ordinal: 3
+kk_cards:
+    architecture_design:
+        id: 9684285f0f2bb9ffd4d9a8f0ad5fc2b0
+        title: OpenSpec 行为契约与变更管理
+    coding_conventions:
+        id: 73a340d3db9c40dc903291e5cc8f3d62
+        title: OpenSpec 行为契约与变更管理
+    overview:
+        id: d92c49a569cf425b2cd34e6440322725
+        title: OpenSpec 行为契约与变更管理
+    tech_stack:
+        id: 65638137a129f46cf599ac53fefc62ed
+        title: OpenSpec 行为契约与变更管理
+    unique_setup_and_commands:
+        id: 0663249cbe3280d203069ccfdfa19a95
+        title: OpenSpec 行为契约与变更管理

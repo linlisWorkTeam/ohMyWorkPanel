@@ -1,0 +1,22 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/ohmyworkpanel-tauri-桌面端后端/sqlite-持久化层与内存文件系统
+title: SQLite 持久化层与内存文件系统
+scope: []
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: ced31db9794eeb63319c82691bd59819
+kk_ordinal: 1
+kk_cards:
+    architecture_design:
+        id: 7361e801320ae0c126a69be394f18184
+        title: SQLite 持久化层与内存文件系统
+    coding_conventions:
+        id: 88c30e79d55e83eb589b89730f5a4857
+        title: SQLite 持久化层与内存文件系统
+    overview:
+        id: ced31db9794eeb63319c82691bd59819
+        title: SQLite 持久化层与内存文件系统
+    tech_stack:
+        id: 01bf51f6b4a6c2818dc7c6136d1b6ee1
+        title: SQLite 持久化层与内存文件系统

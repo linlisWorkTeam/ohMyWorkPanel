@@ -1,0 +1,25 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根/ohmyworkpanel-前端应用react-tauri
+title: ohMyWorkPanel 前端应用（React + Tauri）
+scope: []
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: e1cb28662c8fef6ed0b34088ef0645c6
+kk_ordinal: 4
+kk_cards:
+    architecture_design:
+        id: c83ac5539b08c53a03637df4ddeec788
+        title: ohMyWorkPanel 前端应用（React + Tauri）
+    coding_conventions:
+        id: 82cfea23284ba063656790ce06d6932a
+        title: ohMyWorkPanel 前端应用（React + Tauri）
+    overview:
+        id: e1cb28662c8fef6ed0b34088ef0645c6
+        title: ohMyWorkPanel 前端应用（React + Tauri）
+    tech_stack:
+        id: de36dd5bec0dae219e075e8c66371b0e
+        title: ohMyWorkPanel 前端应用（React + Tauri）
+    unique_setup_and_commands:
+        id: b4efa6ba7eacba1bbfab5dcc1319c75f
+        title: ohMyWorkPanel 前端应用（React + Tauri）

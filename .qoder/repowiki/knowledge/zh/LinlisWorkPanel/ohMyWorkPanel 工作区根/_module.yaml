@@ -1,0 +1,24 @@
+schema_version: 1
+module_path: ohmyworkpanel-工作区根
+title: ohMyWorkPanel 工作区根
+scope: []
+source_files: []
+depends_on: []
+related_to: []
+kk_module_id: efd9f608136398571a1b301d03bb1f48
+kk_cards:
+    architecture_design:
+        id: 6349985f20a75a4f8f8b9c1412fa3fb5
+        title: ohMyWorkPanel 工作区根
+    coding_conventions:
+        id: 1c262525f6cd0928b6d6222312e3a59f
+        title: ohMyWorkPanel 工作区根
+    overview:
+        id: efd9f608136398571a1b301d03bb1f48
+        title: ohMyWorkPanel 工作区根
+    tech_stack:
+        id: cf838ffe6d5fafbd3f12362ce0283158
+        title: ohMyWorkPanel 工作区根
+    unique_setup_and_commands:
+        id: 4126164c5808192ef9ee94536190c105
+        title: ohMyWorkPanel 工作区根
