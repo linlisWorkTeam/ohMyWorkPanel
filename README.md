@@ -6,7 +6,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-[![Build](https://img.shields.io/badge/build-not_configured-lightgrey)](#开发者指南)
+[![Build](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/workflows/pr-stability.yml/badge.svg)](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/workflows/pr-stability.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ## 项目介绍
