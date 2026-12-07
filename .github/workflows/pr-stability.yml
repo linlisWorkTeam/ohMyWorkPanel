@@ -142,10 +142,35 @@ jobs:
           $installer = "src-tauri/target/release/bundle/nsis/ohMyWorkPanel_$($version)_x64-setup.exe"
           if (-not (Test-Path $installer)) { throw "Installer not found: $installer" }
           Get-Item $installer | Format-List FullName, Length
-      - name: Upload Windows installer
+      - name: Generate Windows checksums and manifest
+        shell: pwsh
+        env:
+          BUILD_COMMIT: ${{ github.sha }}
+          BUILD_TYPE: ${{ github.event_name == 'pull_request' && 'pull-request' || 'continuous' }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $installer = Get-Item "src-tauri/target/release/bundle/nsis/ohMyWorkPanel_$($version)_x64-setup.exe"
+          New-Item -ItemType Directory -Force output/artifacts/windows | Out-Null
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content output/artifacts/windows/SHA256SUMS "$hash  $($installer.Name)" -Encoding ascii
+          @{
+            project = "ohMyWorkPanel"
+            version = $version
+            commit = $env:BUILD_COMMIT
+            platform = "windows"
+            architecture = "x64"
+            build_type = $env:BUILD_TYPE
+            installer = $installer.Name
+            sha256 = $hash
+          } | ConvertTo-Json -Depth 4 | Set-Content output/artifacts/windows/manifest.json -Encoding utf8
+
+      - name: Upload Windows installer and metadata
         uses: actions/upload-artifact@v4
         with:
           name: ohmyworkpanel-windows-x64-setup
-          path: src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+          path: |
+            src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+            output/artifacts/windows/SHA256SUMS
+            output/artifacts/windows/manifest.json
           if-no-files-found: error
           retention-days: 14
