@@ -1620,19 +1620,7 @@ async fn refresh_agent_models_web(
 ) -> Result<Json<crate::model_catalog::AgentModelsResponse>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    match tokio::task::spawn_blocking(crate::model_catalog::refresh_cursor_blocking).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => {
-            // Still return catalog (fallback); surface warning in source field already
-            let _ = e;
-        }
-        Err(e) => {
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("refresh join error: {e}"),
-            ))
-        }
-    }
+    // The Web controller must not invoke a host CLI to refresh the catalog.
     Ok(Json(crate::model_catalog::catalog_response()))
 }
 
@@ -1749,13 +1737,13 @@ async fn agent_config_import_web(
 ) -> Result<(StatusCode, Json<crate::agent_config::ImportReport>), (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    let report = crate::agent_config::import(
-        &state.db_path,
-        body.bundle,
-        body.auto_install,
-        body.overwrite,
-    )
-    .await;
+    let mut report =
+        crate::agent_config::import(&state.db_path, body.bundle, Some(false), body.overwrite).await;
+    if body.auto_install != Some(false) {
+        report
+            .warnings
+            .push("Web 配置已跳过自动安装，请由主机管理员配置 Runner 工具目录。".into());
+    }
     let status = if report.ok {
         StatusCode::OK
     } else {
@@ -1771,11 +1759,10 @@ async fn agent_config_install_web(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    let (ok, detail) = crate::agent_config::run_install(&cli).await;
     Ok(Json(json!({
         "cli": cli,
-        "ok": ok,
-        "detail": detail,
+        "ok": false,
+        "detail": "请由主机管理员在 Runner 工具目录安装 CLI。",
     })))
 }
 

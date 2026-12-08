@@ -233,6 +233,10 @@ pub fn get_connecter_cancel_target(
 }
 
 pub fn init_db(path: &Path) -> AppResult<()> {
+    init_db_with_admin_password(path, None)
+}
+
+pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) -> AppResult<()> {
     let connection = open_db(path)?;
     // Initialize logs table
     crate::logger::init_logs_table(&connection)?;
@@ -346,10 +350,6 @@ pub fn init_db(path: &Path) -> AppResult<()> {
         CREATE INDEX IF NOT EXISTS idx_group_invites_member ON group_invites(member_id);
         "#,
     );
-    let _ = connection.execute(
-        "UPDATE users SET is_admin=1 WHERE username='root' OR id='seed-user-root'",
-        [],
-    );
     let _ = crate::extensions::ensure_extensions_table(&connection);
     let _ = crate::workflow::ensure_workflow_tables(&connection);
     let _ = connection.execute_batch(
@@ -432,13 +432,13 @@ pub fn init_db(path: &Path) -> AppResult<()> {
         )
         .map_err(|e| e.to_string())?;
     let _ = crate::release_drain::clear_on_startup(&connection);
+    crate::auth::ensure_seed_admin(&connection, admin_password)?;
     ensure_default_seed(&connection)?;
     Ok(())
 }
 
-/// Built-in admin `root`/`root` + default ohMyWorkPanel group with Codex / OpenClaw / Cursor Agent.
+/// Default ohMyWorkPanel group with Codex / OpenClaw / Cursor Agent.
 pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
-    const ROOT_USER_ID: &str = "seed-user-root";
     const GROUP_ID: &str = "seed-group-ohmyworkpanel";
     const OWNER_MEMBER_ID: &str = "seed-member-owner-root";
     const CODEX_MEMBER_ID: &str = "seed-member-codex";
@@ -447,15 +447,6 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
     const WORKSPACE: &str = "/AI/ohMyWorkPanel";
 
     let created_at = now();
-    let password_hash = crate::auth::hash_password("root")?;
-
-    connection
-        .execute(
-            "INSERT INTO users(id, username, password_hash, created_at, is_admin) VALUES(?1, 'root', ?2, ?3, 1)
-             ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash, is_admin=1",
-            params![ROOT_USER_ID, password_hash, created_at],
-        )
-        .map_err(|e| e.to_string())?;
 
     let group_exists: i64 = connection
         .query_row(
@@ -773,7 +764,7 @@ pub fn is_admin_user(connection: &Connection, user_id: &str) -> AppResult<bool> 
         .optional()
         .map_err(|e| e.to_string())?
         .unwrap_or(0);
-    Ok(flag != 0 || user_id == "seed-user-root")
+    Ok(flag != 0)
 }
 
 /// Users not already an active `kind=user` member of `group_id`.

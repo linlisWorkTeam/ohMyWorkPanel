@@ -10,6 +10,7 @@ pub mod models;
 mod openclaw;
 mod opencode;
 pub mod parse;
+pub(crate) mod runner;
 
 use crate::db::AppResult;
 use manifest::SpawnSpec;
@@ -287,8 +288,9 @@ where
 )]
 pub async fn run_streaming<F, Fut>(
     spec: SpawnSpec,
-    executable: &str,
+    executable: &Path,
     workspace: &Path,
+    runner: Option<&runner::RunnerWorkspace>,
     prompt: &str,
     session_id: Option<&str>,
     model: Option<&str>,
@@ -303,15 +305,23 @@ where
 {
     let adapter = spec.id().to_string();
     let kind = spec.builtin_kind();
-    if workspace == Path::new("/") || !workspace.exists() {
+    if runner.is_none() && (workspace == Path::new("/") || !workspace.exists()) {
         return Err(format!(
             "工作目录无效：{}。请把群工作目录设为具体项目路径（不能是 /）。",
             workspace.display()
         ));
     }
-    let mut command = prepare_command(executable);
+    let mut command = if let Some(runner) = runner {
+        runner.command(executable)?
+    } else {
+        let executable = executable
+            .to_str()
+            .ok_or("Agent CLI 路径必须是 Unicode。")?;
+        let mut command = prepare_command(executable);
+        command.current_dir(workspace);
+        command
+    };
     command
-        .current_dir(workspace)
         .args(spec.build_args(prompt, session_id, model))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -319,9 +329,17 @@ where
     if kind == Some(AdapterKind::Codex) && !codex::native_auth_enabled() {
         // systemd units usually omit shell OPENAI_API_KEY; fall back to ~/.codex/auth.json
         // (same key OpenCode Zen Go / local Codex CLI already use).
-        match codex::resolve_api_key(api_key) {
+        let key = if runner.is_some() {
+            api_key.map(str::to_owned)
+        } else {
+            codex::resolve_api_key(api_key)
+        };
+        match key {
             Some(key) => {
                 command.env("OPENAI_API_KEY", key);
+            }
+            None if runner.is_some() => {
+                return Err("Web Runner 的 Codex 需要为该成员配置 API Key。".into());
             }
             None => {
                 return Err(

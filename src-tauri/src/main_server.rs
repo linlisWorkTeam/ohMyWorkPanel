@@ -55,7 +55,23 @@ async fn main() {
         std::fs::create_dir_all(parent).expect("create db data dir");
     }
 
-    db::init_db(&db_path).expect("init database");
+    {
+        let bootstrap = env::var_os("OHMYWORKPANEL_ADMIN_PASSWORD_FILE")
+            .map(PathBuf::from)
+            .map(std::fs::read_to_string)
+            .transpose()
+            .expect("read OHMYWORKPANEL_ADMIN_PASSWORD_FILE");
+        db::init_db_with_admin_password(
+            &db_path,
+            bootstrap
+                .as_deref()
+                .map(|password| password.trim_end_matches(['\r', '\n'])),
+        )
+        .expect("init database");
+        let conn = db::open_db(&db_path).expect("open database for Web signing key");
+        ohmyworkpanel_lib::auth::initialize_web_signing_key(&conn)
+            .expect("initialize Web signing key");
+    }
     println!("DB: {}", db_path.display());
 
     // 启动时幂等重放已导入的 Agent 配置（开箱即用：缺失配置自动补写）。
@@ -92,8 +108,6 @@ async fn main() {
     ));
     ohmyworkpanel_lib::keepalive::start_keepalive_loop(sched);
     ohmyworkpanel_lib::metrics::start_perf_loop(db_path.clone());
-    // Cursor --list-models → live catalog; other adapters currently use static catalogs.
-    ohmyworkpanel_lib::model_catalog::start_cursor_model_sync_loop();
 
     // Codex Responses shim on :18888 — owned by this process (or reuse if already bound).
     let _codex_proxy = ohmyworkpanel_lib::codex_proxy::start_embedded().await;

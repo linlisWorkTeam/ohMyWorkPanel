@@ -122,7 +122,7 @@ pnpm tauri dev
 ### Agent 集成方式
 
 - **Mock**：不依赖外部 CLI，适合验证界面和任务流。
-- **本地 CLI**：在运行服务的机器上安装并登录 Codex、Claude Code、OpenCode、OpenClaw 或 Cursor CLI，再在面板中选择对应适配器。
+- **本地 CLI**：Tauri 使用本机 CLI 和登录态。Linux Web 需要为群配置非 root Runner、工作区授权与适配器凭据，详见 [Web 管理员引导与本地 CLI Runner](docs/how-to/web-runner-isolation.md)。
 - **配置文件**：需要批量导入或导出 Agent 配置时，使用面板中的 Agent 配置功能；字段和环境变量见 [`docs/reference/configuration.md`](docs/reference/configuration.md)。
 
 不要把 API 密钥、CLI 登录文件或生产数据库提交到 Git。Agent 适配器的具体参数和已知限制见 [`docs/reference/cli.md`](docs/reference/cli.md)。

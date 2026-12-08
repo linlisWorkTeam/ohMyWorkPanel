@@ -1,4 +1,4 @@
-use crate::adapters::{self, chatbot, AdapterKind};
+use crate::adapters::{self, chatbot, runner::RunnerWorkspace, AdapterKind};
 use crate::db::{
     create_task_run, get_agent_api_key, get_chat_context_summary, get_cli_session_id, get_group,
     get_members, get_messages_after_created_at, get_settings_from, id, insert_run_event,
@@ -12,7 +12,7 @@ use crate::message_content::{apply_channel_delta, parts_to_plain_text};
 use crate::models::{ChatEvent, ExecutionContext, Experience, TaskRun};
 use crate::orchestrator;
 use rusqlite::{params, OptionalExtension};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{
     collections::{HashMap, HashSet},
@@ -439,20 +439,21 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     };
 
     let announcement_block = format_announcement_block(&group.announcement, 4096);
-    let epitaph_block = crate::context_seams::epitaph_handoff_block(
-        std::path::Path::new(&group.workspace_path),
-        1200,
-    );
+    // Repository files are resolved by the sandboxed CLI in Web mode.
+    let (epitaph_block, mem_excerpt) = if matches!(&state.event_sender, EventSender::Web(_)) {
+        (String::new(), String::new())
+    } else {
+        let workspace = Path::new(&group.workspace_path);
+        (
+            crate::context_seams::epitaph_handoff_block(workspace, 1200),
+            memory::read_memory_excerpt(workspace, Some(&agent.id), 1600),
+        )
+    };
     let live_block = crate::live_prompt::live_prompt_suffix(
         state.is_live_active(&group.id),
         &agent.kind,
         &agent.id,
         group.admin_member_id.as_deref(),
-    );
-    let mem_excerpt = memory::read_memory_excerpt(
-        std::path::Path::new(&group.workspace_path),
-        Some(&agent.id),
-        1600,
     );
     let memory_block = if mem_excerpt.trim().is_empty() {
         String::new()
@@ -491,11 +492,21 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         format!("\n{context_ledger}")
     };
+    let adapter_name = agent.adapter.as_deref().unwrap_or("mock");
+    let local_cli = adapter_name != "mock"
+        && agent.kind != "chatbot"
+        && !chatbot::is_chatbot_adapter(adapter_name)
+        && !adapters::connecter_remote::is_connecter_remote(adapter_name);
+    let workspace_label = if local_cli && matches!(&state.event_sender, EventSender::Web(_)) {
+        adapters::runner::SANDBOX_WORKSPACE
+    } else {
+        &group.workspace_path
+    };
     let prompt = format!(
         "你是群聊中的 Agent「{}」。职责：{}。\n工作目录：{}{}{}{}{}{}\n请只完成当前任务，明确说明结果与风险。需要其他 Agent 协作时，使用 @成员名 提及。\n任务根消息：{}\n最近群聊：{}\n你可以将重要经验通过 `!保存经验 <标题>: <内容> #标签` 保存。{}{}{}",
         agent.display_name,
         agent.role_description,
-        group.workspace_path,
+        workspace_label,
         announcement_block,
         epitaph_block,
         live_block,
@@ -715,6 +726,17 @@ async fn run_agent(
 
     // 只走内核服务：插件内核未装载时执行失败并给出明确错误，不静默换实现。
     let spec = crate::plugins::require_adapter_catalog_service()?.resolve(adapter_name)?;
+    let is_web = matches!(&state.event_sender, EventSender::Web(_));
+    let runner = if is_web && spec.builtin_kind() != Some(AdapterKind::Mock) {
+        Some(RunnerWorkspace::open(
+            &context.group.id,
+            Path::new(&context.group.workspace_path),
+            context.agent.workspace_path.as_deref(),
+            &state.db_path,
+        )?)
+    } else {
+        None
+    };
     let delta_count = Arc::new(AtomicU64::new(0));
     let hb_stop = Arc::new(AtomicBool::new(false));
     {
@@ -773,8 +795,14 @@ async fn run_agent(
     }
 
     emit_phase(state, &context.group.id, &context.run.id, "cli_spawn");
-    let executable = spec.resolve_executable(context.agent.executable_path.as_deref())?;
-    let mut session_id = if spec.persists_session() {
+    let configured = context.agent.executable_path.as_deref();
+    let executable = if let Some(runner) = &runner {
+        runner.resolve_executable(adapters::manifest::candidates(spec.id())?, configured)?
+    } else {
+        PathBuf::from(spec.resolve_executable(configured)?)
+    };
+    let persists_session = runner.is_none() && spec.persists_session();
+    let mut session_id = if persists_session {
         let conn = open_db(&state.db_path)?;
         get_cli_session_id(&conn, &context.agent.id)?
     } else {
@@ -787,16 +815,19 @@ async fn run_agent(
         context.prompt.clone()
     };
 
-    let cwd = memory::resolve_agent_workspace(
-        std::path::Path::new(&context.group.workspace_path),
-        &context.agent.id,
-        context.agent.workspace_path.as_deref(),
-        context.group.is_system,
-    )?;
-    let _ = memory::ensure_ohmyworkpanel_layout(
-        std::path::Path::new(&context.group.workspace_path),
-        Some(&context.agent.id),
-    );
+    let cwd = if runner.is_some() {
+        PathBuf::from(adapters::runner::SANDBOX_WORKSPACE)
+    } else {
+        let workspace = Path::new(&context.group.workspace_path);
+        let cwd = memory::resolve_agent_workspace(
+            workspace,
+            &context.agent.id,
+            context.agent.workspace_path.as_deref(),
+            context.group.is_system,
+        )?;
+        let _ = memory::ensure_ohmyworkpanel_layout(workspace, Some(&context.agent.id));
+        cwd
+    };
 
     let model = context.agent.model.as_deref();
     // Member profile key is optional; adapters::codex::resolve_api_key also reads
@@ -818,6 +849,7 @@ async fn run_agent(
         spec.clone(),
         &executable,
         &cwd,
+        runner.as_ref(),
         &prompt,
         session_id.as_deref(),
         model,
@@ -843,6 +875,7 @@ async fn run_agent(
                 spec.clone(),
                 &executable,
                 &cwd,
+                runner.as_ref(),
                 &context.prompt,
                 None,
                 model,
@@ -860,7 +893,7 @@ async fn run_agent(
     };
     hb_stop.store(true, Ordering::Relaxed);
 
-    if spec.persists_session() {
+    if persists_session {
         if let Some(id) = captured.or(session_id) {
             let conn = open_db(&state.db_path)?;
             set_cli_session_id(&conn, &context.agent.id, Some(&id))?;
