@@ -126,11 +126,18 @@ pub fn sync_announcement_rule(workspace: &Path, announcement: &str) -> Result<()
         let _ = std::fs::remove_file(&file);
         return Ok(());
     }
-    let body = format!(
+    std::fs::write(&file, announcement_rule(announcement))
+        .map_err(|e| format!("写入群公告 rule 失败：{e}"))
+}
+
+pub(crate) fn announcement_rule(announcement: &str) -> String {
+    if announcement.trim().is_empty() {
+        return String::new();
+    }
+    format!(
         "---\ndescription: 群公告 — 所有 Agent 必须遵守的项目级规则\nalwaysApply: true\n---\n\n# 群公告 / 项目级规则\n\n{}\n",
         announcement.trim()
-    );
-    std::fs::write(&file, body).map_err(|e| format!("写入群公告 rule 失败：{e}"))
+    )
 }
 
 #[cfg(test)]

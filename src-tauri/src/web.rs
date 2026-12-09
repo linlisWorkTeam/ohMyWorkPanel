@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+use crate::adapters::runner::{RunnerWorkspace, WorkspaceUpdate};
 use crate::auth::Claims;
 use crate::db::{
     create_feature_db, create_feature_task_db, create_roadmap_item_db, create_task_run,
@@ -975,10 +976,9 @@ async fn add_member_web(
         let default_ws = if group.workspace_path.trim().is_empty() {
             None
         } else {
-            let _ = crate::memory::ensure_ohmyworkpanel_layout(
-                std::path::Path::new(&group.workspace_path),
-                Some(&member_id),
-            );
+            WorkspaceUpdate::Member { member: &member_id }
+                .sync(&group, &state.db_path)
+                .await;
             Some(
                 crate::memory::default_agent_workspace(
                     std::path::Path::new(&group.workspace_path),
@@ -1308,6 +1308,7 @@ struct MemberWorkspaceBody {
 
 async fn put_member_workspace_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(member_id): Path<String>,
     Json(body): Json<MemberWorkspaceBody>,
 ) -> Result<Json<Member>, (StatusCode, String)> {
@@ -1323,14 +1324,16 @@ async fn put_member_workspace_web(
     if member.kind != "agent" {
         return Err((StatusCode::BAD_REQUEST, "仅 Agent 可设置工作区".into()));
     }
+    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
     let group = db_get_group(&conn, &member.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    let resolved = crate::memory::resolve_agent_workspace(
-        std::path::Path::new(&group.workspace_path),
-        &member_id,
-        Some(&body.workspace_path),
-        group.is_system,
-    )
-    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let root = std::path::Path::new(&group.workspace_path);
+    let resolved = if body.workspace_path.trim().is_empty() {
+        crate::memory::default_agent_workspace(root, &member_id)
+    } else {
+        root.join(body.workspace_path.trim())
+    };
+    RunnerWorkspace::open(&group.id, root, resolved.to_str(), &state.db_path)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     crate::db::set_member_workspace(&conn, &member_id, resolved.to_string_lossy().as_ref())
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let member = conn
@@ -2078,7 +2081,19 @@ async fn save_experience_web(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(&claims.sub);
-    let eid = crate::db::save_experience(
+    require_group_access(&conn, &claims.sub, &input.group_id).map_err(map_acl_err)?;
+    if source_id != claims.sub {
+        require_claims_actor(&conn, &claims, &input.group_id, source_id)?;
+    }
+    let group = db_get_group(&conn, &input.group_id).map_err(map_acl_err)?;
+    let is_agent: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM members WHERE id=?1 AND group_id=?2 AND kind='agent')",
+            params![source_id, group.id],
+            |r| r.get(0),
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let eid = crate::db::insert_experience(
         &conn,
         &input.group_id,
         source_id,
@@ -2087,6 +2102,12 @@ async fn save_experience_web(
         &input.tags,
     )
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    WorkspaceUpdate::Experience {
+        member: is_agent.then_some(source_id),
+        text: crate::memory::experience_snippet(&input.title, &input.content),
+    }
+    .sync(&group, &state.db_path)
+    .await;
     Ok(Json(eid))
 }
 
@@ -2210,14 +2231,19 @@ async fn get_announcement_web(
 
 async fn put_announcement_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(group_id): Path<String>,
     Json(body): Json<AnnouncementBody>,
 ) -> Result<Json<Group>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
     let g = set_group_announcement(&conn, &group_id, body.announcement.trim())
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let _ =
-        fs_browse::sync_announcement_rule(std::path::Path::new(&g.workspace_path), &g.announcement);
+    WorkspaceUpdate::Announcement {
+        text: fs_browse::announcement_rule(&g.announcement),
+    }
+    .sync(&g, &state.db_path)
+    .await;
     Ok(Json(g))
 }
 
@@ -3602,7 +3628,10 @@ mod acl_tests {
     /// - 用户 u-scoped（is_admin=0）↔ 成员 sm（普通成员）
     /// - 用户 u-alone：无任何群成员身份
     async fn test_state() -> (NamedTempFile, Arc<AppState>) {
-        let file = NamedTempFile::new().unwrap();
+        test_state_with_file(NamedTempFile::new().unwrap()).await
+    }
+
+    async fn test_state_with_file(file: NamedTempFile) -> (NamedTempFile, Arc<AppState>) {
         crate::db::init_db(file.path()).unwrap();
         let conn = crate::db::open_db(file.path()).unwrap();
         conn.execute(
@@ -3652,6 +3681,95 @@ mod acl_tests {
             presence: Arc::new(PresenceRegistry::default()),
         });
         (file, state)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "run alone with Bubblewrap and user namespaces"]
+    async fn web_workspace_file_boundaries() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let project = root.path().join("project");
+        let outside = root.path().join("outside");
+        for dir in [&project, &data, &outside] {
+            fs::create_dir(dir).unwrap();
+        }
+        let (_file, state) = test_state_with_file(NamedTempFile::new_in(&data).unwrap()).await;
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute(
+            "UPDATE groups SET workspace_path=?1 WHERE id='g'",
+            [project.to_str().unwrap()],
+        )
+        .unwrap();
+        let config = root.path().join("runner.json");
+        let mut grant = json!({"uid": unsafe { libc::geteuid() }, "gid": unsafe { libc::getegid() }, "network": true, "workspaces": {"g": project}});
+        fs::write(&config, grant.to_string()).unwrap();
+        std::env::set_var("OHMYWORKPANEL_RUNNER_CONFIG", &config);
+
+        async fn save(state: &Arc<AppState>, text: &str) {
+            let Json(eid) = save_experience_web(
+                claims("u-admin", "admin_u"),
+                State(state.clone()),
+                Json(SaveExperienceInput {
+                    group_id: "g".into(),
+                    source_member_id: None,
+                    title: "CI".into(),
+                    content: text.into(),
+                    tags: String::new(),
+                }),
+            )
+            .await
+            .unwrap();
+            assert!(!eid.is_empty());
+            let Json(group) = put_announcement_web(
+                State(state.clone()),
+                claims("u-admin", "admin_u"),
+                Path("g".into()),
+                Json(AnnouncementBody {
+                    announcement: text.into(),
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(group.announcement, text);
+        }
+
+        save(&state, "first").await;
+        let memory = project.join(".ohmyworkpanel/memory/group.md");
+        let rules = project.join(".cursor/rules");
+        let announcement = rules.join("group-announcement.mdc");
+        assert!(fs::read_to_string(&memory).unwrap().contains("first"));
+        assert!(fs::read_to_string(&announcement).unwrap().contains("first"));
+
+        let marker = outside.join("marker");
+        fs::write(&marker, "untouched").unwrap();
+        fs::remove_file(&memory).unwrap();
+        symlink(&marker, &memory).unwrap();
+        fs::remove_dir_all(&rules).unwrap();
+        symlink(&outside, &rules).unwrap();
+        save(&state, "second").await;
+        assert_eq!(fs::read_to_string(marker).unwrap(), "untouched");
+        assert!(!outside.join("group-announcement.mdc").exists());
+        assert_eq!(db_get_group(&conn, "g").unwrap().announcement, "second");
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM experiences WHERE content='second'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+
+        fs::remove_file(memory).unwrap();
+        fs::remove_file(rules).unwrap();
+        grant["workspaces"] = json!({});
+        fs::write(config, grant.to_string()).unwrap();
+        save(&state, "no grant").await;
+        assert!(!project.join(".ohmyworkpanel/memory/group.md").exists());
+        assert!(!announcement.exists());
     }
 
     fn msg(group_id: &str, sender_member_id: &str, content: &str) -> Json<SendMessageInput> {

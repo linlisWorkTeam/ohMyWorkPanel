@@ -82,10 +82,28 @@ fn migrate_v1(connection: &Connection) -> AppResult<()> {
         "ALTER TABLE groups ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE members ADD COLUMN auth_user_id TEXT",
         "ALTER TABLE members ADD COLUMN roster_hidden INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0",
     ] {
         let _ = connection.execute(col_sql, []);
     }
+    // Only the pre-role schema can tell us that the seed has never been demoted.
+    let tx = connection
+        .unchecked_transaction()
+        .map_err(|e| e.to_string())?;
+    let has_admin: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='is_admin')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !has_admin {
+        tx.execute_batch(
+            "ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+             UPDATE users SET is_admin=1 WHERE id='seed-user-root' AND username='root';",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
     migrate_members_allow_chatbot(connection)?;
     Ok(())
 }

@@ -178,6 +178,44 @@ mod tests {
         assert!(verify_password("test bootstrap password", &admin_hash(&conn)).unwrap());
     }
 
+    #[test]
+    fn pre_role_database_upgrades_and_respects_later_demotion() {
+        for bootstrap in [None, Some("legacy bootstrap passphrase")] {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let conn = crate::db::open_db(file.path()).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE users(id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+                 password_hash TEXT NOT NULL, created_at INTEGER NOT NULL);",
+            )
+            .unwrap();
+            let legacy = hash_password("root").unwrap();
+            conn.execute(
+                "INSERT INTO users VALUES('seed-user-root','root',?1,1),('ordinary','ordinary',?1,1)",
+                [&legacy],
+            ).unwrap();
+            crate::db::init_db_with_admin_password(file.path(), bootstrap).unwrap();
+            assert!(crate::db::is_admin_user(&conn, "seed-user-root").unwrap());
+            assert!(!crate::db::is_admin_user(&conn, "ordinary").unwrap());
+            let hash = admin_hash(&conn);
+            assert!(!verify_password("root", &hash).unwrap());
+            if let Some(password) = bootstrap {
+                assert!(verify_password(password, &hash).unwrap());
+            } else {
+                assert_eq!(hash, LOCKED_PASSWORD);
+            }
+
+            conn.execute("UPDATE users SET is_admin=0 WHERE id='seed-user-root'", [])
+                .unwrap();
+            crate::db::init_db_with_admin_password(
+                file.path(),
+                Some("another bootstrap passphrase"),
+            )
+            .unwrap();
+            assert!(!crate::db::is_admin_user(&conn, "seed-user-root").unwrap());
+            assert_eq!(admin_hash(&conn), hash);
+        }
+    }
+
     fn admin_hash(conn: &Connection) -> String {
         conn.query_row(
             "SELECT password_hash FROM users WHERE username='root'",

@@ -2293,7 +2293,7 @@ pub fn get_roadmap_state_db(
 
 // === Shared Memory: Experiences ===
 
-pub fn save_experience(
+pub(crate) fn insert_experience(
     conn: &Connection,
     group_id: &str,
     source_member_id: &str,
@@ -2307,6 +2307,18 @@ pub fn save_experience(
         "INSERT INTO experiences(id,group_id,source_member_id,title,content,tags,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         params![eid, group_id, source_member_id, title, content, tags, now_ts, now_ts],
     ).map_err(|e| e.to_string())?;
+    Ok(eid)
+}
+
+pub fn save_experience(
+    conn: &Connection,
+    group_id: &str,
+    source_member_id: &str,
+    title: &str,
+    content: &str,
+    tags: &str,
+) -> AppResult<String> {
+    let eid = insert_experience(conn, group_id, source_member_id, title, content, tags)?;
     if let Ok(group) = get_group(conn, group_id) {
         let ws = std::path::Path::new(&group.workspace_path);
         let _ = crate::memory::append_group_memory(ws, title, content);

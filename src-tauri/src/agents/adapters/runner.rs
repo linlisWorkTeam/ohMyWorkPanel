@@ -40,6 +40,62 @@ struct RunnerConfig {
     workspaces: HashMap<String, PathBuf>,
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "operation", rename_all = "lowercase")]
+pub(crate) enum WorkspaceUpdate<'a> {
+    Announcement {
+        text: String,
+    },
+    Experience {
+        member: Option<&'a str>,
+        text: String,
+    },
+    Member {
+        member: &'a str,
+    },
+}
+
+impl WorkspaceUpdate<'_> {
+    // SQLite is authoritative; file mirrors have always been best effort.
+    pub(crate) async fn sync(&self, group: &crate::models::Group, db_path: &Path) {
+        if group.workspace_path.trim().is_empty() {
+            return;
+        }
+        if let Err(err) = self.write(group, db_path).await {
+            eprintln!("workspace sync for group {}: {err}", group.id);
+        }
+    }
+
+    async fn write(&self, group: &crate::models::Group, db_path: &Path) -> AppResult<()> {
+        use std::process::Stdio;
+        use tokio::io::AsyncWriteExt;
+
+        let runner =
+            RunnerWorkspace::open(&group.id, Path::new(&group.workspace_path), None, db_path)?;
+        let payload = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        let mut child = runner
+            .command(Path::new("/usr/bin/python3"))?
+            .args(["-I", "-S", "-c", include_str!("workspace_files.py")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut stdin = child.stdin.take().ok_or("missing workspace writer stdin")?;
+            stdin.write_all(&payload).await.map_err(|e| e.to_string())?;
+            drop(stdin);
+            let status = child.wait().await.map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err(format!("workspace writer exited with {status}"));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| "workspace sync timed out".to_owned())?
+    }
+}
+
 #[cfg(target_os = "linux")]
 impl RunnerWorkspace {
     pub(crate) fn open(
@@ -326,6 +382,54 @@ mod tests {
             .workspaces
             .insert("other".into(), root.path().into());
         assert!(RunnerWorkspace::open_grant(overlapping, "g", &workspace, None, &data).is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "run the compiled test as root with SUDO_UID and SUDO_GID"]
+    async fn root_runner_drops_identity_and_is_offline_by_default() {
+        use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
+
+        assert_eq!(unsafe { libc::geteuid() }, 0);
+        let uid: u32 = std::env::var("SUDO_UID").unwrap().parse().unwrap();
+        let gid: u32 = std::env::var("SUDO_GID").unwrap().parse().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o711)).unwrap();
+        let workspace = root.path().join("project");
+        let data = root.path().join("data");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&data).unwrap();
+        chown(&workspace, Some(uid), Some(gid)).unwrap();
+        let config: RunnerConfig = serde_json::from_value(serde_json::json!({
+            "uid": uid, "gid": gid, "workspaces": {"g": workspace},
+        }))
+        .unwrap();
+        let runner = RunnerWorkspace::open_grant(config, "g", &workspace, None, &data).unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let probe = r#"
+import errno, os, socket, sys
+from pathlib import Path
+assert os.geteuid() == int(sys.argv[1]) and os.getegid() == int(sys.argv[2])
+assert not os.getgroups()
+assert os.readlink('/proc/self/ns/net') != sys.argv[3]
+with socket.socket() as sock:
+    sock.settimeout(2)
+    assert sock.connect_ex(('127.0.0.1', int(sys.argv[4]))) in (errno.ECONNREFUSED, errno.ENETUNREACH)
+Path('/workspace/owned').touch()
+"#;
+        let status = runner
+            .command(Path::new("/usr/bin/python3"))
+            .unwrap()
+            .args(["-I", "-S", "-c", probe])
+            .arg(uid.to_string())
+            .arg(gid.to_string())
+            .arg(fs::read_link("/proc/self/ns/net").unwrap())
+            .arg(listener.local_addr().unwrap().port().to_string())
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success());
+        let file = fs::metadata(workspace.join("owned")).unwrap();
+        assert_eq!((file.uid(), file.gid()), (uid, gid));
     }
 
     #[tokio::test]
