@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Restore direct OpenCode Go chatbot requests with the current endpoint, DeepSeek V4.1 Flash default, and a stable session per group.
+
 - Prevented the deterministic marketing reviewer from treating negated risk disclaimers such as “不保证” and “不是零风险” as promotional absolute claims.
 
 ## [2.1.2] - 2026-08-24

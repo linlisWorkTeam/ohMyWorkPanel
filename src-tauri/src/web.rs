@@ -1029,18 +1029,20 @@ async fn add_member_web(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| (StatusCode::BAD_REQUEST, "聊天机器人必须填写 API Key".into()))?;
-        let model = input
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("deepseek-chat");
         let api_url = input
             .api_url
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        let model = input
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                crate::adapters::chatbot::default_model_for(provider, api_url.as_deref())
+            });
         crate::adapters::chatbot::validate_api_url(api_url.as_deref())
             .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
         conn.execute(

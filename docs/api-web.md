@@ -46,6 +46,8 @@
 | PUT | `/api/members/{member_id}/workspace` |
 | PUT | `/api/groups/{group_id}/admin`（`memberId`：活跃 agent **或 chatbot**；`null` 清除。聊天群=默认响应者；未设则无 @ 不兜底） |
 
+OpenCode Go 机器人直连官方端点，默认模型为 `deepseek-v4.1-flash`。同一群的回复和滚动摘要使用相同的 `x-opencode-session`。已保存在官方 OpenCode Go 配置中的旧默认模型会自动归一到当前默认值。
+
 添加 `kind=user` 成员时：
 
 - **创建新账号**：`loginUsername` + `loginPassword`（用户名冲突返回占用错误）

@@ -6,13 +6,14 @@ use std::sync::{
 };
 use tokio::process::Command;
 
-/// 官方 API 的安全默认模型（deepseek 官方 / opencode zen 网关均可用）。
-/// 历史遗留 `deepseek-v4-flash` 在两个官方 API 上不存在（400），统一归一到这里。
-pub const CHATBOT_MODEL: &str = "deepseek-chat";
+const CHATBOT_MODEL: &str = "deepseek-chat";
+pub const OPENCODE_GO_MODEL: &str = "deepseek-v4.1-flash";
+const OPENCODE_GO_URL: &str = "https://opencode.ai/inference/go/openai/v1";
+const LEGACY_OPENCODE_GO_URL: &str = "https://opencode.ai/zen/go/v1";
 
 pub fn provider_base_url(provider: &str) -> Result<&'static str, String> {
     match provider {
-        "opencode-go" | "chatbot-opencode-go" => Ok("https://opencode.ai/zen/go/v1"),
+        "opencode-go" | "chatbot-opencode-go" => Ok(OPENCODE_GO_URL),
         "deepseek" | "chatbot-deepseek" => Ok("https://api.deepseek.com/v1"),
         other => Err(format!("不支持的 chatbot 提供方：{other}")),
     }
@@ -21,7 +22,13 @@ pub fn provider_base_url(provider: &str) -> Result<&'static str, String> {
 /// 最终 base URL：成员自定义 api_url 优先（provider=custom 时必须提供），否则官方地址。
 pub fn resolve_base_url(provider: &str, api_url: Option<&str>) -> Result<String, String> {
     if let Some(url) = api_url.map(str::trim).filter(|s| !s.is_empty()) {
-        return Ok(url.trim_end_matches('/').to_string());
+        let url = url.trim_end_matches('/');
+        return Ok(if url == LEGACY_OPENCODE_GO_URL {
+            OPENCODE_GO_URL
+        } else {
+            url
+        }
+        .to_string());
     }
     if matches!(provider, "custom" | "chatbot-custom") {
         return Err("自定义 chatbot 必须填写 API 地址（apiUrl）。".into());
@@ -50,14 +57,20 @@ pub fn normalize_adapter(provider: &str) -> Result<&'static str, String> {
     }
 }
 
-/// 每 provider 的模型归一：空 → 默认；`deepseek-v4-flash`（旧默认，官方 API 不存在）→ 默认。
-pub fn default_model_for(provider: &str, model: Option<&str>) -> String {
-    let m = model.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("");
-    let _ = provider; // 目前所有 provider 统一用 deepseek-chat 作为安全默认
-    if m.is_empty() || m == "deepseek-v4-flash" {
-        return CHATBOT_MODEL.to_string();
+pub fn default_model_for(provider: &str, api_url: Option<&str>) -> &'static str {
+    let base = resolve_base_url(provider, api_url).unwrap_or_default();
+    model_for_endpoint(&base, None)
+}
+
+fn model_for_endpoint<'a>(base: &str, model: Option<&'a str>) -> &'a str {
+    let model = model.map(str::trim).unwrap_or("");
+    if base == OPENCODE_GO_URL && matches!(model, "" | "deepseek-chat" | "deepseek-v4-flash") {
+        return OPENCODE_GO_MODEL;
     }
-    m.to_string()
+    match model {
+        "" | "deepseek-v4-flash" => CHATBOT_MODEL,
+        explicit => explicit,
+    }
 }
 
 /// 把滚动窗口文本（"名字: 内容" 行）解析成多轮消息：
@@ -140,25 +153,65 @@ pub fn completion_urls(base: &str) -> Vec<String> {
     urls
 }
 
-/// Non-streaming chat via system `curl` (avoids heavy HTTP crate compile/OOM on 2GB hosts).
-/// `messages` 为完整对话数组（含 system），实现真正的多轮对话。
+/// Shared by the reply and rolling summary so OpenCode Go sees the same session.
+pub struct ChatbotConnection<'a> {
+    base: String,
+    api_key: &'a str,
+    model: &'a str,
+    session_id: Option<&'a str>,
+}
+
+impl<'a> ChatbotConnection<'a> {
+    pub fn new(
+        provider: &str,
+        api_url: Option<&str>,
+        api_key: &'a str,
+        model: Option<&'a str>,
+        group_id: &'a str,
+    ) -> AppResult<Self> {
+        let base = resolve_base_url(provider, api_url)?;
+        let session_id = (base == OPENCODE_GO_URL).then_some(group_id);
+        let model = model_for_endpoint(&base, model);
+        Ok(Self {
+            base,
+            api_key,
+            model,
+            session_id,
+        })
+    }
+
+    fn command(&self, url: &str, request_body: &str) -> Command {
+        let mut command = Command::new("curl");
+        command.args([
+            "-sS",
+            "--max-time",
+            "30",
+            "-H",
+            &format!("Authorization: Bearer {}", self.api_key.trim()),
+            "-H",
+            "Content-Type: application/json",
+        ]);
+        if let Some(session_id) = self.session_id {
+            command.args(["-H", &format!("x-opencode-session: {session_id}")]);
+        }
+        command.args(["-d", request_body, url]);
+        command
+    }
+}
+
+/// Use system curl to keep the server build small on low-memory hosts.
 pub async fn run_chatbot_completion(
-    provider: &str,
-    api_url: Option<&str>,
-    api_key: &str,
+    connection: &ChatbotConnection<'_>,
     messages: &[Value],
     max_tokens: u32,
     token: &Arc<AtomicBool>,
-    model: Option<&str>,
 ) -> AppResult<String> {
     if token.load(Ordering::SeqCst) {
         return Err("已取消".into());
     }
-    let base = resolve_base_url(provider, api_url)?;
-    let candidates = completion_urls(&base);
-    let model_id = default_model_for(provider, model);
+    let candidates = completion_urls(&connection.base);
     let body = json!({
-        "model": model_id,
+        "model": connection.model,
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": 0.4,
@@ -171,19 +224,8 @@ pub async fn run_chatbot_completion(
         if token.load(Ordering::SeqCst) {
             return Err("已取消".into());
         }
-        let output = Command::new("curl")
-            .args([
-                "-sS",
-                "--max-time",
-                "30",
-                "-H",
-                &format!("Authorization: Bearer {}", api_key.trim()),
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &body_str,
-                url,
-            ])
+        let output = connection
+            .command(url, &body_str)
             .output()
             .await
             .map_err(|e| format!("chatbot curl 启动失败：{e}"))?;
@@ -292,11 +334,78 @@ mod tests {
     #[test]
     fn model_legacy_flash_normalized_to_chat() {
         assert_eq!(
-            default_model_for("deepseek", Some("deepseek-v4-flash")),
+            model_for_endpoint(
+                provider_base_url("deepseek").unwrap(),
+                Some("deepseek-v4-flash")
+            ),
             "deepseek-chat"
         );
         assert_eq!(default_model_for("deepseek", None), "deepseek-chat");
-        assert_eq!(default_model_for("custom", Some("my-model")), "my-model");
+        assert_eq!(
+            model_for_endpoint("https://my.example.com/v1", Some("my-model")),
+            "my-model"
+        );
+    }
+
+    #[test]
+    fn opencode_go_normalizes_legacy_settings_and_keeps_explicit_models() {
+        assert_eq!(provider_base_url("opencode-go").unwrap(), OPENCODE_GO_URL);
+        for model in [None, Some("deepseek-chat"), Some("deepseek-v4-flash")] {
+            assert_eq!(
+                model_for_endpoint(OPENCODE_GO_URL, model),
+                OPENCODE_GO_MODEL
+            );
+        }
+        assert_eq!(
+            model_for_endpoint(OPENCODE_GO_URL, Some("deepseek-v4-pro")),
+            "deepseek-v4-pro"
+        );
+        assert_eq!(
+            resolve_base_url("opencode-go", Some(LEGACY_OPENCODE_GO_URL)).unwrap(),
+            OPENCODE_GO_URL
+        );
+        assert_eq!(
+            default_model_for("opencode-go", Some("https://proxy.example/v1")),
+            "deepseek-chat"
+        );
+    }
+
+    #[test]
+    fn only_official_opencode_go_requests_send_the_group_session() {
+        fn session_header(connection: &ChatbotConnection<'_>) -> Option<String> {
+            connection
+                .command(&connection.base, "{}")
+                .as_std()
+                .get_args()
+                .find_map(|arg| {
+                    arg.to_str()?
+                        .strip_prefix("x-opencode-session: ")
+                        .map(str::to_owned)
+                })
+        }
+        let a =
+            ChatbotConnection::new("chatbot-opencode-go", None, "key", None, "group-a").unwrap();
+        let b = ChatbotConnection::new(
+            "opencode-go",
+            Some(LEGACY_OPENCODE_GO_URL),
+            "key",
+            None,
+            "group-b",
+        )
+        .unwrap();
+        let alternate = ChatbotConnection::new(
+            "opencode-go",
+            Some("https://proxy.example/v1"),
+            "key",
+            None,
+            "group-a",
+        )
+        .unwrap();
+        let deepseek = ChatbotConnection::new("deepseek", None, "key", None, "group-a").unwrap();
+        assert_eq!(session_header(&a).as_deref(), Some("group-a"));
+        assert_eq!(session_header(&b).as_deref(), Some("group-b"));
+        assert!(session_header(&alternate).is_none());
+        assert!(session_header(&deepseek).is_none());
     }
 
     #[test]
