@@ -26,6 +26,8 @@ export interface Group {
   archived?: boolean;
   /** Built-in seed group — not deletable; may allow absolute agent workspace. */
   isSystem?: boolean;
+  /** Reserved panel self-bootstrap group on direct reads. */
+  isRsi?: boolean;
   /** Unread messages for current viewer (sidebar badge). */
   unreadCount?: number;
 }

@@ -3,6 +3,7 @@
 //! 只按顺序调用 ctx 回调；失败向上抛，由调用方决定登录或报错。
 
 import type { AgentModelsPayload } from "../agents/agentModels";
+import { workbenchGroupSelection } from "../groups/workbenchGroups";
 import type { AuthUser } from "../accounts/authSession";
 import type { Group, PresetRole, RuntimeSettings } from "../types";
 
@@ -58,7 +59,8 @@ export async function bootSession(ctx: BootContext, options: BootOptions): Promi
 
   const boot = await api.bootstrap();
   if (ctx.isDisposed()) return;
-  ctx.onGroups(boot.groups);
+  const { groups, selected: first } = workbenchGroupSelection(boot.groups);
+  ctx.onGroups(groups);
 
   if (options.presence && api.listPresence) {
     try {
@@ -69,7 +71,6 @@ export async function bootSession(ctx: BootContext, options: BootOptions): Promi
     }
   }
 
-  const first = boot.groups[0];
   if (first) {
     ctx.onFirstGroup(first.id);
     await ctx.refresh(first.id);

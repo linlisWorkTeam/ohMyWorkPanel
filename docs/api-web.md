@@ -24,10 +24,10 @@
 
 | 方法 | 路径 |
 |---|---|
-| GET/POST | `/api/groups`（GET 含 `unreadCount`；未读群优先排序） |
+| GET/POST | `/api/groups`（GET 含 `unreadCount`，未读群优先排序，工作台列表排除内置 RSI 群） |
 | PUT | `/api/groups/{id}/read`（进群清未读） |
 | GET | `/api/presence`（`onlineUserIds`） |
-| GET | `/api/groups/{id}` |
+| GET | `/api/groups/{id}`（按原授权查询，内置群以稳定 ID 派生 `group.isRsi: true`） |
 | GET/PUT | `/api/groups/{id}/announcement` |
 | PUT | `/api/groups/{id}/workspace` |
 | PUT | `/api/groups/{id}/archive` |

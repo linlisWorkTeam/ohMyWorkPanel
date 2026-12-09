@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{id, now, open_db, AppResult};
 use crate::git_inspect::{inspect_workspace, GitSnapshot};
-use crate::models::Group;
+use crate::models::{Group, RSI_GROUP_ID};
 use std::path::Path;
 
 pub fn ensure_workflow_tables(conn: &Connection) -> AppResult<()> {
@@ -229,14 +229,16 @@ pub fn workspace_peer_group_names(
     let mut stmt = conn
         .prepare(
             "SELECT name FROM groups
-             WHERE id != ?1
+             WHERE id NOT IN (?1, ?3)
                AND trim(ifnull(workspace_path,'')) = ?2
                AND ifnull(group_kind,'project') != 'chat'
              ORDER BY name COLLATE NOCASE",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![group_id, ws], |r| r.get::<_, String>(0))
+        .query_map(params![group_id, ws, RSI_GROUP_ID], |r| {
+            r.get::<_, String>(0)
+        })
         .map_err(|e| e.to_string())?;
     let mut names = Vec::new();
     for row in rows {
@@ -986,6 +988,11 @@ mod tests {
             "INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind)
              VALUES('g4','Other','/AI/Else','o','admin',4,'project')",
             [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE groups SET workspace_path='/AI/Shared' WHERE id=?1",
+            params![RSI_GROUP_ID],
         )
         .unwrap();
         let peers = workspace_peer_group_names(&conn, "g1", "/AI/Shared").unwrap();

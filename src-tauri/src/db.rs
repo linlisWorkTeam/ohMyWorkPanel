@@ -1,6 +1,6 @@
 use crate::models::{
     Experience, Feature, FeatureTask, Group, GroupState, JoinableUser, Member, Message,
-    RoadmapItem, RuntimeSettings, TaskRun,
+    RoadmapItem, RuntimeSettings, TaskRun, RSI_GROUP_ID,
 };
 use chrono::Utc;
 use rand_core::{OsRng, RngCore};
@@ -439,7 +439,6 @@ pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) ->
 
 /// Default ohMyWorkPanel group with Codex / OpenClaw / Cursor Agent.
 pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
-    const GROUP_ID: &str = "seed-group-ohmyworkpanel";
     const OWNER_MEMBER_ID: &str = "seed-member-owner-root";
     const CODEX_MEMBER_ID: &str = "seed-member-codex";
     const OPENCLAW_MEMBER_ID: &str = "seed-member-openclaw";
@@ -451,16 +450,16 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
     let group_exists: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM groups WHERE id=?1",
-            params![GROUP_ID],
+            params![RSI_GROUP_ID],
             |r| r.get(0),
         )
         .unwrap_or(0);
     if group_exists > 0 {
         let _ = connection.execute(
             "UPDATE groups SET is_system=1 WHERE id=?1",
-            params![GROUP_ID],
+            params![RSI_GROUP_ID],
         );
-        ensure_ohmyworkpanel_super_harness(connection, GROUP_ID)?;
+        ensure_ohmyworkpanel_super_harness(connection, RSI_GROUP_ID)?;
         return Ok(());
     }
 
@@ -468,7 +467,7 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
         .execute(
             "INSERT INTO groups(id, name, workspace_path, owner_member_id, admin_member_id, created_at, is_system)
              VALUES(?1, 'ohMyWorkPanel', ?2, ?3, ?4, ?5, 1)",
-            params![GROUP_ID, WORKSPACE, OWNER_MEMBER_ID, CODEX_MEMBER_ID, created_at],
+            params![RSI_GROUP_ID, WORKSPACE, OWNER_MEMBER_ID, CODEX_MEMBER_ID, created_at],
         )
         .map_err(|e| e.to_string())?;
 
@@ -476,7 +475,7 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
         .execute(
             "INSERT INTO members(id, group_id, kind, display_name, avatar_color, role_description, is_active, created_at)
              VALUES(?1, ?2, 'user', 'root', '#5167f6', '管理员', 1, ?3)",
-            params![OWNER_MEMBER_ID, GROUP_ID, created_at],
+            params![OWNER_MEMBER_ID, RSI_GROUP_ID, created_at],
         )
         .map_err(|e| e.to_string())?;
 
@@ -508,7 +507,7 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
             .execute(
                 "INSERT INTO members(id, group_id, kind, display_name, avatar_color, role_description, is_active, created_at)
                  VALUES(?1, ?2, 'agent', ?3, ?4, ?5, 1, ?6)",
-                params![member_id, GROUP_ID, name, color, desc, created_at],
+                params![member_id, RSI_GROUP_ID, name, color, desc, created_at],
             )
             .map_err(|e| e.to_string())?;
         connection
@@ -521,7 +520,7 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
     }
 
     // ohMyWorkPanel 组(种子/系统群)唯一完整自举执行者：linlis-super-harness（不可修改）
-    ensure_ohmyworkpanel_super_harness(connection, GROUP_ID)?;
+    ensure_ohmyworkpanel_super_harness(connection, RSI_GROUP_ID)?;
 
     Ok(())
 }
@@ -602,8 +601,10 @@ pub fn assert_member_mutable(connection: &Connection, member_id: &str) -> AppRes
 pub const GROUP_SELECT: &str = "SELECT id,name,workspace_path,owner_member_id,admin_member_id,created_at,COALESCE(announcement,''),announcement_updated_at,COALESCE(group_kind,'project'),COALESCE(archived,0),COALESCE(is_system,0) FROM groups";
 
 pub fn group_from_row(row: &Row<'_>) -> rusqlite::Result<Group> {
+    let id: String = row.get(0)?;
     Ok(Group {
-        id: row.get(0)?,
+        is_rsi: id == RSI_GROUP_ID,
+        id,
         name: row.get(1)?,
         workspace_path: row.get(2)?,
         owner_member_id: row.get(3)?,
@@ -740,14 +741,15 @@ pub fn run_from_row(row: &Row<'_>) -> rusqlite::Result<TaskRun> {
 
 pub const RUN_SELECT: &str = "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM task_runs";
 
-pub fn get_groups(connection: &Connection) -> AppResult<Vec<Group>> {
+/// Active and archived groups offered in the workbench.
+pub fn get_workbench_groups(connection: &Connection) -> AppResult<Vec<Group>> {
     let mut stmt = connection
         .prepare(&format!(
-            "{GROUP_SELECT} ORDER BY archived ASC, created_at DESC"
+            "{GROUP_SELECT} WHERE id != ?1 ORDER BY archived ASC, created_at DESC"
         ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map([], group_from_row)
+        .query_map(params![RSI_GROUP_ID], group_from_row)
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
@@ -859,21 +861,21 @@ pub fn resolve_user_member_auth_id(
     Ok(uid)
 }
 
-/// Groups visible to a login user. Admins see all; others only groups linked via members.auth_user_id.
+/// Workbench groups for a login user, including archived groups allowed by the existing membership rules.
 pub fn get_groups_for_user(connection: &Connection, user_id: &str) -> AppResult<Vec<Group>> {
     let mut groups = if is_admin_user(connection, user_id)? {
-        get_groups(connection)?
+        get_workbench_groups(connection)?
     } else {
         let mut stmt = connection
             .prepare(&format!(
-                "{GROUP_SELECT} WHERE id IN (
+                "{GROUP_SELECT} WHERE id != ?2 AND id IN (
                SELECT DISTINCT group_id FROM members
                WHERE auth_user_id=?1 AND is_active=1 AND kind='user' AND COALESCE(roster_hidden,0)=0
              ) ORDER BY archived ASC, created_at DESC"
             ))
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![user_id], group_from_row)
+            .query_map(params![user_id, RSI_GROUP_ID], group_from_row)
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
@@ -3057,6 +3059,87 @@ mod tests {
         let after = get_messages_after_created_at(&conn, "g", 30, 10).unwrap();
         assert_eq!(after.len(), 2);
         assert_eq!(after[0].id, "m4");
+    }
+
+    #[test]
+    fn fresh_workbench_hides_rsi_but_direct_read_marks_it() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+
+        assert!(get_workbench_groups(&conn).unwrap().is_empty());
+        assert!(get_groups_for_user(&conn, "seed-user-root")
+            .unwrap()
+            .is_empty());
+        let state = group_state(&conn, RSI_GROUP_ID).unwrap();
+        assert_eq!(state.group.name, "ohMyWorkPanel");
+        assert_eq!(serde_json::to_value(&state.group).unwrap()["isRsi"], true);
+        assert!(state
+            .members
+            .iter()
+            .any(|member| member.display_name == "linlis-super-harness"));
+    }
+
+    #[test]
+    fn existing_workbench_hides_only_rsi_and_keeps_history_and_access() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,is_admin) VALUES('u1','alice','x',1,0);
+             INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,is_system,archived)
+             VALUES('business','ohMyWorkPanel','.','owner',1,0,0),
+                   ('system','System Project','.','system-owner',2,1,1);",
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE groups SET name='旧项目名', archived=1, is_system=0 WHERE id=?1",
+            params![RSI_GROUP_ID],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE members SET auth_user_id='u1' WHERE id='seed-member-owner-root'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+             VALUES('m',?1,'seed-member-owner-root','历史消息','completed',1)",
+            params![RSI_GROUP_ID],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at)
+             VALUES('r',?1,'m','seed-member-codex',0,'completed',1)",
+            params![RSI_GROUP_ID],
+        )
+        .unwrap();
+        ensure_default_seed(&conn).unwrap();
+        ensure_minimal_bootstrap_dsh(&conn, "business", "project").unwrap();
+
+        let desktop = get_workbench_groups(&conn).unwrap();
+        let web = get_groups_for_user(&conn, "seed-user-root").unwrap();
+        for groups in [&desktop, &web] {
+            assert_eq!(
+                groups.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(),
+                ["business", "system"]
+            );
+            assert!(groups.iter().all(|group| !group.is_rsi));
+            assert!(groups[1].archived && groups[1].is_system);
+        }
+        assert!(get_groups_for_user(&conn, "u1").unwrap().is_empty());
+        assert!(user_can_access_group(&conn, "u1", RSI_GROUP_ID).unwrap());
+        assert!(!user_can_access_group(&conn, "u1", "business").unwrap());
+        let state = group_state(&conn, RSI_GROUP_ID).unwrap();
+        assert!(state.group.is_rsi && state.group.archived);
+        assert_eq!(state.group.name, "旧项目名");
+        assert_eq!(state.messages[0].content, "历史消息");
+        assert_eq!(state.runs[0].id, "r");
+        let business = group_state(&conn, "business").unwrap();
+        assert!(business
+            .members
+            .iter()
+            .any(|member| member.id == "bootstrap-dsh-business" && member.system_locked));
     }
 
     #[test]

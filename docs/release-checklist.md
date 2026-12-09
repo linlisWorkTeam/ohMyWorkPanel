@@ -21,7 +21,7 @@ systemctl is-active ohmyworkpanel.service
 
 - [ ] canary HTTP `/` → 200
 - [ ] **前端壳冒烟（防白屏 / React 起不来）** — 见 §F
-- [ ] root 登录；关键群可见
+- [ ] 管理员登录后可见业务群，活跃和归档列表都隐藏内置 RSI 群。只有 RSI 群时显示空工作台
 - [ ] **A2A 灰度改动公告（必做）** — 每次 `deploy-canary` 成功后，在灰度环境「灰度测试」群经 A2A `@` 该群管理员，推送本次改动点：
   ```bash
   ./scripts/canary-announce-a2a.sh
@@ -40,7 +40,7 @@ systemctl is-active ohmyworkpanel.service
 ```
 
 - [ ] promote 结束后 `ohmyworkpanel.service` **active**（不是 dead）
-- [ ] `/` → 200；root 登录；**ohMyWorkPanel** 群仍在
+- [ ] `/` 返回 200。管理员登录后可选择业务群，按原授权读取内置 RSI 群时返回 `group.isRsi: true`
 - [ ] §F 前端壳冒烟在 **生产** 再跑一遍
 - [ ] 若经域名/HTTPS：再确认实时流（`wss`）一次
 - [ ] auth proxy / nginx（若启用）仍可访问对外入口

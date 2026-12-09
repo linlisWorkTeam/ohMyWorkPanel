@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Hide the built-in RSI group from the Web and desktop workbench while retaining its data and existing access permissions.
 - Clarified that marketing `publish` means “generate drafts for human review,” not “already released,” and bounded Planner prompts for Windows CLI adapters.
 
 ### Fixed

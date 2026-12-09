@@ -114,5 +114,5 @@ if [[ -n "${PROD_CSS}" ]]; then
   curl -sS -o /dev/null -w "prod_css=%{http_code} path=${PROD_CSS}\n" "http://127.0.0.1:${PROD_PORT}${PROD_CSS}" || true
 fi
 echo "Promoted. Prod UI/binary updated; data still at ${PROD_DATA}"
-echo "Login + ohMyWorkPanel group should remain intact."
+echo "Verify sign-in, business groups in the workbench, and authorized RSI read by ID."
 echo "UI checklist: docs/release-checklist.md (§F frontend shell + HTTPS wss)"
