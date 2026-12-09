@@ -12,7 +12,7 @@ PR 和持续集成构建产物保留 14 天；它们是验证产物，不是正�
 
 ## 质量门禁
 
-Quality Gate 复用仓库现有 `pnpm run test:gate`，并额外执行 Rust all-features 编译检查、版本与文档 SSOT 检查。门禁覆盖前端 lint/build/test、Web build、Rust fmt/clippy/lib tests、AI Harness 和 Extension Host Purity。
+`Build, test, and Rust checks` 复用仓库现有 `pnpm run test:gate`，并额外执行 Rust all-features 编译检查、版本与文档 SSOT 检查。门禁覆盖前端 lint/build/test、Web build、Rust fmt/clippy/lib tests、AI Harness 和 Extension Host Purity。
 
 Linux Server 与 Windows Desktop 打包仅在质量门禁成功后执行。
 

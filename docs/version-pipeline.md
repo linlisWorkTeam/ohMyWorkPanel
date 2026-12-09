@@ -181,6 +181,10 @@ status: active
 | 安全与恢复 | 独立加密 bearer、幂等 dispatch、取消、重启恢复、`writeBack=false` | schema v6 兼容迁移（含已占用 v5 的部署谱系）+ 全量门禁 ✅ |
 | 发版 | WorkPanel 与 Connecter Host 仅部署 ECS `:8081` canary | PR #18 + ECS API 端到端验收 ✅；桌面 UI 直调与生产 promote 未执行 |
 
+### 安全加固 — Web 管理员引导与 CLI Runner 隔离（轨道 B）
+
+修复启动重置管理员凭据，按群授权工作区并使用非 root Runner。验收范围为隔离环境和 PR CI。详见 [Web Runner 与账户引导](how-to/web-runner-isolation.md)。
+
 ### 阶段 8 — **v2.2.0（待合并）** Self-Marketing MVP（轨道 H）
 
 > 让工作群基于绑定仓库的可追溯证据生成对外内容，先在群聊里审核；本阶段不连接发布平台。Spec：[`specs/2026-09-01-self-marketing-mvp.md`](superpowers/specs/2026-09-01-self-marketing-mvp.md)。

@@ -35,12 +35,7 @@ pub fn append_group_memory(group_ws: &Path, title: &str, content: &str) -> Resul
         .join(".ohmyworkpanel")
         .join("memory")
         .join("group.md");
-    let snippet = format!(
-        "\n## {}\n{}\n",
-        title.trim(),
-        truncate(content.trim(), 1200)
-    );
-    append_file(&path, &snippet)
+    append_file(&path, &experience_snippet(title, content))
 }
 
 pub fn append_agent_memory(
@@ -51,12 +46,7 @@ pub fn append_agent_memory(
 ) -> Result<(), String> {
     ensure_ohmyworkpanel_layout(group_ws, Some(agent_member_id))?;
     let path = default_agent_workspace(group_ws, agent_member_id).join("memory.md");
-    let snippet = format!(
-        "\n## {}\n{}\n",
-        title.trim(),
-        truncate(content.trim(), 1200)
-    );
-    append_file(&path, &snippet)
+    append_file(&path, &experience_snippet(title, content))
 }
 
 pub fn read_memory_excerpt(
@@ -88,6 +78,14 @@ pub fn read_memory_excerpt(
         }
     }
     out
+}
+
+pub(crate) fn experience_snippet(title: &str, content: &str) -> String {
+    format!(
+        "\n## {}\n{}\n",
+        title.trim(),
+        truncate(content.trim(), 1200)
+    )
 }
 
 fn append_file(path: &Path, text: &str) -> Result<(), String> {
