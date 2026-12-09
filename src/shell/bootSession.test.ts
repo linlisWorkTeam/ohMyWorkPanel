@@ -91,6 +91,27 @@ describe("bootSession", () => {
     expect(calls).not.toContain("refresh");
   });
 
+  it.each([true, false])("opens the existing empty state for seed-only bootstrap (Web: %s)", async (web) => {
+    const { ctx, calls } = context();
+    ctx.api.bootstrap = vi.fn(async () => ({ groups: [{ ...group("seed-group-ohmyworkpanel"), archived: true }] }));
+    ctx.onGroups = vi.fn();
+    await bootSession(ctx, { verify: web, presence: web, models: web });
+    expect(ctx.onGroups).toHaveBeenCalledWith([]);
+    expect(calls).toContain("empty");
+    expect(ctx.refresh).not.toHaveBeenCalled();
+  });
+
+  it("selects the business group with the same name on first boot", async () => {
+    const { ctx } = context();
+    const legacySeed = { ...group("seed-group-ohmyworkpanel"), name: "ohMyWorkPanel" };
+    const business = { ...group("business"), name: "ohMyWorkPanel" };
+    ctx.api.bootstrap = vi.fn(async () => ({ groups: [legacySeed, business] }));
+    ctx.onGroups = vi.fn();
+    await bootSession(ctx, { verify: true, presence: true, models: true });
+    expect(ctx.onGroups).toHaveBeenCalledWith([business]);
+    expect(ctx.refresh).toHaveBeenCalledWith("business");
+  });
+
   it("stops when disposed after bootstrap", async () => {
     const { ctx, calls } = context({ isDisposed: () => true });
     await bootSession(ctx, { verify: false, presence: false, models: false });

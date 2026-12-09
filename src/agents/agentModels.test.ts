@@ -19,6 +19,7 @@ describe("agentModels", () => {
     expect(modelsForAdapter("codex").length).toBeGreaterThan(0);
     expect(defaultModelForAdapter("cursor")).toBe("auto");
     expect(defaultModelForAdapter("chatbot-custom")).toBe("deepseek-chat");
+    expect(defaultModelForAdapter("chatbot-opencode-go")).toBe("deepseek-v4.1-flash");
   });
 
   it("includes cursor grok and kimi-k3 ids from CLI", () => {

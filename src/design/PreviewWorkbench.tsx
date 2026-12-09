@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { api } from "../api";
+import { EmptyHome } from "../components/furniture";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
 import { parseMarketingMarker } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
@@ -116,6 +117,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     goalBar,
     senderMemberId,
     userName,
+    isAdmin,
     onSelectGroup,
     onGroupCreated,
     onView,
@@ -287,7 +289,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <aside className={`sidebar${sidebarOpen ? " open" : ""}`}>
           <div className="brand">ohMyWorkPanel<span>LOCAL WORKSPACE</span></div>
           <div className="sideHeading">
-            工作空间 <button type="button" title="创建群" onClick={() => setCreateOpen(true)}>＋</button>
+            工作空间 {isAdmin && <button type="button" title="创建群" onClick={() => setCreateOpen(true)}>＋</button>}
           </div>
           <label className="search">
             ⌕ <input ref={searchRef} placeholder="查找群组" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -349,7 +351,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </div>
 
           <div id="content">
-            {view === "chat" ? (
+            {view === "chat" && !group && groups.length === 0 ? (
+              <EmptyHome canCreate={isAdmin} onCreate={() => setCreateOpen(true)} />
+            ) : view === "chat" ? (
               <>
                 {!isChatGroup && (
                   <div className="summary">

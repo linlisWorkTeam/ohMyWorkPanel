@@ -10,6 +10,7 @@ import {
   isNearBottom,
 } from "./chat/chatUi";
 import { bootSession } from "./shell/bootSession";
+import { isRsiGroupId, workbenchGroupSelection } from "./groups/workbenchGroups";
 import { PreviewWorkbench } from "./design/PreviewWorkbench";
 import { dispatchChatEvent, type ChatEventBridgeDeps } from "./chat/chatEventBridge";
 import { currentMentionQuery, findMentionedMemberIds } from "./chat/mentions";
@@ -344,7 +345,7 @@ export function App() {
   };
 
   const refresh = async (groupId: string | null | undefined = current?.group.id) => {
-    if (!groupId) return;
+    if (!groupId || isRsiGroupId(groupId)) return;
     const state = await api.getGroupState(groupId);
     setCurrent((prev) => {
       if (!prev || prev.group.id !== state.group.id) {
@@ -514,9 +515,11 @@ export function App() {
 
   const resyncAll = async () => {
     const boot = await api.bootstrap();
-    setGroups(sortGroupsForSidebar(boot.groups));
-    const gid = currentGroupIdRef.current ?? boot.groups[0]?.id;
-    if (!gid) return;
+    const { groups, selected } = workbenchGroupSelection(boot.groups, currentGroupIdRef.current);
+    setGroups(sortGroupsForSidebar(groups));
+    if (currentGroupIdRef.current !== selected?.id || !selected) setCurrent(null);
+    if (!selected) return;
+    const gid = selected.id;
     await refresh(gid);
     try {
       const active = await api.listActiveRuns?.(gid);
@@ -774,6 +777,7 @@ export function App() {
   };
 
   const selectGroup = (group: Group) => {
+    if (isRsiGroupId(group.id)) return;
     const unread = group.unreadCount ?? 0;
     unreadJumpRef.current = unread;
     forceScrollGroupId.current = unread > 0 ? null : group.id;
@@ -1817,7 +1821,7 @@ export function App() {
               <input
                 value={newMember.connecterGroupRef}
                 onChange={(event) => setNewMember((value) => ({ ...value, connecterGroupRef: event.target.value }))}
-                placeholder="Group Ref，例如 wp:ecs-canary:seed-group-ohmyworkpanel"
+                placeholder="Group Ref，例如 wp:ecs-canary:project-group-id"
                 required
               />
               <input

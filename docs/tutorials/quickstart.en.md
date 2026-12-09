@@ -121,6 +121,8 @@ After signing in as an administrator, the page has four main areas:
 3. Center workspace: view messages, task status, and compose messages;
 4. Right panel: view members, queue, details, and settings.
 
+The built-in RSI group is hidden from the workbench. If there are no project or chat groups yet, create one to open the workspace shown below.
+
 ![Signed-in workspace](assets/quickstart-dashboard.png)
 
 The Members tab on the right shows users and Agents in the current group. An Agent marked “Not checked” has not completed the environment check; this does not guarantee that it can execute tasks.

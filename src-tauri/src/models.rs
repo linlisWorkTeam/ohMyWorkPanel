@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub(crate) const RSI_GROUP_ID: &str = "seed-group-ohmyworkpanel";
+
 /// A predefined agent role template used during group creation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +33,9 @@ pub struct Group {
     /// Built-in seed / system group (e.g. ohMyWorkPanel); not deletable.
     #[serde(default)]
     pub is_system: bool,
+    /// Panel self-bootstrap group, identified by its reserved ID.
+    #[serde(default)]
+    pub is_rsi: bool,
     /// Unread message count for the current viewer (web list API).
     #[serde(default)]
     pub unread_count: i64,
@@ -553,6 +558,7 @@ mod contract_tests {
             group_kind: "project".into(),
             archived: false,
             is_system: true,
+            is_rsi: false,
             unread_count: 3,
         };
         let gv = to_json(&group);
@@ -564,6 +570,7 @@ mod contract_tests {
             "createdAt",
             "groupKind",
             "isSystem",
+            "isRsi",
             "unreadCount",
         ] {
             assert!(gv.get(key).is_some(), "缺少 {}", key);

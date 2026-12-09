@@ -2,9 +2,9 @@ use crate::adapters::AdapterKind;
 use crate::db::{
     create_feature_db, create_feature_task_db, create_roadmap_item_db, create_task_run,
     delete_experience as delete_experience_db, delete_feature_db, delete_feature_task_db,
-    delete_roadmap_item_db, get_feature_tasks, get_features, get_group, get_groups,
-    get_preset_roles, get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id,
-    insert_run_event, member_from_row, now, open_db, query_experiences as query_experiences_db,
+    delete_roadmap_item_db, get_feature_tasks, get_features, get_group, get_preset_roles,
+    get_roadmap_items, get_roadmap_state_db, get_settings_from, get_workbench_groups, group_state,
+    id, insert_run_event, member_from_row, now, open_db, query_experiences as query_experiences_db,
     resolve_target_agent_ids, run_from_row, save_experience as save_experience_db,
     update_feature_db, update_feature_task_db, update_roadmap_item_db, AppResult,
 };
@@ -82,7 +82,7 @@ fn assert_member_mutable(conn: &rusqlite::Connection, member_id: &str) -> AppRes
 #[tauri::command]
 pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
     Ok(Bootstrap {
-        groups: get_groups(&open_db(&state.db_path)?)?,
+        groups: get_workbench_groups(&open_db(&state.db_path)?)?,
     })
 }
 

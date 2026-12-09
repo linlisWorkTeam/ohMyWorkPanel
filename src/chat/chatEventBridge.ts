@@ -3,6 +3,7 @@
 //! 只依赖注入的回调，不直接接触 React 状态；便于用假 deps 做契约测试。
 
 import { applyPresence, shouldBumpUnread } from "../accounts/presence";
+import { isRsiGroupId } from "../groups/workbenchGroups";
 import { routeChatEvent } from "./eventRouting";
 import {
   applyMessageDelta,
@@ -26,6 +27,7 @@ export type ChatEventBridgeDeps = {
 };
 
 export function dispatchChatEvent(payload: ChatEvent, deps: ChatEventBridgeDeps): void {
+  if (isRsiGroupId(payload.groupId)) return;
   const activeGroupId = deps.getActiveGroupId();
   const route = routeChatEvent(payload);
 

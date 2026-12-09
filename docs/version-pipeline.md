@@ -254,6 +254,8 @@ status: active
 10. **Connecter 远程 Agent Provider（轨道 A）**：`connecter-remote` 通过 WorkPanel service dispatch API 调度跨设备 Runner；最新 `main` 移植与门禁已完成，仅部署 `:8081` canary，并以 ECS UI 直接 `@Codex-Windows11` 验收。
 11. **Self-Marketing MVP（轨道 H）**：v2.2.0 切片 M1–M3 已实现并通过本机真实 Agent、群聊 UI、灰度构建与 Connecter 远程 Agent 联合验收；等待 PR 合并。仅生成、校验、群聊审核与导出，自动发布和数据反馈留到后续阶段。
 
+12. **RSI 交付群（轨道 G / B / F）**：[OpenSpec 0004](../openspec/changes/0004-rsi-delivery-group/proposal.md)实现内置群工作台隐藏，提交逐项交付证据链设计待评审。
+
 ---
 
 ## 变更纪律

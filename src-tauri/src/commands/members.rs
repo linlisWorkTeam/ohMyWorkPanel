@@ -138,18 +138,20 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "聊天机器人必须填写 API Key".to_string())?;
-        let model = input
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("deepseek-chat");
         let api_url = input
             .api_url
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        let model = input
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                crate::adapters::chatbot::default_model_for(provider, api_url.as_deref())
+            });
         crate::adapters::chatbot::validate_api_url(api_url.as_deref())?;
         conn.execute(
             "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,updated_at,api_key,warm_status,model,api_url) VALUES(?1,?2,NULL,'ready',?3,?4,'cold',?5,?6)",

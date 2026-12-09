@@ -675,50 +675,40 @@ async fn run_agent(
         );
         let model = context.agent.model.as_deref();
         let api_url = crate::db::get_agent_api_url(&conn, &context.agent.id)?;
-        let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
-        let window = build_chatbot_rolling_window(
-            state,
-            &context.group.id,
-            keep,
+        let chatbot = chatbot::ChatbotConnection::new(
             adapter_name,
             api_url.as_deref(),
             &api_key,
             model,
-            token,
-        )
-        .await
-        .unwrap_or_else(|_| context.recent_chat.clone());
+            &context.group.id,
+        )?;
+        let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
+        let window = build_chatbot_rolling_window(state, &context.group.id, keep, &chatbot, token)
+            .await
+            .unwrap_or_else(|_| context.recent_chat.clone());
         let messages =
             chatbot::build_chat_messages(&system, &window, &context.agent.display_name, &root);
         // Live short replies: tighter completion budget (TTS < 50 汉字).
         // Non-live: allow longer narrative (e.g. TRPG scene openers).
         let max_tokens = if live_block.is_empty() { 1024 } else { 128 };
-        let text = chatbot::run_chatbot_completion(
-            adapter_name,
-            api_url.as_deref(),
-            &api_key,
-            &messages,
-            max_tokens,
-            token,
-            model,
-        )
-        .await
-        .map_err(|e| {
-            // 诊断事件：失败时把 provider/model/apiUrl 落进 run_events，便于桌面端日志排障
-            let _ = insert_run_event(
-                &conn,
-                &context.run.id,
-                "debug_chatbot",
-                &serde_json::json!({
-                    "provider": adapter_name,
-                    "model": model,
-                    "apiUrl": api_url,
-                    "error": e,
-                })
-                .to_string(),
-            );
-            e
-        })?;
+        let text = chatbot::run_chatbot_completion(&chatbot, &messages, max_tokens, token)
+            .await
+            .map_err(|e| {
+                // 诊断事件：失败时把 provider/model/apiUrl 落进 run_events，便于桌面端日志排障
+                let _ = insert_run_event(
+                    &conn,
+                    &context.run.id,
+                    "debug_chatbot",
+                    &serde_json::json!({
+                        "provider": adapter_name,
+                        "model": model,
+                        "apiUrl": api_url,
+                        "error": e,
+                    })
+                    .to_string(),
+                );
+                e
+            })?;
         emit_phase(state, &context.group.id, &context.run.id, "streaming");
         append_delta(state, &context.run, "final", &text, false)?;
         return Ok(());
@@ -999,18 +989,11 @@ fn extract_root_from_prompt(prompt: &str) -> String {
 
 /// Rolling summary for chatbot: when unsummarized messages exceed `keep_limit`, fold the
 /// overflow into `chat_context_summaries` (LLM, extractive fallback), then accumulate recent lines.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "chatbot context inputs will become a use-case request"
-)]
 async fn build_chatbot_rolling_window(
     state: &SchedulerState,
     group_id: &str,
     keep_limit: usize,
-    provider: &str,
-    api_url: Option<&str>,
-    api_key: &str,
-    model: Option<&str>,
+    chatbot: &chatbot::ChatbotConnection<'_>,
     token: &Arc<AtomicBool>,
 ) -> AppResult<String> {
     use crate::context_policy::{
@@ -1052,20 +1035,11 @@ async fn build_chatbot_rolling_window(
             serde_json::json!({"role":"system","content":"你是会话摘要助手，只输出压缩后的中文摘要正文。"}),
             serde_json::json!({"role":"user","content":prompt}),
         ];
-        let new_summary = match chatbot::run_chatbot_completion(
-            provider,
-            api_url,
-            api_key,
-            &summary_messages,
-            256,
-            token,
-            model,
-        )
-        .await
-        {
-            Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
-            _ => extractive_fold_summary(&summary_text, &folded, 600),
-        };
+        let new_summary =
+            match chatbot::run_chatbot_completion(chatbot, &summary_messages, 256, token).await {
+                Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
+                _ => extractive_fold_summary(&summary_text, &folded, 600),
+            };
         let through = to_fold.last().map(|m| m.created_at).unwrap_or(after);
         let conn = open_db(&state.db_path)?;
         upsert_chat_context_summary(&conn, group_id, &new_summary, through)?;

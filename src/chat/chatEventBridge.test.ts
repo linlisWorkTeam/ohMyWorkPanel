@@ -112,6 +112,18 @@ describe("dispatchChatEvent", () => {
     expect(harness.calls).toEqual(["resync"]);
   });
 
+  it.each(["message_created", "orchestration_status", "run_status"])("ignores RSI %s events", (kind) => {
+    const harness = deps();
+    dispatchChatEvent(event({
+      kind,
+      groupId: "seed-group-ohmyworkpanel",
+      runId: "r1",
+      status: "completed",
+    }), harness.deps);
+    expect(harness.calls).toEqual([]);
+    expect(harness.getCurrent()?.group.id).toBe("g1");
+  });
+
   it("applies deltas and asks for refresh when the message is missing", () => {
     const harness = deps();
     dispatchChatEvent(event({ kind: "message_delta", messageId: "m1", channel: "final", delta: "hi" }), harness.deps);

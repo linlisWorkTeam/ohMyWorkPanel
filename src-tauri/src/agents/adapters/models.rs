@@ -37,7 +37,7 @@ pub fn models_for_adapter(adapter: &str) -> &'static [&'static str] {
         "chatbot-deepseek" | "deepseek" => {
             &["deepseek-v4-flash", "deepseek-chat", "deepseek-reasoner"]
         }
-        "chatbot-opencode-go" | "opencode-go" => &["deepseek-v4-flash", "deepseek-chat"],
+        "chatbot-opencode-go" | "opencode-go" => &[super::chatbot::OPENCODE_GO_MODEL],
         "mock" => &[],
         _ => &[],
     }

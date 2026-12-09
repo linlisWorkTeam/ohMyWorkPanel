@@ -12,7 +12,7 @@ describe("connecter-remote member form", () => {
   });
 
   it("shows the canonical Directory groupRef shape", () => {
-    expect(app).toContain("wp:ecs-canary:seed-group-ohmyworkpanel");
+    expect(app).toContain("wp:ecs-canary:project-group-id");
   });
 
   it("uses a non-autofilled password input for the dedicated bearer", () => {

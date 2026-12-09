@@ -14,9 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Hide the built-in RSI group from the Web and desktop workbench while retaining its data and existing access permissions.
 - Clarified that marketing `publish` means “generate drafts for human review,” not “already released,” and bounded Planner prompts for Windows CLI adapters.
 
 ### Fixed
+
+- Restore direct OpenCode Go chatbot requests with the current endpoint, DeepSeek V4.1 Flash default, and a stable session per group.
 
 - Prevented the deterministic marketing reviewer from treating negated risk disclaimers such as “不保证” and “不是零风险” as promotional absolute claims.
 
