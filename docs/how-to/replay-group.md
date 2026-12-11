@@ -30,4 +30,6 @@ python scripts/replay/export.py --db /path/to/ohmyworkpanel.sqlite3 \
 
 包含历史消息、已保留的历史成员、运行关系、阶段和流式记录、失败/取消、评审事件、附件名称及大小。不打包附件二进制，也不恢复未落库的事件或被删除的数据。附件、模型请求/思考通道和工具产物只在源日志确有记录时展示。历史主题以导出时所选主题为准。
 
+网页端的人工评审可能只记在审计日志里。导出器只转录与当前群的运行精确匹配的评审记录，并去重；审计日志被清理时，只能显示最终评审状态，无法还原决策时间。
+
 日志可能含私密原文、工具输出、项目路径或凭据。导出文件不自动脱敏。公开分享前只发布逐项核对并授权的副本；不要把原始数据库或回放导出提交到 Git。仓内的 RSI 示例依据 [公开的团队运行复盘](https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/cc64cdb5925c3ca2380b91110da3307b6a790912/benchmarks/cannbench/rebuild-v2/evidence/team-operation-reflection.md) 重建，台词与时间为示意。

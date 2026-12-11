@@ -42,6 +42,19 @@ class ExportTest(unittest.TestCase):
                     conn.execute("INSERT INTO run_events VALUES (?,?,?,?,?,?)", (f"e{i}", rid, "delta", '{"delta":"first"}', 100+i, 1))
                 conn.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?)", ("foreign", "elsewhere", "elsewhere", None, "foreign-body", "completed", 101))
                 conn.execute("INSERT INTO message_attachments VALUES (?,?,?,?,?,?,?)", ("attachment", "m0", "a.txt", "text/plain", b"no binary", 9, 123))
+                logger = (ROOT / "src-tauri/src/operations/logger.rs").read_text()
+                table = re.search(r"CREATE TABLE IF NOT EXISTS logs \([\s\S]+?\);", logger)
+                self.assertIsNotNone(table)
+                conn.execute(table.group(0))
+                conn.execute("UPDATE task_runs SET status='changes_requested',review_status='rejected' WHERE id='r1'")
+                conn.execute("UPDATE task_runs SET review_status='approved' WHERE id='r2'")
+                for log_id, message, at in (
+                    ("keep", "run r1 human review: rejected", 110),
+                    ("dup", "run r2 human review: approved", 111),
+                    ("skip", "not a WorkPanel review record", 112),
+                ):
+                    conn.execute("INSERT INTO logs VALUES (?,?,?,?,?,?)", (log_id, "info", "run", message, "other-log-private", at))
+                conn.execute("INSERT INTO run_events VALUES (?,?,?,?,?,?)", ("desktop-review", "r2", "review_approved", "{}", 111, 2))
                 conn.commit()
                 before = file.read_bytes()
                 args = [*COMMAND, "--db", str(file), "--group", "selected", "--out", str(out)]
@@ -53,11 +66,16 @@ class ExportTest(unittest.TestCase):
                 self.assertEqual(file.read_bytes(), before)
                 self.assertEqual(replay["provenance"], "workpanel-export")
                 self.assertEqual(replay["members"][0]["adapter"], "mock")
-                for key in ("messages", "runs", "runEvents"):
+                for key in ("messages", "runs"):
                     self.assertEqual(len(replay[key]), 125)
+                self.assertEqual(len(replay["runEvents"]), 127)
+                web = [event for event in replay["runEvents"] if event["id"].startswith("web-audit:")]
+                self.assertEqual(len(web), 1)
+                self.assertEqual((web[0]["runId"], web[0]["kind"], web[0]["createdAt"]), ("r1", "review_rejected", 110))
+                self.assertEqual(json.loads(web[0]["payload"])["source"], "workpanel-web-audit")
                 self.assertEqual(replay["messages"][0]["id"], "m0")
                 self.assertEqual(replay["attachments"][0]["fileName"], "a.txt")
-                for blocked in ("foreign-body", "secret/path", "secret/cli", "secret-hash", "no binary", "private-config"):
+                for blocked in ("foreign-body", "secret/path", "secret/cli", "secret-hash", "no binary", "private-config", "other-log-private"):
                     self.assertNotIn(blocked, raw)
                 self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
                 self.assertEqual(out.read_text(), raw)

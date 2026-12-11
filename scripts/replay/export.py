@@ -16,6 +16,34 @@ def columns(db, table):
     return {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
 
 
+def web_review_events(db, group_id, events):
+    """Older Web hosts log human review outside run_events. Recover only exact audit rows."""
+    if not columns(db, "logs"):
+        return []
+    recorded = {(event["runId"], event["kind"]) for event in events}
+    recovered = []
+    for row in db.execute(
+        """SELECT run.id AS runId, run.review_status AS decision, log.id, log.created_at
+           FROM task_runs run JOIN logs log
+             ON log.message = 'run ' || run.id || ' human review: ' || run.review_status
+           WHERE run.group_id=? AND run.review_status IN ('approved','rejected')
+             AND log.source='run' AND log.level='info' AND log.created_at >= run.created_at
+           ORDER BY log.created_at, log.rowid""", (group_id,)
+    ):
+        kind = "review_" + row["decision"]
+        key = (row["runId"], kind)
+        if key in recorded:
+            continue
+        recorded.add(key)
+        recovered.append({
+            "id": "web-audit:" + row["id"], "runId": row["runId"], "kind": kind,
+            "payload": json.dumps({"decision": row["decision"], "reviewer": "human",
+                                   "source": "workpanel-web-audit"}, separators=(",", ":")),
+            "createdAt": row["created_at"], "seq": None,
+        })
+    return recovered
+
+
 def dataset(db, group_id, viewer, theme, layout="workbench", light=False):
     group = db.execute(
         "SELECT id, name, owner_member_id FROM groups WHERE id=?", (group_id,)
@@ -56,6 +84,8 @@ def dataset(db, group_id, viewer, theme, layout="workbench", light=False):
             FROM run_events e JOIN task_runs r ON r.id=e.run_id
             WHERE r.group_id=? ORDER BY e.created_at, e.rowid""", (group_id,)
     )]
+    events.extend(web_review_events(db, group_id, events))
+    events.sort(key=lambda event: event["createdAt"])
     attachments = [dict(row) for row in db.execute(
         """SELECT a.id, a.message_id AS messageId, a.file_name AS fileName,
                   a.mime_type AS mimeType, a.file_size AS size, a.created_at AS createdAt
