@@ -11,6 +11,10 @@
 
 字段命名：JSON 多为 **camelCase**。
 
+## 只读反馈观察
+
+`GET /api/groups/{group_id}/rsi/snapshot`：按群授权读取原生运行和反馈；[契约与分页说明](reference/rsi-observer.md)。
+
 ## 文件系统（服务器本机）
 
 | 方法 | 路径 | 说明 |

@@ -1,0 +1,114 @@
+{
+  "checkpoint": "M1 read-only RSI observer",
+  "base_commit": "28bdc6518b85a24be6878759566ec6af9e5e1a1d",
+  "source_sha256": {
+    "src-tauri/src/operations/mod.rs": "9bc05f03fe2cd4fbdc73be61a4eb815d940431dc5d39ec3f6302e81033d9f442",
+    "src-tauri/src/web.rs": "133c86f1027bb06bbee557e91cd9275a40914d258d0c649c7e3bb494b062a2d3",
+    "src-tauri/src/operations/rsi/mod.rs": "e213694d538888b6432461a47137505f2fee74e5318f8ae7b34e39b36a46f477",
+    "src-tauri/src/operations/rsi/web.rs": "4d31dadd75281ce0fa9dfac83902574402eebbe445a8c034d336cbd67ea13900",
+    "src-tauri/src/operations/rsi/tests.rs": "9f379e6672079373bb2fb30e620429f4afd62e88e1001ff8fd37172ea8f6adb5"
+  },
+  "checks": {
+    "targeted_rust": {
+      "exit_code": 0,
+      "tests": 5
+    },
+    "full_gate": {
+      "exit_code": 0,
+      "frontend_tests": 220,
+      "rust_tests": 325,
+      "rust_ignored": 3,
+      "log_sha256": "20f92d04df4af9f5e4c9aa483432866ca03d2fa7c5f6fafb853caaab26e42baa"
+    },
+    "http_canary": {
+      "scope": "Isolated local HTTP canary with synthetic users; no production data or real agent runs.",
+      "checks": [
+        {
+          "check": "isolated admin login",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "create isolated group",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "unauthenticated snapshot",
+          "status": 401,
+          "passed": true
+        },
+        {
+          "check": "authorized snapshot",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "reject POST",
+          "status": 405,
+          "passed": true
+        },
+        {
+          "check": "reject PUT",
+          "status": 405,
+          "passed": true
+        },
+        {
+          "check": "reject DELETE",
+          "status": 405,
+          "passed": true
+        },
+        {
+          "check": "incomplete cursor",
+          "status": 400,
+          "passed": true
+        },
+        {
+          "check": "missing group",
+          "status": 404,
+          "passed": true
+        },
+        {
+          "check": "register isolated reader",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "non-member snapshot",
+          "status": 403,
+          "passed": true
+        },
+        {
+          "check": "active member snapshot",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "inactive member snapshot",
+          "status": 403,
+          "passed": true
+        },
+        {
+          "check": "web shell",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "web shell asset",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "web shell asset",
+          "status": 200,
+          "passed": true
+        }
+      ],
+      "visual_ui_tested": false
+    }
+  },
+  "limitations": [
+    "No frontend source or production deployment changed. Browser visual release checklist remains unperformed.",
+    "Canary uses synthetic users with zero native task runs; this is not proof of actual CLI execution."
+  ]
+}

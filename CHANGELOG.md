@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added the group-authorized, read-only ohMyRsiAgent snapshot API for native task runs and message feedback.
 - Added evidence-backed Self-Marketing campaigns with bounded Git context, Content Brief planning, five channel drafts, group-chat review, approval, and Markdown export.
 - Added an opt-in `OHMYWORKPANEL_CODEX_NATIVE_AUTH` mode for reusing an authenticated Codex CLI session.
 
