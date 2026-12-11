@@ -195,3 +195,5 @@ cargo check --no-default-features --bin ohmyworkpanel-server
 ## License
 
 本项目使用 [MIT License](LICENSE)。你可以自由使用、修改、分发和商业使用，但必须保留原版权声明和许可证文本。
+
+- [群聊回放：导出日志、面板播放与独立运行](docs/how-to/replay-group.md)

@@ -12,10 +12,12 @@ export type ChatTranscriptProps = {
   members: Member[];
   runs: TaskRun[];
   viewerMemberId: string | null;
-  onRun: (run: TaskRun, operation: "cancel" | "retry") => void;
+  onRun?: (run: TaskRun, operation: "cancel" | "retry") => void;
   voiceUxEnabled?: boolean;
   playingMessageId?: string | null;
   onPlayVoice?: (messageId: string, content: string) => void;
+  /** Replay reads local message parts and exposes no live actions. */
+  replay?: { now: number; parts: ReadonlyMap<string, { thinking: string; artifact: string }> };
   onQuote?: (message: GroupState["messages"][number], senderName: string) => void;
   onMarketingError?: (message: string) => void;
   /** 打开右栏 run 详情。 */
@@ -97,6 +99,7 @@ const TranscriptRow = memo(function TranscriptRow({
   onPlayVoice,
   onQuote,
   onMarketingError,
+  replay,
   onOpenRun,
   onReview,
 }: ChatTranscriptProps & { message: GroupState["messages"][number] }) {
@@ -111,7 +114,7 @@ const TranscriptRow = memo(function TranscriptRow({
   const isVoice = Boolean(onPlayVoice) && looksLikeVoicePlaceholder(message.content);
   const playing = playingMessageId === message.id;
   const failed = run?.status === "failed";
-  const marketingMarker = parseMarketingMarker(message.content);
+  const marketingMarker = replay ? null : parseMarketingMarker(message.content);
   const senderName = sender?.displayName ?? "已移除成员";
   const showSpeak = Boolean(voiceUxEnabled && hasContent && !responding && onPlayVoice);
   const [expanded, setExpanded] = useState(false);
@@ -122,8 +125,8 @@ const TranscriptRow = memo(function TranscriptRow({
   const copySource = message.content || run?.errorMessage || "";
   const items: ActionItem[] = [
     { id: "copy", label: "复制", onSelect: () => void copyText(copySource) },
-    { id: "quote", label: "引用", onSelect: () => onQuote?.(message, senderName) },
   ];
+  if (onQuote) items.push({ id: "quote", label: "引用", onSelect: () => onQuote(message, senderName) });
   if (showSpeak) {
     items.push({
       id: "speak",
@@ -132,7 +135,7 @@ const TranscriptRow = memo(function TranscriptRow({
       onSelect: () => onPlayVoice?.(message.id, message.content),
     });
   }
-  if (canRetry && run) {
+  if (canRetry && run && onRun) {
     items.push({ id: "retry", label: "重试", onSelect: () => onRun(run, "retry") });
   }
 
@@ -140,7 +143,7 @@ const TranscriptRow = memo(function TranscriptRow({
     !responding && (message.content.length > 1200 || (message.content.match(/\n/g)?.length ?? 0) >= 12);
   const clampClass = longContent && !expanded ? "wp-clamp" : undefined;
   const durationSec = run?.startedAt
-    ? Math.max(1, Math.round(((run.completedAt ?? Date.now()) - run.startedAt) / 1000))
+    ? Math.max(1, Math.round(((run.completedAt ?? replay?.now ?? Date.now()) - run.startedAt) / 1000))
     : 0;
   const runLabel =
     run?.reviewStatus === "pending" ? "待审阅" : run ? (RUN_STATUS_LABEL[run.status] ?? run.status) : "";
@@ -170,6 +173,7 @@ const TranscriptRow = memo(function TranscriptRow({
         hasThinking={Boolean(message.hasThinking)}
         hasArtifact={Boolean(message.hasArtifact)}
         streaming={responding}
+        recorded={replay ? replay.parts.get(message.id) ?? { thinking: "", artifact: "" } : undefined}
       />
       {responding && <span className="wp-caret" aria-hidden />}
     </>
@@ -186,7 +190,7 @@ const TranscriptRow = memo(function TranscriptRow({
     <div className={own ? "wp-row me" : "wp-row"} data-msg-id={message.id}>
       <div
         className={own ? "wp-av me" : "wp-av"}
-        style={{ background: sender?.avatarColor ?? "var(--lp-text-tertiary)" }}
+        style={{ backgroundColor: sender?.avatarColor ?? "var(--lp-text-tertiary)" }}
       >
         {sender?.displayName.slice(0, 1) ?? "?"}
       </div>
@@ -226,7 +230,7 @@ const TranscriptRow = memo(function TranscriptRow({
             </>
           )}
           {failed && run?.errorMessage && <p className="run-error">{run.errorMessage}</p>}
-          {canStop && run && (
+          {canStop && run && onRun && (
             <button
               type="button"
               className="wp-stop"

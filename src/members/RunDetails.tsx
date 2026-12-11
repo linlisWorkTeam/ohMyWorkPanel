@@ -39,16 +39,17 @@ interface RunDetailsProps {
   member: Member | undefined;
   parent: TaskRun | null;
   onClose: () => void;
-  onCancel: (run: TaskRun) => void;
-  onRetry: (run: TaskRun) => void;
-  onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
+  now?: number;
+  onCancel?: (run: TaskRun) => void;
+  onRetry?: (run: TaskRun) => void;
+  onReview?: (run: TaskRun, decision: "approved" | "rejected") => void;
 }
 
-export function RunDetails({ run, member, parent, onClose, onCancel, onRetry, onReview }: RunDetailsProps) {
+export function RunDetails({ run, member, parent, onClose, onCancel, onRetry, onReview, now }: RunDetailsProps) {
   const canCancel = run.status === "running" || run.status === "queued";
   const canRetry = ["failed", "cancelled", "interrupted", "changes_requested"].includes(run.status);
   const elapsed = run.startedAt
-    ? (run.completedAt ?? Date.now()) - run.startedAt
+    ? (run.completedAt ?? now ?? Date.now()) - run.startedAt
     : 0;
 
   return (
@@ -82,13 +83,13 @@ export function RunDetails({ run, member, parent, onClose, onCancel, onRetry, on
       )}
 
       <div className="run-details-actions">
-        {canCancel && (
+        {canCancel && onCancel && (
           <button type="button" className="pm-btn sm" onClick={() => onCancel(run)}>请求停止</button>
         )}
-        {canRetry && (
+        {canRetry && onRetry && (
           <button type="button" className="pm-btn sm" onClick={() => onRetry(run)}>重试（新建执行）</button>
         )}
-        {run.reviewStatus === "pending" && (
+        {run.reviewStatus === "pending" && onReview && (
           <>
             <button type="button" className="pm-btn primary sm" onClick={() => onReview(run, "approved")}>通过</button>
             <button type="button" className="pm-btn sm" onClick={() => onReview(run, "rejected")}>驳回</button>
@@ -96,7 +97,7 @@ export function RunDetails({ run, member, parent, onClose, onCancel, onRetry, on
         )}
       </div>
 
-      {canRetry && (
+      {canRetry && onRetry && (
         <p className="run-details-hint">重试会创建新的执行，可能再次写入工作区。</p>
       )}
     </div>

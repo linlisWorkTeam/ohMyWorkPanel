@@ -53,6 +53,10 @@ jobs:
         run: pnpm run check:ai
       - name: Run complete project gate
         run: pnpm run test:gate
+      - name: Verify standalone group replay and SQLite export
+        run: |
+          pnpm run build:replay
+          python3 -B -m unittest discover -s scripts/replay -p 'test_*.py'
       - name: Install descriptor-based Bubblewrap
         run: |
           if ! bwrap --help | grep -q -- '--bind-fd'; then

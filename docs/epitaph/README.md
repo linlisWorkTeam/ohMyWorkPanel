@@ -8,6 +8,7 @@ Active handoff notes for future agents.
 
 | Date | Topic | Status |
 |------|-------|--------|
+| 2026-12-11 | [群聊回放](./2026-12-11-group-replay.md) | active |
 | 2026-12-08 | [Web 管理员与 Runner 隔离](./2026-12-08-web-runner-isolation.md) | active |
 | 2026-11-05 | [前台工作台重设计实施（第一轮）](./2026-11-05-frontend-redesign-implementation.md) | active（页面已落地，M1 状态拆分待做） |
 | 2026-11-04 | [前台工作台设计（OpenSpec 0002）](./2026-11-04-frontend-workbench-design.md) | active（设计已落库，实现从 M2 开始） |
@@ -64,6 +65,7 @@ Active handoff notes for future agents.
 
 | Date | Topic | Status |
 |------|-------|--------|
+| 2026-12-11 | [群聊回放](./2026-12-11-group-replay.md) | active |
 | 2026-07-19 | [v0.4 Tauri + Web Dual-Mode](./2026-07-19-v0.4-dual-mode.md) | archived |
 | 2026-07-19 | v0.1-v0.3 项目初始化/OCR/技能文档 | archived |
 

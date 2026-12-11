@@ -150,6 +150,7 @@ export function MessagePartsBody({
   hasThinking,
   hasArtifact,
   streaming,
+  recorded,
 }: {
   groupId: string;
   messageId: string;
@@ -157,6 +158,7 @@ export function MessagePartsBody({
   hasThinking: boolean;
   hasArtifact: boolean;
   streaming: boolean;
+  recorded?: { thinking: string; artifact: string };
 }) {
   const doc = parseMessageContent(content);
   if (!doc) {
@@ -171,6 +173,7 @@ export function MessagePartsBody({
                 channel="thinking"
                 label="思考过程"
                 streaming={streaming}
+                recordedText={recorded?.thinking}
               />
             )}
             {hasArtifact && (
@@ -180,6 +183,7 @@ export function MessagePartsBody({
                 channel="artifact"
                 label="中间产物"
                 streaming={streaming}
+                recordedText={recorded?.artifact}
               />
             )}
           </>
@@ -198,6 +202,7 @@ export function MessagePartsBody({
           channel="thinking"
           label="思考过程"
           streaming={streaming}
+          recordedText={recorded?.thinking}
         />
       )}
       {hasArtifact && (
@@ -207,6 +212,7 @@ export function MessagePartsBody({
           channel="artifact"
           label="中间产物"
           streaming={streaming}
+          recordedText={recorded?.artifact}
         />
       )}
       {finals.map((part, index) => (
@@ -222,12 +228,14 @@ export function LazyChannelPart({
   channel,
   label,
   streaming,
+  recordedText,
 }: {
   groupId: string;
   messageId: string;
   channel: "thinking" | "artifact";
   label: string;
   streaming: boolean;
+  recordedText?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState<string | null>(null);
@@ -235,7 +243,7 @@ export function LazyChannelPart({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || recordedText !== undefined) return;
     let cancelled = false;
     const load = () => {
       setLoading(true);
@@ -259,8 +267,9 @@ export function LazyChannelPart({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [open, groupId, messageId, channel, streaming]);
+  }, [open, groupId, messageId, channel, streaming, recordedText]);
 
+  const visibleText = recordedText === undefined ? text : open ? recordedText : null;
   return (
     <details
       className={`part-${channel}`}
@@ -274,7 +283,7 @@ export function LazyChannelPart({
       </summary>
       {loading && text == null && <pre className="part-loading">加载中…</pre>}
       {error && <pre className="part-error">{error}</pre>}
-      {text != null && <pre>{text || "（空）"}</pre>}
+      {visibleText != null && <pre>{visibleText || "（空）"}</pre>}
     </details>
   );
 }

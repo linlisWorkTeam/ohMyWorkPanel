@@ -4,6 +4,10 @@ import { useMemo, useState } from "react";
 
 import type { ExtensionStatus, ExtensionTab, Group, Member, Message } from "../types";
 import { ExtensionPanel } from "./ExtensionPanel";
+import { ReplayPanel } from "./replay/ReplayPanel";
+import { useTheme } from "../theme";
+
+const REPLAY_VIEW = "builtin.group-replay";
 
 export interface ExtensionViewEntry {
   viewKey: string;
@@ -30,9 +34,10 @@ export function ExtensionsPage({
   onOpenSettings,
   onError,
 }: ExtensionsPageProps) {
+  const { theme, setTheme } = useTheme();
   const [selected, setSelected] = useState<string | null>(views[0]?.viewKey ?? null);
   const current = useMemo(
-    () => views.find((view) => view.viewKey === selected) ?? views[0] ?? null,
+    () => selected === REPLAY_VIEW ? null : views.find((view) => view.viewKey === selected) ?? views[0] ?? null,
     [views, selected],
   );
 
@@ -40,6 +45,14 @@ export function ExtensionsPage({
     <div className="extensions-page">
       <aside className="extensions-list" aria-label="扩展列表">
         <h2>扩展</h2>
+        <button
+          type="button"
+          className={`extensions-item${selected === REPLAY_VIEW ? " is-active" : ""}`}
+          aria-current={selected === REPLAY_VIEW}
+          onClick={() => setSelected(REPLAY_VIEW)}
+        >
+          <span>群聊回放</span><small>内置 · 只读</small>
+        </button>
         {views.length === 0 ? (
           <p className="extensions-hint">
             未发现扩展。检查 <code>OHMYWORKPANEL_EXTENSION_ROOTS</code> 与清单文件。
@@ -72,7 +85,7 @@ export function ExtensionsPage({
       </aside>
 
       <section className="extensions-detail" aria-label="扩展内容">
-        {current ? (
+        {selected === REPLAY_VIEW ? <ReplayPanel theme={theme} onTheme={setTheme} initialLayout="classic" /> : current ? (
           <ExtensionPanel
             extension={current.ext}
             tab={current.tab}

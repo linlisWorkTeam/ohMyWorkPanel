@@ -5,6 +5,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api";
+import { ReplayPanel } from "../extensions/replay/ReplayPanel";
+import { useTheme } from "../theme";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
   ExtensionStatus, Goal, Group, LogEntry, Member, RuntimeSettings, TaskRun, VersionBoard,
@@ -419,7 +421,9 @@ export function ScenePage(props: PreviewPageProps) {
 /* ---------------------------------------------------------------- 扩展 */
 
 export function ExtensionsPage(props: PreviewPageProps) {
-  const { group, onRefresh } = props;
+  const { group, onRefresh, light } = props;
+  const { theme, setTheme } = useTheme();
+  const [showReplay, setShowReplay] = useState(false);
   const [extensions, setExtensions] = useState<ExtensionStatus[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -436,9 +440,19 @@ export function ExtensionsPage(props: PreviewPageProps) {
 
   useEffect(() => { void load(); }, [load]);
 
+  if (showReplay) return <div className="wp-replay-host">
+    <button type="button" className="secondary" onClick={() => setShowReplay(false)}>返回扩展</button>
+    <ReplayPanel theme={theme} onTheme={setTheme} initialLight={light} />
+  </div>;
+
   return (
     <div className="pageScroll">
       <Heading over="EXTENSIONS" title="连接更多可能" sub="扩展按群启用，始终保持在工作台上下文中。" />
+      <div className="panel">
+        <div className="panelHead"><h3>群聊回放</h3><span className="tag">内置 · 只读</span></div>
+        <p className="small muted">打开导出的群聊和运行事件，不写入当前群。</p>
+        <button type="button" className="secondary" onClick={() => setShowReplay(true)}>打开群聊回放</button>
+      </div>
       {error && <PageError message={error} />}
       {extensions.map((ext) => (
         <div className="panel" key={ext.id}>
