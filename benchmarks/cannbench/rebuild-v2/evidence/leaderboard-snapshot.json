@@ -1,0 +1,36 @@
+{
+  "queried_at_utc": "2026-12-11",
+  "source_url": "https://cannbench.com/api/public/leaderboard?benchmark_slug=official-tasks&mode=solution&detail=summary&version=2.1&hardware=950dt",
+  "source_response_sha256": "ca4e4495d5c5c6dc6d8af0558bbc0309c68e7fae488288e5c3369bcffabfbd46",
+  "entries": [
+    {
+      "display_user": "fanshanshan",
+      "solution_tag": "MUJICA",
+      "benchmark_slug": "official-tasks",
+      "benchmark_version": "2.1",
+      "benchmark_version_source": "2.1.1",
+      "score": "7023.1496",
+      "standard_score": 3647.388344815814,
+      "hidden_score": 3375.7612360907424,
+      "hardware": "950dt",
+      "submitted_operator_count": 60,
+      "contains_independent_environment_results": true,
+      "operator_count": 60
+    },
+    {
+      "display_user": "zhou-qilong",
+      "solution_tag": "AscendTalker@CANNBot-DSL",
+      "benchmark_slug": "official-tasks",
+      "benchmark_version": "2.1",
+      "benchmark_version_source": "2.1.1",
+      "score": "6749.0758",
+      "standard_score": 3579.235461529515,
+      "hidden_score": 3169.840342072175,
+      "hardware": "950dt",
+      "submitted_operator_count": 60,
+      "contains_independent_environment_results": true,
+      "operator_count": 60
+    }
+  ],
+  "scope": "Selected public fields. No account tokens or job IDs. Snapshot is not a live rank guarantee."
+}

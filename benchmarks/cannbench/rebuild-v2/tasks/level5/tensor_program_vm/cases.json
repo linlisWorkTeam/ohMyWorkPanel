@@ -1,0 +1,642 @@
+[
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 1,
+    "input_shape": [
+      [
+        4096,
+        4
+      ],
+      [
+        64,
+        1024
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_mix"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_mix: P=4096 R=64 W=1024 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 2,
+    "input_shape": [
+      [
+        4096,
+        4
+      ],
+      [
+        8,
+        8192
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_dep"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_dep: P=4096 R=8 W=8192 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 3,
+    "input_shape": [
+      [
+        4096,
+        4
+      ],
+      [
+        32,
+        4096
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_reduce"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_reduce: P=4096 R=32 W=4096 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 4,
+    "input_shape": [
+      [
+        1024,
+        4
+      ],
+      [
+        64,
+        8192
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_mix"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_mix: P=1024 R=64 W=8192 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 5,
+    "input_shape": [
+      [
+        1024,
+        4
+      ],
+      [
+        32,
+        1024
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_alias"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_alias: P=1024 R=32 W=1024 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 6,
+    "input_shape": [
+      [
+        1024,
+        4
+      ],
+      [
+        16,
+        4096
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_dep"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_dep: P=1024 R=16 W=4096 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 7,
+    "input_shape": [
+      [
+        256,
+        4
+      ],
+      [
+        64,
+        8192
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_mix"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_mix: P=256 R=64 W=8192 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 8,
+    "input_shape": [
+      [
+        256,
+        4
+      ],
+      [
+        16,
+        1024
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_mix"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_mix: P=256 R=16 W=1024 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 9,
+    "input_shape": [
+      [
+        256,
+        4
+      ],
+      [
+        32,
+        256
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_reduce"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_reduce: P=256 R=32 W=256 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 10,
+    "input_shape": [
+      [
+        64,
+        4
+      ],
+      [
+        8,
+        8192
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "dependency"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "dependency: P=64 R=8 W=8192 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 11,
+    "input_shape": [
+      [
+        64,
+        4
+      ],
+      [
+        16,
+        256
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "mixed"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "mixed: P=64 R=16 W=256 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 12,
+    "input_shape": [
+      [
+        4096,
+        4
+      ],
+      [
+        64,
+        8192
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_mix"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_mix: P=4096 R=64 W=8192 bfloat16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 13,
+    "input_shape": [
+      [
+        4096,
+        4
+      ],
+      [
+        64,
+        1024
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "float16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_alias"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_alias: P=4096 R=64 W=1024 float16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 14,
+    "input_shape": [
+      [
+        1024,
+        4
+      ],
+      [
+        32,
+        4096
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "float16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_reduce"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_reduce: P=1024 R=32 W=4096 float16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 15,
+    "input_shape": [
+      [
+        256,
+        4
+      ],
+      [
+        16,
+        8192
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "float16"
+    ],
+    "attrs": {
+      "program_pattern": "affine_dep"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_dep: P=256 R=16 W=8192 float16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 16,
+    "input_shape": [
+      [
+        64,
+        4
+      ],
+      [
+        8,
+        256
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "float16"
+    ],
+    "attrs": {
+      "program_pattern": "mixed"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "mixed: P=64 R=8 W=256 float16; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 17,
+    "input_shape": [
+      [
+        4096,
+        4
+      ],
+      [
+        64,
+        1024
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "float32"
+    ],
+    "attrs": {
+      "program_pattern": "affine_mix"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_mix: P=4096 R=64 W=1024 float32; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 18,
+    "input_shape": [
+      [
+        1024,
+        4
+      ],
+      [
+        16,
+        8192
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "float32"
+    ],
+    "attrs": {
+      "program_pattern": "affine_reduce"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_reduce: P=1024 R=16 W=8192 float32; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 19,
+    "input_shape": [
+      [
+        256,
+        4
+      ],
+      [
+        32,
+        4096
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "float32"
+    ],
+    "attrs": {
+      "program_pattern": "affine_alias"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "affine_alias: P=256 R=32 W=4096 float32; Retain geometry/dtype; replace uncontrolled random absorbing streams with bounded input-dependent programs. Long depth uses randomly ordered noncontracting ADD/sign-MUL/ROLL; reduction families add one terminal MEANB. Prefix-drop mutants must fail."
+  },
+  {
+    "operator": "TensorProgramVm",
+    "case_id": 20,
+    "input_shape": [
+      [
+        128,
+        4
+      ],
+      [
+        16,
+        1024
+      ]
+    ],
+    "dtype": [
+      "int32",
+      "bfloat16"
+    ],
+    "attrs": {
+      "program_pattern": "mixed_small"
+    },
+    "value_range": [
+      [
+        0,
+        1073741823
+      ],
+      [
+        -0.001,
+        0.001
+      ]
+    ],
+    "note": "mixed_small: P=128 R=16 W=1024 bfloat16; Replace input-independent zero output with a near-zero dependent arithmetic stream."
+  }
+]

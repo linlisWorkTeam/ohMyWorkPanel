@@ -1,0 +1,962 @@
+[
+  {
+    "operator": "GQA",
+    "case_id": 1,
+    "input_shape": [
+      [
+        2,
+        128,
+        32,
+        128
+      ],
+      [
+        2,
+        128,
+        8,
+        128
+      ],
+      [
+        2,
+        128,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c1; shapes=2x128x32x128/2x128x8x128/2x128x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: S-float16-B2S128Nq32Nkv8D128-G4-prefill-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 2,
+    "input_shape": [
+      [
+        2,
+        128,
+        48,
+        128
+      ],
+      [
+        2,
+        128,
+        4,
+        128
+      ],
+      [
+        2,
+        128,
+        4,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c2; shapes=2x128x48x128/2x128x4x128/2x128x4x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: S-float16-B2S128Nq48Nkv4D128-G12-prefill | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 3,
+    "input_shape": [
+      [
+        2,
+        128,
+        128,
+        128
+      ],
+      [
+        2,
+        128,
+        8,
+        128
+      ],
+      [
+        2,
+        128,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c3; shapes=2x128x128x128/2x128x8x128/2x128x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: S-float16-B2S128Nq128Nkv8D128-G16-prefill-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 4,
+    "input_shape": [
+      [
+        4,
+        256,
+        64,
+        128
+      ],
+      [
+        4,
+        256,
+        8,
+        128
+      ],
+      [
+        4,
+        256,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c4; shapes=4x256x64x128/4x256x8x128/4x256x8x128; dtype=bfloat16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: M-bfloat16-B4S256Nq64Nkv8D128-G8-prefill | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 5,
+    "input_shape": [
+      [
+        2,
+        128,
+        32,
+        256
+      ],
+      [
+        2,
+        128,
+        8,
+        256
+      ],
+      [
+        2,
+        128,
+        8,
+        256
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c5; shapes=2x128x32x256/2x128x8x256/2x128x8x256; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: S-float16-B2S128Nq32Nkv8D256-G4-D256-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 6,
+    "input_shape": [
+      [
+        2,
+        256,
+        128,
+        256
+      ],
+      [
+        2,
+        256,
+        8,
+        256
+      ],
+      [
+        2,
+        256,
+        8,
+        256
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c6; shapes=2x256x128x256/2x256x8x256/2x256x8x256; dtype=bfloat16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: M-bfloat16-B2S256Nq128Nkv8D256-G16-D256-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 7,
+    "input_shape": [
+      [
+        2,
+        128,
+        32,
+        128
+      ],
+      [
+        2,
+        256,
+        8,
+        128
+      ],
+      [
+        2,
+        256,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c7; shapes=2x128x32x128/2x256x8x128/2x256x8x128; dtype=bfloat16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: S-bfloat16-B2Sq128Skv256Nq32Nkv8D128-G4-cross | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 8,
+    "input_shape": [
+      [
+        2,
+        512,
+        32,
+        128
+      ],
+      [
+        2,
+        512,
+        8,
+        128
+      ],
+      [
+        2,
+        512,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c8; shapes=2x512x32x128/2x512x8x128/2x512x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: L-float16-B4S1024Nq32Nkv8D128-G4-long-prefill-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 9,
+    "input_shape": [
+      [
+        2,
+        256,
+        64,
+        128
+      ],
+      [
+        2,
+        256,
+        8,
+        128
+      ],
+      [
+        2,
+        256,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c9; shapes=2x256x64x128/2x256x8x128/2x256x8x128; dtype=bfloat16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: L-bfloat16-B4S512Nq64Nkv8D128-G8-long-prefill | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 10,
+    "input_shape": [
+      [
+        2,
+        256,
+        128,
+        128
+      ],
+      [
+        2,
+        256,
+        8,
+        128
+      ],
+      [
+        2,
+        256,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c10; shapes=2x256x128x128/2x256x8x128/2x256x8x128; dtype=bfloat16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: L-bfloat16-B4S512Nq128Nkv8D128-G16-long-prefill-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 11,
+    "input_shape": [
+      [
+        16,
+        1,
+        32,
+        128
+      ],
+      [
+        16,
+        512,
+        8,
+        128
+      ],
+      [
+        16,
+        512,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c11; shapes=16x1x32x128/16x512x8x128/16x512x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: L-float16-B16S1Skv2048Nq32Nkv8D128-G4-decode | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 12,
+    "input_shape": [
+      [
+        16,
+        1,
+        96,
+        128
+      ],
+      [
+        16,
+        512,
+        8,
+        128
+      ],
+      [
+        16,
+        512,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c12; shapes=16x1x96x128/16x512x8x128/16x512x8x128; dtype=bfloat16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: L-bfloat16-B16S1Skv2048Nq96Nkv8D128-G12-decode | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 13,
+    "input_shape": [
+      [
+        60,
+        1,
+        32,
+        128
+      ],
+      [
+        60,
+        128,
+        8,
+        128
+      ],
+      [
+        60,
+        128,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c13; shapes=60x1x32x128/60x128x8x128/60x128x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: L-float16-B60S1Skv2048Nq32Nkv8D128-G4-decode-large-batch | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 14,
+    "input_shape": [
+      [
+        128,
+        1,
+        128,
+        128
+      ],
+      [
+        128,
+        64,
+        8,
+        128
+      ],
+      [
+        128,
+        64,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c14; shapes=128x1x128x128/128x64x8x128/128x64x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: L-float16-B128S1Skv4096Nq128Nkv8D128-G16-decode-large-batch | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 15,
+    "input_shape": [
+      [
+        60,
+        1,
+        32,
+        256
+      ],
+      [
+        60,
+        64,
+        8,
+        256
+      ],
+      [
+        60,
+        64,
+        8,
+        256
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c15; shapes=60x1x32x256/60x64x8x256/60x64x8x256; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: L-float16-B60S1Skv2048Nq32Nkv8D256-G4-decode-large-batch-D256 | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 16,
+    "input_shape": [
+      [
+        60,
+        2,
+        32,
+        128
+      ],
+      [
+        60,
+        128,
+        8,
+        128
+      ],
+      [
+        60,
+        128,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c16; shapes=60x2x32x128/60x128x8x128/60x128x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: L-float16-B60Sq2Skv2048Nq32Nkv8D128-G4-MTP-large-batch-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 17,
+    "input_shape": [
+      [
+        128,
+        4,
+        128,
+        128
+      ],
+      [
+        128,
+        64,
+        8,
+        128
+      ],
+      [
+        128,
+        64,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c17; shapes=128x4x128x128/128x64x8x128/128x64x8x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: L-float16-B128Sq4Skv4096Nq128Nkv8D128-G16-MTP-large-batch-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 18,
+    "input_shape": [
+      [
+        2,
+        128,
+        32,
+        128
+      ],
+      [
+        2,
+        128,
+        1,
+        128
+      ],
+      [
+        2,
+        128,
+        1,
+        128
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c18; shapes=2x128x32x128/2x128x1x128/2x128x1x128; dtype=float16; attrs={'scaleValue': -1.0, 'is_causal': False}; original intent: S-float16-B2S128Nq32Nkv1D128-G32-MQA-degenerate | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 19,
+    "input_shape": [
+      [
+        2,
+        128,
+        32,
+        128
+      ],
+      [
+        2,
+        128,
+        32,
+        128
+      ],
+      [
+        2,
+        128,
+        32,
+        128
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": -1.0,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c19; shapes=2x128x32x128/2x128x32x128/2x128x32x128; dtype=bfloat16; attrs={'scaleValue': -1.0, 'is_causal': True}; original intent: S-bfloat16-B2S128Nq32Nkv32D128-G1-MHA-degenerate-causal | baseline_kernels: FusedInferAttentionScore×1"
+  },
+  {
+    "operator": "GQA",
+    "case_id": 20,
+    "input_shape": [
+      [
+        2,
+        128,
+        32,
+        128
+      ],
+      [
+        2,
+        128,
+        8,
+        128
+      ],
+      [
+        2,
+        128,
+        8,
+        128
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16"
+    ],
+    "attrs": {
+      "scaleValue": 0.08838,
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ],
+      [
+        -1,
+        1
+      ]
+    ],
+    "note": "[20261030-quality] c20; shapes=2x128x32x128/2x128x8x128/2x128x8x128; dtype=bfloat16; attrs={'scaleValue': 0.08838, 'is_causal': True}; original intent: S-bfloat16-B2S128Nq32Nkv8D128-G4-explicit-scale-causal | baseline_kernels: FusedInferAttentionScore×1"
+  }
+]

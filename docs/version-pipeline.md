@@ -181,6 +181,10 @@ status: active
 | 安全与恢复 | 独立加密 bearer、幂等 dispatch、取消、重启恢复、`writeBack=false` | schema v6 兼容迁移（含已占用 v5 的部署谱系）+ 全量门禁 ✅ |
 | 发版 | WorkPanel 与 Connecter Host 仅部署 ECS `:8081` canary | PR #18 + ECS API 端到端验收 ✅；桌面 UI 直调与生产 promote 未执行 |
 
+### CANNBench 重建与只读反馈 Runtime（轨道 A / E）
+
+已立项：原生 CLI 执行证据、只读 ohMyRsiAgent 观察、授权附件交付与 60 题重建验证。分阶段推送 PR #25；先完成单题闭环，再扩展全题。详见 [重建提案](../openspec/changes/0005-cannbench-observer-runtime/proposal.md)。
+
 ### 安全加固 — Web 管理员引导与 CLI Runner 隔离（轨道 B）
 
 修复启动重置管理员凭据，按群授权工作区并使用非 root Runner。验收范围为隔离环境和 PR CI。详见 [Web Runner 与账户引导](how-to/web-runner-isolation.md)。

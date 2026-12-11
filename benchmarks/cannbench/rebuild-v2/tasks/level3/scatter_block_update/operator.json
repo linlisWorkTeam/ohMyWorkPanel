@@ -1,0 +1,57 @@
+{
+  "name": "ScatterBlockUpdate",
+  "category": "IndexGather",
+  "difficulty": "L3",
+  "formula": "scatter_block_update(...) -> Tensor input",
+  "description": "ScatterBlockUpdate算子",
+  "shape_support": "输入ND格式",
+  "attrs": [],
+  "inputs": [
+    {
+      "name": "input",
+      "description": "输入张量input",
+      "dtype": [
+        "bfloat16",
+        "float16",
+        "float32",
+        "int8"
+      ]
+    },
+    {
+      "name": "indices",
+      "description": "输入张量indices",
+      "dtype": [
+        "int32",
+        "int64"
+      ]
+    },
+    {
+      "name": "update",
+      "description": "输入张量update",
+      "dtype": [
+        "bfloat16",
+        "float16",
+        "float32",
+        "int8"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "input",
+      "inplace_of": "input",
+      "dtype_relation": {
+        "kind": "same_as",
+        "input": "input"
+      },
+      "description": "输出张量input",
+      "dtype": [
+        "bfloat16",
+        "float16",
+        "float32",
+        "int8"
+      ]
+    }
+  ],
+  "schema": "scatter_block_update(Tensor input, Tensor indices, Tensor update) -> Tensor input"
+}

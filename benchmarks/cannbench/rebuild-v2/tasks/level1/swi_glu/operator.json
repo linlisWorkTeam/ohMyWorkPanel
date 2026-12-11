@@ -1,0 +1,44 @@
+{
+  "name": "SwiGlu",
+  "category": "Elementwise",
+  "difficulty": "L1",
+  "formula": "output = silu(x0) * x1 = (x0 * sigmoid(x0)) * x1",
+  "description": "标准 SwiGLU 激活——输入在指定 dim 上等分成 x0 / x1,对 x0 做 SiLU (Swish_1),再与 x1 逐元素相乘",
+  "shape_support": "单输入,在指定 dim 上拆分成两等份;该 dim 的 size 必须是偶数",
+  "attrs": [
+    {
+      "name": "dim",
+      "type": "int64",
+      "description": "拆分维度,默认为最后一维",
+      "required": false,
+      "default": -1
+    }
+  ],
+  "inputs": [
+    {
+      "name": "input",
+      "description": "输入张量,会在 dim 上拆分成 x0 / x1 两等份",
+      "dtype": [
+        "float16",
+        "float32",
+        "bfloat16"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "output",
+      "dtype_relation": {
+        "kind": "same_as",
+        "input": "input"
+      },
+      "description": "输出张量,shape 同 input 但 dim 维大小折半",
+      "dtype": [
+        "float16",
+        "float32",
+        "bfloat16"
+      ]
+    }
+  ],
+  "schema": "swi_glu(Tensor input, int dim=-1) -> Tensor output"
+}

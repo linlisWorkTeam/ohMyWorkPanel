@@ -1,0 +1,910 @@
+{
+  "benchmark": "official-tasks",
+  "version": "2.1.1",
+  "retrieved_at": "2026-12-11T07:10:33.307800+00:00",
+  "operators": [
+    {
+      "operator": "Exp",
+      "function_name": "exp",
+      "level": "level1",
+      "directory": "tasks/level1/exp",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Exp&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "2f1c8671a2d61cde57fc21833b47a5b11ec4afd5a578c949039f0d53de5e344b",
+        "cases.json": "ab3fe510ea33664d73295cf5b5b351ec676127dea914367c8455cc882fa147f7",
+        "golden.py": "3549ad7ddd315c58d6c4ab4a526ffd802c168ce61b4396a62aefc63aed1c27f3",
+        "README.md": "ac76a9d0b711934727c0e0e66a0baf6d9d022cc12fe0de1c4b54c851a141c90c"
+      }
+    },
+    {
+      "operator": "SwiGlu",
+      "function_name": "swi_glu",
+      "level": "level1",
+      "directory": "tasks/level1/swi_glu",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=SwiGlu&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "933cee19d0f878c581a4fb11b866fd8a24c415a8d0f41d9edae07f8465a5de80",
+        "cases.json": "e733e902e4083471cfa33bd195c63c12755329bcc02440096ae2c235c5f91ce4",
+        "golden.py": "3417cc27927f4e64f07b800ea06e857e03eedd08e442f3840598296658a8d8a3",
+        "README.md": "9f7ba8bb4cd7600ecc0c0279a1947340afc76efe37adf8cde26285cfb831b840"
+      }
+    },
+    {
+      "operator": "ApplyRotaryPosEmb",
+      "function_name": "apply_rotary_pos_emb",
+      "level": "level2",
+      "directory": "tasks/level2/apply_rotary_pos_emb",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=ApplyRotaryPosEmb&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "a08306dd0fcc992d15b3210f98ffe87707536449d42851064376dbe5dee62a16",
+        "cases.json": "25f8057d7c4a36006d79c639fb7e709f46f4b1a705d9972ae74ce01d3a9521b3",
+        "golden.py": "1ca6534ef87e89bdbee87844866188e3d1bbb1fcd338e8ada7c0cdc4d7162f7a",
+        "README.md": "d3df443161e9e08b4bdb699d9200ab2c72b3a2ed0e51318e91905383c31ac798"
+      }
+    },
+    {
+      "operator": "ArgMax",
+      "function_name": "arg_max",
+      "level": "level2",
+      "directory": "tasks/level2/arg_max",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=ArgMax&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "eea8209f0941a11842893bf54ec5f2361d39031f4eca7db5f4b9be8625848631",
+        "cases.json": "730dda6f27614b26de8f4929c7c9c8c2a3389dfbffc1076b3002d7a0ea4b3dae",
+        "golden.py": "9401e83bc907acea64c1093e18de307ee415b04e3b4dfac4622c6586e506b00c",
+        "README.md": "5eac9e7eea1fe0b3967550786147e773a03a4f56357f16b24670c793147ea867"
+      }
+    },
+    {
+      "operator": "CrossEntropyLoss",
+      "function_name": "cross_entropy_loss",
+      "level": "level2",
+      "directory": "tasks/level2/cross_entropy_loss",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=CrossEntropyLoss&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "80b6dcaf4dbfe2c8d1fd7d45eea55020b479a98317c42aa0590d59675f34546e",
+        "cases.json": "b5c1437e85092d4650719ab75ff2a98178e69345beb7c76f73a8486ef0048ece",
+        "golden.py": "4210a5aff1cc7da2f747e6cbd59c730a77ce225a51741a95ccd25cb6bd842ede",
+        "README.md": "2ec0e220db944b92e87b054fcf1a5117d5d4e6802ca9290bafa723a47833dc90"
+      }
+    },
+    {
+      "operator": "Cummin",
+      "function_name": "cummin",
+      "level": "level2",
+      "directory": "tasks/level2/cummin",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Cummin&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "616d931c355c9bfb3bbad7c50c4ce8368ef96c13f708942f47e2ca3db6e6e870",
+        "cases.json": "5fc442cba72dbaa17dd553e752b9642dc00972fa22557c606ebd799cfcf5b3b4",
+        "golden.py": "16c789abbaf63c0c626a60e0f3a2ff76c3f24d4a9f24c19c1b196e6d874049a7",
+        "README.md": "0145b2426e90da19894d4a600d64e7a4f90f9bc6f3c370949c7044fe39fdec7b"
+      }
+    },
+    {
+      "operator": "DynamicQuant",
+      "function_name": "dynamic_quant",
+      "level": "level2",
+      "directory": "tasks/level2/dynamic_quant",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=DynamicQuant&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "899cb3aa9e9d5b4586c043f38c747c46bab8d1f1f8242832f92585d8574d223b",
+        "cases.json": "7005159ca4e276f28d5ee27a60bbe1dca5db68c749d12c9119c7dcb75bcad1c2",
+        "golden.py": "5a5a9a5cc2d483e14abd73c4a56047010dc59ccf67b18011b871158716e1fdfc",
+        "README.md": "2280bb22eab0c1d56ed9a67fa019a285387c71c9ef5f20bfebf2504706dd73ac"
+      }
+    },
+    {
+      "operator": "Gather",
+      "function_name": "gather",
+      "level": "level2",
+      "directory": "tasks/level2/gather",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Gather&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "72964602495cda15292fb75a393cd5dbc5a0065b4f94ef63b6eb22f88a021cc7",
+        "cases.json": "3bd19b6f363bd1d9bf08dcc6bbe3ef83a47ae575c2531eadd820630ce39a9c5a",
+        "golden.py": "0da274cd2b668ce9728e3fab5215299a46e0c148028b55526588887b8c6f62fa",
+        "README.md": "3012cc47b8d3761fd6bf86258e9142c7a64c63ca4519d82f4b1c5f2f152f36dd"
+      }
+    },
+    {
+      "operator": "Gcd",
+      "function_name": "gcd",
+      "level": "level2",
+      "directory": "tasks/level2/gcd",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Gcd&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "763b6d20aa57b12daf95d52809f77a612dcef467da9dc0c5ef912c9d21c69b90",
+        "cases.json": "99c8b8100788f7cbe9e2e539736f9ab60f40c16438fab7ec89b47fcbaeb4c474",
+        "golden.py": "d43eb59f0bf51861c2470b32da2133846afab4a60cfefa9539aaa985dbde3db0",
+        "README.md": "4ca0576c2e0e8f5b39f362e22c69171bb727090617f134fba9d0a53bf8d726a6"
+      }
+    },
+    {
+      "operator": "GridSampler3D",
+      "function_name": "grid_sampler_3d",
+      "level": "level2",
+      "directory": "tasks/level2/grid_sampler_3d",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=GridSampler3D&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "f2f835d818211f1d398fa7843a57bd1c2e81e140da23cec58e8faa346bae3da9",
+        "cases.json": "1920a887d177539e6b06946d11469663fe5b0cb60a645d75fbb3822004bd2336",
+        "golden.py": "0937fca42db07345f0925cb1e6414857e520f508a4ccbcd6d9d82cec7275d8bc",
+        "README.md": "4e8f9086022609d780bc9da0cdfafecf87df104c07fed81f6ba8ec813a390978"
+      }
+    },
+    {
+      "operator": "ImageResizeNormalize",
+      "function_name": "image_resize_normalize",
+      "level": "level2",
+      "directory": "tasks/level2/image_resize_normalize",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=ImageResizeNormalize&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "f45ff887b968c6af4cf9abb5466f80baeeedf93fddcd5c610f43f7f404dc5868",
+        "cases.json": "ec1dd75285fc37951296816e99689f824997791163c9a6b2f93831e0ed5c3417",
+        "golden.py": "a76677e173f43c4493943991c2c4d81d893e77500baa373973d569e81cc0aad0",
+        "README.md": "611fc2762dfd5d1da309e8a547c2819dacdbe460fce826afa4212b378e90b052"
+      }
+    },
+    {
+      "operator": "RmsNorm",
+      "function_name": "rms_norm",
+      "level": "level2",
+      "directory": "tasks/level2/rms_norm",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=RmsNorm&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "c32c897bcc9d97ab0cc411ab37d3ba2fef2b0d342739f34d99eaad9af1ce23d8",
+        "cases.json": "e6f06adafc69cb3160e65b88c6e1776cf1b441b309363777b68e61fbea19928d",
+        "golden.py": "b94b1eb9d0606b1e1bfbe52ef758fd9a15618516619c4ce901e2325e33119860",
+        "README.md": "b4abf37fe30fe136d9988d7e2d8a49a839d2a1cf74f6e17ac39dce9b594e8c9c"
+      }
+    },
+    {
+      "operator": "Scatter",
+      "function_name": "scatter",
+      "level": "level2",
+      "directory": "tasks/level2/scatter",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Scatter&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "8f273b5f866ba7a01ad62825ad81a0a66cf7f412017d21f01e3253d56379bb42",
+        "cases.json": "24f16a765a2d2a85ab3a4bc946b8fe71b190d1ccf7c3bec2aec93a81d8684490",
+        "golden.py": "f7df2d2f3042b6c064d269d8867d6e75c3d2ad41aaf5cdb628c1b7929c4f6b37",
+        "README.md": "dbf1e4b6d027b19aba507bdd016027c0e17bd7310990935f867cc2992ec00e83"
+      }
+    },
+    {
+      "operator": "Softmax",
+      "function_name": "softmax",
+      "level": "level2",
+      "directory": "tasks/level2/softmax",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Softmax&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "1598612acc16fa1c9ff2a3e4bd3cb49151fd1f405baa544b01bed3fc81195be8",
+        "cases.json": "14d202c45e7f23666bcab67eea2b461d17e18a1baa091fbc35b16c03034da1db",
+        "golden.py": "0e45afe95f5548d9fd8c14d1f99c7db734413458d720356a0fd646636f290966",
+        "README.md": "5f3897802b73a81119ee79ba80c345748314b981be2f5429c7179c3240ff1fb3"
+      }
+    },
+    {
+      "operator": "UnsortedSegmentSum",
+      "function_name": "unsorted_segment_sum",
+      "level": "level2",
+      "directory": "tasks/level2/unsorted_segment_sum",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=UnsortedSegmentSum&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "ca7a8456dd8a560f96ed11cf48e0d7119747c0a31ecf7a2d9a0bb45c09deeeb5",
+        "cases.json": "4ec39306d57994bb8601b122c8e19e9f02b56bc64a39152eec7f520b658f14b9",
+        "golden.py": "2da8ddf8359b687210c2117639bf97aecae32f2bdd81acba4a7a0248c69f5601",
+        "README.md": "c71ec2ade6efc4709217e84b5fd767d5475dc1abf640ba2b8ec7201bc964872d"
+      }
+    },
+    {
+      "operator": "AddRmsNormDynamicQuant",
+      "function_name": "add_rms_norm_dynamic_quant",
+      "level": "level3",
+      "directory": "tasks/level3/add_rms_norm_dynamic_quant",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=AddRmsNormDynamicQuant&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "2d5b64cc8ecb6ccb5c6abffa715d90d0f03c083090eaf1e86b5d5fc7f61e8eab",
+        "cases.json": "0b4ff83729dafab3c113aca76f206697048df4898cac70ddbd3ea6ef8d2657f6",
+        "golden.py": "649bc520120ebfe53e71070efe7e0501b30b637bef2c9337d327710cb06718b8",
+        "README.md": "87d480de23a72797abecb75df28ce6631a65ece866f80199efe2a291259c2d22"
+      }
+    },
+    {
+      "operator": "AggregateHidden",
+      "function_name": "aggregate_hidden",
+      "level": "level3",
+      "directory": "tasks/level3/aggregate_hidden",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=AggregateHidden&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "97385584a087b7c38e55e02e81b3a505b4785e8a71c27b09cb42bad266d93ef4",
+        "cases.json": "5a2e48293d27ddfdfe01b6bc3afe9693e560dbd014ce3b74a2f7e0518cb97613",
+        "golden.py": "987ada83d5a630911fbc3ce663820d208abaf446cb8bab75cb2f975375844b94",
+        "README.md": "e03f69be383614b24993821a536f2884305311774eaae9ee7c025874b214cc96"
+      }
+    },
+    {
+      "operator": "AggregateHiddenGrad",
+      "function_name": "aggregate_hidden_grad",
+      "level": "level3",
+      "directory": "tasks/level3/aggregate_hidden_grad",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=AggregateHiddenGrad&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "6fd7eb4ede41ba53bcfbb317c8c3a3e3fc2d7ec9736bcbb147fa67c3e1754b82",
+        "cases.json": "2eb18b53b16b3534bad2723d9ceb9c3885e47b2dbae66b2b50931e29d82def21",
+        "golden.py": "ce706f1b97c8f1689c3180b16a812b00977d912d129ce24ef18203c378faf437",
+        "README.md": "3c012ca5303643d1039ec8d5f7c4835bfcf0efdd94033c01ad2a183d3d02a022"
+      }
+    },
+    {
+      "operator": "CategoricalEmbeddingBag",
+      "function_name": "categorical_embedding_bag",
+      "level": "level3",
+      "directory": "tasks/level3/categorical_embedding_bag",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=CategoricalEmbeddingBag&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "9144e80fde0061ec4090b326e8cc3a6ec3e89f4a790351b401dd16a3c895c443",
+        "cases.json": "1ed00a9b43069e19a66a053df950f1e039a8bd06b540c5f1d4db0e45cbce5989",
+        "golden.py": "2bd260a699238a3b26245ee11bec2ad64bf6e637f1774a25c6b7c4ac986ff940",
+        "README.md": "4a4124a5fdd4ccce2cdb2b3a6357ed9cc622d5c7a85bfe3e5b178defb7c385ae"
+      }
+    },
+    {
+      "operator": "Conv2D",
+      "function_name": "conv_2d",
+      "level": "level3",
+      "directory": "tasks/level3/conv_2d",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Conv2D&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "4fcd49d995d1adfc5604134c9b5c65ee26ce19857eaaff88f815500d63329364",
+        "cases.json": "2e9e3f69aa4715f63b7dcd4ad5f539132abd6725e3be963ac1d134c2db54ef9e",
+        "golden.py": "16d5f2b225aeddf6e69f8012605b23290546577820ceb628e1fd79c16c0f1f81",
+        "README.md": "bdd43636ec918b546d6c3ded35c0d850aa19ddb7925535cbe41659de09f10b0c"
+      }
+    },
+    {
+      "operator": "Conv3DBackpropFilter",
+      "function_name": "conv_3d_backprop_filter",
+      "level": "level3",
+      "directory": "tasks/level3/conv_3d_backprop_filter",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Conv3DBackpropFilter&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "2a3c9d590082e8b7ef1660fcbf1991fe90947e4be0645af99f3401994d7174b4",
+        "cases.json": "49afb977becf1102506611a260f707eb59fc35a94d71648932734f167790cdf5",
+        "golden.py": "e0198ca577a8b86b0c896b65990329fe0d20c1c92f982460d73f1e7f6d0b1673",
+        "README.md": "55b63e3eb50a47244a2e6fe28175e9057d9b79546dc633c0070df8e112d981dc"
+      }
+    },
+    {
+      "operator": "DepthwiseConv2D",
+      "function_name": "depthwise_conv_2d",
+      "level": "level3",
+      "directory": "tasks/level3/depthwise_conv_2d",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=DepthwiseConv2D&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "35a60f75718de408e7e9b28587d098d0a9c6544d2b8893620b8b534d65d30db2",
+        "cases.json": "7b3f0de7309183953edcc9c2accee98582b5f4e16bdc6b19422c8ce146faf580",
+        "golden.py": "8f51581e508ad524815bc9f6dc8777e173efe52386d7ce5165bfa2a284ac9719",
+        "README.md": "7d3cebdb50f8b3b4cee8109d84190d9d300f427e07793eb403681d003e735b95"
+      }
+    },
+    {
+      "operator": "DequantSwigluQuant",
+      "function_name": "dequant_swiglu_quant",
+      "level": "level3",
+      "directory": "tasks/level3/dequant_swiglu_quant",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=DequantSwigluQuant&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "c78c66ac120caba4d562ccdee25eda1d3db81b1602f76b7f11b4695b64d9d8cd",
+        "cases.json": "fcc76590ee2cf670d371dce2a6a81d817098d69beff0578d61bf2bc6a68aa891",
+        "golden.py": "68dd2a3790e1d130d294a9b9c03e85b8ed94cdbcfc2d9e549521fb4b67cde889",
+        "README.md": "3453e79fd2aa199b325df3f6f298d3481e25f63f50d7639598d2e05f102a83e0"
+      }
+    },
+    {
+      "operator": "Dilation2D",
+      "function_name": "dilation_2d",
+      "level": "level3",
+      "directory": "tasks/level3/dilation_2d",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Dilation2D&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "f5422359ed348af035ff4fe9b9eccc3bb5f574a546064f68c8e02ca74de050e2",
+        "cases.json": "5b5ab5e10523aed5d8ebc49ffbfb44fc7c15f338c91683d99673838775b4e84c",
+        "golden.py": "ef6894d9d9717d352da301a3842eda37078c5c0a6ee8c86f67ff98524136c46b",
+        "README.md": "9ed60cf2b2627dfc8f719468056b7753ac67c10809eecf95971842abe5e672ef"
+      }
+    },
+    {
+      "operator": "EmbeddingHashTableLookupOrInsert",
+      "function_name": "embedding_hash_table_lookup_or_insert",
+      "level": "level3",
+      "directory": "tasks/level3/embedding_hash_table_lookup_or_insert",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=EmbeddingHashTableLookupOrInsert&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "08f534965e299a312bddc29caf12ebb162ef8e94f7315b71c0205ce7fd25d498",
+        "cases.json": "e1be09557185510449a939334eaf18d6ed2b20dbc36691cbdc2ad48525af7a68",
+        "golden.py": "54a5473509b2be070507113a3d4decd313d642fed3f7d879f326d59537d2a512",
+        "README.md": "312fb02e63c208ace987607108de99b1d319ba3b0fef041ced170b9bd73df891"
+      }
+    },
+    {
+      "operator": "EngramGateFusion",
+      "function_name": "engram_gate_fusion",
+      "level": "level3",
+      "directory": "tasks/level3/engram_gate_fusion",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=EngramGateFusion&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "c0b4cd07799d9c6394c1693b9b4e05a6eaacf4438f6398c267ba89823dee557f",
+        "cases.json": "f9e6e9cc849c229c6768c799c7ced0695aeaea939b3d42f1ea466b4c27543700",
+        "golden.py": "f9052793360d02f999d8ef63334cc3e6ff327ba6f54a3210abc313d82122d5f5",
+        "README.md": "b3def50c4e88a0ef0a0cbe773eb7ac79969109b5d9add33e5a6cd909d78413ac"
+      }
+    },
+    {
+      "operator": "GroupedMatmul",
+      "function_name": "grouped_matmul",
+      "level": "level3",
+      "directory": "tasks/level3/grouped_matmul",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=GroupedMatmul&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "1a0b1b4acd82061608477e5ce38322f05758783ad9ddd2175310be9eaf6ce07e",
+        "cases.json": "60b1e8b50461c9f146e41b0f73e90b9b4effd97e70945ff4cd253eeb68531b06",
+        "golden.py": "ed0aa7bc3c06b56e6efd902fbb7311871e92bcfc4e493debd3166a3063d9c1ff",
+        "README.md": "fbd3fc5463d9f2245c25c2bcd342b888e8c07ff13fa77f72496cfee8ba05400e"
+      }
+    },
+    {
+      "operator": "KvCacheAppend",
+      "function_name": "kv_cache_append",
+      "level": "level3",
+      "directory": "tasks/level3/kv_cache_append",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=KvCacheAppend&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "b0a5fecd73a3bcab0d19d15eb51eebada4dad94d32b7aa4a6513410a2fe2a737",
+        "cases.json": "df419f3009ef16b4505a2a5d7e716bb2d3e8abb100baa4e7d5eb8043431d68d6",
+        "golden.py": "2cb8a97ee7742bbad08de82866112a4c813375ff875d7f30e00450fca50d8db8",
+        "README.md": "765cb77affa4a7d559695bcc5569430dcc907a8aab7ded71e51f523cdd685865"
+      }
+    },
+    {
+      "operator": "MhcPostGrad",
+      "function_name": "mhc_post_grad",
+      "level": "level3",
+      "directory": "tasks/level3/mhc_post_grad",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=MhcPostGrad&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "3a1532c9c3dd01f5b8b7795f2489f3197c4b51c37663ae4d2d4fcef2c5aaf3b1",
+        "cases.json": "929f501b2f627d2be05fe8fe6d7fd9b292b46968ed5f2f3d1fbc5f970d32c7c8",
+        "golden.py": "95db1d0ae99738af3bb6569b0fa3a2dff1ba3cf838e6d6e017060e7e7b871dbc",
+        "README.md": "416ac79d95604cd8ee0cd212f9c04f71dc63624e3ad6eb4f65d053ccfdc3f485"
+      }
+    },
+    {
+      "operator": "MhcSinkhorn",
+      "function_name": "mhc_sinkhorn",
+      "level": "level3",
+      "directory": "tasks/level3/mhc_sinkhorn",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=MhcSinkhorn&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "fb11e1ccc9f2b8be84960c559cbd7efefda7204fe913008b926da18f790b8da7",
+        "cases.json": "78f8b19657e0b8d050faa8044abe87032b9ae06df55b2ff55165cf9d8e7aed79",
+        "golden.py": "2d55c7558abec65ec4d798fdc09b94e353f432c4134f4552dda29b21e867279a",
+        "README.md": "5c54eebec4955cbbab460d67bf1eea855d7761003d1592c513b25701516242ea"
+      }
+    },
+    {
+      "operator": "MoeGatingTopKSoftmax",
+      "function_name": "moe_gating_top_k_softmax",
+      "level": "level3",
+      "directory": "tasks/level3/moe_gating_top_k_softmax",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=MoeGatingTopKSoftmax&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "95bdd6b1e54cdfed5dfb16349698263e727443a9373893ba277c64fc0c3fda9d",
+        "cases.json": "ed7b9e7c0c74fa473795561794d2155e601304d935e353cf248914db74127bdc",
+        "golden.py": "0f89417b85b2499d44132149b0c0f727d827f6ebbbdebe6a26860e9728c5a792",
+        "README.md": "00b9109ae1c2a3216d35b270d1baeac15c063e49b3d5f5b1deef8be0117d43a4"
+      }
+    },
+    {
+      "operator": "MoeReRouting",
+      "function_name": "moe_re_routing",
+      "level": "level3",
+      "directory": "tasks/level3/moe_re_routing",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=MoeReRouting&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "0b42250384eaafcef6bdc15449f62a9b929846402a28c80edcccd3e4389c8af4",
+        "cases.json": "585823247041a0f57dc65a62102ecf8b055b30353e20fc0513288d33d68aa1a5",
+        "golden.py": "781588721990db0bedf5b111a5753cff10852864af9a4ed69466256c8d4c1d87",
+        "README.md": "1134a0465b986503d95fe7d7199c25268ef07cdcb75d2cea6e85658bb58ddf2e"
+      }
+    },
+    {
+      "operator": "NMS",
+      "function_name": "nms",
+      "level": "level3",
+      "directory": "tasks/level3/nms",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=NMS&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "8486197975c883f4ab37956cbdcb7aa3dd61c5c5b99e24a4cbc44cfb3d59dab4",
+        "cases.json": "5a7796c78aac42d294c42da6701e715bf1bd87e62d4e758d505778ecf7e352f9",
+        "golden.py": "a26f5873f32bf76eba50201694fb02caee51771b93aa128b937d0fe9be2dccae",
+        "README.md": "afa89d88f360146f2ec406d68e970ddb130c34c6a0b06c249b57548a933d9af9"
+      }
+    },
+    {
+      "operator": "Q4_0DequantMatmul",
+      "function_name": "q4_0_dequant_matmul",
+      "level": "level3",
+      "directory": "tasks/level3/q4_0_dequant_matmul",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Q4_0DequantMatmul&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "34e1c117ea0e6369754e1b6f5e8db682fa90d252fe2136d071065f1e87f62d87",
+        "cases.json": "0c8e5d9ab7773317f2adfcef9e9403db6abd751e27e6f02829efdd4c78eff9ac",
+        "golden.py": "8d18496188a1c64938ccc454d2092f081d75767f3fbd6c4decd9c228abbb3863",
+        "README.md": "841942a4c4c07d05d327bcbb0ee978793c25a947417ca017239c590a07068ce0"
+      }
+    },
+    {
+      "operator": "QuantMatmul",
+      "function_name": "quant_matmul",
+      "level": "level3",
+      "directory": "tasks/level3/quant_matmul",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=QuantMatmul&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "7995528a96f24e45439257353e64252e7d2f931b2c02a879e12aa64b83d341d3",
+        "cases.json": "41f542d2a3a637baaf87e37e4b820b6460f42d57f486425c6fcaa231dc82a92e",
+        "golden.py": "1750d0c308f2a1c9edc86a2eb6591a523f8dc501c35130723b4bf98f4a8941a2",
+        "README.md": "6ebd8c20c9222efd9a4319aab04081f0177d47b144afc9bdf917e5ee4956c2fc"
+      }
+    },
+    {
+      "operator": "ROIAlign",
+      "function_name": "roi_align",
+      "level": "level3",
+      "directory": "tasks/level3/roi_align",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=ROIAlign&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "405b705a8cf99d6bcd9dc5ad58155546e884a750dffddd895f236fef65969930",
+        "cases.json": "1c2743709cd29e9673f206d44ced1445dda6254a743ddf95c01c1c95156f05a0",
+        "golden.py": "89b66147ed3a47343d880b12f177ec9aa21f054ae826c03e03458af6d58fba4f",
+        "README.md": "2fc05dc651aef12eb392c461d7c4a229fdeb7d6842c2e8d0836d00ef679d60bf"
+      }
+    },
+    {
+      "operator": "ScatterBlockUpdate",
+      "function_name": "scatter_block_update",
+      "level": "level3",
+      "directory": "tasks/level3/scatter_block_update",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=ScatterBlockUpdate&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "44430c988bcd2059c143e958b2e101382abdbccc7a76dbefb43862df6d61e6fb",
+        "cases.json": "da6325127d4db1b70e05da27a9bb3bb514578646aef27226e3870088dbd2ad3d",
+        "golden.py": "e188a1b3c9852fc801465902c66196352d78315102c043a670a17261db17f2f2",
+        "README.md": "7954c105c3c8da58479fb3e5571bcab078bc2c3f63bacc2b0e9e480559894936"
+      }
+    },
+    {
+      "operator": "StridedSlice",
+      "function_name": "strided_slice",
+      "level": "level3",
+      "directory": "tasks/level3/strided_slice",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=StridedSlice&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "64c2ae8af784c942e22bf3cacf40b2e565c61ee60ee2daec7d4141800d9b2fa3",
+        "cases.json": "6beeae8234a19f640b81c44f7526dedd9ba0cd537981d0a9d5bcffacf62be810",
+        "golden.py": "3dd3a8fccfe406781e585217539e5ed1d1ee81e8ec52a7cd3794133d4475faf4",
+        "README.md": "6f6b98fb862ee66a210275dfdba997b3e26c6f8bc02bd01ac20abf78b09a559f"
+      }
+    },
+    {
+      "operator": "TopK",
+      "function_name": "top_k",
+      "level": "level3",
+      "directory": "tasks/level3/top_k",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=TopK&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "70c79766fb0a6aae55a0962a2a0b2d217169d680dfb897988b5d1297b90f87cb",
+        "cases.json": "8455f3253fe8f2e21e4d38098d0972f09c084d23443ceaa0599adacbe6565dc0",
+        "golden.py": "b11027424ed6d72c68692bced4d4578d2340f859b3b5994cba46fde8e72d77ba",
+        "README.md": "ec87c00f9ba9200af0c0d70c2233c0d4395ef09f060956184f52140454c218fd"
+      }
+    },
+    {
+      "operator": "Transpose",
+      "function_name": "transpose",
+      "level": "level3",
+      "directory": "tasks/level3/transpose",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Transpose&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "b6f9e1e3234f7b74cf27489607aa6f3ca16840b81ea508aec42885967c1d6807",
+        "cases.json": "31732bce415f2631272f6af7848d41e6781b6d4b33293008afa59ab7b840f57a",
+        "golden.py": "a2c287e8373c320927ff8ebbe5991369b8ecfb9836bebc4848403664836b110a",
+        "README.md": "a8f6fb9c974457e55c7c8ba1cad8edd4e5d2834a50376ffcae804d87ba63e8fa"
+      }
+    },
+    {
+      "operator": "Unique",
+      "function_name": "unique",
+      "level": "level3",
+      "directory": "tasks/level3/unique",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=Unique&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "969010a5d54dedbf2799eb02837f734addaa0ccd691223c4f9411c74beaa72ca",
+        "cases.json": "6b29dc8508d8bfbc7e72c3249b8190e175dcb14bd6239d5be5778b2511d67155",
+        "golden.py": "c7805952c2fc8e1b728b9d97c23ae7f50bfef55ec8523057d21cffc044d6a648",
+        "README.md": "43ff39d4794c24eb56bc79545674c33d41969708defc1c9d5145688e583d8ce4"
+      }
+    },
+    {
+      "operator": "WeightQuantBatchMatmul",
+      "function_name": "weight_quant_batch_matmul",
+      "level": "level3",
+      "directory": "tasks/level3/weight_quant_batch_matmul",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=WeightQuantBatchMatmul&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "a6f1d025363e63c18acf7b576c53ba1f37b0bdc7d89434d0b1f69cfed2ca3010",
+        "cases.json": "f6b7b7f6d76688250ccd1b8d8ebb28797224ac1dfa0a4df70932450004680ad6",
+        "golden.py": "d4aeae6d6ea0bcb4b7390a33dd7d03c7b58d2de0f13260e194e020e97cc65657",
+        "README.md": "67f4ceebdab42e518fc955cdf8474a35dec362e689e83afd72144eeab7f04c86"
+      }
+    },
+    {
+      "operator": "AttentionResidual",
+      "function_name": "attention_residual",
+      "level": "level4",
+      "directory": "tasks/level4/attention_residual",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=AttentionResidual&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "ff9ca105f0cc0b75bc73174fa8418e81e58adc00af4d14697f45c54f584631d3",
+        "cases.json": "5577261ca6401c0250b0f14937097a7743f4dc0467579dc4d01688fa73443aae",
+        "golden.py": "cf90b8476c4fabbc5be348baf48b44c0ce63ff44798f5479100232762217795a",
+        "README.md": "5eb025defbff0498d7f41f23e967080eae022dbb8adffd969aaf35c6a61c1c25"
+      }
+    },
+    {
+      "operator": "DynamicMxQuant",
+      "function_name": "dynamic_mx_quant",
+      "level": "level4",
+      "directory": "tasks/level4/dynamic_mx_quant",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=DynamicMxQuant&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "5d20cf5cf245e7e5d810d8dee5ed8365caf46f41e89fb9737cf35151285765e6",
+        "cases.json": "fd15586499f520b46128d4f10ab02cb52852597208b66739ad71d69164fde0f6",
+        "golden.py": "7fbc6665d57a97043e95e3e775c55297a28363ba69c410451fe22bd473d72429",
+        "README.md": "3566f2ba6552d911288acb09224be2444a2d14657f3a0a3f45500c975ad36331"
+      }
+    },
+    {
+      "operator": "FftConv",
+      "function_name": "fft_conv",
+      "level": "level4",
+      "directory": "tasks/level4/fft_conv",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=FftConv&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "e91c6b9f9fd84e6cac8d1b68bc6e2e9bfef711c766f6ffafe3c8809d85c917ae",
+        "cases.json": "0e6a1d96f6fecdbf36583cee21b420cb4d557e9f389fa123258c74f1e39fccc6",
+        "golden.py": "6e722a5163b31ceee9988e4b76717c29ed9e1da9f075937acd7678bec71abb25",
+        "README.md": "4bc1e141463cba4c90b5f7312dbf2128da32357b0da3933d2ad9392178ab9513"
+      }
+    },
+    {
+      "operator": "FlashAttentionScoreGradEnhance",
+      "function_name": "flash_attention_score_grad_enhance",
+      "level": "level4",
+      "directory": "tasks/level4/flash_attention_score_grad_enhance",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=FlashAttentionScoreGradEnhance&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "297011a7ff2ba6b456697a7e95b041eb8dd563a3968fdc3539c6c0cbb16e7d4e",
+        "cases.json": "f4cba67c6e45511b288bfe49a2a96e73887fe69504e152f1f33090421d7b4b9c",
+        "golden.py": "49b3f8d87e08e5c1d0188659e13b5c0c81b822bfecd7eb7e223b955c343566de",
+        "README.md": "5f6c2d91a6fd1308ae93deec515d3b6b78cc3f0d46374627cae4437e1a745b38"
+      }
+    },
+    {
+      "operator": "FusedCausalConv1d",
+      "function_name": "fused_causal_conv1d",
+      "level": "level4",
+      "directory": "tasks/level4/fused_causal_conv1d",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=FusedCausalConv1d&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "e1bf7337e8d5b9beb011c61eda430aeed638a42d554f5bccadf4df08b7737a0d",
+        "cases.json": "bff6409d2b7e8fb4783eed2ce4ffdb92071b1366cbc27dfe95f647fa867de11e",
+        "golden.py": "10976cd0f19703c781ad3ca4a62e02e3c83109603468947c7010692e87ba8d51",
+        "README.md": "c716ad276923e5fc96e37da8604b6117523ee3b8a996355840193a3e7a1cb918"
+      }
+    },
+    {
+      "operator": "GQA",
+      "function_name": "gqa",
+      "level": "level4",
+      "directory": "tasks/level4/gqa",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=GQA&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "7b34f368dbe4e19991abd3f1d5d816b1efda2ba071e766d48cf745f06a8b23c1",
+        "cases.json": "403040dabcd8e4462a0453a9ae7826bca83bf0b21f5fb180cc142f2c0df4417e",
+        "golden.py": "bc8fc964cad47606cf082c7a557a4e1e74c2d9e7da5ec09235df7a3607198417",
+        "README.md": "f4e181de4bb4fdb9957b0b4c4c7aa9ba3b7ebb08c356d8c3950037c8e1f9294d"
+      }
+    },
+    {
+      "operator": "GroupedMatmulSwigluQuant",
+      "function_name": "grouped_matmul_swiglu_quant",
+      "level": "level4",
+      "directory": "tasks/level4/grouped_matmul_swiglu_quant",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=GroupedMatmulSwigluQuant&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "0074dee6294c87df7700910801eac2889628a3b40020176d38ad11dba4187ab1",
+        "cases.json": "faf96d0f1a3d16d7e6214111c95239dd81fa314dfefdba90b49f2294554c850b",
+        "golden.py": "0ec894dcb04fb07b71e9fa6b08ae975c2082553ead8fbefc780c1fffea0996e3",
+        "README.md": "cc07fc8747c53123c06640a2cd7ba31d3eaaee290f0d073a15bce7511c7da004"
+      }
+    },
+    {
+      "operator": "LinearCrossEntropy",
+      "function_name": "linear_cross_entropy",
+      "level": "level4",
+      "directory": "tasks/level4/linear_cross_entropy",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=LinearCrossEntropy&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "615023e9f9511d3a031dee91818eadbbf4d7ae94ab59c8cea41088c1d5fba1ba",
+        "cases.json": "797c7a6a765ae590fd31506114589da3357c8d1d1f3f6ef1b1802d6fa40b2d5f",
+        "golden.py": "51b94b5f567ae264e20422b47466b735e406e521c2b63aba58ff13398fd995c3",
+        "README.md": "dda1c8980e110ff3f7ee9c66e9b8c900919c5ec51a7d87d187e44c8ba7271b30"
+      }
+    },
+    {
+      "operator": "LSTM",
+      "function_name": "lstm",
+      "level": "level4",
+      "directory": "tasks/level4/lstm",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=LSTM&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "348e32457cd56e436fe0955b73bf7d8b5d48044e92db4d3b62ccd5823ec389ad",
+        "cases.json": "5782420ac6626f40ee1a5d6d7b18a8ffe5cb3755cc7e34a6b9706de51c477894",
+        "golden.py": "cb6a62470c7d2237f4a686cc5e8fe6ab438602e699ca672334c9f9073a786a34",
+        "README.md": "4526bb1456712249fc8a1908088742dd694fc48168c2ebd9d4b5420aa91138c8"
+      }
+    },
+    {
+      "operator": "MLA",
+      "function_name": "mla",
+      "level": "level4",
+      "directory": "tasks/level4/mla",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=MLA&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "45f1ccba5f69d097fbd43c5074a3ed0f1b64167e9fd101c56dadaddee6516a64",
+        "cases.json": "d3bf3c4a6ee6c2da3f5ac23e1932eb8fd5b45d652ea34fc9163198bc4a0894a4",
+        "golden.py": "90468ccfcbfd9343f4dedc552e8f6148c19a67b9594a60e2b9d88532fe90e96e",
+        "README.md": "983d0cb05c34810405955850bc6d9da1e5258cf92c7a521a722b6b86751faaf7"
+      }
+    },
+    {
+      "operator": "MlaProlog",
+      "function_name": "mla_prolog",
+      "level": "level4",
+      "directory": "tasks/level4/mla_prolog",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=MlaProlog&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "52b1f0aeac69d50110baf2aca507f77aa6d7ba50791c6574ea5065636c072c4b",
+        "cases.json": "c90cc92457da0242ace40d482a8d4bf3216211be7fef00562b4e460291899e7b",
+        "golden.py": "757494a710105fcde460626260be09c679f1cd91e0e25cbfbf70bbb0c3c1e5d3",
+        "README.md": "eb10d378c2ba27217856fa92d3b3515e3a1f038bc3bcbea09131d25ce07fa529"
+      }
+    },
+    {
+      "operator": "SelectiveScan",
+      "function_name": "selective_scan",
+      "level": "level4",
+      "directory": "tasks/level4/selective_scan",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=SelectiveScan&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "b0e6463dd892842fe7f659152e36ac9e8c20342ca630a71728d8fe31dfa27577",
+        "cases.json": "1eea50c265a7c30e0ab8e5db20ede85586eff0d266e83120f93514399d5fc326",
+        "golden.py": "8a87bd09219115088f43bb23f639d1eb685a47c4889dfd57a55f78c853f3057d",
+        "README.md": "9c33f9477d910d01e9ac740007e6d2f8ea027751a2d3d318e5d7b839de10bd81"
+      }
+    },
+    {
+      "operator": "SparseFlashAttention",
+      "function_name": "sparse_flash_attention",
+      "level": "level4",
+      "directory": "tasks/level4/sparse_flash_attention",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=SparseFlashAttention&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "21a1c49c3257a5a8ef2c362142958ba19bf0a50c2d36a27015aac7356aed4996",
+        "cases.json": "ba5ea30a9748c4307bfd80bfa23f47551c33d4a7aee7d1ed8db1c5e665f3569e",
+        "golden.py": "2492bed60221314ffba51e06661db109edd65ba33f4bc1f0916127ce2338442e",
+        "README.md": "6ad9b7b8192ebc9b6161670753c51ad880edf4f5f312d390037e2d0242fec819"
+      }
+    },
+    {
+      "operator": "CompressedSparseAttentionCore",
+      "function_name": "compressed_sparse_attention_core",
+      "level": "level5",
+      "directory": "tasks/level5/compressed_sparse_attention_core",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=CompressedSparseAttentionCore&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "109650d90f00eb7894928ca3571b19305f4ee6cbb946b7ee34351ddd9bf64b7e",
+        "cases.json": "c40b65aa4c71a42e81fbda326dc9a3fa2a133c0719d39cbcb9906cb31952bd97",
+        "golden.py": "a8c7e31a8a9db090e51bda3282bc0bd36d5a8d5125efc2819923d48dcce582b9",
+        "README.md": "8d9d58f579195df6ac909c4b4f6a4bb73e4056f42bfb692fe3e5307c74e6cb87"
+      }
+    },
+    {
+      "operator": "KimiDeltaAttention",
+      "function_name": "kimi_delta_attention",
+      "level": "level5",
+      "directory": "tasks/level5/kimi_delta_attention",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=KimiDeltaAttention&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "969623bc790bbaa7b3b3f8f75c38f6eb5ef971640f905b0e995dbab2a8684a6c",
+        "cases.json": "5024d9996f34c62b786ed539337540d2c5d227dff7b5d7dc68fe0f474b5fd677",
+        "golden.py": "8e6ff23e9eac3d96fdd220c6929ebdd57c2b2f7e18b9672f1a22a3eeb43c5f57",
+        "README.md": "d52dc2994769a6a124afc5b06cb980dabedd8c4fa4d3b43df47b1c69feb004eb"
+      }
+    },
+    {
+      "operator": "LactTttChunk",
+      "function_name": "lact_ttt_chunk",
+      "level": "level5",
+      "directory": "tasks/level5/lact_ttt_chunk",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=LactTttChunk&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "72983802a2c48900731c78f7733768fa8677764e06cf0ad76321b9bb17369fd7",
+        "cases.json": "e76d83cff5f1aa6d4dda11dfcd90f7a3bcfdf8dd210d9f80f1047571daa27bd7",
+        "golden.py": "8cf7d00b48d0318ed20b4cf7d391f782451e5ceb49edc285b79e24b9e1d923bb",
+        "README.md": "0cc825a5afcbb938219a1a822b899f5b534c10c4ea018fb36624e9856031e709"
+      }
+    },
+    {
+      "operator": "SparseLightningIndexerGradKLLossEnhance",
+      "function_name": "sparse_lightning_indexer_grad_kl_loss_enhance",
+      "level": "level5",
+      "directory": "tasks/level5/sparse_lightning_indexer_grad_kl_loss_enhance",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=SparseLightningIndexerGradKLLossEnhance&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "44cf25736af56fb9963adaa44fcc42dc9345f56f912237a387f56f6a48e8b540",
+        "cases.json": "0f048bc355aa5b342f2e512f97d6950f20d4dd646d170eaed6694ca06d38d2c2",
+        "golden.py": "f07380870e1045b0a529247f3c58d7a9ac593e39deec44a6f8705a11eb2c1c4a",
+        "README.md": "4015cb56def07372f866f1a4d711881b6c4edb93cacc1385fe18dde207224836"
+      }
+    },
+    {
+      "operator": "TensorProgramVm",
+      "function_name": "tensor_program_vm",
+      "level": "level5",
+      "directory": "tasks/level5/tensor_program_vm",
+      "source_url": "https://cannbench.com/api/public/benchmarks/official-tasks?operator=TensorProgramVm&version=2.1.1",
+      "cases": 20,
+      "description_source": "matching-multi-operator-desc-md",
+      "sha256": {
+        "operator.json": "96236e31f0ab6b8ed12a51da79ed877fde62d95c797e11e407ad84300e837bf1",
+        "cases.json": "241afc808b07a70b42fca4e96ec356eef714ba57d2ea04403a360ca72ec552a3",
+        "golden.py": "094de90a50522d1d7f15bde8ebf1c436501ff3d62b3e965060206395b9e73579",
+        "README.md": "4f673390ea66d9456ddbb37c76091fb9e458d6b6d9e59965b1d30fdd33491503"
+      }
+    }
+  ],
+  "operator_count": 60,
+  "public_case_count": 1200,
+  "scope": "public contracts only; no hidden cases or candidate solutions"
+}

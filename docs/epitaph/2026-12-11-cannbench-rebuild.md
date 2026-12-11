@@ -1,0 +1,62 @@
+---
+date: 2026-12-11
+topic: cannbench-rebuild
+branch: rescue/cannbench-v1-and-rsi-runtime
+status: active
+---
+
+# CANNBench 重建版交接
+
+## Built this session
+
+用户决定从头重建，并要求阶段性上传 GitHub。继续使用 PR #25，原恢复清单及旧 ZIP 摘要保留；新成果标记为 rebuild-v2，不能冒充已核验的旧原件。
+
+- 已读取用户分享的上一会话全部 24 轮记录。原始会话仅作本地上下文，不上传登录码、环境标识、内部路径或未脱敏全文。
+- 新环境终端正常，`CodeBench_Token` 对 `GET /api/auth/me` 只读请求返回 HTTP 200；凭据不写入仓库。
+- 已取得官方 GitCode `v2.1.1`，提交 `9ca3928dc27143b2490d8be6d1ed2c14dbaae15b`。网站版本标识、题集源提交和 Runner 提交分别记录，不能默认相同。
+- 已核实 6749.0758 对应 `AscendTalker@CANNBot-DSL`、950DT、榜单版本 2.1、来源版本 2.1.1、60 个算子；标准集 3579.235461529515，隐藏集 3169.840342072175。查询时返回的首项 MUJICA 为 7023.1496。
+- 源码 v2 权重为编译/运行 0.05、精度 0.20、性能 0.70、全例通过奖励 0.05；单算子每集封顶 120。标准集与隐藏集必须配对同一提交，按配对总分选择历史最佳。两集 60 题条件上限 14400，14000 为上限的 97.22%。该边界仍需与线上 Runner 实际规则对齐，不构成本团队预测成绩。
+- 完整 `pnpm run test:gate` 已以退出码 0 结束：前端 220 项通过，Rust 320 项通过、3 项既有忽略；Clippy、双端构建及其他门禁均通过。M0 未更改应用行为；未声称已部署灰度或完成真实 CLI 执行。
+- 已获取全部 60 题公开契约、1200 个公开测例；240 份文件的 SHA-256 校验通过，下载器 4 项回归测试通过。该目录尚无候选实现，不是可提交的 60 题项目。
+
+## Key files
+
+- [原恢复清单](2026-12-11-cannbench-rescue.md)
+- [重建提案](../../openspec/changes/0005-cannbench-observer-runtime/proposal.md)
+- [实施任务](../../openspec/changes/0005-cannbench-observer-runtime/tasks.md)
+- [公开题集与逐文件摘要](../../benchmarks/cannbench/rebuild-v2/README.md)
+- [评分条件与尚未核验项](../../benchmarks/cannbench/rebuild-v2/evidence/scoring-assessment.md)
+- [评分源码](https://gitcode.com/cann/cann-bench/blob/v2.1.1/src/kernel_eval/base/perf_metric.py)
+- [配对计分规则](https://cannbench.com/updates/scoring-rules-optimization)
+- [官方榜单](https://cannbench.com/leaderboard)
+
+## Locked product decisions
+
+- Codex 通过 ChatGPT 登录担任管理员；不改用 `Codex_Api` 计费路线。
+- ohMyRsiAgent 为底层只读观察 Runtime，无执行、改派、重试、批准权限或模型凭据。
+- linlisWorkTeam 群包含 Codex、OpenCode、DeepSeek Harness；所有 OpenCode Go 调用仅使用 `deepseek-v4.1-flash`。
+- 指导者技术首审、用户终审；官方提交与 950DT 实测等待用户终审。
+- 每批完成即验证、commit、push 至 PR #25，并回读远端 SHA；不能只保存本地或把 PR 元数据更新当成源码已上传。
+
+## Known pitfalls
+
+- 上一轮 597 条群消息主要是任务桥通知，原生 `task_runs` 为零。重建必须证明真实 CLI 经面板原生调度运行，而不是只有通知消息。
+- 网站详情可能为不同算子返回同一份 Exp Markdown；逐题验证结构化 schema、Golden 函数和所属测例，不能以非空代替正确性。
+- 网站文档的 20/30/50 与单题 100 分只是旧摘要；当前源码 v2 权重及超额分规则不同。
+- 缩形数值测试、CPU Triton 解释器与 CUDA 离线编译都不等于 950DT 实测。
+- 新源码 SHA 不得沿用旧测试批准。Q4 的 FMA 单次舍入差异要保留失败证据，由目标硬件确认。
+
+## How to run / verify
+
+按仓库要求运行 `pnpm run check:ai`、`pnpm run test:gate`，commit 后在干净工作树运行 `pnpm run submit:ai`。每份报告记录源码摘要、命令、环境、退出码、输入规模和未验证事项。
+
+## Do not regress
+
+保留 IPC、SQLite 和既有 Web 授权边界；新读取接口必须先验证群成员权限。附件只能从授权消息所引用的交付内容读取，不能接受任意服务器路径。保持生产服务与生产数据不变。
+
+## Open follow-ups
+
+1. 锁定 60 题公开契约及下载摘要，核对网站与 GitCode 差异。
+2. 重建只读观察 Runtime、原生执行证据和授权附件交付。
+3. 在 Exp 上完成真实派发、反馈、退回、修订、复测、附件下载闭环，再扩到其余 59 题。
+4. 逐批备份题解、测试证据和脱敏复盘，完成指导者首审后交用户终审。
