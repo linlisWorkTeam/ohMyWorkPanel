@@ -9,6 +9,7 @@ import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsP
 
 import { api } from "../api";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
+import { AVATAR_TONES, PreviewMessage, dayLabel, roleLabel, timeLabel } from "./PreviewMessage";
 import { parseMarketingMarker } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type { Goal, Group, GroupState, Member, Message, TaskRun, VersionBoard } from "../types";
@@ -24,8 +25,6 @@ const TABS = [
 ] as const;
 
 const CHAT_GROUPS_HIDE = new Set(["versions", "goals", "marketing"]);
-
-const AVATAR_TONES = ["", "a", "b", "c"];
 
 export type PreviewWorkbenchProps = {
   groups: Group[];
@@ -48,45 +47,6 @@ export type PreviewWorkbenchProps = {
   onOpenSettings: () => void;
   onRefresh: () => Promise<void> | void;
 };
-
-function timeLabel(ts: number): string {
-  return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(ts);
-}
-
-function dayLabel(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
-}
-
-function roleLabel(member: Member | undefined): string {
-  if (!member) return "";
-  if (member.roleDescription === "owner") return "群主";
-  return member.roleDescription || member.adapter || "";
-}
-
-function renderContent(content: string, members: Member[]) {
-  const names = members.map((m) => m.displayName).filter(Boolean);
-  if (names.length === 0) return content;
-  const pattern = new RegExp(`@(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g");
-  const parts = content.split(pattern);
-  const out: React.ReactNode[] = [];
-  let buffer = "";
-  for (let i = 0; i < parts.length; i += 1) {
-    if (i % 2 === 0) {
-      buffer += parts[i];
-    } else {
-      if (buffer) out.push(buffer);
-      buffer = "";
-      out.push(
-        <span className="mention" key={`m-${i}`}>
-          @{parts[i]}
-        </span>,
-      );
-    }
-  }
-  if (buffer) out.push(buffer);
-  return out.length ? out : content;
-}
 
 function PreviewDialog({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement | null>(null);
@@ -362,77 +322,16 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 )}
                 <div className="transcript" ref={transcriptRef}>
                   {messages.length > 0 && <div className="dateLine">今天 · {dayLabel(messages[messages.length - 1].createdAt)}</div>}
-                  {myMessages.map((message) => {
-                    const sender = members.find((m) => m.id === message.senderMemberId);
-                    const run = runFor(message);
-                    const own = message.senderMemberId === senderMemberId;
-                    const streaming = message.status === "streaming" || run?.status === "running" || run?.status === "queued";
-                    const avatarTone = own ? "you" : AVATAR_TONES[(members.findIndex((m) => m.id === message.senderMemberId) % 3) + 1] || "a";
-                    const projected = projectContentForList(message.content);
-                    const displayText = partsToPlainText(projected.content);
-                    return (
-                      <article key={message.id} className={`message${own ? " user" : ""}`}>
-                        <div className={`avatar ${avatarTone}`}>{sender?.displayName.slice(0, 1) ?? "?"}</div>
-                        <div className="messageBody">
-                          <div className="messageMeta">
-                            <strong>{sender?.displayName ?? "已移除成员"}</strong>
-                            <small>{roleLabel(sender)}</small>
-                            {sender?.adapter && <span className="tag">{sender.adapter}</span>}
-                            <time>{timeLabel(message.createdAt)}</time>
-                          </div>
-                          <div
-                            className="bubble"
-                            style={{ cursor: "pointer" }}
-                            onClick={() => {
-                              setSelectedMessage(message);
-                              setRightTab("details");
-                              if (window.innerWidth <= 1020) setMemberOpen(true);
-                            }}
-                          >
-                            {message.hasThinking && (
-                              <button type="button" className="disclosure" title="执行摘要">
-                                ▸ 分析与执行过程
-                                <span style={{ float: "right", color: "var(--faint)" }}>
-                                  {streaming ? "进行中…" : "已完成"}
-                                </span>
-                              </button>
-                            )}
-                            <p>{renderContent(displayText || (streaming ? "…" : ""), members)}</p>
-                            {streaming && (
-                              <div className="runLine">
-                                <span className="dot" />
-                                {run?.status === "queued" ? "排队中" : "运行中"}
-                                {run?.phase && <span>· {run.phase}</span>}
-                                <div className="track"><i /></div>
-                                {run && (
-                                  <button type="button" style={{ color: "var(--dim)", fontSize: 9, marginLeft: "auto" }} onClick={() => setRunView(run)}>
-                                    查看详情 ↗
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                            {!streaming && run && (
-                              <div className="runLine">
-                                <span className="dot" /> 执行完成
-                                <span>·</span> {timeLabel(run.completedAt ?? message.createdAt)}
-                                <span style={{ marginLeft: "auto" }}>
-                                  {run.reviewStatus === "approved" ? "✓ 已审阅" : run.reviewStatus === "pending" ? "等待你的审阅" : (run.status === "failed" ? "失败" : "已完成")}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          {!own && !streaming && (
-                            <div className="messageTools">
-                              <button type="button" onClick={() => { if (run) onReview(run, "approved"); }}>✓ 通过审阅</button>
-                              <button type="button" onClick={() => { if (run) onReview(run, "rejected"); }}>↺ 要求修改</button>
-                              <button type="button">↩ 引用</button>
-                              <button type="button" onClick={() => { void navigator.clipboard?.writeText(displayText); showToast("已复制消息内容"); }}>▢ 复制</button>
-                            </div>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
+                  {myMessages.map((message) => (
+                    <PreviewMessage key={message.id} message={message} members={members}
+                      run={runFor(message)} viewerMemberId={senderMemberId} onOpenRun={setRunView}
+                      onReview={onReview} onCopy={() => showToast("已复制消息内容")}
+                      onSelectMessage={() => {
+                        setSelectedMessage(message);
+                        setRightTab("details");
+                        if (window.innerWidth <= 1020) setMemberOpen(true);
+                      }} />
+                  ))}
                   {messages.length === 0 && (
                     <div className="empty">
                       <h3>{isChatGroup ? "今天有什么新想法？" : "发布第一个任务"}</h3>

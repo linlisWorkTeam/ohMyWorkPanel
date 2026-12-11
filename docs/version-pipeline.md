@@ -242,6 +242,8 @@ status: active
 
 ## 下一站（建议顺序，避免并行发散）
 
+- **轨道 C · 群聊回放（进行中）**：从 SQLite 只读导出完整的群聊与运行事件；面板扩展与独立站点使用同一个播放器和聊天组件。见 [OpenSpec 0005](../openspec/changes/0005-group-replay/design.md)。
+
 1. **交接运行时桥（TOP1 / 轨道 A）**：Context Seams — epitaph 摘要注入 + Logs 记账（本切片）；全文 epitaph / 新事件表 / Wave 闭环不做。
 2. **V1.3.0 扩展宿主 EH**：S0–S5 代码已齐；剩余灰度回归，不与本切片抢并发。
 3. **V1.3.0 工作流已在生产**；后续增量仍灰度 →（批）promote。Wave 闭环为 TOP2，本切片之后再立项。

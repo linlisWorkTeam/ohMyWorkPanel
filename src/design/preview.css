@@ -1,8 +1,7 @@
 /* 参考站 ohmyworkpanel-design-1105 样式，作用域限定在 .pv-root 下，原样保留尺寸与颜色。 */
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
 .pv-root{--bg:#111318;--surface:#17191f;--panel:#1c1f26;--elev:#242830;--border:#2a2e37;--ink:#e9ecf2;--dim:#9299a8;--faint:#626b7b;--accent:#bcf278;--accentSoft:#bcf27812;--green:#91d9ad;--amber:#e5bc78;--blue:#9bbdf8;--red:#e99494;--shadow:#0008}
 .pv-root, .pv-root *{box-sizing:border-box}
-.pv-root{margin:0;background:var(--bg);color:var(--ink);font:13px 'DM Sans','Noto Sans SC',sans-serif;line-height:1.6}
+.pv-root{margin:0;background:var(--bg);color:var(--ink);font:13px 'DM Sans','Noto Sans SC',system-ui,sans-serif;line-height:1.6}
 .pv-root.light{--bg:#f2f3ef;--surface:#fafbf7;--panel:#fff;--elev:#ecefe7;--border:#dce0d6;--ink:#242c25;--dim:#6d766d;--faint:#7b857a;--accent:#496e2b;--accentSoft:#496e2b0c;--green:#407d56;--amber:#9a6729;--blue:#4b72a6;--red:#b85858;--shadow:#15201522}
 .pv-root button, .pv-root input, .pv-root textarea, .pv-root select{font:inherit;color:inherit}
 .pv-root button{cursor:pointer;background:none;border:0}
