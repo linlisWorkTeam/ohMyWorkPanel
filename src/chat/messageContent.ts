@@ -1,3 +1,4 @@
+import { parseAttachments, type DeliveryAttachment } from "./deliveries";
 export type MessageChannel = "thinking" | "artifact" | "final";
 
 export interface MessagePart {
@@ -8,6 +9,7 @@ export interface MessagePart {
 export interface MessageContentDoc {
   v: 1;
   parts: MessagePart[];
+  attachments?: DeliveryAttachment[];
 }
 
 function normalizeChannel(channel: string | null | undefined): MessageChannel {
@@ -23,10 +25,11 @@ export function parseMessageContent(content: string): MessageContentDoc | null {
   const trimmed = content.trim();
   if (!trimmed.startsWith("{")) return null;
   try {
-    const value = JSON.parse(trimmed) as { v?: number; parts?: MessagePart[] };
+    const value = JSON.parse(trimmed) as { v?: number; parts?: MessagePart[]; attachments?: unknown };
     if (value?.v !== 1 || !Array.isArray(value.parts)) return null;
     return {
       v: 1,
+      ...(Array.isArray(value.attachments) ? { attachments: parseAttachments(value.attachments) } : {}),
       parts: value.parts.map((part) => ({
         channel: normalizeChannel(part.channel),
         text: typeof part.text === "string" ? part.text : "",
@@ -70,7 +73,7 @@ export function partsToPlainText(content: string): string {
 export function hasRenderableContent(content: string): boolean {
   const doc = parseMessageContent(content);
   if (!doc) return content.trim().length > 0;
-  return doc.parts.some((part) => part.text.trim().length > 0);
+  return Boolean(doc.attachments?.length) || doc.parts.some((part) => part.text.trim().length > 0);
 }
 
 export function isLazyMessageChannel(channel: string | null | undefined): boolean {
@@ -93,7 +96,7 @@ export function projectContentForList(content: string): {
   const hasArtifact = doc.parts.some((p) => p.channel === "artifact" && p.text.trim());
   const finals = doc.parts.filter((p) => p.channel === "final");
   return {
-    content: JSON.stringify({ v: 1, parts: finals }),
+    content: JSON.stringify({ v: 1, parts: finals, ...(doc.attachments ? { attachments: doc.attachments } : {}) }),
     hasThinking,
     hasArtifact,
   };

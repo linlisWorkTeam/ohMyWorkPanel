@@ -20,6 +20,8 @@ status: active
 - 已获取全部 60 题公开契约、1200 个公开测例；240 份文件的 SHA-256 校验通过，下载器 4 项回归测试通过。该目录尚无候选实现，不是可提交的 60 题项目。
 - M0 已推送并回读远端 `28bdc6518b85a24be6878759566ec6af9e5e1a1d`；干净工作树上的 `pnpm run submit:ai` 退出码 0。
 - M1 已实现只读数据库观察模块及按群授权 GET 接口；不创建 Agent/工作群、不接受执行或写回操作。5 项专项测试通过，完整门禁退出码 0（前端 220、Rust 325 通过及 3 既有忽略），独立 HTTP 灰度 16 项检查通过；灰度只使用合成用户且原生运行数为 0，不能作为真实 Agent 执行证明。
+- M1 已推送并回读 `fba37591afc47b7daca0fb116d46547c415ea2cf`，提交后 `submit:ai` 退出码 0。
+- M2 已实现消息附件发布、按群/消息授权下载、不可覆盖存储记录与 SHA-256 校验，聊天 UI 和桌面 IPC 支持下载。完整门禁退出码 0：前端 222、Rust 328 通过，3 既有忽略；合成 ZIP 的 18 项 HTTP 检查与实际下载摘要通过。浏览器工具仍返回运行环境错误，界面目视验收未完成，不得写成已通过。
 
 ## Key files
 
@@ -30,6 +32,7 @@ status: active
 - [评分条件与尚未核验项](../../benchmarks/cannbench/rebuild-v2/evidence/scoring-assessment.md)
 - [只读观察接口](../reference/rsi-observer.md)
 - [观察模块实现](../../src-tauri/src/operations/rsi/mod.rs)
+- [附件交付契约](../reference/message-deliveries.md)
 - [评分源码](https://gitcode.com/cann/cann-bench/blob/v2.1.1/src/kernel_eval/base/perf_metric.py)
 - [配对计分规则](https://cannbench.com/updates/scoring-rules-optimization)
 - [官方榜单](https://cannbench.com/leaderboard)

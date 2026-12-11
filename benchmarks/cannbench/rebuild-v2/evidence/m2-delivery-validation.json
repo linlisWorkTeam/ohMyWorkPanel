@@ -1,0 +1,136 @@
+{
+  "checkpoint": "M2 authorized message attachments",
+  "base_commit": "fba37591afc47b7daca0fb116d46547c415ea2cf",
+  "source_sha256": {
+    "src-tauri/Cargo.lock": "7ffaf780547eaa6b9ec55732e539c9161fa4cf35b949c7e573f00704c1bc55a6",
+    "src-tauri/Cargo.toml": "2757965036017d76201a721df992c1ce3010bc7f8d497eee829b4f42b7dfaf04",
+    "src-tauri/src/commands/chat.rs": "7dcda28cec1edafec0875cbf9b61fa01573d22ea7d8a3362701fa55d19cb9fdd",
+    "src-tauri/src/lib.rs": "7aa4cd7272923c0a19aadbc0f977a919da574b8c97947ca4e3f6655b0651fc00",
+    "src-tauri/src/message_content.rs": "7a94baa4ac34aa9e46d3d37fb1618fd9d4e2eea5cb4789584d9cf08b6f657c68",
+    "src-tauri/src/web.rs": "892699b03dd0e90c011c6c984d7a7d3b95911a8a006cd4d742532fb50c0699a5",
+    "src/api-web.ts": "068bd2df5820eab6d02fe55213d09d070a47934839310edac6f1a43225910b5b",
+    "src/api.ts": "72e142ff69781403d6a5fccfb3912f394cfb4b84127bfd38d83c1f69f87ebf91",
+    "src/chat/messageContent.ts": "c09e6351ab637cc525c9344e79ede846b78159e3f81c0ec9ffbb4183ceee1ad8",
+    "src/components/furniture.tsx": "e6737e3cc48147b0e98e24a39406a0a1ee6e0210f472b6adbd5d894e1616f076",
+    "src-tauri/src/chat/deliveries/mod.rs": "115c71c0a3f071fbd41e8402c289ab13b1709529b3624cabb594f8474cf9a16b",
+    "src-tauri/src/chat/deliveries/tests.rs": "8cc3bbfb06db0f5ae328323285dd4a6f31149c25f20d34a9fa884f4345cdbeb5",
+    "src-tauri/src/chat/deliveries/web.rs": "c8761ec9a3a5ecb8c1da1c67f4b275215df03d20f6929f67e603d0792fcb5547",
+    "src-tauri/src/chat/mod.rs": "ef859ba6e88a53de976d831e71c2f053fffe59d65f6e8a25d867696ebc3fbef9",
+    "src/chat/DeliveryAttachments.tsx": "e4ca9cfa8e4d264b4dc88a775c56ee844025654ec5c8dbf739143a80f8fe1242",
+    "src/chat/deliveries.css": "802b73f715c7b04531e8a6330920e5db62701cd17e4a8cb9c2fbd3c38c2b5ad4",
+    "src/chat/deliveries.test.ts": "da1cc9af674c689589031339a9a2c4c136769ffde831629f2b286970ab56fb0f",
+    "src/chat/deliveries.ts": "3aa62d6a90c0fe195796b02787857cc42a753aa8031998fc251b3a8ac9950087"
+  },
+  "checks": {
+    "full_gate": {
+      "exit_code": 0,
+      "frontend_tests": 222,
+      "rust_tests": 328,
+      "rust_ignored": 3,
+      "log_sha256": "8c854a9787cd0dfbb0b766d3ae7c2bc4b6c7d50f95e0e9c2c9c5899d597c2a4c"
+    },
+    "http_canary": {
+      "scope": "Isolated synthetic ZIP roundtrip; no official submission or real agent task run.",
+      "checks": [
+        {
+          "check": "isolated admin login",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "create isolated group",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "create delivery message",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "create delivery message",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "unauthenticated upload",
+          "status": 401,
+          "passed": true
+        },
+        {
+          "check": "authorized upload",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "unauthenticated download",
+          "status": 401,
+          "passed": true
+        },
+        {
+          "check": "authorized download",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "cross-message download",
+          "status": 404,
+          "passed": true
+        },
+        {
+          "check": "group snapshot retains attachment",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "register reader",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "non-member download",
+          "status": 403,
+          "passed": true
+        },
+        {
+          "check": "non-admin upload",
+          "status": 403,
+          "passed": true
+        },
+        {
+          "check": "member download",
+          "status": 200,
+          "passed": true
+        },
+        {
+          "check": "unsafe filename upload",
+          "status": 400,
+          "passed": true
+        },
+        {
+          "check": "corrupt payload download",
+          "status": 404,
+          "passed": true
+        },
+        {
+          "check": "symlink payload download",
+          "status": 404,
+          "passed": true
+        },
+        {
+          "check": "path traversal attachment ID",
+          "status": 404,
+          "passed": true
+        }
+      ],
+      "downloaded_bytes": 182,
+      "downloaded_sha256": "c308e8b6e1c4fe6bdf94b5ef60dde98aa17d02fd0161928fbfc64c5055e2f4bd",
+      "browser_visual_tested": false,
+      "browser_blocker": "CUA runtime: the gaas-browser node_repl sandbox cannot be disabled"
+    }
+  },
+  "limitations": [
+    "Browser visual acceptance blocked by CUA runtime; no screenshot or manual UI success claimed.",
+    "HTTP canary uses a synthetic ZIP; final CANNBench delivery packages do not yet exist."
+  ]
+}

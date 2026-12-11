@@ -103,6 +103,15 @@ async function apiFetch<T>(
 }
 
 export const api = {
+  downloadMessageAttachment: async (groupId: string, messageId: string, attachmentId: string): Promise<Blob> => {
+    const path = `/api/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`;
+    const res = await fetch(`${API_BASE}${path}`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
+    if (!res.ok) {
+      if (res.status === 401) emitUnauthorized();
+      throw new Error(friendlyError(res.status, await res.text()));
+    }
+    return res.blob();
+  },
   // Auth
   register: (username: string, password: string) =>
     apiFetch<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>(

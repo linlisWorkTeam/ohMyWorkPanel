@@ -1,3 +1,4 @@
+import { DeliveryAttachments } from "../chat/DeliveryAttachments";
 import { memo, useEffect, useState } from "react";
 import { api } from "../api";
 import { hasRenderableContent, parseMessageContent } from "../chat/messageContent";
@@ -209,6 +210,7 @@ export function MessagePartsBody({
           streaming={streaming}
         />
       )}
+      <DeliveryAttachments groupId={groupId} messageId={messageId} attachments={doc.attachments ?? []} />
       {finals.map((part, index) => (
         <MarkdownBlock key={`final-${index}`} text={part.text} />
       ))}

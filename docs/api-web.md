@@ -11,6 +11,10 @@
 
 字段命名：JSON 多为 **camelCase**。
 
+## 消息附件
+
+`POST /api/groups/{group_id}/messages/{message_id}/attachments?name=` 发布文件，`GET /api/groups/{group_id}/messages/{message_id}/attachments/{attachment_id}` 授权下载；[大小限制与校验契约](reference/message-deliveries.md)。
+
 ## 只读反馈观察
 
 `GET /api/groups/{group_id}/rsi/snapshot`：按群授权读取原生运行和反馈；[契约与分页说明](reference/rsi-observer.md)。

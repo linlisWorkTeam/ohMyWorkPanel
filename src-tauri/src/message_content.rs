@@ -11,6 +11,8 @@ pub struct ContentPart {
 pub struct ContentDoc {
     pub v: u32,
     pub parts: Vec<ContentPart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::chat::deliveries::Attachment>,
 }
 
 pub fn parse_content_doc(existing: &str) -> Option<ContentDoc> {
@@ -41,6 +43,7 @@ pub fn apply_channel_delta(existing: &str, channel: &str, delta: &str, replace: 
         None if existing.trim().is_empty() => ContentDoc {
             v: 1,
             parts: Vec::new(),
+            attachments: Vec::new(),
         },
         None => ContentDoc {
             v: 1,
@@ -48,6 +51,7 @@ pub fn apply_channel_delta(existing: &str, channel: &str, delta: &str, replace: 
                 channel: "final".into(),
                 text: existing.to_string(),
             }],
+            attachments: Vec::new(),
         },
     };
     if let Some(part) = doc.parts.iter_mut().find(|p| p.channel == channel) {
@@ -123,12 +127,14 @@ pub fn project_content_for_list(content: &str) -> ListContentProjection {
                 serde_json::to_string(&ContentDoc {
                     v: 1,
                     parts: finals,
+                    attachments: doc.attachments,
                 })
                 .unwrap_or_else(|_| content.to_string())
             } else {
                 serde_json::to_string(&ContentDoc {
                     v: 1,
                     parts: finals,
+                    attachments: doc.attachments,
                 })
                 .unwrap_or_else(|_| {
                     // Fallback: plain final text if any.

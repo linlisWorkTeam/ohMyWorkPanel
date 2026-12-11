@@ -3170,6 +3170,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/invites/{token}", get(preview_invite_web));
 
     let protected = Router::new()
+        .merge(crate::chat::deliveries::web::routes())
         .merge(crate::operations::rsi::web::routes())
         .route("/api/auth/verify", get(verify))
         // Groups
