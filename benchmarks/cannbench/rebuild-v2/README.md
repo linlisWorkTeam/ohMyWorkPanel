@@ -1,6 +1,6 @@
 # CANNBench rebuild-v2
 
-这是重新获取的公开题目契约与重建工作区，尚不是 60 题实现或可提交交付包。旧交付文件及 SHA-256 仍以 [原恢复记录](../../../docs/epitaph/2026-12-11-cannbench-rescue.md) 为准；新文件不能用于宣称旧原件已恢复。
+这是包含 60 题基础候选、公开契约、测试与复盘证据的新重建版。完整项目、手动提交和复盘三个 ZIP 位于 `delivery/`，逐包及逐源码摘要见交付清单。旧交付文件及 SHA-256 仍以 [原恢复记录](../../../docs/epitaph/2026-12-11-cannbench-rescue.md) 为准；新文件不能用于宣称旧原件已恢复。
 
 ## 来源与校验
 
@@ -18,8 +18,26 @@ python -m unittest discover -s benchmarks/cannbench/rebuild-v2/tools -p 'test_*.
 
 ## 验证边界
 
-当前目录只有公开契约。后续候选源码、运行报告及打包结果必须分别记录，测试报告绑定源码摘要。CPU 解释器、缩形 Golden 比较和 CUDA 离线编译不能替代 950DT 实测。指导者首审、用户终审后才能进行官方提交。
+当前包含 60 题公开契约和 60 个导出的基础候选。Exp 完成真实退回、修订与附件闭环，其余按四批实现并留存审查记录。完整本地结果与源码 SHA-256 见 [统一验证](evidence/final-local-validation.json)，已观察失败与未覆盖范围见 [已知限制](evidence/known-limitations.md)。不能据此声称全部官方用例通过。CPU 解释器、缩形 Golden 比较和 CUDA 离线编译不能替代 950DT 实测。指导者首审、用户终审后才能进行官方提交。
 
 6749 分的版本、硬件、双集组成及 14000 目标边界见 [评分复核](evidence/scoring-assessment.md)。
 
 具体实施与检查点见 [任务清单](../../../openspec/changes/0005-cannbench-observer-runtime/tasks.md)。
+
+角色与首版范围见 [群协作角色](../../../docs/reference/cannbench-agent-roles.md)。静态工具 `python tools/audit_candidates.py --require-all` 核对导出覆盖、声明参数及部分禁止模式；它不证明数值、性能或目标设备兼容性。
+
+## 使用与交付
+
+在准备好 Torch、Triton、pytest、setuptools、wheel 和 build 的 Python 环境中：
+
+```bash
+cd benchmarks/cannbench/rebuild-v2
+python tools/verify_snapshot.py
+python tools/audit_candidates.py --require-all
+TRITON_INTERPRET=1 python -m pytest tests -q
+python -m build --wheel --no-isolation
+```
+
+三个包及摘要见 [交付目录](delivery/README.md)。手动提交包含 wheel 和候选源码，尚未上传官网。复盘包含真实最终回复、反馈、失败修订与实际框架补丁；不包含密钥、原始会话或私有推理。截图工具受阻，暂无图像。
+
+Codex 临时承担 R2 实现已经用户短期授权；长期仍以团队分工为目标，详见 [团队运行复盘](evidence/team-operation-reflection.md)。

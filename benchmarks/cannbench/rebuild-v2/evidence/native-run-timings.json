@@ -1,0 +1,265 @@
+{
+  "scope": "Native elapsed wall times only. Model wait/tool execution split unknown; unequal tasks, no runtime ranking.",
+  "runs": [
+    {
+      "id": "24e7c421-b467-4dc2-b259-c2b951d03489",
+      "status": "failed",
+      "created_at": 1796975945491,
+      "started_at": 1796975945488,
+      "completed_at": 1796975951127,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 5.639
+    },
+    {
+      "id": "94b5f92c-2750-4338-a549-144f0bc03f73",
+      "status": "completed",
+      "created_at": 1796975990071,
+      "started_at": 1796975990071,
+      "completed_at": 1796976003707,
+      "display_name": "OpenCode",
+      "adapter": "opencode",
+      "elapsed_seconds": 13.636
+    },
+    {
+      "id": "438b3d8e-3d8f-4e5c-999d-9536de47ee43",
+      "status": "failed",
+      "created_at": 1796976065752,
+      "started_at": 1796976065752,
+      "completed_at": 1796976069169,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 3.417
+    },
+    {
+      "id": "f1c3cb2f-f133-4ab3-b574-f1060ee90543",
+      "status": "failed",
+      "created_at": 1796976066998,
+      "started_at": 1796976066997,
+      "completed_at": 1796976075520,
+      "display_name": "DeepSeek Harness",
+      "adapter": "dsh",
+      "elapsed_seconds": 8.523
+    },
+    {
+      "id": "dadee378-77f0-421d-8960-71902a63a746",
+      "status": "completed",
+      "created_at": 1796976296699,
+      "started_at": 1796976296699,
+      "completed_at": 1796976335088,
+      "display_name": "DeepSeek Harness",
+      "adapter": "dsh",
+      "elapsed_seconds": 38.389
+    },
+    {
+      "id": "d35ff4d4-4e10-4138-ad10-33ec03f8beac",
+      "status": "completed",
+      "created_at": 1796976361911,
+      "started_at": 1796976361910,
+      "completed_at": 1796976974156,
+      "display_name": "OpenCode",
+      "adapter": "opencode",
+      "elapsed_seconds": 612.246
+    },
+    {
+      "id": "9b4695d7-cb1a-4484-812d-7543cbb6e5d9",
+      "status": "completed",
+      "created_at": 1796976468490,
+      "started_at": 1796976468490,
+      "completed_at": 1796976490780,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 22.29
+    },
+    {
+      "id": "f125b14c-2ab1-4cae-af5b-5930b773fbb2",
+      "status": "cancelled",
+      "created_at": 1796976654933,
+      "started_at": 1796976654933,
+      "completed_at": 1796977471274,
+      "display_name": "DeepSeek Harness",
+      "adapter": "dsh",
+      "elapsed_seconds": 816.341
+    },
+    {
+      "id": "8e8b0697-4850-4a5d-887f-6684b7c38d1d",
+      "status": "completed",
+      "created_at": 1796977024931,
+      "started_at": 1796977024930,
+      "completed_at": 1796977072393,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 47.463
+    },
+    {
+      "id": "d28acc19-0c8c-4c9b-84e5-201624d92151",
+      "status": "completed",
+      "created_at": 1796977125337,
+      "started_at": 1796977125337,
+      "completed_at": 1796977326131,
+      "display_name": "OpenCode",
+      "adapter": "opencode",
+      "elapsed_seconds": 200.794
+    },
+    {
+      "id": "dd485097-173c-4934-93c8-7a7900f7cd1e",
+      "status": "failed",
+      "created_at": 1796977404866,
+      "started_at": 1796977404928,
+      "completed_at": 1796977405231,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 0.303
+    },
+    {
+      "id": "70ec8959-d0ab-43de-bf46-06209fa98234",
+      "status": "completed",
+      "created_at": 1796977421720,
+      "started_at": 1796977421719,
+      "completed_at": 1796977463769,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 42.05
+    },
+    {
+      "id": "fac26db0-3f52-4b12-add5-7081a6982d6b",
+      "status": "failed",
+      "created_at": 1796977518972,
+      "started_at": 1796977518972,
+      "completed_at": 1796978419221,
+      "display_name": "OpenCode",
+      "adapter": "opencode",
+      "elapsed_seconds": 900.249
+    },
+    {
+      "id": "69346150-0ee8-4d9f-9eda-8caa522bada7",
+      "status": "failed",
+      "created_at": 1796977520143,
+      "started_at": 1796977520143,
+      "completed_at": 1796978420441,
+      "display_name": "DeepSeek Harness",
+      "adapter": "dsh",
+      "elapsed_seconds": 900.298
+    },
+    {
+      "id": "5e2d6ab6-ec63-4d04-b6c0-6888f20eb06c",
+      "status": "failed",
+      "created_at": 1796977611062,
+      "started_at": 1796977611069,
+      "completed_at": 1796977611127,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 0.058
+    },
+    {
+      "id": "3f6f5e96-2e60-433f-b31f-146883edbada",
+      "status": "completed",
+      "created_at": 1796978513918,
+      "started_at": 1796978513918,
+      "completed_at": 1796980115327,
+      "display_name": "OpenCode",
+      "adapter": "opencode",
+      "elapsed_seconds": 1601.409
+    },
+    {
+      "id": "2ceaf063-cb8c-4c6b-b6e8-9efefd705a34",
+      "status": "completed",
+      "created_at": 1796978518818,
+      "started_at": 1796978518818,
+      "completed_at": 1796980925069,
+      "display_name": "DeepSeek Harness",
+      "adapter": "dsh",
+      "elapsed_seconds": 2406.251
+    },
+    {
+      "id": "aec8aef9-2a74-4f3f-918f-5242b1bb7724",
+      "status": "completed",
+      "created_at": 1796978680823,
+      "started_at": 1796978680823,
+      "completed_at": 1796978694805,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 13.982
+    },
+    {
+      "id": "7fc3cca0-8590-40b0-a9cb-c9952465924e",
+      "status": "completed",
+      "created_at": 1796978836677,
+      "started_at": 1796978836674,
+      "completed_at": 1796979722573,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 885.899
+    },
+    {
+      "id": "ab20a4ce-1e0f-4087-8c5a-8fe3ccfb8ff8",
+      "status": "completed",
+      "created_at": 1796979856037,
+      "started_at": 1796979856037,
+      "completed_at": 1796980396677,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 540.64
+    },
+    {
+      "id": "bbb6fd73-9a27-4455-b9e2-a60aca39be71",
+      "status": "cancelled",
+      "created_at": 1796980007558,
+      "started_at": null,
+      "completed_at": 1796980387900,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": null
+    },
+    {
+      "id": "091e3470-0d33-4795-a7d3-11ea3e4de919",
+      "status": "completed",
+      "created_at": 1796980388100,
+      "started_at": 1796980388100,
+      "completed_at": 1796980763703,
+      "display_name": "OpenCode",
+      "adapter": "opencode",
+      "elapsed_seconds": 375.603
+    },
+    {
+      "id": "4e99c30a-8b0b-49c2-bba0-d0f7d401864c",
+      "status": "completed",
+      "created_at": 1796980789806,
+      "started_at": 1796980789806,
+      "completed_at": 1796981329246,
+      "display_name": "OpenCode",
+      "adapter": "opencode",
+      "elapsed_seconds": 539.44
+    },
+    {
+      "id": "49b95b8f-e7a2-4f48-a6e5-1e7404ec74be",
+      "status": "completed",
+      "created_at": 1796980970517,
+      "started_at": 1796980970517,
+      "completed_at": 1796981649093,
+      "display_name": "DeepSeek Harness",
+      "adapter": "dsh",
+      "elapsed_seconds": 678.576
+    },
+    {
+      "id": "b5fba694-3ee8-41ab-9d1b-6bcf499ab905",
+      "status": "completed",
+      "created_at": 1796980995462,
+      "started_at": 1796980995462,
+      "completed_at": 1796981233035,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 237.573
+    },
+    {
+      "id": "34dad1da-60a4-4e84-8a62-b70e76ea14c4",
+      "status": "completed",
+      "created_at": 1796981450593,
+      "started_at": 1796981450593,
+      "completed_at": 1796981540253,
+      "display_name": "Codex",
+      "adapter": "codex",
+      "elapsed_seconds": 89.66
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "command": "pnpm run test:gate",
+  "exit_code": 0,
+  "framework_source_head": "4470366d7ed5add18d52d73b794f3b4cbb34a687",
+  "scope": "Framework checks only; Python candidates have separate validation. No framework source changed since M3a.",
+  "frontend_passed": 222,
+  "rust_passed": 330,
+  "rust_ignored": 3,
+  "known_warnings": "15 ESLint warnings, no ESLint errors; existing ignored Rust tests and build warnings retained.",
+  "private_log_sha256": "c590eb5783b8b8c3b712b1012b28c199151b0a437bea74a6a9324f65dd8b541c",
+  "initial_attempt": "Stopped on a newly linked reflection document not yet copied into repository. Copied document, reran full gate successfully."
+}

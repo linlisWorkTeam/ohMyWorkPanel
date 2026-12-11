@@ -1,0 +1,1646 @@
+diff --git a/docs/how-to/local-task-cli.md b/docs/how-to/local-task-cli.md
+new file mode 100644
+index 0000000..b391372
+--- /dev/null
++++ b/docs/how-to/local-task-cli.md
+@@ -0,0 +1,18 @@
++# 本机管理员单任务入口
++
++`ohmyworkpanel-local-task` 供已拥有数据库与工作区文件访问权的本机管理员调用。它复用面板的 CLI adapter、上下文、原生 `task_runs`、阶段事件和完成处理。该入口使用当前用户的 CLI 登录态，不是 HTTP 服务，也不改变 Web Runner 的工作区隔离或凭据规则。
++
++```bash
++cargo build --manifest-path src-tauri/Cargo.toml --no-default-features --bin ohmyworkpanel-local-task
++OHMYWORKPANEL_CODEX_NATIVE_AUTH=1 src-tauri/target/debug/ohmyworkpanel-local-task \
++  --db /absolute/path/ohmyworkpanel.sqlite3 \
++  --group GROUP_ID --agent MEMBER_ID --prompt-file /absolute/path/task.txt
++```
++
++数据库必须已经初始化；群和活跃 Agent 必须已存在。命令创建一条新请求及其运行，在同一事务中领取该运行后才提交，因此 Web 调度器不会抢领它。已有队列不会被此进程消费，输出中的提及和审核指令不会自动扩展为新任务；后续派发由管理员明确调用。它遵守同 Agent 串行与群并发上限，拒绝忙碌的 Agent。
++
++凭据从当前用户 CLI 登录态或环境配置读取。Codex 使用 ChatGPT 登录时设置 `OHMYWORKPANEL_CODEX_NATIVE_AUTH=1`，不配置 API Key 代理路线。OpenCode/DeepSeek Harness 的模型和环境配置由管理员固定。调用前仅向子进程提供本任务需要的环境凭据，不把凭据写入任务文本或公开日志。
++
++命令输出运行 ID，结束时输出状态与 final 通道文本，失败返回非零退出码。Ctrl-C 或面板取消会通知真实 CLI 停止。记录可以通过既有群状态和只读 RSI 接口查询；跨进程逐 token WebSocket 推送暂不包含在此入口内，Web 界面需刷新读取。
++
++这是本机管理员操作能力，不授予远端群成员宿主执行权限。生产数据库、官方提交和目标硬件评测仍遵守各自审核流程。
+diff --git a/docs/reference/message-deliveries.md b/docs/reference/message-deliveries.md
+new file mode 100644
+index 0000000..a3d4b10
+--- /dev/null
++++ b/docs/reference/message-deliveries.md
+@@ -0,0 +1,11 @@
++# 消息附件交付
++
++附件绑定现有群消息，保存在应用的私有数据目录。消息只携带文件名、大小、SHA-256 和不透明 ID；下载请求不能指定服务器路径。
++
++`POST /api/groups/{group_id}/messages/{message_id}/attachments?name=文件名` 接收最多 64 MiB 的原始文件字节，要求管理员登录且能够访问该群。服务端计算摘要、保存不可覆盖的附件记录，并将附件描述追加到该消息。文件名只能是普通文件名，不允许目录分隔符或控制字符。
++
++`GET /api/groups/{group_id}/messages/{message_id}/attachments/{attachment_id}` 要求当前用户能够访问该群、消息仍引用此附件，而且服务端附件记录中的群与消息一致。下载前重新核对长度和 SHA-256，拒绝符号链接逃逸、非普通文件、损坏或跨消息引用。响应始终作为附件下载，浏览器不内联执行内容。
++
++消息 JSON 的 v1 文档增加可选 `attachments` 数组，旧的 `parts` 与 IPC 参数保持兼容，SQLite 表结构不变。聊天中的下载按钮在保存前再校验下载字节摘要。发布接口只登记文件与消息关联，不批准文件内容，也不替代指导者和用户审核。
++
++上传和下载验证应使用隔离数据目录，覆盖普通下载、内容损坏、路径/符号链接、无权限及跨群/跨消息引用。构建产物与附件存储不能进入公开 Git；需要公开备份的源码和脱敏报告仍按项目检查点提交。
+diff --git a/docs/reference/rsi-observer.md b/docs/reference/rsi-observer.md
+new file mode 100644
+index 0000000..a4fd875
+--- /dev/null
++++ b/docs/reference/rsi-observer.md
+@@ -0,0 +1,21 @@
++# ohMyRsiAgent 只读反馈观察
++
++ohMyRsiAgent 是底层读取模块，不是可领取任务的 Agent 或新建工作群。它没有模型配置、执行器、调度器或写回接口，也不会根据反馈自动批准、重试或修改实现。
++
++## 查询
++
++`GET /api/groups/{group_id}/rsi/snapshot` 使用现有登录 JWT，要求当前用户有该群访问权限。读取数据库时使用 SQLite 只读连接；权限校验和结果查询共享一个事务快照，不初始化数据库、不恢复任务。
++
++可选参数为 `limit`（默认 20，范围 1–50）、`beforeCreatedAt` 和 `beforeId`。翻页时后两项必须一起传入，取上一页最后一个运行的 `createdAt` 与 `id`；顺序为时间、ID 倒序。
++
++结果包含 `runtime: "ohMyRsiAgent"`、`readOnly: true`、`groupId`、`nativeRunCount`、`unlinkedMessageCount`、`runs` 和 `hasMore`。每条运行包括原生运行 ID、请求消息 ID、Agent ID、运行状态、输出消息 ID、已有审核状态、时间、赞/踩计数及最终回复文字。
++
++`nativeRunCount` 只统计真实 `task_runs` 数据。`unlinkedMessageCount` 包含未绑定运行的用户请求和通知消息，不能等同于任务桥数量，更不能当作运行成功次数。已有审核状态只是原样观察，不代表观察者批准了当前源码，也未自动建立源码摘要与测试证据的关联。
++
++只返回 final 通道，不返回 thinking、工具输出或 Agent 配置。超过 1048576 个字符的原始消息不展开；最终文字最多返回 16384 个字符，省略时 `contentOmitted` 为 true。完整消息仍通过既有受授权消息接口查询。
++
++无登录返回 401，无群访问权返回 403，不完整翻页游标返回 400。该路径没有写操作，POST/PUT/DELETE 不受支持。
++
++## 验证范围
++
++单元测试覆盖群隔离、失效成员、同时间翻页、通知不冒充原生任务、跨群输出引用、私有通道和配置排除、大消息省略及缺失数据库不创建。HTTP 灰度验证覆盖实际登录与无授权请求。该接口不证明 CLI 已执行、模型有自主学习能力或 CANNBench 已通过目标硬件验证。
+diff --git a/src-tauri/Cargo.lock b/src-tauri/Cargo.lock
+index f32bc30..3a26045 100644
+--- a/src-tauri/Cargo.lock
++++ b/src-tauri/Cargo.lock
+@@ -2537,6 +2537,7 @@ dependencies = [
+  "rusqlite",
+  "serde",
+  "serde_json",
++ "sha2",
+  "tauri",
+  "tauri-build",
+  "tauri-plugin-dialog",
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index ac40ebb..335a42c 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -22,9 +22,10 @@ chrono = { version = "0.4", features = ["serde"] }
+ rusqlite = { version = "0.32", features = ["bundled"] }
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
++sha2 = "0.10"
+ tauri = { version = "2.8.1", features = [], optional = true }
+ tauri-plugin-dialog = { version = "2.2.0", optional = true }
+-tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
++tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+ uuid = { version = "1", features = ["v4", "serde"] }
+ base64 = "0.22"
+ futures-util = "0.3"
+@@ -48,3 +49,7 @@ path = "src/main_server.rs"
+ [[bin]]
+ name = "ohmyworkpanel"
+ path = "src/main.rs"
++
++[[bin]]
++name = "ohmyworkpanel-local-task"
++path = "src/bin/local-task.rs"
+diff --git a/src-tauri/src/agents/local_tasks.rs b/src-tauri/src/agents/local_tasks.rs
+new file mode 100644
+index 0000000..22af3d8
+--- /dev/null
++++ b/src-tauri/src/agents/local_tasks.rs
+@@ -0,0 +1,146 @@
++//! One explicit native task for a local administrator, never a queue worker.
++
++#[cfg(test)]
++mod tests;
++
++use std::{
++    collections::{HashMap, HashSet},
++    path::{Path, PathBuf},
++    sync::{atomic::Ordering, Arc, Mutex},
++    time::Duration,
++};
++
++use crate::{
++    db::{self, AppResult},
++    event_sender::EventSender,
++    scheduler::{self, SchedulerState},
++};
++use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
++
++fn prepare(db_path: &Path, group_id: &str, agent_id: &str, prompt: &str) -> AppResult<String> {
++    if prompt.trim().is_empty() || prompt.len() > 1024 * 1024 {
++        return Err("任务文本为空或超过 1 MiB".into());
++    }
++    let mut conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
++        .map_err(|e| e.to_string())?;
++    conn.busy_timeout(Duration::from_secs(5))
++        .map_err(|e| e.to_string())?;
++    let tx = conn
++        .transaction_with_behavior(TransactionBehavior::Immediate)
++        .map_err(|e| e.to_string())?;
++    let group = db::get_group(&tx, group_id)?;
++    let (adapter, model): (String, Option<String>)=tx.query_row(
++        "SELECT p.adapter,p.model FROM members m JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1 AND m.group_id=?2 AND m.kind='agent' AND m.is_active=1",
++        params![agent_id,group_id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"找不到该群中的活跃 Agent".to_owned())?;
++    let settings = db::get_settings_from(&tx)?;
++    let (running,queued,busy):(i64,i64,i64)=tx.query_row(
++        "SELECT SUM(status='running'),SUM(status='queued'),SUM(status='running' AND agent_member_id=?2) FROM task_runs WHERE group_id=?1",
++        params![group_id,agent_id],|r|Ok((r.get::<_,Option<i64>>(0)?.unwrap_or(0),r.get::<_,Option<i64>>(1)?.unwrap_or(0),r.get::<_,Option<i64>>(2)?.unwrap_or(0)))).map_err(|e|e.to_string())?;
++    if queued > 0 || busy > 0 || running >= settings.max_concurrent_runs {
++        return Err("该群有待执行队列、Agent 忙碌或已达到并发上限".into());
++    }
++    let root = db::id();
++    let output = db::id();
++    let ts = db::now();
++    tx.execute("INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at) VALUES(?1,?2,?3,?4,'completed',?5)",params![root,group_id,group.owner_member_id,prompt,ts]).map_err(|e|e.to_string())?;
++    let run = db::create_task_run(&tx, group_id, &root, agent_id, None, 0)?;
++    tx.execute("INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES(?1,?2,?3,?4,'','streaming',?5)",params![output,group_id,agent_id,run,ts]).map_err(|e|e.to_string())?;
++    // The queued row is never visible outside this transaction.
++    tx.execute("UPDATE task_runs SET status='running',output_message_id=?1,started_at=?2,phase='starting',phase_updated_at=?2 WHERE id=?3",params![output,ts,run]).map_err(|e|e.to_string())?;
++    db::insert_run_event(&tx, &run, "started", "{}")?;
++    db::insert_run_event(&tx,&run,"dispatch_origin",&serde_json::json!({"origin":"local-admin-cli","adapter":adapter,"model":model,"queuePolicy":"new-task-only"}).to_string())?;
++    tx.commit().map_err(|e| e.to_string())?;
++    Ok(run)
++}
++
++fn state(db_path: PathBuf) -> SchedulerState {
++    SchedulerState {
++        db_path,
++        event_sender: EventSender::LocalTask,
++        cancellations: Arc::new(Mutex::new(HashMap::new())),
++        scheduling_groups: Arc::new(Mutex::new(HashSet::new())),
++        live_sessions: Arc::new(Mutex::new(HashMap::new())),
++    }
++}
++
++fn signal_cancellation(state: &SchedulerState, run: &str) {
++    if let Ok(tokens) = state.cancellations.lock() {
++        if let Some(token) = tokens.get(run) {
++            token.store(true, Ordering::SeqCst);
++        }
++    }
++}
++
++pub async fn run_cli() -> AppResult<()> {
++    let mut values = HashMap::new();
++    let mut args = std::env::args().skip(1);
++    while let Some(key) = args.next() {
++        if !matches!(
++            key.as_str(),
++            "--db" | "--group" | "--agent" | "--prompt-file"
++        ) || values.contains_key(&key)
++        {
++            return Err(
++                "用法：ohmyworkpanel-local-task --db PATH --group ID --agent ID --prompt-file PATH"
++                    .into(),
++            );
++        }
++        values.insert(key, args.next().ok_or("参数缺少值")?);
++    }
++    let get = |key: &str| {
++        values
++            .get(key)
++            .cloned()
++            .ok_or_else(|| format!("缺少参数 {key}"))
++    };
++    let db_path = PathBuf::from(get("--db")?);
++    let prompt = std::fs::read_to_string(get("--prompt-file")?).map_err(|e| e.to_string())?;
++    let run = prepare(&db_path, &get("--group")?, &get("--agent")?, &prompt)?;
++    crate::reload_cli_adapter_manifests();
++    let state = state(db_path.clone());
++    println!(
++        "{}",
++        serde_json::json!({"runId":run,"status":"running","origin":"local-admin-cli"})
++    );
++    let mut execution = Box::pin(scheduler::execute_run(state.clone(), run.clone()));
++    let mut interval = tokio::time::interval(Duration::from_millis(500));
++    loop {
++        tokio::select! {
++            biased;
++            _=&mut execution=>break,
++            signal=tokio::signal::ctrl_c()=> {
++                signal.map_err(|e|e.to_string())?;
++                if let Ok(conn)=db::open_db(&db_path) { let _=db::cancel_run(&conn,&run); }
++                signal_cancellation(&state,&run);
++            },
++            _=interval.tick()=> {
++                if let Ok(conn)=db::open_db(&db_path) {
++                    let cancelled=conn.query_row("SELECT status='cancelled' FROM task_runs WHERE id=?1",[&run],|r|r.get::<_,bool>(0)).unwrap_or(false);
++                    if cancelled { signal_cancellation(&state,&run); }
++                }
++            }
++        }
++    }
++    let conn = db::open_db(&db_path)?;
++    let (status, output, error): (String, Option<String>, Option<String>) = conn
++        .query_row(
++            "SELECT status,output_message_id,error_message FROM task_runs WHERE id=?1",
++            [&run],
++            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
++        )
++        .map_err(|e| e.to_string())?;
++    let content: String = conn
++        .query_row("SELECT content FROM messages WHERE id=?1", [&output], |r| {
++            r.get(0)
++        })
++        .unwrap_or_default();
++    println!(
++        "{}",
++        serde_json::json!({"runId":run,"status":status,"outputMessageId":output,"finalText":crate::message_content::extract_channel_text(&content,"final"),"error":error})
++    );
++    if status == "completed" {
++        Ok(())
++    } else {
++        Err(format!("任务终态：{status}"))
++    }
++}
+diff --git a/src-tauri/src/agents/local_tasks/tests.rs b/src-tauri/src/agents/local_tasks/tests.rs
+new file mode 100644
+index 0000000..02267f8
+--- /dev/null
++++ b/src-tauri/src/agents/local_tasks/tests.rs
+@@ -0,0 +1,54 @@
++use super::*;
++
++fn fixture() -> tempfile::NamedTempFile {
++    let file = tempfile::NamedTempFile::new().unwrap();
++    db::init_db(file.path()).unwrap();
++    let conn = db::open_db(file.path()).unwrap();
++    conn.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at) VALUES('g','G','.','u',1);
++        INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at) VALUES('u','g','user','User','','',1),('a','g','agent','Agent','','',1);
++        INSERT INTO agent_profiles(member_id,adapter,updated_at) VALUES('a','mock',1);").unwrap();
++    file
++}
++
++#[test]
++fn creates_claimed_run_without_exposing_queued_work() {
++    let file = fixture();
++    let run = prepare(file.path(), "g", "a", "test prompt").unwrap();
++    let conn = db::open_db(file.path()).unwrap();
++    let (status, output): (String, Option<String>) = conn
++        .query_row(
++            "SELECT status,output_message_id FROM task_runs WHERE id=?1",
++            [&run],
++            |r| Ok((r.get(0)?, r.get(1)?)),
++        )
++        .unwrap();
++    assert_eq!(status, "running");
++    assert!(output.is_some());
++    assert!(prepare(file.path(), "g", "a", "second").is_err());
++    let origin: String = conn
++        .query_row(
++            "SELECT payload FROM run_events WHERE run_id=?1 AND kind='dispatch_origin'",
++            [&run],
++            |r| r.get(0),
++        )
++        .unwrap();
++    assert!(origin.contains("local-admin-cli"));
++}
++
++#[test]
++fn rejects_other_members_and_leaves_existing_queue_untouched() {
++    let file = fixture();
++    assert!(prepare(file.path(), "g", "u", "not an agent").is_err());
++    assert!(prepare(file.path(), "other", "a", "wrong group").is_err());
++    let conn = db::open_db(file.path()).unwrap();
++    conn.execute("INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at) VALUES('m','g','u','queued request','completed',1)",[]).unwrap();
++    let queued = db::create_task_run(&conn, "g", "m", "a", None, 0).unwrap();
++    assert!(prepare(file.path(), "g", "a", "local request").is_err());
++    scheduler::schedule_group(state(file.path().to_path_buf()), "g".into());
++    let status: String = conn
++        .query_row("SELECT status FROM task_runs WHERE id=?1", [queued], |r| {
++            r.get(0)
++        })
++        .unwrap();
++    assert_eq!(status, "queued");
++}
+diff --git a/src-tauri/src/agents/mod.rs b/src-tauri/src/agents/mod.rs
+index b493d4b..64604ae 100644
+--- a/src-tauri/src/agents/mod.rs
++++ b/src-tauri/src/agents/mod.rs
+@@ -2,4 +2,5 @@
+ 
+ pub(crate) mod adapters;
+ pub mod agent_config;
++pub mod local_tasks;
+ pub mod model_catalog;
+diff --git a/src-tauri/src/bin/local-task.rs b/src-tauri/src/bin/local-task.rs
+new file mode 100644
+index 0000000..f70f2aa
+--- /dev/null
++++ b/src-tauri/src/bin/local-task.rs
+@@ -0,0 +1,7 @@
++#[tokio::main]
++async fn main() {
++    if let Err(error) = ohmyworkpanel_lib::agents::local_tasks::run_cli().await {
++        eprintln!("{error}");
++        std::process::exit(1);
++    }
++}
+diff --git a/src-tauri/src/chat/deliveries/mod.rs b/src-tauri/src/chat/deliveries/mod.rs
+new file mode 100644
+index 0000000..cda13dc
+--- /dev/null
++++ b/src-tauri/src/chat/deliveries/mod.rs
+@@ -0,0 +1,270 @@
++//! Immutable attachments bound to an authorized group message.
++
++#[cfg(test)]
++mod tests;
++pub mod web;
++
++use std::{
++    fs::{self, File, OpenOptions},
++    io::{Read, Write},
++    path::{Path, PathBuf},
++};
++
++use rusqlite::{params, Connection, OptionalExtension};
++use serde::{Deserialize, Serialize};
++use sha2::{Digest, Sha256};
++
++use crate::{
++    db::AppResult,
++    message_content::{ContentDoc, ContentPart},
++};
++
++pub const MAX_BYTES: usize = 64 * 1024 * 1024;
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "camelCase")]
++pub struct Attachment {
++    pub id: String,
++    pub name: String,
++    pub size: u64,
++    pub sha256: String,
++}
++
++#[derive(Serialize, Deserialize)]
++struct Record {
++    group_id: String,
++    message_id: String,
++    attachment: Attachment,
++}
++
++#[derive(Serialize)]
++#[serde(rename_all = "camelCase")]
++pub struct Download {
++    pub attachment: Attachment,
++    pub bytes: Vec<u8>,
++}
++
++fn digest(bytes: &[u8]) -> String {
++    format!("{:x}", Sha256::digest(bytes))
++}
++
++fn valid_id(id: &str) -> bool {
++    uuid::Uuid::parse_str(id).is_ok_and(|value| value.to_string() == id)
++}
++
++fn storage(db_path: &Path, create: bool) -> AppResult<PathBuf> {
++    let parent = db_path
++        .parent()
++        .ok_or("缺少应用数据目录")?
++        .canonicalize()
++        .map_err(|e| e.to_string())?;
++    let root = parent.join("message-deliveries");
++    if create && !root.exists() {
++        let mut builder = fs::DirBuilder::new();
++        #[cfg(unix)]
++        {
++            use std::os::unix::fs::DirBuilderExt;
++            builder.mode(0o700);
++        }
++        if let Err(error) = builder.create(&root) {
++            if error.kind() != std::io::ErrorKind::AlreadyExists {
++                return Err(error.to_string());
++            }
++        }
++    }
++    let metadata = fs::symlink_metadata(&root).map_err(|e| e.to_string())?;
++    if !metadata.is_dir()
++        || metadata.file_type().is_symlink()
++        || root.canonicalize().map_err(|e| e.to_string())? != root
++    {
++        return Err("附件存储目录无效".into());
++    }
++    Ok(root)
++}
++
++fn create_file(path: &Path, bytes: &[u8]) -> AppResult<()> {
++    let mut options = OpenOptions::new();
++    options.write(true).create_new(true);
++    #[cfg(unix)]
++    {
++        use std::os::unix::fs::OpenOptionsExt;
++        options.mode(0o600);
++    }
++    let mut file = options.open(path).map_err(|e| e.to_string())?;
++    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
++        let _ = fs::remove_file(path);
++        return Err(error.to_string());
++    }
++    Ok(())
++}
++
++fn read_file(root: &Path, name: &str, limit: usize) -> AppResult<Vec<u8>> {
++    let path = root.join(name);
++    if fs::symlink_metadata(&path)
++        .map_err(|e| e.to_string())?
++        .file_type()
++        .is_symlink()
++    {
++        return Err("附件不能是符号链接".into());
++    }
++    let file = File::open(&path).map_err(|e| e.to_string())?;
++    let metadata = file.metadata().map_err(|e| e.to_string())?;
++    if !metadata.is_file() || metadata.len() > limit as u64 {
++        return Err("附件类型或长度无效".into());
++    }
++    #[cfg(unix)]
++    {
++        use std::os::unix::fs::MetadataExt;
++        if metadata.nlink() != 1 {
++            return Err("附件不能有多个硬链接".into());
++        }
++    }
++    #[cfg(target_os = "linux")]
++    {
++        use std::os::fd::AsRawFd;
++        // Validate the opened descriptor, not a pre-open canonical path, so a
++        // concurrent symlink replacement cannot redirect the subsequent read.
++        let actual = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
++            .map_err(|e| e.to_string())?;
++        if actual != path {
++            return Err("附件描述符不在授权存储位置".into());
++        }
++    }
++    let mut bytes = Vec::new();
++    file.take(limit as u64 + 1)
++        .read_to_end(&mut bytes)
++        .map_err(|e| e.to_string())?;
++    if bytes.len() > limit {
++        return Err("附件超过大小上限".into());
++    }
++    Ok(bytes)
++}
++
++fn message_content(conn: &Connection, group: &str, message: &str) -> AppResult<String> {
++    conn.query_row(
++        "SELECT content FROM messages WHERE id=?1 AND group_id=?2",
++        params![message, group],
++        |row| row.get(0),
++    )
++    .optional()
++    .map_err(|e| e.to_string())?
++    .ok_or_else(|| "找不到授权消息".into())
++}
++
++pub fn publish(
++    db_path: &Path,
++    user: &str,
++    group: &str,
++    message: &str,
++    name: &str,
++    bytes: &[u8],
++) -> AppResult<Attachment> {
++    if name.is_empty()
++        || name.len() > 255
++        || matches!(name, "." | "..")
++        || name
++            .chars()
++            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
++        || bytes.len() > MAX_BYTES
++    {
++        return Err("文件名或附件大小无效".into());
++    }
++    let mut conn = crate::db::open_db(db_path)?;
++    let transaction = conn
++        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
++        .map_err(|e| e.to_string())?;
++    crate::db::require_admin(&transaction, user)?;
++    crate::db::require_group_access(&transaction, user, group)?;
++    let old = message_content(&transaction, group, message)?;
++    let mut doc = crate::message_content::parse_content_doc(&old).unwrap_or_else(|| ContentDoc {
++        v: 1,
++        parts: vec![ContentPart {
++            channel: "final".into(),
++            text: old,
++        }],
++        attachments: Vec::new(),
++    });
++    if doc.attachments.len() >= 20 {
++        return Err("单条消息最多 20 个附件".into());
++    }
++    let attachment = Attachment {
++        id: uuid::Uuid::new_v4().to_string(),
++        name: name.into(),
++        size: bytes.len() as u64,
++        sha256: digest(bytes),
++    };
++    let root = storage(db_path, true)?;
++    let payload = root.join(format!("{}.payload", attachment.id));
++    let record_path = root.join(format!("{}.json", attachment.id));
++    let record = Record {
++        group_id: group.into(),
++        message_id: message.into(),
++        attachment: attachment.clone(),
++    };
++    let mut payload_created = false;
++    let mut record_created = false;
++    let result = (|| {
++        create_file(&payload, bytes)?;
++        payload_created = true;
++        create_file(
++            &record_path,
++            &serde_json::to_vec(&record).map_err(|e| e.to_string())?,
++        )?;
++        record_created = true;
++        doc.attachments.push(attachment.clone());
++        let content = serde_json::to_string(&doc).map_err(|e| e.to_string())?;
++        transaction
++            .execute(
++                "UPDATE messages SET content=?1 WHERE id=?2 AND group_id=?3",
++                params![content, message, group],
++            )
++            .map_err(|e| e.to_string())?;
++        transaction.commit().map_err(|e| e.to_string())
++    })();
++    if let Err(error) = result {
++        if payload_created {
++            let _ = fs::remove_file(payload);
++        }
++        if record_created {
++            let _ = fs::remove_file(record_path);
++        }
++        return Err(error);
++    }
++    Ok(attachment)
++}
++
++pub fn download(
++    db_path: &Path,
++    group: &str,
++    message: &str,
++    attachment_id: &str,
++) -> AppResult<Download> {
++    if !valid_id(attachment_id) {
++        return Err("附件 ID 无效".into());
++    }
++    let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
++        .map_err(|e| e.to_string())?;
++    let content = message_content(&conn, group, message)?;
++    let doc = crate::message_content::parse_content_doc(&content).ok_or("消息没有附件")?;
++    let referenced = doc
++        .attachments
++        .iter()
++        .find(|item| item.id == attachment_id)
++        .ok_or("消息未引用此附件")?;
++    let root = storage(db_path, false)?;
++    let record: Record =
++        serde_json::from_slice(&read_file(&root, &format!("{attachment_id}.json"), 8192)?)
++            .map_err(|e| e.to_string())?;
++    if record.group_id != group || record.message_id != message || &record.attachment != referenced
++    {
++        return Err("附件与消息不匹配".into());
++    }
++    let bytes = read_file(&root, &format!("{attachment_id}.payload"), MAX_BYTES)?;
++    if bytes.len() as u64 != record.attachment.size || digest(&bytes) != record.attachment.sha256 {
++        return Err("附件完整性校验失败".into());
++    }
++    Ok(Download {
++        attachment: record.attachment,
++        bytes,
++    })
++}
+diff --git a/src-tauri/src/chat/deliveries/tests.rs b/src-tauri/src/chat/deliveries/tests.rs
+new file mode 100644
+index 0000000..7b5d43d
+--- /dev/null
++++ b/src-tauri/src/chat/deliveries/tests.rs
+@@ -0,0 +1,106 @@
++use super::*;
++
++fn fixture() -> tempfile::TempDir {
++    let directory = tempfile::tempdir().unwrap();
++    let path = directory.path().join("panel.sqlite3");
++    crate::db::init_db(&path).unwrap();
++    let conn = crate::db::open_db(&path).unwrap();
++    conn.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at) VALUES('g','G','.','u',1),('other','Other','.','v',1);
++        INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at) VALUES('u','g','user','User','','',1),('v','other','user','Other','','',1);
++        INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at) VALUES('m','g','u','delivery','completed',1),('second','g','u','second','completed',1),('foreign','other','v','foreign','completed',1);").unwrap();
++    directory
++}
++
++#[test]
++fn roundtrip_is_bound_to_message_and_preserves_streaming_updates() {
++    let directory = fixture();
++    let path = directory.path().join("panel.sqlite3");
++    let item = publish(
++        &path,
++        "seed-user-root",
++        "g",
++        "m",
++        "完整项目.zip",
++        b"archive bytes",
++    )
++    .unwrap();
++    let got = download(&path, "g", "m", &item.id).unwrap();
++    assert_eq!(got.bytes, b"archive bytes");
++    assert_eq!(got.attachment, item);
++    assert_eq!(item.sha256, digest(b"archive bytes"));
++    let conn = crate::db::open_db(&path).unwrap();
++    let content = message_content(&conn, "g", "m").unwrap();
++    let updated = crate::message_content::apply_channel_delta(&content, "final", " revised", false);
++    assert_eq!(
++        crate::message_content::parse_content_doc(&updated)
++            .unwrap()
++            .attachments,
++        vec![item.clone()]
++    );
++    let listed = crate::message_content::project_content_for_list(&updated);
++    assert_eq!(
++        crate::message_content::parse_content_doc(&listed.content)
++            .unwrap()
++            .attachments,
++        vec![item.clone()]
++    );
++    assert!(download(&path, "g", "second", &item.id).is_err());
++    // Even a forged reference in another message cannot change the server binding.
++    conn.execute(
++        "UPDATE messages SET content=?1 WHERE id IN ('second','foreign')",
++        [content],
++    )
++    .unwrap();
++    assert!(download(&path, "g", "second", &item.id).is_err());
++    assert!(download(&path, "other", "foreign", &item.id).is_err());
++}
++
++#[test]
++fn rejects_unsafe_names_non_admin_publish_and_corrupt_payload() {
++    let directory = fixture();
++    let path = directory.path().join("panel.sqlite3");
++    for name in [
++        "../file.zip",
++        "folder/file.zip",
++        "folder\\file.zip",
++        "bad\r\nname",
++        "",
++    ] {
++        assert!(publish(&path, "seed-user-root", "g", "m", name, b"x").is_err());
++    }
++    assert!(publish(&path, "unknown", "g", "m", "x.zip", b"x").is_err());
++    assert!(download(&path, "g", "m", "../../outside").is_err());
++    let item = publish(&path, "seed-user-root", "g", "m", "x.zip", b"original").unwrap();
++    fs::write(
++        storage(&path, false)
++            .unwrap()
++            .join(format!("{}.payload", item.id)),
++        b"modified",
++    )
++    .unwrap();
++    assert!(download(&path, "g", "m", &item.id).is_err());
++}
++
++#[cfg(unix)]
++#[test]
++fn rejects_payload_symlink_hardlink_and_storage_symlink() {
++    use std::os::unix::fs::symlink;
++    let directory = fixture();
++    let path = directory.path().join("panel.sqlite3");
++    let item = publish(&path, "seed-user-root", "g", "m", "x.zip", b"outside bytes").unwrap();
++    let payload = storage(&path, false)
++        .unwrap()
++        .join(format!("{}.payload", item.id));
++    let outside = directory.path().join("outside");
++    fs::write(&outside, b"outside bytes").unwrap();
++    fs::remove_file(&payload).unwrap();
++    symlink(&outside, &payload).unwrap();
++    assert!(download(&path, "g", "m", &item.id).is_err());
++    fs::remove_file(&payload).unwrap();
++    fs::hard_link(&outside, &payload).unwrap();
++    assert!(download(&path, "g", "m", &item.id).is_err());
++    let other = fixture();
++    let other_path = other.path().join("panel.sqlite3");
++    symlink(directory.path(), other.path().join("message-deliveries")).unwrap();
++    assert!(publish(&other_path, "seed-user-root", "g", "m", "x.zip", b"x").is_err());
++}
+diff --git a/src-tauri/src/chat/deliveries/web.rs b/src-tauri/src/chat/deliveries/web.rs
+new file mode 100644
+index 0000000..cff1ff5
+--- /dev/null
++++ b/src-tauri/src/chat/deliveries/web.rs
+@@ -0,0 +1,117 @@
++use std::sync::Arc;
++
++use axum::{
++    body::Bytes,
++    extract::{DefaultBodyLimit, Path, Query, State},
++    http::{header, HeaderMap, HeaderValue, StatusCode},
++    routing::{get, post},
++    Json, Router,
++};
++use serde::Deserialize;
++
++use super::{Attachment, MAX_BYTES};
++use crate::web::{AppState, ClaimsExtractor};
++
++pub fn routes() -> Router<Arc<AppState>> {
++    Router::new()
++        .route(
++            "/api/groups/{group_id}/messages/{message_id}/attachments",
++            post(upload),
++        )
++        .route(
++            "/api/groups/{group_id}/messages/{message_id}/attachments/{attachment_id}",
++            get(download),
++        )
++        .layer(DefaultBodyLimit::max(MAX_BYTES))
++}
++
++#[derive(Deserialize)]
++struct UploadQuery {
++    name: String,
++}
++
++fn authorize(
++    state: &AppState,
++    user: &str,
++    group: &str,
++    administrator: bool,
++) -> Result<(), (StatusCode, String)> {
++    let conn = crate::db::open_db(&state.db_path)
++        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "读取授权失败".into()))?;
++    crate::db::require_group_access(&conn, user, group)
++        .map_err(|_| (StatusCode::FORBIDDEN, "无权访问该群组".into()))?;
++    if administrator {
++        crate::db::require_admin(&conn, user)
++            .map_err(|_| (StatusCode::FORBIDDEN, "发布附件需要管理员权限".into()))?;
++    }
++    Ok(())
++}
++
++async fn upload(
++    State(state): State<Arc<AppState>>,
++    ClaimsExtractor(claims): ClaimsExtractor,
++    Path((group, message)): Path<(String, String)>,
++    Query(query): Query<UploadQuery>,
++    bytes: Bytes,
++) -> Result<Json<Attachment>, (StatusCode, String)> {
++    authorize(&state, &claims.sub, &group, true)?;
++    let attachment = super::publish(
++        &state.db_path,
++        &claims.sub,
++        &group,
++        &message,
++        &query.name,
++        &bytes,
++    )
++    .map_err(|_| {
++        (
++            StatusCode::BAD_REQUEST,
++            "附件发布失败：请核对消息、文件名、大小与存储状态".into(),
++        )
++    })?;
++    let event = serde_json::json!({"kind":"message_updated","groupId":group,"messageId":message});
++    let _ = state.tx.send(event.to_string());
++    Ok(Json(attachment))
++}
++
++async fn download(
++    State(state): State<Arc<AppState>>,
++    ClaimsExtractor(claims): ClaimsExtractor,
++    Path((group, message, id)): Path<(String, String, String)>,
++) -> Result<(HeaderMap, Vec<u8>), (StatusCode, String)> {
++    authorize(&state, &claims.sub, &group, false)?;
++    let download = super::download(&state.db_path, &group, &message, &id)
++        .map_err(|_| (StatusCode::NOT_FOUND, "附件不可用或完整性校验失败".into()))?;
++    let encoded: String = download
++        .attachment
++        .name
++        .bytes()
++        .map(|byte| format!("%{byte:02X}"))
++        .collect();
++    let mut headers = HeaderMap::new();
++    headers.insert(
++        header::CONTENT_TYPE,
++        HeaderValue::from_static("application/octet-stream"),
++    );
++    headers.insert(
++        header::CONTENT_DISPOSITION,
++        HeaderValue::from_str(&format!(
++            "attachment; filename=\"download\"; filename*=UTF-8''{encoded}"
++        ))
++        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "文件名编码失败".into()))?,
++    );
++    headers.insert(
++        header::CACHE_CONTROL,
++        HeaderValue::from_static("private, no-store"),
++    );
++    headers.insert(
++        "X-Content-Type-Options",
++        HeaderValue::from_static("nosniff"),
++    );
++    headers.insert(
++        "X-Content-SHA256",
++        HeaderValue::from_str(&download.attachment.sha256)
++            .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "摘要无效".into()))?,
++    );
++    Ok((headers, download.bytes))
++}
+diff --git a/src-tauri/src/chat/mod.rs b/src-tauri/src/chat/mod.rs
+new file mode 100644
+index 0000000..75ef25b
+--- /dev/null
++++ b/src-tauri/src/chat/mod.rs
+@@ -0,0 +1,3 @@
++//! Chat delivery capabilities shared by desktop IPC and the Web API.
++
++pub mod deliveries;
+diff --git a/src-tauri/src/commands/chat.rs b/src-tauri/src/commands/chat.rs
+index 43789dc..d214707 100644
+--- a/src-tauri/src/commands/chat.rs
++++ b/src-tauri/src/commands/chat.rs
+@@ -4,6 +4,16 @@
+ 
+ use super::*;
+ 
++#[tauri::command]
++pub fn download_message_attachment(
++    group_id: String,
++    message_id: String,
++    attachment_id: String,
++    state: State<'_, AppState>,
++) -> AppResult<crate::chat::deliveries::Download> {
++    crate::chat::deliveries::download(&state.db_path, &group_id, &message_id, &attachment_id)
++}
++
+ #[tauri::command]
+ pub fn list_messages_before(
+     group_id: String,
+diff --git a/src-tauri/src/event_sender.rs b/src-tauri/src/event_sender.rs
+index da0a62a..ac026b0 100644
+--- a/src-tauri/src/event_sender.rs
++++ b/src-tauri/src/event_sender.rs
+@@ -6,6 +6,8 @@ pub enum EventSender {
+     #[cfg(feature = "gui")]
+     Tauri(tauri::AppHandle),
+     Web(tokio::sync::broadcast::Sender<String>),
++    /// Explicit local administrator invocation; never consumes shared queues.
++    LocalTask,
+ }
+ 
+ impl fmt::Debug for EventSender {
+@@ -14,6 +16,7 @@ impl fmt::Debug for EventSender {
+             #[cfg(feature = "gui")]
+             EventSender::Tauri(_) => write!(f, "EventSender::Tauri"),
+             EventSender::Web(_) => write!(f, "EventSender::Web"),
++            EventSender::LocalTask => write!(f, "EventSender::LocalTask"),
+         }
+     }
+ }
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 0ee5112..65d2d57 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -1,5 +1,6 @@
+ pub mod accounts;
+ pub mod agents;
++pub mod chat;
+ pub mod operations;
+ 
+ // Compatibility re-exports preserve existing Rust paths while the filesystem is
+@@ -99,6 +100,7 @@ pub fn run() {
+             commands::get_group_state,
+             commands::list_messages_before,
+             commands::get_message_channel_part,
++            commands::download_message_attachment,
+             commands::get_runtime_settings,
+             commands::update_runtime_settings,
+             commands::create_group,
+diff --git a/src-tauri/src/message_content.rs b/src-tauri/src/message_content.rs
+index cf2ffae..3f6c290 100644
+--- a/src-tauri/src/message_content.rs
++++ b/src-tauri/src/message_content.rs
+@@ -11,6 +11,8 @@ pub struct ContentPart {
+ pub struct ContentDoc {
+     pub v: u32,
+     pub parts: Vec<ContentPart>,
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub attachments: Vec<crate::chat::deliveries::Attachment>,
+ }
+ 
+ pub fn parse_content_doc(existing: &str) -> Option<ContentDoc> {
+@@ -41,6 +43,7 @@ pub fn apply_channel_delta(existing: &str, channel: &str, delta: &str, replace:
+         None if existing.trim().is_empty() => ContentDoc {
+             v: 1,
+             parts: Vec::new(),
++            attachments: Vec::new(),
+         },
+         None => ContentDoc {
+             v: 1,
+@@ -48,6 +51,7 @@ pub fn apply_channel_delta(existing: &str, channel: &str, delta: &str, replace:
+                 channel: "final".into(),
+                 text: existing.to_string(),
+             }],
++            attachments: Vec::new(),
+         },
+     };
+     if let Some(part) = doc.parts.iter_mut().find(|p| p.channel == channel) {
+@@ -123,12 +127,14 @@ pub fn project_content_for_list(content: &str) -> ListContentProjection {
+                 serde_json::to_string(&ContentDoc {
+                     v: 1,
+                     parts: finals,
++                    attachments: doc.attachments,
+                 })
+                 .unwrap_or_else(|_| content.to_string())
+             } else {
+                 serde_json::to_string(&ContentDoc {
+                     v: 1,
+                     parts: finals,
++                    attachments: doc.attachments,
+                 })
+                 .unwrap_or_else(|_| {
+                     // Fallback: plain final text if any.
+diff --git a/src-tauri/src/operations/mod.rs b/src-tauri/src/operations/mod.rs
+index 5c325f6..7dbb068 100644
+--- a/src-tauri/src/operations/mod.rs
++++ b/src-tauri/src/operations/mod.rs
+@@ -5,3 +5,4 @@ pub mod logger;
+ pub mod metrics;
+ pub mod ops;
+ pub mod release_drain;
++pub mod rsi;
+diff --git a/src-tauri/src/operations/rsi/mod.rs b/src-tauri/src/operations/rsi/mod.rs
+new file mode 100644
+index 0000000..5161c31
+--- /dev/null
++++ b/src-tauri/src/operations/rsi/mod.rs
+@@ -0,0 +1,159 @@
++//! Read-only feedback projection. This module has no scheduler or model client.
++
++pub mod web;
++
++#[cfg(test)]
++mod tests;
++
++use std::path::Path;
++
++use rusqlite::{params, Connection, OpenFlags};
++use serde::{Deserialize, Serialize};
++
++#[derive(Debug, Default, Deserialize)]
++#[serde(rename_all = "camelCase")]
++pub struct ObservationQuery {
++    pub limit: Option<i64>,
++    pub before_created_at: Option<i64>,
++    pub before_id: Option<String>,
++}
++
++#[derive(Debug)]
++pub enum ObservationError {
++    Forbidden,
++    NotFound,
++    InvalidCursor,
++    Database(String),
++}
++
++impl From<rusqlite::Error> for ObservationError {
++    fn from(error: rusqlite::Error) -> Self {
++        Self::Database(error.to_string())
++    }
++}
++
++#[derive(Debug, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub struct Observation {
++    pub runtime: &'static str,
++    pub read_only: bool,
++    pub group_id: String,
++    pub native_run_count: i64,
++    pub unlinked_message_count: i64,
++    pub runs: Vec<ObservedRun>,
++    pub has_more: bool,
++}
++
++#[derive(Debug, Serialize)]
++#[serde(rename_all = "camelCase")]
++pub struct ObservedRun {
++    pub id: String,
++    pub root_message_id: String,
++    pub agent_member_id: String,
++    pub status: String,
++    pub output_message_id: Option<String>,
++    pub review_status: Option<String>,
++    pub created_at: i64,
++    pub started_at: Option<i64>,
++    pub completed_at: Option<i64>,
++    pub feedback_up: i64,
++    pub feedback_down: i64,
++    pub final_text: String,
++    pub content_omitted: bool,
++}
++
++/// Authorization and all reads share one SQLite snapshot. Opening an observer
++/// cannot create/migrate the database, recover tasks, or write feedback.
++pub fn observe(
++    path: &Path,
++    user_id: &str,
++    group_id: &str,
++    query: ObservationQuery,
++) -> Result<Observation, ObservationError> {
++    if query.before_created_at.is_some() != query.before_id.is_some() {
++        return Err(ObservationError::InvalidCursor);
++    }
++    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
++    let transaction = connection.transaction()?;
++    crate::db::require_group_access(&transaction, user_id, group_id)
++        .map_err(|_| ObservationError::Forbidden)?;
++    let exists: bool = transaction.query_row(
++        "SELECT EXISTS(SELECT 1 FROM groups WHERE id=?1)",
++        [group_id],
++        |row| row.get(0),
++    )?;
++    if !exists {
++        return Err(ObservationError::NotFound);
++    }
++    let native_run_count = transaction.query_row(
++        "SELECT COUNT(*) FROM task_runs WHERE group_id=?1",
++        [group_id],
++        |row| row.get(0),
++    )?;
++    // Unlinked includes human requests and bridge notices; do not label every
++    // such message as a bridge event or count it as a completed execution.
++    let unlinked_message_count = transaction.query_row(
++        "SELECT COUNT(*) FROM messages WHERE group_id=?1 AND parent_run_id IS NULL",
++        [group_id],
++        |row| row.get(0),
++    )?;
++    let limit = query.limit.unwrap_or(20).clamp(1, 50) as usize;
++    let mut statement = transaction.prepare(
++        "SELECT r.id,r.root_message_id,r.agent_member_id,r.status,m.id,
++                r.review_status,r.created_at,r.started_at,r.completed_at,
++                (SELECT COUNT(*) FROM message_feedback f WHERE f.message_id=m.id AND f.vote='up'),
++                (SELECT COUNT(*) FROM message_feedback f WHERE f.message_id=m.id AND f.vote='down'),
++                CASE WHEN length(m.content)<=1048576 THEN m.content END,
++                COALESCE(length(m.content)>1048576,0)
++         FROM task_runs r
++         LEFT JOIN messages m ON m.id=r.output_message_id AND m.group_id=r.group_id
++         WHERE r.group_id=?1 AND (?2 IS NULL OR r.created_at<?2 OR (r.created_at=?2 AND r.id<?3))
++         ORDER BY r.created_at DESC,r.id DESC LIMIT ?4",
++    )?;
++    let mut runs = statement
++        .query_map(
++            params![
++                group_id,
++                query.before_created_at,
++                query.before_id,
++                limit + 1
++            ],
++            |row| {
++                let content: Option<String> = row.get(11)?;
++                let full = crate::message_content::extract_channel_text(
++                    content.as_deref().unwrap_or_default(),
++                    "final",
++                );
++                let mut characters = full.chars();
++                let final_text: String = characters.by_ref().take(16384).collect();
++                let truncated = characters.next().is_some();
++                Ok(ObservedRun {
++                    id: row.get(0)?,
++                    root_message_id: row.get(1)?,
++                    agent_member_id: row.get(2)?,
++                    status: row.get(3)?,
++                    output_message_id: row.get(4)?,
++                    review_status: row.get(5)?,
++                    created_at: row.get(6)?,
++                    started_at: row.get(7)?,
++                    completed_at: row.get(8)?,
++                    feedback_up: row.get(9)?,
++                    feedback_down: row.get(10)?,
++                    final_text,
++                    content_omitted: row.get::<_, bool>(12)? || truncated,
++                })
++            },
++        )?
++        .collect::<Result<Vec<_>, _>>()?;
++    let has_more = runs.len() > limit;
++    runs.truncate(limit);
++    Ok(Observation {
++        runtime: "ohMyRsiAgent",
++        read_only: true,
++        group_id: group_id.into(),
++        native_run_count,
++        unlinked_message_count,
++        runs,
++        has_more,
++    })
++}
+diff --git a/src-tauri/src/operations/rsi/tests.rs b/src-tauri/src/operations/rsi/tests.rs
+new file mode 100644
+index 0000000..cf292a2
+--- /dev/null
++++ b/src-tauri/src/operations/rsi/tests.rs
+@@ -0,0 +1,160 @@
++use super::*;
++
++fn fixture() -> tempfile::NamedTempFile {
++    let file = tempfile::NamedTempFile::new().unwrap();
++    crate::db::init_db(file.path()).unwrap();
++    let conn = crate::db::open_db(file.path()).unwrap();
++    conn.execute_batch(
++        "INSERT INTO users(id,username,password_hash,created_at,is_admin) VALUES('reader','reader','x',1,0);
++         INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at) VALUES('g','G','.','human',1),('other','Other','.','outsider',1);
++         INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
++         VALUES('human','g','user','Reader','','',1,'reader'),('agent','g','agent','Worker','','',1,NULL),('outsider','other','user','Other','','',1,NULL);
++         INSERT INTO agent_profiles(member_id,adapter,updated_at,api_key) VALUES('agent','mock',1,'fixture-secret-never-project');
++         INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at,parent_run_id)
++         VALUES('request','g','human','task','completed',1,NULL),
++               ('answer','g','agent','{\"v\":1,\"parts\":[{\"channel\":\"thinking\",\"text\":\"private-channel\"},{\"channel\":\"artifact\",\"text\":\"raw-tool-output\"},{\"channel\":\"final\",\"text\":\"candidate ready\"}]}','completed',2,'r2'),
++               ('notice','other','outsider','bridge notice only','completed',1,NULL);
++         INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,status,output_message_id,created_at,started_at,completed_at,review_status)
++         VALUES('r1','g','request','agent','failed',NULL,2,2,3,'rejected'),
++               ('r2','g','request','agent','completed','answer',2,2,3,'pending');
++         INSERT INTO message_feedback(message_id,member_id,vote,created_at) VALUES('answer','human','down',4);",
++    ).unwrap();
++    file
++}
++
++#[test]
++fn projects_real_runs_and_feedback_without_private_channels_or_credentials() {
++    let file = fixture();
++    let result = observe(file.path(), "reader", "g", ObservationQuery::default()).unwrap();
++    assert!(result.read_only);
++    assert_eq!(result.native_run_count, 2);
++    assert_eq!(result.unlinked_message_count, 1);
++    assert_eq!(result.runs[0].id, "r2");
++    assert_eq!(result.runs[0].final_text, "candidate ready");
++    assert_eq!(result.runs[0].feedback_down, 1);
++    assert_eq!(result.runs[0].review_status.as_deref(), Some("pending"));
++    let json = serde_json::to_string(&result).unwrap();
++    for excluded in [
++        "fixture-secret",
++        "private-channel",
++        "raw-tool-output",
++        "apiKey",
++    ] {
++        assert!(!json.contains(excluded));
++    }
++}
++
++#[test]
++fn denies_unlinked_and_inactive_users_and_does_not_invent_runs_from_notices() {
++    let file = fixture();
++    assert!(matches!(
++        observe(file.path(), "reader", "other", ObservationQuery::default()),
++        Err(ObservationError::Forbidden)
++    ));
++    let empty = observe(
++        file.path(),
++        "seed-user-root",
++        "other",
++        ObservationQuery::default(),
++    )
++    .unwrap();
++    assert_eq!(empty.native_run_count, 0);
++    assert_eq!(empty.unlinked_message_count, 1);
++    assert!(empty.runs.is_empty());
++    let conn = crate::db::open_db(file.path()).unwrap();
++    conn.execute("UPDATE members SET is_active=0 WHERE id='human'", [])
++        .unwrap();
++    assert!(matches!(
++        observe(file.path(), "reader", "g", ObservationQuery::default()),
++        Err(ObservationError::Forbidden)
++    ));
++}
++
++#[test]
++fn pagination_handles_timestamp_ties_and_rejects_incomplete_cursor() {
++    let file = fixture();
++    let first = observe(
++        file.path(),
++        "reader",
++        "g",
++        ObservationQuery {
++            limit: Some(1),
++            ..Default::default()
++        },
++    )
++    .unwrap();
++    assert!(first.has_more);
++    let second = observe(
++        file.path(),
++        "reader",
++        "g",
++        ObservationQuery {
++            limit: Some(1),
++            before_created_at: Some(first.runs[0].created_at),
++            before_id: Some(first.runs[0].id.clone()),
++        },
++    )
++    .unwrap();
++    assert_eq!(second.runs[0].id, "r1");
++    assert!(!second.has_more);
++    assert!(matches!(
++        observe(
++            file.path(),
++            "reader",
++            "g",
++            ObservationQuery {
++                before_id: Some("r2".into()),
++                ..Default::default()
++            }
++        ),
++        Err(ObservationError::InvalidCursor)
++    ));
++}
++
++#[test]
++fn does_not_read_cross_group_output_or_write_missing_database() {
++    let file = fixture();
++    assert!(matches!(
++        observe(
++            file.path(),
++            "seed-user-root",
++            "missing",
++            ObservationQuery::default()
++        ),
++        Err(ObservationError::NotFound)
++    ));
++    let conn = crate::db::open_db(file.path()).unwrap();
++    conn.execute(
++        "UPDATE task_runs SET output_message_id='notice' WHERE id='r2'",
++        [],
++    )
++    .unwrap();
++    let result = observe(file.path(), "reader", "g", ObservationQuery::default()).unwrap();
++    assert!(result.runs[0].output_message_id.is_none());
++    assert!(result.runs[0].final_text.is_empty());
++    let directory = tempfile::tempdir().unwrap();
++    let missing = directory.path().join("missing.sqlite3");
++    assert!(matches!(
++        observe(&missing, "reader", "g", ObservationQuery::default()),
++        Err(ObservationError::Database(_))
++    ));
++    assert!(!missing.exists());
++}
++
++#[test]
++fn large_structured_content_is_omitted_without_leaking_channels() {
++    let file = fixture();
++    let conn = crate::db::open_db(file.path()).unwrap();
++    let content =
++        serde_json::json!({"v":1,"parts":[{"channel":"thinking","text":"x".repeat(1048577)}]})
++            .to_string();
++    conn.execute(
++        "UPDATE messages SET content=?1 WHERE id='answer'",
++        [content],
++    )
++    .unwrap();
++    let result = observe(file.path(), "reader", "g", ObservationQuery::default()).unwrap();
++    assert!(result.runs[0].content_omitted);
++    assert!(result.runs[0].final_text.is_empty());
++    assert_eq!(result.runs[0].review_status.as_deref(), Some("pending"));
++}
+diff --git a/src-tauri/src/operations/rsi/web.rs b/src-tauri/src/operations/rsi/web.rs
+new file mode 100644
+index 0000000..d5b41a4
+--- /dev/null
++++ b/src-tauri/src/operations/rsi/web.rs
+@@ -0,0 +1,41 @@
++use std::sync::Arc;
++
++use axum::{
++    extract::{Path, Query, State},
++    http::StatusCode,
++    routing::get,
++    Json, Router,
++};
++
++use crate::web::{AppState, ClaimsExtractor};
++
++use super::{observe, Observation, ObservationError, ObservationQuery};
++
++pub fn routes() -> Router<Arc<AppState>> {
++    Router::new().route("/api/groups/{group_id}/rsi/snapshot", get(snapshot))
++}
++
++async fn snapshot(
++    State(state): State<Arc<AppState>>,
++    ClaimsExtractor(claims): ClaimsExtractor,
++    Path(group_id): Path<String>,
++    Query(query): Query<ObservationQuery>,
++) -> Result<Json<Observation>, (StatusCode, String)> {
++    observe(&state.db_path, &claims.sub, &group_id, query)
++        .map(Json)
++        .map_err(|error| match error {
++            ObservationError::Forbidden => (StatusCode::FORBIDDEN, "无权访问该群组。".into()),
++            ObservationError::NotFound => (StatusCode::NOT_FOUND, "找不到群聊。".into()),
++            ObservationError::InvalidCursor => (
++                StatusCode::BAD_REQUEST,
++                "beforeCreatedAt 与 beforeId 必须同时提供。".into(),
++            ),
++            ObservationError::Database(error) => {
++                eprintln!("RSI snapshot read failed: {error}");
++                (
++                    StatusCode::INTERNAL_SERVER_ERROR,
++                    "读取反馈快照失败。".into(),
++                )
++            }
++        })
++}
+diff --git a/src-tauri/src/scheduler.rs b/src-tauri/src/scheduler.rs
+index 812e22b..760c8a7 100644
+--- a/src-tauri/src/scheduler.rs
++++ b/src-tauri/src/scheduler.rs
+@@ -164,6 +164,9 @@ pub(crate) fn plan_queued_starts(
+ }
+ 
+ pub fn schedule_group(state: SchedulerState, group_id: String) {
++    if matches!(state.event_sender, EventSender::LocalTask) {
++        return;
++    }
+     let inserted = {
+         let Ok(mut guard) = state.scheduling_groups.lock() else {
+             return;
+@@ -530,7 +533,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
+     })
+ }
+ 
+-async fn execute_run(state: SchedulerState, run_id: String) {
++pub(crate) async fn execute_run(state: SchedulerState, run_id: String) {
+     let context = match get_execution_context(&state, &run_id) {
+         Ok(v) => {
+             emit_phase(&state, &v.group.id, &run_id, "preparing");
+@@ -1228,7 +1231,7 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
+             );
+         }
+         crate::marketing::on_run_terminal(state, run_id, false, Some(error));
+-        if changed {
++        if changed && !matches!(state.event_sender, EventSender::LocalTask) {
+             if let Some((route_group_id, routed_runs)) =
+                 crate::routing::route_failed_run(state, run_id, error)
+             {
+@@ -1327,7 +1330,8 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
+         let members = get_members(&conn, &context.group.id)?;
+         let mut reviewer_id = None;
+         for m in &members {
+-            if m.kind == "agent"
++            if !matches!(state.event_sender, EventSender::LocalTask)
++                && m.kind == "agent"
+                 && m.is_active
+                 && m.id != context.agent.id
+                 && content.contains(&format!("!review @{}", m.display_name))
+@@ -1437,6 +1441,9 @@ async fn delegate_from_admin(
+     context: &ExecutionContext,
+     output_message_id: &str,
+ ) {
++    if matches!(state.event_sender, EventSender::LocalTask) {
++        return;
++    }
+     let created = (|| -> AppResult<Vec<String>> {
+         let conn = open_db(&state.db_path)?;
+         let group = get_group(&conn, &context.group.id)?;
+diff --git a/src-tauri/src/web.rs b/src-tauri/src/web.rs
+index 7cb72e2..28b1d47 100644
+--- a/src-tauri/src/web.rs
++++ b/src-tauri/src/web.rs
+@@ -3170,6 +3170,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
+         .route("/api/invites/{token}", get(preview_invite_web));
+ 
+     let protected = Router::new()
++        .merge(crate::chat::deliveries::web::routes())
++        .merge(crate::operations::rsi::web::routes())
+         .route("/api/auth/verify", get(verify))
+         // Groups
+         .route("/api/groups", get(list_groups))
+diff --git a/src/api-web.ts b/src/api-web.ts
+index 4e03652..03dff67 100644
+--- a/src/api-web.ts
++++ b/src/api-web.ts
+@@ -103,6 +103,15 @@ async function apiFetch<T>(
+ }
+ 
+ export const api = {
++  downloadMessageAttachment: async (groupId: string, messageId: string, attachmentId: string): Promise<Blob> => {
++    const path = `/api/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`;
++    const res = await fetch(`${API_BASE}${path}`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} });
++    if (!res.ok) {
++      if (res.status === 401) emitUnauthorized();
++      throw new Error(friendlyError(res.status, await res.text()));
++    }
++    return res.blob();
++  },
+   // Auth
+   register: (username: string, password: string) =>
+     apiFetch<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>(
+diff --git a/src/api.ts b/src/api.ts
+index b2fc078..1d16af8 100644
+--- a/src/api.ts
++++ b/src/api.ts
+@@ -22,6 +22,10 @@ export function onUnauthorized(_listener: () => void): () => void {
+ }
+ 
+ export const api = {
++  downloadMessageAttachment: async (groupId: string, messageId: string, attachmentId: string): Promise<Blob> => {
++    const reply = await invoke<{ bytes: number[] }>("download_message_attachment", { groupId, messageId, attachmentId });
++    return new Blob([new Uint8Array(reply.bytes)], { type: "application/octet-stream" });
++  },
+   login: (_username: string, _password: string) =>
+     Promise.reject(new Error("Desktop mode does not use web login")) as Promise<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>,
+   register: (_username: string, _password: string) =>
+diff --git a/src/chat/DeliveryAttachments.tsx b/src/chat/DeliveryAttachments.tsx
+new file mode 100644
+index 0000000..b14d544
+--- /dev/null
++++ b/src/chat/DeliveryAttachments.tsx
+@@ -0,0 +1,46 @@
++import { useState } from "react";
++import { api } from "../api";
++import { UiButton } from "../components/ui/ButtonGroup";
++import { verifyAttachment, type DeliveryAttachment } from "./deliveries";
++import "./deliveries.css";
++
++export function DeliveryAttachments({ groupId, messageId, attachments }: {
++  groupId: string;
++  messageId: string;
++  attachments: DeliveryAttachment[];
++}) {
++  const [busy, setBusy] = useState<string | null>(null);
++  const [error, setError] = useState<string | null>(null);
++  async function download(attachment: DeliveryAttachment) {
++    setBusy(attachment.id);
++    setError(null);
++    try {
++      const blob = await api.downloadMessageAttachment(groupId, messageId, attachment.id);
++      await verifyAttachment(blob, attachment);
++      const url = URL.createObjectURL(blob);
++      const link = document.createElement("a");
++      link.href = url;
++      link.download = attachment.name;
++      document.body.appendChild(link);
++      link.click();
++      link.remove();
++      setTimeout(() => URL.revokeObjectURL(url), 1000);
++    } catch (reason) {
++      setError(reason instanceof Error ? reason.message : "附件下载失败");
++    } finally {
++      setBusy(null);
++    }
++  }
++  if (!attachments.length) return null;
++  return <div className="delivery-attachments" aria-label="消息附件">
++    {attachments.map((attachment) => <div className="delivery-attachment" key={attachment.id}>
++      <div><strong>{attachment.name}</strong><small title={`SHA-256: ${attachment.sha256}`}>
++        {Math.max(1, Math.ceil(attachment.size / 1024)).toLocaleString()} KB · SHA-256 {attachment.sha256.slice(0, 12)}…
++      </small></div>
++      <UiButton disabled={busy !== null} onClick={() => void download(attachment)}>
++        {busy === attachment.id ? "校验下载中…" : "下载"}
++      </UiButton>
++    </div>)}
++    {error && <p role="alert">{error}</p>}
++  </div>;
++}
+diff --git a/src/chat/deliveries.css b/src/chat/deliveries.css
+new file mode 100644
+index 0000000..aee5920
+--- /dev/null
++++ b/src/chat/deliveries.css
+@@ -0,0 +1,7 @@
++.delivery-attachments { display: grid; gap: 8px; margin-block: 8px; min-width: 0; }
++.delivery-attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--lp-border-l1); border-radius: 8px; }
++.delivery-attachment > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
++.delivery-attachment small { display: block; margin-top: 4px; color: var(--lp-text-secondary); }
++.delivery-attachment .ui-button { min-height: 44px; }
++.delivery-attachments [role="alert"] { margin: 0; overflow-wrap: anywhere; }
++@media (max-width: 720px) { .delivery-attachment .ui-button { width: 100%; } }
+diff --git a/src/chat/deliveries.test.ts b/src/chat/deliveries.test.ts
+new file mode 100644
+index 0000000..7d25dd5
+--- /dev/null
++++ b/src/chat/deliveries.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it } from "vitest";
++import { parseAttachments, verifyAttachment } from "./deliveries";
++import { appendChannelDelta, parseMessageContent, projectContentForList } from "./messageContent";
++
++const attachment = {
++  id: "f7ae0c11-0f74-4354-82eb-409386f46481",
++  name: "交付.zip",
++  size: 3,
++  sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
++};
++
++describe("message deliveries", () => {
++  it("preserves attachments through streaming and list projection", () => {
++    const content = JSON.stringify({ v: 1, parts: [{ channel: "thinking", text: "private" }], attachments: [attachment] });
++    const updated = appendChannelDelta(content, "final", "ready");
++    expect(parseMessageContent(updated)?.attachments).toEqual([attachment]);
++    const projected = projectContentForList(updated);
++    expect(projected.content).not.toContain("private");
++    expect(parseMessageContent(projected.content)?.attachments).toEqual([attachment]);
++  });
++
++  it("rejects malformed references and verifies actual download bytes", async () => {
++    expect(parseAttachments([{ ...attachment, id: "../../etc/passwd" }, { ...attachment, size: -1 }])).toEqual([]);
++    await expect(verifyAttachment(new Blob(["abc"]), attachment)).resolves.toBeUndefined();
++    await expect(verifyAttachment(new Blob(["abd"]), attachment)).rejects.toThrow("SHA-256");
++    await expect(verifyAttachment(new Blob(["a"]), attachment)).rejects.toThrow("长度");
++  });
++});
+diff --git a/src/chat/deliveries.ts b/src/chat/deliveries.ts
+new file mode 100644
+index 0000000..32a5876
+--- /dev/null
++++ b/src/chat/deliveries.ts
+@@ -0,0 +1,25 @@
++export interface DeliveryAttachment {
++  id: string;
++  name: string;
++  size: number;
++  sha256: string;
++}
++
++export function parseAttachments(value: unknown): DeliveryAttachment[] {
++  if (!Array.isArray(value)) return [];
++  return value.filter((item): item is DeliveryAttachment => (
++    item != null && typeof item === "object"
++    && typeof item.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(item.id)
++    && typeof item.name === "string" && item.name.length > 0
++    && typeof item.size === "number" && Number.isSafeInteger(item.size) && item.size >= 0
++    && typeof item.sha256 === "string" && /^[0-9a-f]{64}$/.test(item.sha256)
++  )).slice(0, 20);
++}
++
++export async function verifyAttachment(blob: Blob, attachment: DeliveryAttachment): Promise<void> {
++  if (blob.size !== attachment.size) throw new Error("附件长度校验失败，请重新下载");
++  if (!crypto.subtle) throw new Error("当前连接无法校验附件，请使用 HTTPS 或本机页面重试");
++  const hash = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
++  const actual = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
++  if (actual !== attachment.sha256) throw new Error("附件 SHA-256 校验失败，请重新下载");
++}
+diff --git a/src/chat/messageContent.ts b/src/chat/messageContent.ts
+index a8591ee..7465363 100644
+--- a/src/chat/messageContent.ts
++++ b/src/chat/messageContent.ts
+@@ -1,3 +1,4 @@
++import { parseAttachments, type DeliveryAttachment } from "./deliveries";
+ export type MessageChannel = "thinking" | "artifact" | "final";
+ 
+ export interface MessagePart {
+@@ -8,6 +9,7 @@ export interface MessagePart {
+ export interface MessageContentDoc {
+   v: 1;
+   parts: MessagePart[];
++  attachments?: DeliveryAttachment[];
+ }
+ 
+ function normalizeChannel(channel: string | null | undefined): MessageChannel {
+@@ -23,10 +25,11 @@ export function parseMessageContent(content: string): MessageContentDoc | null {
+   const trimmed = content.trim();
+   if (!trimmed.startsWith("{")) return null;
+   try {
+-    const value = JSON.parse(trimmed) as { v?: number; parts?: MessagePart[] };
++    const value = JSON.parse(trimmed) as { v?: number; parts?: MessagePart[]; attachments?: unknown };
+     if (value?.v !== 1 || !Array.isArray(value.parts)) return null;
+     return {
+       v: 1,
++      ...(Array.isArray(value.attachments) ? { attachments: parseAttachments(value.attachments) } : {}),
+       parts: value.parts.map((part) => ({
+         channel: normalizeChannel(part.channel),
+         text: typeof part.text === "string" ? part.text : "",
+@@ -70,7 +73,7 @@ export function partsToPlainText(content: string): string {
+ export function hasRenderableContent(content: string): boolean {
+   const doc = parseMessageContent(content);
+   if (!doc) return content.trim().length > 0;
+-  return doc.parts.some((part) => part.text.trim().length > 0);
++  return Boolean(doc.attachments?.length) || doc.parts.some((part) => part.text.trim().length > 0);
+ }
+ 
+ export function isLazyMessageChannel(channel: string | null | undefined): boolean {
+@@ -93,7 +96,7 @@ export function projectContentForList(content: string): {
+   const hasArtifact = doc.parts.some((p) => p.channel === "artifact" && p.text.trim());
+   const finals = doc.parts.filter((p) => p.channel === "final");
+   return {
+-    content: JSON.stringify({ v: 1, parts: finals }),
++    content: JSON.stringify({ v: 1, parts: finals, ...(doc.attachments ? { attachments: doc.attachments } : {}) }),
+     hasThinking,
+     hasArtifact,
+   };
+diff --git a/src/components/furniture.tsx b/src/components/furniture.tsx
+index eb1a632..832ad9a 100644
+--- a/src/components/furniture.tsx
++++ b/src/components/furniture.tsx
+@@ -1,3 +1,4 @@
++import { DeliveryAttachments } from "../chat/DeliveryAttachments";
+ import { memo, useEffect, useState } from "react";
+ import { api } from "../api";
+ import { hasRenderableContent, parseMessageContent } from "../chat/messageContent";
+@@ -209,6 +210,7 @@ export function MessagePartsBody({
+           streaming={streaming}
+         />
+       )}
++      <DeliveryAttachments groupId={groupId} messageId={messageId} attachments={doc.attachments ?? []} />
+       {finals.map((part, index) => (
+         <MarkdownBlock key={`final-${index}`} text={part.text} />
+       ))}

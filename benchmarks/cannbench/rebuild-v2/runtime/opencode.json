@@ -1,0 +1,30 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "go-fixed/deepseek-v4.1-flash",
+  "small_model": "go-fixed/deepseek-v4.1-flash",
+  "enabled_providers": [
+    "go-fixed"
+  ],
+  "provider": {
+    "go-fixed": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "OpenCode Go Flash",
+      "options": {
+        "baseURL": "https://opencode.ai/zen/go/v1",
+        "apiKey": "{env:OpenCode_Go}",
+        "headers": {
+          "User-Agent": "Mozilla/5.0"
+        }
+      },
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash"
+        }
+      }
+    }
+  },
+  "permission": {
+    "*": "allow",
+    "external_directory": "deny"
+  }
+}

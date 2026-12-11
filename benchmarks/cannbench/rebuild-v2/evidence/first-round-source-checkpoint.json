@@ -1,0 +1,56 @@
+{
+  "scope": "Intermediate source backup during first-round execution; only Exp has completed the full local review/test/attachment cycle. Other written candidates are not yet batch-tested or approved.",
+  "candidate_module_count": 18,
+  "functions": [
+    "exp",
+    "swi_glu",
+    "arg_max",
+    "cummin",
+    "gather",
+    "gcd",
+    "image_resize_normalize",
+    "rms_norm",
+    "softmax",
+    "aggregate_hidden",
+    "aggregate_hidden_grad",
+    "categorical_embedding_bag",
+    "conv_2d",
+    "conv_3d_backprop_filter",
+    "depthwise_conv_2d",
+    "scatter_block_update",
+    "strided_slice",
+    "transpose"
+  ],
+  "source_sha256_at_snapshot": {
+    "cann_bench/_r1_a_common.py": "b44f03d55eb39082f80e03b0d768fabb882684f93c0ccbbe8f6eb32f094fa5c2",
+    "cann_bench/_r1_b_common.py": "54252fcf37c73ee2dd2900a58b1374e6a41a4ad5502b4ba25ecf29068009df33",
+    "cann_bench/aggregate_hidden.py": "06559410b6a889194c88febdfae8a8abbd657378d79e91f4f3ad365a7df10918",
+    "cann_bench/aggregate_hidden_grad.py": "0cee9e2a381cb1d593cc889e750607b44cb953b7819baae8fe400103f538678c",
+    "cann_bench/arg_max.py": "27df53d4f3c0c8b8f8466fee54d7b053dc1c620e4094dee435e22ad7b112589f",
+    "cann_bench/categorical_embedding_bag.py": "a7b86a63fa5d3b2789dc00159a7ee60b86987598e70c2df7b59cf22a86a3ab7b",
+    "cann_bench/conv_2d.py": "06a7fcf1f869e98bd8b6bd8be277114780268a32fe644b3967e765426cac07d7",
+    "cann_bench/conv_3d_backprop_filter.py": "936a05c65aa374dc6647ff2fdd410d7524f9f48e2930a93d416f9131df9c7122",
+    "cann_bench/cummin.py": "72cf3d4867315e091dcc82cfe05368f3ff216dd8e06a805e4c11849792d9f092",
+    "cann_bench/depthwise_conv_2d.py": "0784fa30fcae54b90b6859df3c8f3a155744959b30ac023bd5dd773618ac99ed",
+    "cann_bench/exp.py": "6ba8b68663e4f0d93414b79ff489859f3534a6fedf8f6814f6e9c2181095b8be",
+    "cann_bench/gather.py": "9704282135ae33e6faa93f6ebea406620fd1a87e4f0621fa801df96bb3906da8",
+    "cann_bench/gcd.py": "5c9451ddccd053a79683c5883b1dde61426bbd2ac7a46ccfa423ffd3260e145d",
+    "cann_bench/image_resize_normalize.py": "e8dc0b56445a39af943f1b95fa9438c8661e871a03f448e0555a28fd3365e184",
+    "cann_bench/rms_norm.py": "bc5d71eb78c49621258a8b5d33486e9f1500535b2e7ecc8e15481f30e483a429",
+    "cann_bench/scatter_block_update.py": "83892007953b6a76c2bb1b074e63b13e252a6936b56ef220d29754720b8cdda0",
+    "cann_bench/softmax.py": "e638f676ecbf1846676fbd7f0577649c29fc82ff27b11d75a5bf035093fe5002",
+    "cann_bench/strided_slice.py": "62f3b896ffc11de9b9e9cd0d67268966e29da9283040e274b19e9b47313a4cfb",
+    "cann_bench/swi_glu.py": "7d7fceea067d675ece178f4973edf3b3304127752ab1e5d96955dff4dd47ce75",
+    "cann_bench/transpose.py": "9bfa05791be70e6021495102febcbdbe2d9e15741aef3e9356f53235b5bc7dca"
+  },
+  "fully_reviewed_local_candidates": [
+    "exp"
+  ],
+  "remaining_count": 42,
+  "known_static_findings": [
+    "arg_max: Torch computation or unsupported allocation: torch.zeros",
+    "softmax: Torch computation or unsupported allocation: torch.ones_like",
+    "cann_bench/arg_max.py: Torch computation or unsupported allocation: torch.zeros",
+    "cann_bench/softmax.py: Torch computation or unsupported allocation: torch.ones_like"
+  ]
+}

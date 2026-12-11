@@ -1,0 +1,26 @@
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: session-title-llm
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: agent-default-model
+  config:
+    provider: go-fixed
+    model: deepseek-v4.1-flash
+- id: llm-pi-ai
+  config:
+    providers:
+      go-fixed:
+        apiKeyEnv: OpenCode_Go
+        api: openai-completions
+        baseURL: https://opencode.ai/zen/go/v1
+        headers:
+          User-Agent: Mozilla/5.0
+        compat:
+          thinkingFormat: deepseek
+        models:
+          - id: deepseek-v4.1-flash
+            name: DeepSeek V4.1 Flash

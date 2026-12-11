@@ -1,0 +1,16 @@
+{
+  "recorded_at": "2026-12-11T08:50:30.488543+00:00",
+  "python": "3.12.14",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "torch": "2.15.0+cpu",
+  "triton": "3.6.0",
+  "cuda_available": false,
+  "npu_device_nodes_present": false,
+  "validation_scope": "CPU Triton interpreter plus selected offline CUDA sm80 compilation; no Ascend compiler or 950DT device run",
+  "not_claimed": [
+    "official submission",
+    "full-size public-case completion",
+    "hidden-case completion",
+    "performance or leaderboard score"
+  ]
+}
