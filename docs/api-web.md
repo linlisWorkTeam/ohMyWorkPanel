@@ -130,8 +130,8 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/groups/{group_id}/git-actions` | 群内可见的 Agent Git 操作状态和本人的处理权限，不包含原始 Diff |
-| POST | `/api/groups/{group_id}/git-actions/{id}` | 创建者或平台管理员决定失败操作。传 `decision` 为 `retry` 或 `skip`。使用列表中新返回的决定 ID。发生下一次失败后旧 ID 不再有效 |
+| GET | `/api/groups/{group_id}/git-actions` | 群内可见的 Agent Git 操作和本人的处理权限。仅管理者可见待审批的仓库、源分支、提交号和目标。详见 [Git 操作](reference/git-operations.md) |
+| POST | `/api/groups/{group_id}/git-actions/{id}` | 群创建者或平台管理员用列表返回的一次性 ID 对 `awaitingApproval` 传 `decision` 为 `approve` 或 `reject`。失败时可选 `skip`，仅 `canRetry` 时允许 `retry`。推送、合并重试仍须重新预览和批准 |
 | GET | `/api/groups/{group_id}/waiting-requests` | 本人在该群的待发送列表，含原文、提及与目标成员 ID |
 | POST | `/api/groups/{group_id}/waiting-requests` | 传 `senderMemberId`、`content`、`mentionMemberIds`。内容保留原有引用前缀 |
 | DELETE | `/api/groups/{group_id}/waiting-requests/{id}` | 撤销尚未发送的请求 |

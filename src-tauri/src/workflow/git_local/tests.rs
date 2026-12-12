@@ -5,6 +5,7 @@ use std::{fs, process::Command};
 use tempfile::TempDir;
 
 mod agent;
+mod approval;
 
 fn fixture_git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
@@ -33,7 +34,7 @@ fn fixture_git(dir: &Path) -> Command {
     cmd
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = fixture_git(dir).args(args).output().unwrap();
     assert!(
         out.status.success(),

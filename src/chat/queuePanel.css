@@ -55,6 +55,16 @@
 .queue-board .queue-error { color: var(--lp-error); }
 .queue-git-history summary { padding-block: 10px; line-height: 24px; cursor: pointer; color: var(--lp-accent); }
 .queue-git-history article + article { margin-top: 6px; }
+.git-approval {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  margin: 0;
+  gap: 6px;
+  line-height: 1.5;
+}
+.git-approval dt { color: var(--lp-text-secondary); }
+.git-approval dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.git-approval code { white-space: pre-wrap; unicode-bidi: isolate; user-select: all; }
 .queue-board [role="alert"] { position: sticky; top: 0; background: var(--lp-bg-panel); padding: 8px; }
 .queue-board :is(textarea, select) { min-width: 0; max-width: 100%; }
 .queue-board .ui-button { font-size: 12px; }

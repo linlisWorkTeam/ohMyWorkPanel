@@ -7,6 +7,7 @@ import { displayReply, splitReply } from "./chatUi";
 import { canDecide, moveWaiting, waitingPriority } from "./queueAccess";
 import { AppendedInstructions, RunControls } from "./RunControls";
 import type { GitActions } from "./useAgentGitActions";
+import { GitApproval } from "./GitApproval";
 
 export type QueueCommand = Omit<QueueAction, "groupId"> | { action: "stop"; runId: string };
 
@@ -32,12 +33,22 @@ export default function QueuePanel(props: QueueProps) {
   </>;
 }
 
-const gitNames = { status: "查看状态", diff: "查看差异", log: "查看提交历史", branch: "创建本地分支", commit: "提交暂存内容" };
-const gitStatuses = { queued: "等待执行", running: "执行中", completed: "已完成", failed: "操作失败", skipped: "已跳过" };
+const gitNames = {
+  status: "查看状态", diff: "查看差异", log: "查看提交历史", branch: "创建本地分支", commit: "提交暂存内容",
+  push: "推送到远端", merge: "合并本地分支",
+};
+const gitStatuses = {
+  queued: "等待执行", running: "执行中", completed: "已完成", failed: "操作失败", skipped: "已跳过",
+  awaitingApproval: "待审批", rejected: "已拒绝",
+};
+const needsApproval = (item: AgentGitItem) => item.action === "push" || item.action === "merge";
 
-function GitActionList({ git, name, manager }: { git: GitActions; name: (id: string) => string; manager: boolean }) {
+function GitActionList({ git, name, manager, state }: {
+  git: GitActions; name: (id: string) => string; manager: boolean; state?: GroupState;
+}) {
   const items = git.view?.items ?? [];
-  const history = (item: AgentGitItem) => item.status === "completed" || item.status === "skipped";
+  const mayDecide = manager && git.view?.canManage === true;
+  const history = (item: AgentGitItem) => ["completed", "skipped", "rejected"].includes(item.status);
   const past = items.filter(history);
   const row = (item: AgentGitItem) => (
     <article className="queue-task" key={item.id}>
@@ -45,9 +56,12 @@ function GitActionList({ git, name, manager }: { git: GitActions; name: (id: str
         <strong>{name(item.agentMemberId)} · {gitNames[item.action]}</strong>
         <Badge>{gitStatuses[item.status]}</Badge>
       </div>
+      {item.status === "awaitingApproval" && mayDecide && needsApproval(item) &&
+        <GitApproval item={item} git={git} state={state} name={name} />}
       {item.status === "failed" && <>
-        <p className="queue-error">{item.reason}</p>
-        {manager && git.view?.canManage === true && <>
+        {(mayDecide || !needsApproval(item)) && <p className="queue-error">{item.reason}</p>}
+        {mayDecide && <>
+          {item.canRetry && needsApproval(item) && <p>重试后需要重新审批，请核对新的提交和目标。</p>}
           {!item.canRetry && <p>此操作不可重试，请先核对仓库。跳过不会回滚已写入的修改。</p>}
           <ButtonGroup>
             {item.canRetry && <UiButton variant="primary" onClick={() => void git.update(item.id, "retry")}>重试操作</UiButton>}
@@ -65,7 +79,11 @@ function GitActionList({ git, name, manager }: { git: GitActions; name: (id: str
       </div>
       {git.busy && <p role="status">正在更新 Git 操作…</p>}
       {git.error && <p className="queue-error" role="alert">{git.error}</p>}
-      {items.some(item => item.status === "failed") && <p>队列已暂停，等待群创建者或平台管理员处理。</p>}
+      {items.some(item => item.status === "failed" || item.status === "awaitingApproval") &&
+        <p>队列已暂停，等待群创建者或平台管理员处理。</p>}
+      {items[0]?.status === "rejected" && (
+        <p role="status">最近的{gitNames[items[0].action]}请求已拒绝，本次不会执行。后续请求需要单独审批。</p>
+      )}
       {items.filter(item => !history(item)).map(row)}
       {!!past.length && <details className="queue-git-history">
         <summary>操作历史 · {past.length}</summary>
@@ -249,7 +267,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
       {error && <p className="queue-error" role="alert">{error}</p>}
       {running && <RunControls key={running.runId} state={state} task={running}
         allowed={canDecide(running, viewerId, manager)} onAction={onAction} />}
-      {git && <GitActionList git={git} name={name} manager={manager} />}
+      {git && <GitActionList git={git} name={name} manager={manager} state={state} />}
       {!!pending.length && (
         <section aria-label="待处理">
           <h3>待处理 · {pending.length}</h3>

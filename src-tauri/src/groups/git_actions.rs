@@ -19,6 +19,7 @@ pub(crate) struct Item {
     pub status: String,
     pub reason: String,
     pub can_retry: bool,
+    pub approval: Option<agent::Approval>,
     pub created_at: i64,
 }
 
@@ -32,6 +33,7 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use std::path::Path;
 
+mod approval;
 mod authorization;
 #[cfg(test)]
 mod tests;
@@ -54,6 +56,8 @@ struct Operation {
     retry: bool,
     checking: bool,
     prepared: Option<Prepared>,
+    #[serde(default)]
+    permit: Option<approval::Permit>,
     followup: Option<String>,
     created_at: i64,
 }
@@ -87,7 +91,8 @@ impl Operation {
         self.reason = reason.into();
         // No frozen write means there is no safe way to retry against the
         // same index and branch. A new request must authorize the new state.
-        self.retry = retry && (!self.request.writes() || self.prepared.is_some());
+        self.retry = retry
+            && (!self.request.writes() || self.prepared.is_some() || self.request.needs_approval());
         if retry && !self.retry {
             self.reason.push_str(" 未固定写入范围，请跳过后重新发起。");
         }
@@ -95,7 +100,7 @@ impl Operation {
         self.checking = false;
     }
     fn ended(&self) -> bool {
-        matches!(self.status.as_str(), "completed" | "skipped")
+        matches!(self.status.as_str(), "completed" | "skipped" | "rejected")
     }
 }
 fn actions(c: &Connection, group: &str, active: bool) -> AppResult<Vec<Operation>> {
@@ -103,7 +108,7 @@ fn actions(c: &Connection, group: &str, active: bool) -> AppResult<Vec<Operation
        "SELECT e.payload,t.id,s.value FROM run_events e JOIN task_runs t ON t.id=e.run_id
         JOIN app_settings s ON s.key='group.git.op.'||e.payload
         WHERE t.group_id=?1 AND e.kind='git_request'
-          AND (NOT ?2 OR CASE WHEN json_valid(s.value) THEN json_extract(s.value,'$.status') END NOT IN ('completed','skipped'))
+          AND (NOT ?2 OR CASE WHEN json_valid(s.value) THEN json_extract(s.value,'$.status') END NOT IN ('completed','skipped','rejected'))
         ORDER BY e.rowid").map_err(|e|e.to_string())?;
     let mut rows = stmt
         .query(params![group, active])
@@ -161,6 +166,11 @@ pub(crate) fn list(c: &Connection, group: &str, user: Option<&str>) -> Result<Vi
             && o.status == "failed"
             && o.retry
             && authorization::valid(c, &o).unwrap_or(false);
+        let approval = if can_manage && o.status == approval::WAITING {
+            o.preview()
+        } else {
+            None
+        };
         items.push(Item {
             id: o.ticket,
             run_id: o.grant.run,
@@ -169,6 +179,7 @@ pub(crate) fn list(c: &Connection, group: &str, user: Option<&str>) -> Result<Vi
             status: o.status,
             reason: o.reason,
             can_retry,
+            approval,
             created_at: o.created_at,
         });
     }
@@ -190,18 +201,33 @@ pub(crate) fn decide(
         .into_iter()
         .find(|o| o.ticket == id)
         .ok_or_else(|| SendError::Missing("没有待决的 Git 操作。".into()))?;
-    if o.status != "failed" {
-        return Err(SendError::Invalid(INVALID.into()));
-    }
     match decision {
-        "retry" if o.retry && authorization::valid(&tx, &o).unwrap_or(false) => {
+        "approve" | "reject" => {
+            o.decision(&tx, user.unwrap_or("seed-user-root"), decision)
+                .map_err(SendError::Invalid)?;
+        }
+        "retry"
+            if o.status == "failed"
+                && o.retry
+                && authorization::valid(&tx, &o).unwrap_or(false) =>
+        {
+            if o.request.needs_approval() {
+                o.prepared = None;
+                o.permit = None;
+                o.ticket = db::id();
+            }
             o.status = "queued".into();
             o.reason.clear();
             o.retry = false;
         }
-        "skip" => {
+        "skip" if o.status == "failed" => {
             o.status = "skipped".into();
-            o.reason = "用户已放弃本次操作。".into();
+            o.reason = if o.reason == approval::UNKNOWN {
+                "用户已停止处理，推送结果仍需到远端核对。"
+            } else {
+                "用户已放弃本次操作。"
+            }
+            .into();
             o.retry = false;
         }
         _ => return Err(SendError::Invalid(INVALID.into())),

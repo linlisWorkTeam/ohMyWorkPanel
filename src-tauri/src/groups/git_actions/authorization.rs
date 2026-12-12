@@ -120,7 +120,7 @@ fn granted(c: &Connection, r: &TaskRun) -> AppResult<Option<Grant>> {
     }
     if let Some(id) = &g.previous {
         let prior = load(c, id)?;
-        if prior.status != "completed"
+        if !matches!(prior.status.as_str(), "completed" | "rejected")
             || prior.followup.as_deref() != Some(&g.run)
             || prior.grant.root != g.root
             || prior.grant.agent != g.agent
@@ -142,6 +142,8 @@ pub(crate) fn summary(text: &str) -> Option<String> {
         Request::Status => "查看工作区状态".to_string(),
         Request::Diff => "查看差异".into(),
         Request::Log => "查看提交日志".into(),
+        Request::Push { .. } => "申请推送到预登记远端，需单独批准".into(),
+        Request::Merge { .. } => "申请快进合入本地分支，需单独批准".into(),
         Request::Branch { name } => format!("创建本地分支 {}", encode(&name).ok()?),
         Request::Commit { message } => format!("提交已暂存内容 {}", encode(&message).ok()?),
     };
@@ -167,6 +169,13 @@ fn count(c: &Connection, g: &Grant) -> AppResult<usize> {
         params![g.group,g.root,g.agent],|r|r.get(0)).map_err(|e|e.to_string())
 }
 
+fn rejected(c: &Connection, g: &Grant) -> AppResult<bool> {
+    match &g.previous {
+        Some(id) => Ok(load(c, id)?.status == "rejected"),
+        None => Ok(false),
+    }
+}
+
 pub(crate) fn publish(c: &Connection, r: &TaskRun, text: &str) -> AppResult<bool> {
     let Some(request) = parse(text) else {
         return Ok(false);
@@ -181,7 +190,7 @@ pub(crate) fn publish(c: &Connection, r: &TaskRun, text: &str) -> AppResult<bool
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    if seen || count(c, &grant)? >= LIMIT {
+    if seen || rejected(c, &grant)? || count(c, &grant)? >= LIMIT {
         return Ok(true);
     }
     let id = db::id();
@@ -196,6 +205,7 @@ pub(crate) fn publish(c: &Connection, r: &TaskRun, text: &str) -> AppResult<bool
         retry: false,
         checking: false,
         prepared: None,
+        permit: None,
         followup: None,
         created_at: db::now(),
     };
@@ -273,6 +283,9 @@ pub(crate) fn prompt(c: &Connection, r: &TaskRun, web: bool) -> AppResult<Option
             encode(&result)?
         ));
     }
+    if rejected(c, &grant)? {
+        return Ok(Some((text, true)));
+    }
     if count(c, &grant)? < LIMIT {
         text.push_str(r#"
 本项目允许调用面板的本地 Git 操作。需要时用唯一一行作为完整最终回复，等待面板返回结果后继续。
@@ -281,7 +294,9 @@ pub(crate) fn prompt(c: &Connection, r: &TaskRun, web: bool) -> AppResult<Option
 !git {"action":"log"}
 !git {"action":"branch","name":"feature/example"}
 !git {"action":"commit","message":"说明本次改动"}
-每次只选一个操作。分支基于当前 HEAD 创建且不切换，提交仅含已暂存内容。共享目录可能包含其他群的修改，请先协调。禁止推送、合并、强推、重置和删除分支。"#);
+!git {"action":"push","target":"feature"}
+!git {"action":"merge","target":"delivery"}
+每次只选一个操作。分支基于当前 HEAD 创建且不切换，提交仅含已暂存内容。共享目录可能包含其他群的修改，请先协调。推送和合并仅能申请，须逐次等管理者批准。target 为目标分支短名。推送使用预登记地址，合并仅能将未检出的本地目标分支快进到当前提交。禁止强推、重置、删除分支和自行绕过审批。"#);
     } else {
         text.push_str("\n本次任务已达 Git 操作上限，请直接回答用户。");
     }
