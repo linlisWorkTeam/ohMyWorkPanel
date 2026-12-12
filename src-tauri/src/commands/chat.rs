@@ -3,6 +3,7 @@
 //! 从 commands.rs 拆出；对外路径仍为 commands::<name>（由 mod.rs 重导出）。
 
 use super::*;
+use crate::groups::{queue::QueueAction, queue_access};
 
 #[tauri::command]
 pub fn list_messages_before(
@@ -93,15 +94,25 @@ pub async fn send_message(
 }
 
 #[tauri::command]
+pub async fn queue_action(
+    input: QueueAction,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<Option<String>> {
+    let result = queue_access::act(&mut open_db(&state.db_path)?, None, &input)?;
+    queue_access::refresh(to_scheduler(state.inner(), &app), input.group_id);
+    Ok(result)
+}
+
+#[tauri::command]
 pub async fn cancel_run(
     run_id: String,
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> AppResult<()> {
     let state = state.inner().clone();
-    let conn = open_db(&state.db_path)?;
-    guide_access::require_run_visible(&conn, &run_id)?;
-    let Some(info) = crate::db::cancel_run(&conn, &run_id)? else {
+    let mut conn = open_db(&state.db_path)?;
+    let Some(info) = queue_access::cancel(&mut conn, None, &run_id)? else {
         return Ok(());
     };
     let remote_cancel = crate::db::get_connecter_cancel_target(&conn, &run_id)?;
@@ -117,7 +128,6 @@ pub async fn cancel_run(
             false
         }
     };
-    insert_run_event(&conn, &run_id, "cancelled", "{}")?;
     drop(conn);
     if !live_worker {
         if let Some((profile, dispatch_id)) = remote_cancel {
@@ -130,7 +140,7 @@ pub async fn cancel_run(
         "chat-event",
         ChatEvent {
             kind: "run_status".into(),
-            group_id: info.group_id,
+            group_id: info.group_id.clone(),
             run_id: Some(run_id),
             message_id: info.output_message_id,
             delta: None,
@@ -146,6 +156,7 @@ pub async fn cancel_run(
             rss_mib: None,
         },
     );
+    schedule_group(to_scheduler(&state, &app), info.group_id);
     Ok(())
 }
 
@@ -156,13 +167,12 @@ pub async fn retry_run(
     app: AppHandle,
 ) -> AppResult<String> {
     let state = state.inner().clone();
-    let conn = open_db(&state.db_path)?;
-    guide_access::require_run_visible(&conn, &run_id)?;
-    let Some((new_id, group_id)) = crate::db::retry_run(&conn, &run_id)? else {
+    let mut conn = open_db(&state.db_path)?;
+    let Some((new_id, group_id)) = queue_access::retry(&mut conn, None, &run_id)? else {
         return Err("找不到任务。".to_string());
     };
     drop(conn);
-    schedule_group(to_scheduler(&state, &app), group_id);
+    queue_access::refresh(to_scheduler(&state, &app), group_id);
     Ok(new_id)
 }
 
@@ -203,9 +213,7 @@ pub async fn set_run_review(
     if !crate::groups::completion::human_review(&conn, &run_id, review)? {
         return Err("该任务不在待审批状态（可能已被处理）".to_string());
     }
-    if review == "approved" {
-        schedule_group(to_scheduler(&state, &app), run.group_id.clone());
-    }
+    schedule_group(to_scheduler(&state, &app), run.group_id.clone());
     let _ = app.emit(
         "chat-event",
         ChatEvent {

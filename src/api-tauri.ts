@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  GroupState, Member, MessageChannelPart, MessagePage, PresetRole, RuntimeSettings,
+  GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
@@ -61,6 +61,7 @@ export const api = {
     invoke<ContentCampaign>("approve_marketing_campaign", { campaignId, input: { actorMemberId } }),
   exportMarketingCampaign: (campaignId: string) =>
     invoke<CampaignExport>("export_marketing_campaign", { campaignId }),
+  queueAction: (input: QueueAction) => invoke<string | null>("queue_action", { input }),
   cancelRun: (runId: string) => invoke<void>("cancel_run", { runId }),
   retryRun: (runId: string) => invoke<string>("retry_run", { runId }),
   detectAgent: (memberId: string) => invoke<string>("detect_agent", { memberId }),

@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import type { GroupState, QueueItem, TaskRun } from "../types";
+import { canDecide, mayManageQueue, moveWaiting, runRoute } from "./queueAccess";
+
+const row = (runId: string, priority = false): QueueItem => ({
+  runId, requesterMemberId: "alice", agentMemberId: "bot", instruction: runId, priority, error: null,
+});
+
+describe("queue operations", () => {
+  it("reserves whole-queue actions for the platform admin or group owner", () => {
+    expect(mayManageQueue("owner", "owner", false)).toBe(true);
+    expect(mayManageQueue("owner", "other", true)).toBe(true);
+    expect(mayManageQueue("owner", null, false)).toBe(false);
+    expect(mayManageQueue("owner", "alice", false)).toBe(false);
+    expect(canDecide(row("self"), "alice", false)).toBe(true);
+    expect(canDecide(row("other"), "bob", false)).toBe(false);
+  });
+
+  it("sends a complete order and never moves an item across priority classes", () => {
+    const waiting = [row("a", true), row("b", true), row("c"), row("d"), row("e")];
+    expect(moveWaiting(waiting, "a", "b")).toEqual(["b", "a", "c", "d", "e"]);
+    expect(moveWaiting(waiting, "e", "c")).toEqual(["a", "b", "e", "c", "d"]);
+    expect(moveWaiting(waiting, "b", "c")).toBeNull();
+    expect(moveWaiting(waiting, "gone", "d")).toBeNull();
+    expect(waiting.map(item => item.runId)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("routes legacy controls through the same ownership and current-state checks", () => {
+    const run = { id: "r", groupId: "g", rootMessageId: "m", status: "failed" } as TaskRun;
+    const state: GroupState = {
+      group: { id: "g", groupKind: "project", name: "team", workspacePath: "/workspace", ownerMemberId: "owner", adminMemberId: "bot", createdAt: 1 },
+      members: [{ id: "alice", kind: "user" } as GroupState["members"][number]], runs: [run],
+      messages: [{ id: "m", senderMemberId: "alice", groupId: "g", content: "hello", parentRunId: null, status: "completed", createdAt: 1 }],
+      queue: { pending: [row("r")], waiting: [] },
+    };
+    expect(runRoute(state, run, "bob", false)).toBeNull();
+    expect(runRoute(state, run, "bob", true)).toBe("queue");
+    expect(runRoute(state, run, "alice", false)).toBe("queue");
+    state.queue!.pending = [];
+    expect(runRoute(state, run, "alice", false)).toBeNull();
+    run.status = "cancelled";
+    expect(runRoute(state, run, "alice", false)).toBeNull();
+    run.status = "running";
+    expect(runRoute(state, run, "alice", false)).toBe("legacy");
+    expect(runRoute(state, run, "bob", false)).toBeNull();
+    expect(runRoute(state, { ...run, groupId: "another" }, "alice", true)).toBeNull();
+    expect(runRoute(state, { ...run, status: "queued" }, "alice", true)).toBeNull();
+  });
+});

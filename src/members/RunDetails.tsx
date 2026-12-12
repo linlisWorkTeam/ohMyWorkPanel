@@ -35,6 +35,7 @@ function time(ts: number | null): string {
 }
 
 interface RunDetailsProps {
+  canChange: boolean;
   run: TaskRun;
   member: Member | undefined;
   parent: TaskRun | null;
@@ -44,9 +45,9 @@ interface RunDetailsProps {
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
 }
 
-export function RunDetails({ run, member, parent, onClose, onCancel, onRetry, onReview }: RunDetailsProps) {
-  const canCancel = run.status === "running" || run.status === "queued";
-  const canRetry = ["failed", "cancelled", "interrupted", "changes_requested"].includes(run.status);
+export function RunDetails({ canChange, run, member, parent, onClose, onCancel, onRetry, onReview }: RunDetailsProps) {
+  const canCancel = canChange && (run.status === "running" || run.status === "queued");
+  const canRetry = canChange && ["failed", "cancelled", "interrupted", "changes_requested"].includes(run.status);
   const elapsed = run.startedAt
     ? (run.completedAt ?? Date.now()) - run.startedAt
     : 0;
@@ -88,7 +89,7 @@ export function RunDetails({ run, member, parent, onClose, onCancel, onRetry, on
         {canRetry && (
           <button type="button" className="pm-btn sm" onClick={() => onRetry(run)}>重试（新建执行）</button>
         )}
-        {run.reviewStatus === "pending" && (
+        {canChange && run.reviewStatus === "pending" && (
           <>
             <button type="button" className="pm-btn primary sm" onClick={() => onReview(run, "approved")}>通过</button>
             <button type="button" className="pm-btn sm" onClick={() => onReview(run, "rejected")}>驳回</button>

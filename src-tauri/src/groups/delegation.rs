@@ -81,30 +81,29 @@ struct Node {
     result: Option<String>,
 }
 
-// Follow only real parent/output edges. Retries copy the role event, so the
-// last inserted attempt for each parent/agent replaces the whole older branch.
+// Only a retry_of edge replaces a prior attempt. A replacement agent
+// may already have a separate assignment with the same parent.
 fn tree(conn: &Connection, group: &str, origin: &str) -> AppResult<Vec<Node>> {
-    let sql = "WITH RECURSIVE branch(id,output,depth) AS (
+    let sql = "WITH RECURSIVE replaced(id) AS (
+           SELECT prior.id FROM run_events e JOIN task_runs retry ON retry.id=e.run_id
+           JOIN task_runs prior ON prior.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.runId') END
+           WHERE e.kind='retry_of' AND retry.group_id=?1 AND prior.group_id=retry.group_id
+             AND prior.root_message_id=retry.root_message_id AND prior.parent_run_id IS retry.parent_run_id
+             AND prior.rowid<retry.rowid
+         ), branch(id,output,depth) AS (
            SELECT t.id,t.output_message_id,t.depth FROM task_runs t
            JOIN messages u ON u.id=t.root_message_id AND u.group_id=t.group_id
            JOIN members sender ON sender.id=u.sender_member_id AND sender.group_id=t.group_id
            WHERE t.group_id=?1 AND t.id=?2 AND t.depth=0 AND t.parent_run_id IS NULL
              AND u.status='completed' AND sender.kind='user'
              AND EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind='user_dispatch')
-             AND NOT EXISTS(
-               SELECT 1 FROM task_runs n JOIN run_events e ON e.run_id=n.id
-               WHERE n.group_id=?1 AND n.root_message_id=t.root_message_id
-                 AND n.agent_member_id=t.agent_member_id AND n.rowid>t.rowid
-                 AND e.kind='user_dispatch')
+             AND t.id NOT IN (SELECT id FROM replaced)
            UNION ALL
            SELECT t.id,t.output_message_id,t.depth FROM branch b JOIN task_runs t
              ON t.parent_run_id=b.id AND t.root_message_id=b.output AND t.depth=b.depth+1
            WHERE t.group_id=?1 AND EXISTS(
              SELECT 1 FROM run_events WHERE run_id=t.id AND kind='delegated')
-             AND NOT EXISTS(
-               SELECT 1 FROM task_runs n JOIN run_events e ON e.run_id=n.id
-               WHERE n.group_id=?1 AND n.parent_run_id=b.id AND n.agent_member_id=t.agent_member_id
-                 AND n.rowid>t.rowid AND e.kind='delegated')
+             AND t.id NOT IN (SELECT id FROM replaced)
          )
          SELECT t.id,t.agent_member_id,s.display_name,t.output_message_id,t.reviewer_member_id,
                 CASE WHEN t.status='completed' AND COALESCE(t.review_status,'approved')='approved'

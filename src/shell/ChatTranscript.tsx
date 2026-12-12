@@ -15,6 +15,7 @@ export type ChatTranscriptProps = {
   members: Member[];
   runs: TaskRun[];
   viewerMemberId: string | null;
+  canChangeRun: (run: TaskRun) => boolean;
   onRun: (run: TaskRun, operation: "cancel" | "retry") => void;
   voiceUxEnabled?: boolean;
   playingMessageId?: string | null;
@@ -95,6 +96,7 @@ const TranscriptRow = memo(function TranscriptRow({
   members,
   runs,
   viewerMemberId,
+  canChangeRun,
   onRun,
   voiceUxEnabled,
   playingMessageId,
@@ -108,8 +110,8 @@ const TranscriptRow = memo(function TranscriptRow({
   const run = runs.find((candidate) => candidate.outputMessageId === message.id);
   const own = Boolean(viewerMemberId) && message.senderMemberId === viewerMemberId;
   const responding = message.status === "streaming" || run?.status === "queued" || run?.status === "running";
-  const canStop = run?.status === "running" || run?.status === "queued";
-  const canRetry = Boolean(run && ["failed", "cancelled", "interrupted", "changes_requested"].includes(run.status));
+  const canStop = run && (run.status === "running" || run.status === "queued") && canChangeRun(run);
+  const canRetry = Boolean(run && canChangeRun(run) && ["failed", "cancelled", "interrupted", "changes_requested"].includes(run.status));
   const hasContent = hasRenderableContent(message.content);
   const showParts = hasContent || message.hasThinking || message.hasArtifact;
   const isVoice = Boolean(onPlayVoice) && looksLikeVoicePlaceholder(message.content);
@@ -257,7 +259,7 @@ const TranscriptRow = memo(function TranscriptRow({
             </span>
             {run.phase && <span>{PHASE_LABEL[run.phase] ?? run.phase}</span>}
             {durationSec > 0 && <span>{durationSec}s</span>}
-            {run.reviewStatus === "pending" && onReview && (
+            {run.reviewStatus === "pending" && canChangeRun(run) && onReview && (
               <>
                 <button type="button" className="wp-run-btn" onClick={(event) => { event.stopPropagation(); onReview(run, "approved"); }}>
                   通过

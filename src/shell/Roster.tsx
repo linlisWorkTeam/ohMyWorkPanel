@@ -16,6 +16,7 @@ export type RosterProps = {
   onRemove: (member: Member) => void;
   onDetect: (member: Member) => void;
   onModel: (member: Member, model: string) => void;
+  canChangeRun: (run: TaskRun) => boolean;
   onCancelRun: (run: TaskRun) => void;
   onOpenDsh?: (member: Member) => void;
   onEditApiKey?: (member: Member, apiKey: string) => void;
@@ -46,6 +47,7 @@ function RosterRow({
   onRemove,
   onDetect,
   onModel,
+  canChangeRun,
   onCancelRun,
   onOpenDsh,
   onEditApiKey,
@@ -235,7 +237,7 @@ function RosterRow({
             {activeRuns.map((run) => (
               <li key={run.id}>
                 <span>{run.status === "running" ? "执行中" : "排队中"} · {run.id.slice(0, 8)}</span>
-                <button type="button" onClick={() => onCancelRun(run)}>取消</button>
+                {canChangeRun(run) && <button type="button" onClick={() => onCancelRun(run)}>取消</button>}
               </li>
             ))}
           </ul>

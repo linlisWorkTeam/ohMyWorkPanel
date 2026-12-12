@@ -120,16 +120,17 @@ fn plan_queued_starts(
     if available <= 0 || crate::release_drain::is_enabled(conn)? {
         return Ok(None);
     }
-    conn.query_row(
-        "SELECT id,agent_member_id FROM task_runs
-         WHERE group_id=?1 AND status='queued'
-           AND NOT EXISTS (SELECT 1 FROM task_runs WHERE group_id=?1 AND status='running')
-         ORDER BY created_at, rowid LIMIT 1",
-        [group_id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .optional()
-    .map_err(|e| e.to_string())
+    let running: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_runs WHERE group_id=?1 AND status='running')",
+            [group_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if running {
+        return Ok(None);
+    }
+    crate::groups::queue::next(conn, group_id)
 }
 
 /// Serialize only the claim, never the agent execution. A simultaneous wakeup
@@ -1435,34 +1436,11 @@ fn append_delta(
 }
 
 async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
-    let result = (|| -> AppResult<(String, Option<String>, bool)> {
-        let conn = open_db(&state.db_path)?;
-        let run: TaskRun = conn
-            .query_row(
-                "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM task_runs WHERE id=?1",
-                params![run_id],
-                run_from_row,
-            )
-            .map_err(|e| e.to_string())?;
-        let changed = conn
-            .execute(
-                "UPDATE task_runs SET status='failed',error_message=?1,completed_at=?2 WHERE id=?3 AND status='running'",
-                params![error, now(), run_id],
-            )
-            .map_err(|e| e.to_string())?;
-        if changed > 0 {
-            if let Some(message_id) = &run.output_message_id {
-                conn.execute(
-                    "UPDATE messages SET status='failed' WHERE id=?1",
-                    params![message_id],
-                )
-                .map_err(|e| e.to_string())?;
-            }
-            insert_run_event(&conn, run_id, "failed", error)?;
-        }
-        Ok((run.group_id, run.output_message_id, changed > 0))
-    })();
-    if let Ok((group_id, message_id, changed)) = result {
+    let result = open_db(&state.db_path)
+        .and_then(|mut conn| crate::groups::queue_lifecycle::fail(&mut conn, run_id, error));
+    if let Ok(Some((run, ordinary))) = result {
+        let group_id = run.group_id;
+        let message_id = run.output_message_id;
         emit(
             state,
             ChatEvent {
@@ -1494,7 +1472,7 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
             );
         }
         crate::marketing::on_run_terminal(state, run_id, false, Some(error));
-        if changed {
+        if !ordinary {
             if let Some((route_group_id, routed_runs)) =
                 crate::routing::route_failed_run(state, run_id, error)
             {
@@ -1722,7 +1700,10 @@ mod tests {
         assert_eq!(assignment.agent.id, "b");
         assert!(assignment.root_task.contains("please verify"));
         crate::db::cancel_run(&conn, &first).unwrap().unwrap();
-        let (next, _) = crate::db::retry_run(&conn, &first).unwrap().unwrap();
+        let next = crate::groups::queue_access::retry(&mut conn, None, &first)
+            .unwrap()
+            .unwrap()
+            .0;
         let (retry, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
         assert_eq!(retry, next);
         let task = super::get_execution_context(&state, &retry).unwrap();
@@ -1785,6 +1766,257 @@ mod tests {
         let runs = crate::db::get_runs(&conn, "g").unwrap();
         assert_eq!(runs[0].status, "changes_requested");
         assert_eq!(runs[0].review_status.as_deref(), Some("rejected"));
+    }
+
+    #[tokio::test]
+    async fn pending_queue_failure_no_dispatch_after_new_message_or_restart() {
+        let (file, state, mut conn, ctx) = prepared_reply("partial", true);
+        super::finish_failed(&state, &ctx.run.id, "temporarily unavailable").await;
+        let recent = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(recent[0].status, "failed");
+        assert_eq!(recent.len(), 2, "no automatic routing");
+        crate::groups::dispatch::send(&mut conn, "g", "u", "another task".into(), &[], None)
+            .unwrap();
+        assert!(
+            super::claim_next_run(&mut conn, "g").unwrap().is_none(),
+            "failure must block every ordinary start"
+        );
+        drop(conn);
+        init_db(file.path()).unwrap();
+        let mut conn = open_db(file.path()).unwrap();
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        assert_eq!(crate::db::get_runs(&conn, "g").unwrap().len(), 3);
+        use crate::groups::queue_lifecycle::desktop_wakeups;
+        assert!(!desktop_wakeups(&conn).unwrap().contains(&"g".into()));
+        decide(&mut conn, &ctx.run.id, "skip");
+        drop(conn);
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        assert_eq!(desktop_wakeups(&conn).unwrap(), vec!["g"]);
+        conn.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+            .unwrap();
+        assert!(desktop_wakeups(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pending_queue_restart_preserves_interrupted_output_instead_of_reexecuting() {
+        let (file, _state, conn, ctx) = prepared_reply("partial", true);
+        let original = ctx.run.output_message_id;
+        drop(conn);
+        for _ in 0..2 {
+            init_db(file.path()).unwrap();
+            let mut conn = open_db(file.path()).unwrap();
+            let runs = crate::db::get_runs(&conn, "g").unwrap();
+            assert_eq!(runs[0].status, "interrupted");
+            assert_eq!(runs[0].output_message_id, original);
+            assert_eq!(runs[1].status, "queued");
+            let pending: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM run_events WHERE kind='queue_pending'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(pending, 1);
+            assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn pending_queue_cancelling_a_running_task_needs_a_decision() {
+        let (_file, _state, mut conn, ctx) = prepared_reply("partial", true);
+        crate::db::cancel_run(&conn, &ctx.run.id).unwrap().unwrap();
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+    }
+
+    fn decide(conn: &mut rusqlite::Connection, run_id: &str, action: &str) -> Option<String> {
+        crate::groups::queue_access::act(
+            conn,
+            None,
+            &crate::groups::queue::QueueAction {
+                group_id: "g".into(),
+                run_id: Some(run_id.into()),
+                action: action.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pending_queue_jump_failure_blocks_until_both_decisions_and_termination_is_local() {
+        let (file, state, mut conn, ctx) = prepared_reply("partial", true);
+        super::finish_failed(&state, &ctx.run.id, "failure 1").await;
+        let independent = crate::groups::dispatch::send(
+            &mut conn,
+            "g",
+            "u",
+            "another task".into(),
+            &["b".into(), "a".into()],
+            None,
+        )
+        .unwrap()
+        .result
+        .run_ids;
+        let tail =
+            crate::groups::dispatch::send(&mut conn, "g", "u", "independent".into(), &[], None)
+                .unwrap()
+                .result
+                .run_ids;
+        decide(&mut conn, &independent[0], "jump");
+        let (next, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(next, independent[0]);
+        super::finish_failed(&state, &next, "failure 2").await;
+        drop(conn);
+        init_db(file.path()).unwrap();
+        let mut conn = open_db(file.path()).unwrap();
+        assert_eq!(
+            crate::db::group_state(&conn, "g")
+                .unwrap()
+                .queue
+                .pending
+                .len(),
+            2
+        );
+        decide(&mut conn, &next, "terminate");
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        let blocked = crate::db::group_state(&conn, "g").unwrap();
+        assert_eq!(blocked.queue.pending[0].run_id, ctx.run.id);
+        assert_eq!(
+            blocked
+                .runs
+                .iter()
+                .find(|r| r.id == independent[1])
+                .unwrap()
+                .status,
+            "cancelled"
+        );
+        assert_eq!(blocked.queue.waiting.len(), 2);
+        let first_waiter = &blocked.queue.waiting[0].run_id;
+        assert_ne!(first_waiter, &tail[0]);
+        decide(&mut conn, &ctx.run.id, "skip");
+        assert_eq!(
+            &super::claim_next_run(&mut conn, "g").unwrap().unwrap().0,
+            first_waiter
+        );
+    }
+
+    #[tokio::test]
+    async fn pending_queue_jump_success_cannot_unpause_or_retry_the_failure() {
+        let (_file, state, mut conn, ctx) = prepared_reply("partial", true);
+        super::finish_failed(&state, &ctx.run.id, "pending").await;
+        let jump = crate::groups::dispatch::send(&mut conn, "g", "u", "urgent".into(), &[], None)
+            .unwrap()
+            .result
+            .run_ids[0]
+            .clone();
+        decide(&mut conn, &jump, "jump");
+        let (run, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(run, jump);
+        crate::groups::completion::finish(&mut conn, &jump).unwrap();
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        let blocked = crate::db::group_state(&conn, "g").unwrap();
+        assert_eq!(blocked.runs.len(), 3);
+        assert_eq!(blocked.queue.waiting.len(), 1);
+        assert_eq!(blocked.queue.pending[0].run_id, ctx.run.id);
+        assert_eq!(blocked.runs[0].status, "failed");
+    }
+
+    #[tokio::test]
+    async fn pending_queue_edit_is_scoped_to_one_run_and_replaces_stale_instructions() {
+        let (_file, state, mut conn, ctx) = prepared_reply("done", true);
+        let second = crate::db::get_runs(&conn, "g").unwrap()[1].id.clone();
+        crate::groups::queue_access::act(
+            &mut conn,
+            None,
+            &crate::groups::queue::QueueAction {
+                group_id: "g".into(),
+                run_id: Some(second.clone()),
+                action: "edit".into(),
+                instruction: Some("updated-only".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            super::get_execution_context(&state, &ctx.run.id)
+                .unwrap()
+                .root_task,
+            "check release"
+        );
+        super::finish_completed(&state, &ctx).await;
+        let (id, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(id, second);
+        let edited = super::get_execution_context(&state, &id).unwrap();
+        assert!(edited.root_task.contains("updated-only"));
+        assert!(!edited.prompt.contains("check release"));
+        let saved: String = conn
+            .query_row(
+                "SELECT content FROM messages WHERE id=?1",
+                [ctx.run.root_message_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, "check release");
+    }
+
+    #[tokio::test]
+    async fn pending_queue_replacing_failed_delegate_does_not_block_summary() {
+        let (_file, state, mut conn, ctx) =
+            prepared_reply("verify\n!delegate @AgentB\n!delegate @AgentC", false);
+        conn.execute_batch("INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,tags)
+            VALUES('c','g','agent','AgentC','#000','',1,1,'');
+            INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES('c','mock','ready',1);").unwrap();
+        super::finish_completed(&state, &ctx).await;
+        let (failed, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        super::finish_failed(&state, &failed, "timeout").await;
+        let replacement = crate::groups::queue_access::act(
+            &mut conn,
+            None,
+            &crate::groups::queue::QueueAction {
+                group_id: "g".into(),
+                run_id: Some(failed),
+                action: "retry".into(),
+                agent_member_id: Some("c".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let (id, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(id, replacement);
+        conn.execute(
+            "UPDATE messages SET content='replacement result' WHERE id=?1",
+            [output],
+        )
+        .unwrap();
+        let worker = super::get_execution_context(&state, &id).unwrap();
+        assert_eq!(worker.agent.id, "c");
+        super::finish_completed(&state, &worker).await;
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM run_events WHERE kind='delegation_summary'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        let (original, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        conn.execute(
+            "UPDATE messages SET content='second result' WHERE id=?1",
+            [output],
+        )
+        .unwrap();
+        let second = super::get_execution_context(&state, &original).unwrap();
+        assert_eq!(second.agent.id, "c");
+        super::finish_completed(&state, &second).await;
+        let (summary, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let admin = super::get_execution_context(&state, &summary).unwrap();
+        assert!(admin.root_task.contains("replacement result"));
+        assert!(admin.root_task.contains("second result"));
+        assert!(admin.root_task.contains("AgentC"));
+        assert!(!admin.root_task.contains("AgentB"));
     }
 
     #[test]

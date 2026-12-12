@@ -50,6 +50,8 @@ export type PreviewWorkbenchProps = {
   onSend: (text: string) => Promise<void> | void;
   onMember: (member: Member) => void;
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
+  queuePanel: React.ReactNode;
+  canChangeRun: (run: TaskRun) => boolean;
   onCancelRun: (run: TaskRun) => void;
   onOpenSettings: () => void;
   onRefresh: () => Promise<void> | void;
@@ -120,6 +122,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     onSend,
     onMember,
     onReview,
+    queuePanel,
+    canChangeRun,
     onCancelRun,
     onOpenSettings,
     onRefresh,
@@ -159,6 +163,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   useEffect(() => {
     setDraft("");
     setSelectedMessage(null);
+    setRunView(null);
   }, [group?.id]);
   const members = current?.members ?? [];
   const messages = current?.messages ?? [];
@@ -362,6 +367,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     <button type="button" onClick={() => onView("versions")}>查看交付 →</button>
                   </div>
                 )}
+                {queuePanel}
                 <div className="transcript" ref={transcriptRef}>
                   {messages.length > 0 && <div className="dateLine">今天 · {dayLabel(messages[messages.length - 1].createdAt)}</div>}
                   {myMessages.map((message) => {
@@ -419,7 +425,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                                 <span className="dot" /> 执行完成
                                 <span>·</span> {timeLabel(run.completedAt ?? message.createdAt)}
                                 <span style={{ marginLeft: "auto" }}>
-                                  {run.reviewStatus === "approved" ? "✓ 已审阅" : run.reviewStatus === "pending" ? "等待你的审阅" : (run.status === "failed" ? "失败" : "已完成")}
+                                  {run.reviewStatus === "approved" ? "✓ 已审阅" : run.reviewStatus === "pending" ? "等待审阅" : (run.status === "failed" ? "失败" : "已完成")}
                                 </span>
                               </div>
                             )}
@@ -427,8 +433,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                           <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />
                           {!own && !streaming && (
                             <div className="messageTools">
-                              <button type="button" onClick={() => { if (run) onReview(run, "approved"); }}>✓ 通过审阅</button>
-                              <button type="button" onClick={() => { if (run) onReview(run, "rejected"); }}>↺ 要求修改</button>
+                              {run?.reviewStatus === "pending" && canChangeRun(run) && <>
+                                <button type="button" onClick={() => onReview(run, "approved")}>✓ 通过审阅</button>
+                                <button type="button" onClick={() => onReview(run, "rejected")}>↺ 要求修改</button>
+                              </>}
                               {reply && (
                                 <button type="button" className="chat-reply" onClick={() => {
                                   onQuote(reply);
@@ -596,7 +604,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                         <span className={`tag ${run.status === "running" ? "blue" : ""}`}>{run.status === "running" ? "运行中" : "排队中"}</span>
                       </div>
                       <p>{run.phase || "等待执行"}</p>
-                      <button type="button" className="secondary" style={{ marginTop: 13 }} onClick={() => onCancelRun(run)}>执行详情 ↗</button>
+                      <button type="button" className="secondary" style={{ marginTop: 13 }} onClick={() => setRunView(run)}>执行详情 ↗</button>
                     </div>
                   );
                 })}
@@ -676,7 +684,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             开始：{runView.startedAt ? timeLabel(runView.startedAt) : "—"} · 完成：{runView.completedAt ? timeLabel(runView.completedAt) : "—"}
           </p>
           {runView.errorMessage && <p style={{ color: "var(--red)" }}>{runView.errorMessage}</p>}
-          <button type="button" className="secondary" onClick={() => { onCancelRun(runView); setRunView(null); }}>取消运行</button>
+          {["running", "queued"].includes(runView.status) && canChangeRun(runView) && (
+            <button type="button" className="secondary" onClick={() => { onCancelRun(runView); setRunView(null); }}>取消运行</button>
+          )}
         </PreviewDialog>
       )}
       {noticeOpen && (
