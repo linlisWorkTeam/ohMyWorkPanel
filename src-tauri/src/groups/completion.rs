@@ -1,11 +1,11 @@
 //! A completed output and the tasks or handoffs it authorizes commit together.
-use super::{delegation, handoff};
+use super::{delegation, handoff, rework};
 use crate::db::{self, insert_run_event, now, AppResult};
 use crate::message_content::extract_channel_text;
 use crate::models::TaskRun;
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, TransactionBehavior};
 
-fn run_by_id(conn: &Connection, id: &str) -> AppResult<TaskRun> {
+pub(super) fn run_by_id(conn: &Connection, id: &str) -> AppResult<TaskRun> {
     conn.query_row(
         &format!("{} WHERE id=?1", db::RUN_SELECT),
         [id],
@@ -14,7 +14,7 @@ fn run_by_id(conn: &Connection, id: &str) -> AppResult<TaskRun> {
     .map_err(|e| e.to_string())
 }
 
-fn final_output(conn: &Connection, run: &TaskRun) -> AppResult<String> {
+pub(super) fn final_output(conn: &Connection, run: &TaskRun) -> AppResult<String> {
     let content:String=conn.query_row(
         "SELECT content FROM messages WHERE id=?1 AND group_id=?2 AND sender_member_id=?3 AND parent_run_id=?4",
         params![run.output_message_id,run.group_id,run.agent_member_id,run.id],|r|r.get(0),
@@ -44,7 +44,12 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     delegation::on_completed(conn, run, output, depth)
 }
 
-fn decide(conn: &Connection, id: &str, decision: &str, reviewer: &str) -> AppResult<bool> {
+pub(super) fn decide(
+    conn: &Connection,
+    id: &str,
+    decision: &str,
+    reviewer: &str,
+) -> AppResult<bool> {
     let status = match decision {
         "approved" => "completed",
         "rejected" => "changes_requested",
@@ -64,6 +69,9 @@ fn decide(conn: &Connection, id: &str, decision: &str, reviewer: &str) -> AppRes
         &format!("review_{decision}"),
         &serde_json::json!({"reviewer":reviewer,"decision":decision}).to_string(),
     )?;
+    if decision == "approved" || reviewer == "human" {
+        super::review_context::release(conn, id)?;
+    }
     if decision == "approved" {
         let run = run_by_id(conn, id)?;
         if run.output_message_id.is_some() {
@@ -95,7 +103,7 @@ pub(super) fn human_review_in_tx(conn: &Connection, id: &str, decision: &str) ->
             "SELECT r.id,r.status FROM task_runs r JOIN task_runs p ON p.id=r.parent_run_id
          WHERE p.id=?1 AND r.group_id=p.group_id AND r.root_message_id=p.output_message_id
            AND r.status IN ('queued','running','failed','cancelled','interrupted')
-           AND EXISTS(SELECT 1 FROM run_events WHERE run_id=r.id AND kind='review_request')
+           AND EXISTS(SELECT 1 FROM run_events WHERE run_id=r.id AND kind IN ('review_request','review_decision'))
            AND NOT EXISTS(SELECT 1 FROM run_events WHERE run_id=r.id
                           AND kind IN ('queue_resolved','queue_terminated'))",
         )
@@ -110,55 +118,15 @@ pub(super) fn human_review_in_tx(conn: &Connection, id: &str, decision: &str) ->
     for (review, status) in requests {
         if status == "queued" {
             db::cancel_run_in_tx(conn, &review)?;
+            if db::is_review_decision(conn, &review)? {
+                continue; // Cancellation already resolved this administrator decision.
+            }
         }
         insert_run_event(
             conn,
             &review,
             "queue_resolved",
             r#"{"action":"human_review"}"#,
-        )?;
-    }
-    Ok(true)
-}
-
-/// Only the designated reviewer's reply to this parent's output can resolve it.
-/// Matching a substring such as "NOT APPROVED" can incorrectly release work.
-fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<bool> {
-    let Some(parent_id) = run.parent_run_id.as_ref() else {
-        return Ok(false);
-    };
-    let state: Option<String> = conn
-        .query_row(
-            "SELECT review_status FROM task_runs WHERE id=?1 AND group_id=?2
-             AND output_message_id=?3 AND reviewer_member_id=?4 AND review_status IS NOT NULL
-             AND EXISTS(SELECT 1 FROM run_events WHERE run_id=?5 AND kind='review_request')",
-            params![
-                parent_id,
-                run.group_id,
-                run.root_message_id,
-                run.agent_member_id,
-                run.id
-            ],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let Some(state) = state else { return Ok(false) };
-    if state == "pending" {
-        let mut approved = false;
-        for line in handoff::command_lines(output, "").filter_map(|(_, line)| line) {
-            let marker = line.trim_matches('*');
-            if marker.to_ascii_uppercase().starts_with("CHANGES_REQUESTED") {
-                approved = false;
-                break;
-            }
-            approved |= marker.eq_ignore_ascii_case("APPROVED");
-        }
-        decide(
-            conn,
-            parent_id,
-            if approved { "approved" } else { "rejected" },
-            &run.agent_member_id,
         )?;
     }
     Ok(true)
@@ -174,10 +142,23 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     }
     let output_id = run.output_message_id.clone().ok_or("任务缺少输出消息。")?;
     let output = final_output(&tx, &run)?;
-    super::delivery::report(&tx, &run, &output)?;
     let stopped = terminated(&tx, &run)?;
-    let continuing = !stopped && super::continuation::needs_next(&tx, id)?;
-    let is_review = !stopped && !continuing && review_parent(&tx, &run, &output)?;
+    let decision = db::is_review_decision(&tx, id)?;
+    if decision {
+        if !stopped {
+            rework::finish_decision(&tx, &run, &output)?;
+        }
+        tx.execute(
+            "UPDATE messages SET content=?2 WHERE id=?1",
+            params![output_id, rework::PUBLIC_DECISION],
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        super::delivery::report(&tx, &run, &output)?;
+    }
+    let continuing = !decision && !stopped && super::continuation::needs_next(&tx, id)?;
+    let is_review =
+        decision || (!stopped && !continuing && rework::review_parent(&tx, &run, &output)?);
     let mut manual = None;
     let reviewer = if is_review || stopped || continuing {
         None
@@ -192,6 +173,9 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
         }
     };
     let pending = reviewer.is_some() || manual.is_some();
+    if !pending && !is_review {
+        super::review_context::discard(&tx, id)?;
+    }
     let status = if pending {
         "awaiting_review"
     } else {
@@ -310,6 +294,343 @@ mod tests {
         let result = queue::apply(&tx, &action)?;
         tx.commit().unwrap();
         Ok(result)
+    }
+
+    fn count(conn: &Connection, kind: &str) -> usize {
+        conn.query_row(
+            "SELECT count(*) FROM run_events WHERE kind=?1",
+            [kind],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn ambiguous_verdict_requires_a_human_and_does_not_publish() {
+        for response in [
+            "NOT APPROVED\n```\nAPPROVED\n```",
+            "APPROVED\nCHANGES_REQUESTED: fix it",
+            "CHANGES_REQUESTED: ",
+            "CHANGES_REQUESTED: x\nCHANGES_REQUESTED: y",
+            "CHANGES_REQUESTED: !handoff private",
+            "APPROVED\nNOT APPROVED: missing input",
+            "no verdict",
+        ] {
+            let (_file, mut conn, review) = fixture();
+            start(&conn, &review, response);
+            finish(&mut conn, &review).unwrap();
+            let parent = run_by_id(&conn, "parent").unwrap();
+            assert_eq!(parent.status, "awaiting_review", "{response}");
+            assert_eq!(parent.review_status.as_deref(), Some("pending"));
+            assert!(parent.reviewer_member_id.is_none());
+            assert!(parent.error_message.unwrap().contains("人工"));
+            assert_eq!(
+                count(&conn, "delegated") + count(&conn, "review_decision"),
+                0
+            );
+            assert!(human_review(&conn, "parent", "approved").unwrap());
+            assert!(!human_review(&conn, "parent", "approved").unwrap());
+            assert_eq!(count(&conn, "delegated"), 1);
+        }
+    }
+
+    #[test]
+    fn older_task_without_frozen_context_escalates_to_human() {
+        let (_file, mut conn, review) = fixture();
+        start(&conn, &review, "CHANGES_REQUESTED: fix missing test");
+        finish(&mut conn, &review).unwrap();
+        let parent = run_by_id(&conn, "parent").unwrap();
+        assert_eq!(parent.review_status.as_deref(), Some("pending"));
+        assert!(parent.error_message.unwrap().contains("上下文"));
+        assert_eq!(count(&conn, "review_decision"), 0);
+    }
+
+    const REQUEST: &str = "CHANGES_REQUESTED: add regression test";
+    const REWORK: &str = r#"!rework {"action":"rework","feedback":"verify edge cases"}"#;
+
+    fn reviewed() -> (tempfile::NamedTempFile, Connection, String) {
+        let (file, conn, review) = fixture();
+        let run = run_by_id(&conn, "parent").unwrap();
+        crate::groups::review_context::capture(&conn, &run, "original", "history", "experience")
+            .unwrap();
+        conn.execute("UPDATE messages SET content='visible result'||char(10)||'!review @Reviewer'||char(10)||'!handoff private' WHERE id='out'",[]).unwrap();
+        (file, conn, review)
+    }
+
+    fn reject(conn: &mut Connection, review: &str) -> String {
+        start(conn, review, REQUEST);
+        finish(conn, review).unwrap();
+        let (id, _) = queue::next(conn, "g")
+            .unwrap()
+            .expect("administrator decision");
+        assert!(
+            crate::groups::rework::decision_prompt(conn, &run_by_id(conn, &id).unwrap())
+                .unwrap()
+                .unwrap()
+                .contains("add regression test")
+        );
+        id
+    }
+
+    fn decide_rework(conn: &mut Connection, decision: &str) -> TaskRun {
+        start(conn, decision, REWORK);
+        finish(conn, decision).unwrap();
+        let child = run_by_id(conn, decision).unwrap();
+        assert_eq!(
+            final_output(conn, &child).unwrap(),
+            "管理员已提交审查处理决定。"
+        );
+        let (id, _) = queue::next(conn, "g").unwrap().expect("new attempt");
+        run_by_id(conn, &id).unwrap()
+    }
+
+    #[test]
+    fn review_snapshot_follows_retry_but_is_released_when_work_is_abandoned() {
+        use crate::groups::review_context::saved;
+        for action in ["cancel", "clear", "skip", "terminate", "cancel_conflict"] {
+            let (_file, mut conn, review) = reviewed();
+            let decision = reject(&mut conn, &review);
+            let next = decide_rework(&mut conn, &decision);
+            let original = run_by_id(&conn, "parent").unwrap();
+            if matches!(action, "skip" | "terminate") {
+                start(&conn, &next.id, "working");
+                queue_lifecycle::fail(&mut conn, &next.id, "stopped").unwrap();
+            }
+            if action == "cancel_conflict" {
+                conn.execute(
+                    "UPDATE members SET auth_user_id='seed-user-root' WHERE id='u'",
+                    [],
+                )
+                .unwrap();
+                crate::groups::rules::save(
+                    &conn,
+                    None,
+                    &crate::groups::rules::RuleConfig {
+                        group_id: "g".into(),
+                        conflict_keywords: vec!["please".into()],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                assert!(!crate::groups::rule_conflicts::prepare(&conn, "g", &next.id).unwrap());
+            }
+            assert!(saved(&conn, &original).unwrap());
+            crate::groups::queue_access::act(
+                &mut conn,
+                None,
+                &QueueAction {
+                    group_id: "g".into(),
+                    run_id: Some(next.id),
+                    action: action.into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(
+                !saved(&conn, &original).unwrap(),
+                "{action} retained the original snapshot"
+            );
+        }
+    }
+
+    #[test]
+    fn review_rework_is_limited_per_chain_and_reuses_only_visible_context() {
+        let (_file, mut conn, mut review) = reviewed();
+        let mut last = "parent".to_string();
+        for attempt in 1..=3 {
+            let decision = reject(&mut conn, &review);
+            let next = decide_rework(&mut conn, &decision);
+            assert_eq!(run_by_id(&conn, &last).unwrap().status, "changes_requested");
+            let ctx = crate::groups::rework::context(&conn, &next)
+                .unwrap()
+                .unwrap();
+            assert_eq!(ctx.original_id, "parent");
+            assert_eq!(ctx.reviewer_id, "r");
+            assert!(
+                ctx.feedback.contains("visible result")
+                    && ctx.feedback.contains("add regression test")
+                    && ctx.feedback.contains("verify edge cases")
+            );
+            assert!(!ctx.feedback.contains('!') && !ctx.feedback.contains("private"));
+            assert_eq!(next.agent_member_id, "a");
+            assert_eq!(count(&conn, "review_rework"), attempt);
+            start(&conn, &next.id, "visible result\n!delegate @Coder");
+            assert!(finish(&mut conn, &next.id).unwrap().unwrap().1);
+            assert_eq!(count(&conn, "delegated"), 0);
+            last = next.id;
+            review = queue::next(&conn, "g").unwrap().unwrap().0;
+        }
+        start(&conn, &review, REQUEST);
+        finish(&mut conn, &review).unwrap();
+        let parent = run_by_id(&conn, &last).unwrap();
+        assert_eq!(parent.status, "awaiting_review");
+        assert!(parent.error_message.unwrap().contains("3"));
+        assert_eq!(count(&conn, "review_decision"), 3);
+        assert_eq!(queue::next(&conn, "g").unwrap(), None);
+        assert!(human_review(&conn, &last, "approved").unwrap());
+        assert_eq!(count(&conn, "delegated"), 1);
+    }
+
+    #[test]
+    fn changed_assignee_loses_access_but_must_still_pass_independent_review() {
+        let (_file, mut conn, review) = reviewed();
+        let decision = reject(&mut conn, &review);
+        let work = decide_rework(&mut conn, &decision);
+        let (retry, _) = db::retry_run_in_tx(&conn, &work.id).unwrap().unwrap();
+        let retried = run_by_id(&conn, &retry).unwrap();
+        assert_eq!(
+            crate::groups::rework::context(&conn, &retried)
+                .unwrap()
+                .unwrap()
+                .original_id,
+            "parent"
+        );
+        conn.execute(
+            "UPDATE task_runs SET agent_member_id='r' WHERE id=?1",
+            [&retry],
+        )
+        .unwrap();
+        let changed = run_by_id(&conn, &retry).unwrap();
+        let ctx = crate::groups::rework::context(&conn, &changed)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.original_id, retry);
+        assert!(ctx.feedback.is_empty());
+        let state = db::group_state(&conn, "g").unwrap();
+        let cards = serde_json::to_value(&state.reworks).unwrap();
+        assert_eq!(cards[&retry]["round"], 1);
+        assert_eq!(cards[&retry]["feedback"], "");
+        assert_eq!(cards[&retry]["requesterMemberId"], "u");
+        assert!(matches!(
+            crate::groups::rules::review(&conn, &changed).unwrap(),
+            crate::groups::rules::Review::Human(_)
+        ));
+        // Reassignment can meet a rule conflict before its first actual run.
+        // The first executed retry must create the new member's own snapshot.
+        let (fresh, _) = db::retry_run_in_tx(&conn, &retry).unwrap().unwrap();
+        db::insert_run_event(&conn, &fresh, "rule_revised", "{}").unwrap();
+        let replacement = run_by_id(&conn, &fresh).unwrap();
+        let ctx = crate::groups::rework::context(&conn, &replacement)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.original_id, fresh);
+        assert!(ctx.feedback.is_empty());
+        start(&conn, &fresh, "replacement");
+        crate::groups::review_context::capture(
+            &conn,
+            &run_by_id(&conn, &fresh).unwrap(),
+            "new",
+            "new",
+            "new",
+        )
+        .unwrap();
+        let (same, _) = db::retry_run_in_tx(&conn, &fresh).unwrap().unwrap();
+        let ctx = crate::groups::rework::context(&conn, &run_by_id(&conn, &same).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.original_id, fresh);
+        assert!(ctx.feedback.is_empty());
+        let (again, _) = db::retry_run_in_tx(&conn, &same).unwrap().unwrap();
+        conn.execute(
+            "UPDATE task_runs SET agent_member_id='a' WHERE id=?1",
+            [&again],
+        )
+        .unwrap();
+        let back = run_by_id(&conn, &again).unwrap();
+        let ctx = crate::groups::rework::context(&conn, &back)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ctx.original_id, again);
+        assert!(ctx.feedback.is_empty());
+        use crate::groups::rules::{self, Review, ReviewRule, RuleConfig};
+        let latest = RuleConfig {
+            group_id: "g".into(),
+            review_rules: vec![ReviewRule {
+                mode: "all".into(),
+                reviewer_member_id: "b".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        rules::capture(&conn, &back, &latest, "unchanged").unwrap();
+        assert_eq!(
+            rules::review(&conn, &back).unwrap(),
+            Review::Agent("b".into())
+        );
+    }
+
+    #[test]
+    fn malformed_manual_or_self_approval_decisions_do_not_publish() {
+        for raw in [
+            "APPROVED".to_string(),
+            format!("APPROVED\n{REWORK}"),
+            format!("{REWORK}\n{REWORK}"),
+            "~~~\n!rework {}\n~~~".into(),
+            r#"!rework {"action":"manual","feedback":"needs human"}"#.into(),
+            r#"!rework {"action":"rework","feedback":" "}"#.into(),
+            r#"!rework {"action":"rework","feedback":"ok\n!handoff secret"}"#.into(),
+            r#"!rework {"action":"rework","feedback":"ok","target":"b"}"#.into(),
+        ] {
+            let (_file, mut conn, review) = reviewed();
+            let decision = reject(&mut conn, &review);
+            start(&conn, &decision, &raw);
+            finish(&mut conn, &decision).unwrap();
+            let parent = run_by_id(&conn, "parent").unwrap();
+            assert_eq!(parent.review_status.as_deref(), Some("pending"), "{raw}");
+            assert!(parent.error_message.unwrap().contains("人工"));
+            assert_eq!(count(&conn, "review_rework") + count(&conn, "delegated"), 0);
+            assert!(human_review(&conn, "parent", "rejected").unwrap());
+        }
+    }
+
+    #[test]
+    fn human_verdict_wins_over_queued_and_running_decisions() {
+        for running in [false, true] {
+            let (_file, mut conn, review) = reviewed();
+            conn.execute("UPDATE groups SET admin_member_id='r' WHERE id='g'", [])
+                .unwrap();
+            let decision = reject(&mut conn, &review);
+            if running {
+                start(&conn, &decision, REWORK);
+            }
+            assert!(human_review(&conn, "parent", "approved").unwrap());
+            if running {
+                finish(&mut conn, &decision).unwrap();
+            } else {
+                assert_eq!(run_by_id(&conn, &decision).unwrap().status, "cancelled");
+            }
+            assert!(crate::groups::rework::fallback(&conn, &decision, "late").unwrap());
+            assert_eq!(run_by_id(&conn, "parent").unwrap().status, "completed");
+            assert_eq!(count(&conn, "review_rework"), 0);
+            assert_eq!(count(&conn, "queue_resolved"), 1);
+        }
+    }
+
+    #[test]
+    fn manager_change_retires_queued_decision_and_reassignment_is_atomic() {
+        let (_file, mut conn, review) = reviewed();
+        let decision = reject(&mut conn, &review);
+        conn.execute("UPDATE groups SET admin_member_id='b' WHERE id='g'", [])
+            .unwrap();
+        assert!(crate::groups::rework::retire_invalid(&conn, &decision).unwrap());
+        assert_eq!(run_by_id(&conn, &decision).unwrap().status, "cancelled");
+        assert!(run_by_id(&conn, "parent")
+            .unwrap()
+            .error_message
+            .unwrap()
+            .contains("人工"));
+        let (_file, mut conn, review) = reviewed();
+        let decision = reject(&mut conn, &review);
+        start(&conn, &decision, REWORK);
+        conn.execute_batch("CREATE TRIGGER reject_attempt BEFORE INSERT ON run_events WHEN NEW.kind='review_rework'
+            BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+        assert!(finish(&mut conn, &decision).is_err());
+        assert_eq!(run_by_id(&conn, &decision).unwrap().status, "running");
+        assert_eq!(
+            run_by_id(&conn, "parent").unwrap().status,
+            "awaiting_review"
+        );
+        assert_eq!(count(&conn, "retry_of"), 0);
     }
 
     #[test]

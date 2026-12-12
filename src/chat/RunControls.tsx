@@ -52,6 +52,7 @@ export function RunControls({ task, state, allowed, onAction, warningOnly = fals
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { runId, warningId } = task;
+  const decision = state?.reworks?.[runId]?.decision;
   const agent = state?.members.find(member => member.id === task.agentMemberId)?.displayName ?? "Agent";
   const length = Array.from(draft).length;
   const submit = async (input: QueueCommand) => {
@@ -76,7 +77,7 @@ export function RunControls({ task, state, allowed, onAction, warningOnly = fals
           onClick={() => submit({ action: "continue_waiting", runId, warningId })}>继续等待</UiButton>
       )}
       <UiButton variant="danger" disabled={busy} onClick={() => submit({ action: "stop", runId })}>立即停止</UiButton>
-      {!warningOnly && !editor && <>
+      {!warningOnly && !editor && !decision && <>
         <UiButton disabled={busy} onClick={() => setEditor("pause")}>暂停任务</UiButton>
         <UiButton disabled={busy} onClick={() => setEditor("append")}>追加指令</UiButton>
       </>}
@@ -94,18 +95,18 @@ export function RunControls({ task, state, allowed, onAction, warningOnly = fals
   const back = <UiButton disabled={busy} onClick={() => setEditor(null)}>返回</UiButton>;
   return (
     <section aria-label="正在执行">
-      <h3>{agent} · {runPhase(task, state)}</h3>
+      <h3>{agent} · {decision && "管理员决策 · "}{runPhase(task, state)}</h3>
       {warning}
       {failure}
       {allowed && actions}
-      {allowed && editor === "pause" && <>
+      {allowed && !decision && editor === "pause" && <>
         <p>当前不支持原地挂起。暂停将中断当前任务，保留原执行记录，已写入的文件不会回滚。恢复时会新建关联运行，带上原指令和已产生的输出。</p>
         <ButtonGroup>
           {back}
           <UiButton variant="primary" disabled={busy} onClick={() => submit({ action: "pause", runId })}>确认中断</UiButton>
         </ButtonGroup>
       </>}
-      {allowed && editor === "append" && <>
+      {allowed && !decision && editor === "append" && <>
         <FormField label="追加内容" hint={`本轮结束后，原 Agent 将优先执行追加指令。已输入 ${length}/2000 字。`}>
           <textarea rows={3} value={draft} disabled={busy} aria-invalid={length > 2000}
             onChange={event => setDraft(event.target.value)} />
@@ -116,8 +117,10 @@ export function RunControls({ task, state, allowed, onAction, warningOnly = fals
             onClick={() => submit({ action: "append", runId, instruction: draft.trim() })}>提交追加指令</UiButton>
         </ButtonGroup>
       </>}
-      <AppendedInstructions entries={task.appended} />
-      <Progress task={task} state={state} />
+      {!decision && <>
+        <AppendedInstructions entries={task.appended} />
+        <Progress task={task} state={state} />
+      </>}
     </section>
   );
 }

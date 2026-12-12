@@ -25,6 +25,14 @@ describe("queue operations", () => {
     expect(waiting.map(item => item.runId)).toEqual(["a", "b", "c", "d", "e"]);
   });
 
+  it("keeps manual jumps ahead of automatic decisions and rework", () => {
+    const waiting = [row("jump", true), { ...row("decide"), reviewDecision: true },
+      { ...row("redo"), reviewRework: true }, row("regular")];
+    expect(moveWaiting(waiting, "jump", "decide")).toBeNull();
+    expect(moveWaiting(waiting, "redo", "regular")).toBeNull();
+    expect(moveWaiting(waiting, "decide", "redo")).toEqual(["jump", "redo", "decide", "regular"]);
+  });
+
   it("routes legacy controls through the same ownership and current-state checks", () => {
     const run = { id: "r", groupId: "g", rootMessageId: "m", status: "failed" } as TaskRun;
     const state: GroupState = {
@@ -54,5 +62,14 @@ describe("queue operations", () => {
     expect(runRoute(state, run, "bob", false)).toBe("legacy");
     expect(runRoute(state, { ...run, groupId: "another" }, "alice", true)).toBeNull();
     expect(runRoute(state, { ...run, status: "queued" }, "alice", true)).toBeNull();
+    run.status = "awaiting_review";
+    run.reviewStatus = "pending";
+    state.reworks = { r: { requesterMemberId: "bob", originalRunId: "original", round: 3, feedback: "修复" } };
+    expect(runRoute(state, run, "alice", false)).toBeNull();
+    state.messages = [];
+    expect(runRoute(state, run, "bob", false)).toBe("legacy");
+    expect(runRoute(state, run, "owner", true)).toBe("legacy");
+    run.status = "changes_requested";
+    expect(runRoute(state, run, "owner", true)).toBeNull();
   });
 });

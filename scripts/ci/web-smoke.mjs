@@ -128,6 +128,7 @@ async function mockRoundTrip(token) {
 
 // Fail through the real HTTP adapter on loopback. No API key or provider is needed.
 const requests = [];
+const repliesForReview = [];
 let blocked;
 const seen = new Set();
 const provider = createServer(async (req, res) => {
@@ -145,6 +146,10 @@ const provider = createServer(async (req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "application/json" });
+  if (repliesForReview.length) {
+    res.end(JSON.stringify({ choices: [{ message: { content: repliesForReview.shift() } }] }));
+    return;
+  }
   const report = requests.length === 2 ? "\n!delivery " + JSON.stringify({
     files: ["src/ci-probe.txt"], diff: "+CI", tests: ["fixture check"], artifacts: ["probe.txt"],
   }) : "";
@@ -349,7 +354,82 @@ async function checkRules(token) {
   await change("cancel_conflict", third);
   assert.equal(requests.length, count + 2);
   console.log("Rules OK: paused before execution, revision, once-only approval, manual review and cancellation");
+  return botId;
 }
+
+// The fixture uses a real project member with a loopback HTTP transport
+// for the administrator's decisions. No CLI credentials or internet access.
+async function checkRework(token, executor) {
+  const groupId = "ci-project";
+  const group = "/api/groups/" + groupId;
+  const add = (displayName) => api(group + "/members", {
+    token, body: { groupId, kind: "agent", adapter: "mock", displayName, roleDescription: "CI" },
+  });
+  const { id: reviewer } = await add("CI Reviewer");
+  const { id: manager } = await add("CI Manager");
+  await stop();
+  const db = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
+  try {
+    // Replace only the two mock transports in this disposable fixture.
+    const info = db.prepare(`UPDATE agent_profiles SET (adapter,api_url,api_key,model)=(
+      SELECT adapter,api_url,api_key,model FROM agent_profiles WHERE member_id=?
+        AND adapter='chatbot-custom' AND api_url=? AND model='deepseek-v4.1-flash'
+      ) WHERE member_id IN (?,?) AND adapter='mock'`)
+      .run(executor, "http://127.0.0.1:" + provider.address().port + "/v1", reviewer, manager);
+    assert.equal(info.changes, 2);
+    db.prepare("UPDATE groups SET admin_member_id=? WHERE id=?").run(manager, groupId);
+  } finally {
+    db.close();
+  }
+  origin = await start(false);
+  token = await login();
+  const post = async (content) => (await api("/api/messages", {
+    token, body: { groupId, senderMemberId: "ci-owner", content, mentionMemberIds: [executor] },
+  })).runIds[0];
+  const rule = {
+    groupId, announcement: "ci-independent-review", conflictKeywords: [],
+    reviewRules: [{ mode: "agent", agentMemberId: executor, reviewerMemberId: reviewer }],
+  };
+  await api(group + "/rules", { token, body: rule });
+  const count = requests.length;
+  const wait = (ready) => waitForQueue(token, ready, group);
+  repliesForReview.push("original ci-evidence", "CHANGES_REQUESTED: missing ci-check",
+    '!rework {"action":"rework","feedback":"add ci-regression"}', "ci-evidence corrected", "APPROVED");
+  const initial = await post("ci-rework-task");
+  const completed = await wait(({ runs, reworks }) =>
+    runs.some((r) => reworks?.[r.id]?.originalRunId === initial && r.reviewStatus === "approved"));
+  const chain = completed.runs.slice(completed.runs.findIndex((r) => r.id === initial));
+  assert.deepEqual(chain.map((r) => r.agentMemberId), [executor, reviewer, manager, executor, reviewer]);
+  assert.equal(chain[0].status, "changes_requested");
+  assert.equal(chain[3].status, "completed");
+  assert.equal(completed.reworks[chain[2].id].decision, true);
+  const item = completed.reworks[chain[3].id];
+  assert.equal(item.round, 1);
+  assert.equal(item.requesterMemberId, "ci-owner");
+  assert.match(item.feedback, /ci-regression/);
+  assert.equal(requests.length, count + 5);
+  const messages = (offset) => requests[count + offset].body.messages;
+  assert.match(messages(2)[0].content, /!rework/);
+  assert.match(messages(2)[0].content, /missing ci-check/);
+  for (const text of ["ci-rework-task", "ci-evidence", "missing ci-check", "add ci-regression"]) {
+    assert.ok(messages(3).at(-1).content.includes(text), text);
+  }
+  assert.equal(repliesForReview.length, 0);
+  assert.ok(!completed.messages.some((m) => m.content.includes("!rework")));
+  repliesForReview.push("needs a decision", "NOT APPROVED");
+  const undecided = await post("ci-human");
+  const manual = await wait(({ runs }) => runs.some((r) => r.id === undecided && r.errorMessage?.includes("人工")));
+  assert.equal(manual.runs.find((r) => r.id === undecided).reviewStatus, "pending");
+  assert.equal(requests.length, count + 7);
+  await api("/api/runs/" + undecided + "/review", { token, body: { decision: "rejected" } });
+  await stop();
+  origin = await start(false);
+  const saved = await api(group, { token: await login() });
+  assert.equal(saved.runs.find((r) => r.id === undecided).status, "changes_requested");
+  assert.deepEqual(saved.reworks[chain[3].id], item);
+  console.log("Rework OK: independent review, administrator decision, linked correction, re-review and manual fallback");
+}
+
 
 try {
   await writeFile(passwordFile, password, { mode: 0o600 });
@@ -420,7 +500,8 @@ try {
   origin = await start(false);
   const afterRestart = await login();
   await checkDelivery(afterRestart, result);
-  await checkRules(afterRestart);
+  const executor = await checkRules(afterRestart);
+  await checkRework(afterRestart, executor);
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

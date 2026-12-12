@@ -27,7 +27,7 @@
 | GET/POST | `/api/groups`（GET 含 `unreadCount`；未读群优先排序） |
 | PUT | `/api/groups/{id}/read`（进群清未读） |
 | GET | `/api/presence`（`onlineUserIds`） |
-| GET | `/api/groups/{id}` |
+| GET | `/api/groups/{id}`（`reworks` 按运行 ID 返回轮次、公开意见、原任务及发起人） |
 | GET/PUT | `/api/groups/{id}/announcement`（群成员可读，仅创建者可写） |
 | GET/POST | `/api/groups/{group_id}/rules`（[项目群规则与冲突处理](reference/project-rules.md)） |
 | PUT | `/api/groups/{id}/workspace` |
@@ -65,7 +65,7 @@
 | POST | `/api/groups/{group_id}/queue`（规则冲突、失败决策、等待队列及运行控制） |
 | GET | `/api/runs/{run_id}/delivery`（[单次运行的交付结果](reference/run-delivery.md)） |
 | GET | `/api/runs/{run_id}/phases`（执行阶段） |
-| POST | `/api/runs/{run_id}/review`（人工审查） |
+| POST | `/api/runs/{run_id}/review`（[人工审批与返工](reference/project-rules.md#审查和返工)） |
 | POST | `/api/runs/{run_id}/cancel` |
 | POST | `/api/runs/{run_id}/retry` |
 | GET | `/api/health`（无鉴权；发布/重连探活） |

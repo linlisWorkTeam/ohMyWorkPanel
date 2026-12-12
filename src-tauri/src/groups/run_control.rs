@@ -120,6 +120,9 @@ pub(crate) fn running(conn: &Connection, group: &str) -> AppResult<Option<Runnin
 pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> AppResult<()> {
     let id = input.run_id.as_deref().ok_or("缺少运行任务。")?;
     let active = activity(conn, id)?.ok_or("任务已不在运行中，请刷新。")?;
+    if input.action != "continue_waiting" && db::is_review_decision(conn, id)? {
+        return Err("管理员决策不能暂停或追加指令，停止后将转交人工审查。".into());
+    }
     match input.action.as_str() {
         "append" => {
             let text = input.instruction.as_deref().unwrap_or_default();
@@ -160,6 +163,7 @@ pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> App
                  AND status='streaming' AND id=(SELECT output_message_id FROM task_runs WHERE id=?2)",
                 params![input.group_id, id],
             ).map_err(|e| e.to_string())?;
+            super::review_context::discard(conn, id)?;
             db::insert_run_event(conn, id, "interrupted", r#"{"reason":"pause"}"#)?;
             db::insert_run_event(conn, id, "queue_pending", r#"{"action":"pause"}"#)
         }

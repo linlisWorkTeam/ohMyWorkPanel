@@ -3,7 +3,7 @@ import { ContextActionMenu, useLongPress, type ActionItem } from "../components/
 import { MessagePartsBody, TypingIndicator } from "../components/furniture";
 import { PHASE_LABEL, dayLabel, time } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
-import { RunDeliveryButton } from "../chat/RunDelivery";
+import { RunResult } from "../chat/RunResult";
 import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { hasRenderableContent } from "../chat/messageContent";
@@ -14,6 +14,7 @@ import type { GroupState, Member, TaskRun } from "../types";
 export type ChatTranscriptProps = {
   appendHistory?: Record<string, string[]>;
   handoffs?: GroupState["handoffs"];
+  reworks?: GroupState["reworks"];
   messages: GroupState["messages"];
   members: Member[];
   runs: TaskRun[];
@@ -95,6 +96,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
 
 const TranscriptRow = memo(function TranscriptRow({
   appendHistory,
+  reworks,
   handoffs,
   message,
   members,
@@ -112,6 +114,7 @@ const TranscriptRow = memo(function TranscriptRow({
 }: ChatTranscriptProps & { message: GroupState["messages"][number] }) {
   const sender = members.find((member) => member.id === message.senderMemberId);
   const run = runs.find((candidate) => candidate.outputMessageId === message.id);
+  const decision = reworks?.[run?.id ?? message.parentRunId ?? ""]?.decision;
   const own = Boolean(viewerMemberId) && message.senderMemberId === viewerMemberId;
   const responding = message.status === "streaming" || run?.status === "queued" || run?.status === "running";
   const canStop = run && (run.status === "running" || run.status === "queued") && canChangeRun(run);
@@ -123,14 +126,14 @@ const TranscriptRow = memo(function TranscriptRow({
   const failed = run?.status === "failed";
   const marketingMarker = parseMarketingMarker(message.content);
   const senderName = sender?.displayName ?? "已移除成员";
-  const showSpeak = Boolean(voiceUxEnabled && hasContent && !responding && onPlayVoice);
+  const showSpeak = Boolean(!decision && voiceUxEnabled && hasContent && !responding && onPlayVoice);
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const openMenu = (x: number, y: number) => setMenu({ x, y });
   const hold = useLongPress(openMenu);
 
   const copySource = message.content || run?.errorMessage || "";
-  const quote = !responding && !marketingMarker && onQuote ? quoteForMessage(message, sender) : null;
+  const quote = !decision && !responding && !marketingMarker && onQuote ? quoteForMessage(message, sender) : null;
   const items: ActionItem[] = [
     { id: "copy", label: "复制", onSelect: () => void copyText(copySource) },
   ];
@@ -236,7 +239,7 @@ const TranscriptRow = memo(function TranscriptRow({
               )}
             </>
           )}
-          {(failed || run?.status === "awaiting_review") && run?.errorMessage && <p className="run-error">{run.errorMessage}</p>}
+          {!decision && failed && run?.errorMessage && <p className="run-error">{run.errorMessage}</p>}
           {canStop && run && (
             <button
               type="button"
@@ -251,9 +254,9 @@ const TranscriptRow = memo(function TranscriptRow({
             </button>
           )}
         </div>
-        {!responding && message.parentRunId && <AppendedInstructions entries={appendHistory?.[message.parentRunId]} />}
-        <MessageHandoffs message={message} members={members} handoffs={handoffs} />
-        {run && <RunDeliveryButton run={run} />}
+        {!decision && !responding && message.parentRunId && <AppendedInstructions entries={appendHistory?.[message.parentRunId]} />}
+        {!decision && <MessageHandoffs message={message} members={members} handoffs={handoffs} />}
+        {run && <RunResult run={run} scope={{ runs, reworks }} onOpenRun={onOpenRun} />}
         <div className="wp-time">
           {time(message.createdAt)}
           {quote && <button type="button" className="chat-reply" onClick={() => onQuote?.(quote)}>引用回复</button>}
@@ -267,10 +270,10 @@ const TranscriptRow = memo(function TranscriptRow({
             {durationSec > 0 && <span>{durationSec}s</span>}
             {run.reviewStatus === "pending" && canChangeRun(run) && onReview && (
               <>
-                <button type="button" className="wp-run-btn" onClick={(event) => { event.stopPropagation(); onReview(run, "approved"); }}>
+                <button type="button" className="wp-run-btn review-choice" onClick={(event) => { event.stopPropagation(); onReview(run, "approved"); }}>
                   通过
                 </button>
-                <button type="button" className="wp-run-btn" onClick={(event) => { event.stopPropagation(); onReview(run, "rejected"); }}>
+                <button type="button" className="wp-run-btn review-choice" onClick={(event) => { event.stopPropagation(); onReview(run, "rejected"); }}>
                   驳回
                 </button>
               </>
@@ -283,7 +286,7 @@ const TranscriptRow = memo(function TranscriptRow({
           </div>
         )}
       </div>
-      {menu && <ContextActionMenu items={items} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
+      {!decision && menu && <ContextActionMenu items={items} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />}
     </div>
   );
 });

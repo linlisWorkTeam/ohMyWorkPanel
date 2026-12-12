@@ -82,7 +82,7 @@ pub(crate) fn creator(conn: &Connection, group: &str, user: Option<&str>) -> App
     .map_err(|e| e.to_string())
 }
 
-fn available(conn: &Connection, group: &str, id: &str) -> AppResult<bool> {
+pub(super) fn available(conn: &Connection, group: &str, id: &str) -> AppResult<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id
          WHERE m.group_id=?1 AND m.id=?2 AND m.kind IN ('agent','chatbot')
@@ -345,7 +345,11 @@ pub(crate) fn retire_unavailable_review(
 }
 
 pub(crate) fn review(conn: &Connection, run: &TaskRun) -> AppResult<Review> {
-    let Some(id) = snapshot(conn, run)?.and_then(|snap| snap.reviewer_member_id) else {
+    let id = if let Some(id) = snapshot(conn, run)?.and_then(|snap| snap.reviewer_member_id) {
+        id
+    } else if let Some(previous) = super::rework::context(conn, run)? {
+        previous.reviewer_id
+    } else {
         return Ok(Review::None);
     };
     assign(conn, &run.group_id, &run.agent_member_id, id)
