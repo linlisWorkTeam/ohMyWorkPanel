@@ -1,5 +1,8 @@
 //! ohMyWorkPanel V1.3.0 workflow: versions / roadmap / waves / ask helpers.
 
+pub(crate) mod access;
+pub(crate) mod versions;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -90,6 +93,9 @@ pub struct Wave {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VersionBoard {
+    pub active_version_id: Option<String>,
+    pub conflict_version_ids: Vec<String>,
+    pub can_manage: bool,
     pub git: GitSnapshot,
     pub versions: Vec<ProjectVersion>,
     pub waves: Vec<Wave>,
@@ -145,7 +151,7 @@ const WAVE_SELECT: &str = "SELECT id,version_id,group_id,idx,title,status,phase,
 pub fn list_versions(conn: &Connection, group_id: &str) -> AppResult<Vec<ProjectVersion>> {
     let mut stmt = conn
         .prepare(&format!(
-            "{VERSION_SELECT} WHERE group_id=?1 ORDER BY created_at DESC"
+            "{VERSION_SELECT} WHERE group_id=?1 ORDER BY created_at DESC,rowid DESC"
         ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -207,13 +213,12 @@ pub fn get_wave(conn: &Connection, id: &str) -> AppResult<Wave> {
 }
 
 pub fn asking_version_id(conn: &Connection, group_id: &str) -> AppResult<Option<String>> {
-    conn.query_row(
-        "SELECT id FROM project_versions WHERE group_id=?1 AND status='asking' ORDER BY updated_at DESC LIMIT 1",
-        params![group_id],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()
-    .map_err(|e| e.to_string())
+    let ids = versions::candidates(conn, group_id)?;
+    if let [id] = ids.as_slice() {
+        let v = get_version(conn, id)?;
+        return Ok((v.status == "asking").then_some(v.id));
+    }
+    Ok(None)
 }
 
 /// Other non-chat groups that use the same workspace_path (Git timeline will match).
@@ -249,12 +254,25 @@ pub fn board_for_group(db_path: &Path, group: &Group) -> AppResult<VersionBoard>
     let conn = open_db(db_path)?;
     ensure_workflow_tables(&conn)?;
     let git = inspect_workspace(&group.workspace_path);
-    let versions = list_versions(&conn, &group.id)?;
-    let waves = list_waves_for_group(&conn, &group.id)?;
-    let asking = asking_version_id(&conn, &group.id)?;
-    let workspace_shared_with =
-        workspace_peer_group_names(&conn, &group.id, &group.workspace_path)?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let versions = list_versions(&tx, &group.id)?;
+    let waves = list_waves_for_group(&tx, &group.id)?;
+    let mut conflict_version_ids = versions::candidates(&tx, &group.id)?;
+    let active_version_id = if conflict_version_ids.len() == 1 {
+        conflict_version_ids.pop()
+    } else {
+        None
+    };
+    let asking = versions
+        .iter()
+        .find(|v| Some(&v.id) == active_version_id.as_ref() && v.status == "asking")
+        .map(|v| v.id.clone());
+    let workspace_shared_with = workspace_peer_group_names(&tx, &group.id, &group.workspace_path)?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(VersionBoard {
+        active_version_id,
+        conflict_version_ids,
+        can_manage: false,
         git,
         versions,
         waves,
@@ -284,107 +302,117 @@ pub fn create_version(
     group: &Group,
     input: &CreateVersionInput,
 ) -> AppResult<ProjectVersion> {
-    ensure_workflow_tables(conn)?;
-    if group.admin_member_id.as_deref().unwrap_or("").is_empty() {
-        return Err("请先设置群管理员 Agent，才能新建/导入版本".into());
-    }
-    let git = inspect_workspace(&group.workspace_path);
-    let mode = input.mode.as_deref().unwrap_or("create");
-    let ts = now();
-    let vid = id();
+    versions::write(conn, |conn| {
+        ensure_workflow_tables(conn)?;
+        if group.admin_member_id.as_deref().unwrap_or("").is_empty() {
+            return Err("请先设置群管理员 Agent，才能新建/导入版本".into());
+        }
+        if input.group_id != group.id
+            || group.group_kind != "project"
+            || group.archived
+            || group.is_system
+        {
+            return Err("只能为当前未归档项目群创建版本。".into());
+        }
+        if versions::current(conn, &group.id)?.is_some() {
+            return Err("本群已有当前版本，请在发布后再创建或导入。".into());
+        }
+        let mode = input.mode.as_deref().unwrap_or("create");
+        let ts = now();
+        let vid = id();
 
-    let (name, kind, git_tag, git_sha, status, what, who, how, one_liner) = if mode == "import" {
-        let tag = git.tags.first();
-        let name = input
-            .name
-            .clone()
-            .or_else(|| tag.map(|t| t.name.clone()))
-            .unwrap_or_else(|| "imported".into());
-        let kind = if tag.map(|t| t.is_virtual).unwrap_or(true) {
-            "virtual"
-        } else {
-            "tag"
-        };
-        let what = input.what.clone().unwrap_or_else(|| {
-            format!(
-                "从 git 导入：{}\n最近提交：{}",
+        let (name, kind, git_tag, git_sha, status, what, who, how, one_liner) = if mode == "import"
+        {
+            let git = inspect_workspace(&group.workspace_path);
+            let tag = git.tags.first();
+            let name = input
+                .name
+                .clone()
+                .or_else(|| tag.map(|t| t.name.clone()))
+                .unwrap_or_else(|| "imported".into());
+            let kind = if tag.map(|t| t.is_virtual).unwrap_or(true) {
+                "virtual"
+            } else {
+                "tag"
+            };
+            let what = input.what.clone().unwrap_or_else(|| {
+                format!(
+                    "从 git 导入：{}\n最近提交：{}",
+                    name,
+                    git.recent_commits
+                        .iter()
+                        .take(5)
+                        .map(|c| format!("{} {}", c.sha, c.subject))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                )
+            });
+            (
                 name,
-                git.recent_commits
-                    .iter()
-                    .take(5)
-                    .map(|c| format!("{} {}", c.sha, c.subject))
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                kind.to_string(),
+                tag.map(|t| t.name.clone()),
+                tag.map(|t| t.sha.clone()).or(git.head_sha.clone()),
+                "planning".to_string(),
+                what,
+                input.who.clone().unwrap_or_default(),
+                input.how.clone().unwrap_or_default(),
+                input.one_liner.clone().unwrap_or_default(),
             )
-        });
-        (
-            name,
-            kind.to_string(),
-            tag.map(|t| t.name.clone()),
-            tag.map(|t| t.sha.clone()).or(git.head_sha.clone()),
-            "planning".to_string(),
-            what,
-            input.who.clone().unwrap_or_default(),
-            input.how.clone().unwrap_or_default(),
-            input.one_liner.clone().unwrap_or_default(),
-        )
-    } else {
-        let name = input
-            .name
-            .clone()
-            .unwrap_or_else(|| suggest_next_version_name(&git));
-        (
-            name,
-            "draft".into(),
-            None,
-            git.head_sha.clone(),
-            "planning".into(),
-            input.what.clone().unwrap_or_default(),
-            input.who.clone().unwrap_or_default(),
-            input.how.clone().unwrap_or_default(),
-            input.one_liner.clone().unwrap_or_default(),
-        )
-    };
-
-    conn.execute(
-        "INSERT INTO project_versions(id,group_id,name,git_tag,git_sha,kind,status,what,who,how,one_liner,requester_member_id,created_at,updated_at,released_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL)",
-        params![
-            vid,
-            group.id,
-            name,
-            git_tag,
-            git_sha,
-            kind,
-            status,
-            what,
-            who,
-            how,
-            one_liner,
-            input.requester_member_id,
-            ts,
-            ts
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    get_version(conn, &vid)
-}
-
-fn suggest_next_version_name(git: &GitSnapshot) -> String {
-    for t in &git.tags {
-        if t.is_virtual {
-            continue;
-        }
-        if let Some(rest) = t.name.strip_prefix('v') {
-            let parts: Vec<_> = rest.split('.').collect();
-            if parts.len() >= 2 {
-                if let (Ok(maj), Ok(min)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>()) {
-                    return format!("v{}.{}", maj, min + 1);
+        } else {
+            let name = match input
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(name) => name.to_owned(),
+                None => {
+                    let count: i64 = conn
+                        .query_row(
+                            "SELECT COUNT(*) FROM project_versions WHERE group_id=?1",
+                            [&group.id],
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    format!("v0.{}.0", count + 1)
                 }
-            }
-        }
-    }
-    "v0.1.0".into()
+            };
+            (
+                name,
+                "draft".into(),
+                None,
+                None,
+                "planning".into(),
+                input.what.clone().unwrap_or_default(),
+                input.who.clone().unwrap_or_default(),
+                input.how.clone().unwrap_or_default(),
+                input.one_liner.clone().unwrap_or_default(),
+            )
+        };
+
+        conn.execute(
+            "INSERT INTO project_versions(id,group_id,name,git_tag,git_sha,kind,status,what,who,how,one_liner,requester_member_id,created_at,updated_at,released_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL)",
+            params![
+                vid,
+                group.id,
+                name,
+                git_tag,
+                git_sha,
+                kind,
+                status,
+                what,
+                who,
+                how,
+                one_liner,
+                input.requester_member_id,
+                ts,
+                ts
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        get_version(conn, &vid)
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -403,72 +431,73 @@ pub fn update_roadmap(
     version_id: &str,
     input: &UpdateRoadmapInput,
 ) -> AppResult<ProjectVersion> {
-    let mut v = get_version(conn, version_id)?;
-    if let Some(x) = &input.what {
-        v.what = x.clone();
-    }
-    if let Some(x) = &input.who {
-        v.who = x.clone();
-    }
-    if let Some(x) = &input.how {
-        v.how = x.clone();
-    }
-    if let Some(x) = &input.one_liner {
-        v.one_liner = x.clone();
-    }
-    if let Some(x) = &input.name {
-        v.name = x.clone();
-    }
-    if let Some(x) = &input.requester_member_id {
-        v.requester_member_id = Some(x.clone());
-    }
-    let ts = now();
-    conn.execute(
-        "UPDATE project_versions SET what=?1, who=?2, how=?3, one_liner=?4, name=?5, requester_member_id=?6, updated_at=?7 WHERE id=?8",
-        params![
-            v.what,
-            v.who,
-            v.how,
-            v.one_liner,
-            v.name,
-            v.requester_member_id,
-            ts,
-            version_id
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    get_version(conn, version_id)
+    versions::write(conn, |conn| {
+        let mut v = versions::require_current(conn, version_id)?;
+        if let Some(x) = &input.what {
+            v.what = x.clone();
+        }
+        if let Some(x) = &input.who {
+            v.who = x.clone();
+        }
+        if let Some(x) = &input.how {
+            v.how = x.clone();
+        }
+        if let Some(x) = &input.one_liner {
+            v.one_liner = x.clone();
+        }
+        if let Some(x) = &input.name {
+            v.name = x.clone();
+        }
+        if let Some(x) = &input.requester_member_id {
+            v.requester_member_id = Some(x.clone());
+        }
+        let ts = now();
+        conn.execute(
+            "UPDATE project_versions SET what=?1, who=?2, how=?3, one_liner=?4, name=?5, requester_member_id=?6, updated_at=?7 WHERE id=?8",
+            params![
+                v.what,
+                v.who,
+                v.how,
+                v.one_liner,
+                v.name,
+                v.requester_member_id,
+                ts,
+                version_id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        get_version(conn, version_id)
+    })
 }
 
 pub fn start_ask(conn: &Connection, group: &Group, version_id: &str) -> AppResult<ProjectVersion> {
-    if group.admin_member_id.as_deref().unwrap_or("").is_empty() {
-        return Err("没有管理员 Agent，无法进入 Ask 模式".into());
-    }
-    let v = get_version(conn, version_id)?;
-    if v.group_id != group.id {
-        return Err("版本不属于本群".into());
-    }
-    // clear other asking
-    conn.execute(
-        "UPDATE project_versions SET status='planning', updated_at=?1 WHERE group_id=?2 AND status='asking'",
-        params![now(), group.id],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
-        "UPDATE project_versions SET status='asking', updated_at=?1 WHERE id=?2",
-        params![now(), version_id],
-    )
-    .map_err(|e| e.to_string())?;
-    get_version(conn, version_id)
+    versions::write(conn, |conn| {
+        if group.admin_member_id.as_deref().unwrap_or("").is_empty() {
+            return Err("没有管理员 Agent，无法进入 Ask 模式".into());
+        }
+        let v = versions::require_current(conn, version_id)?;
+        if v.group_id != group.id {
+            return Err("版本不属于本群".into());
+        }
+        conn.execute(
+            "UPDATE project_versions SET status='asking', updated_at=?1 WHERE id=?2",
+            params![now(), version_id],
+        )
+        .map_err(|e| e.to_string())?;
+        get_version(conn, version_id)
+    })
 }
 
 pub fn cancel_ask(conn: &Connection, version_id: &str) -> AppResult<ProjectVersion> {
-    conn.execute(
-        "UPDATE project_versions SET status='planning', updated_at=?1 WHERE id=?2 AND status='asking'",
-        params![now(), version_id],
-    )
-    .map_err(|e| e.to_string())?;
-    get_version(conn, version_id)
+    versions::write(conn, |conn| {
+        versions::require_current(conn, version_id)?;
+        conn.execute(
+            "UPDATE project_versions SET status='planning', updated_at=?1 WHERE id=?2 AND status='asking'",
+            params![now(), version_id],
+        )
+        .map_err(|e| e.to_string())?;
+        get_version(conn, version_id)
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -488,31 +517,33 @@ pub fn approve_waves(
     version_id: &str,
     input: &ApproveWavesInput,
 ) -> AppResult<(ProjectVersion, Vec<Wave>)> {
-    let v = get_version(conn, version_id)?;
-    if input.waves.is_empty() {
-        return Err("至少需要一个 Wave".into());
-    }
-    // replace waves
-    conn.execute("DELETE FROM waves WHERE version_id=?1", params![version_id])
-        .map_err(|e| e.to_string())?;
-    let ts = now();
-    for (i, w) in input.waves.iter().enumerate() {
+    versions::write(conn, |conn| {
+        let v = versions::require_current(conn, version_id)?;
+        if input.waves.is_empty() {
+            return Err("至少需要一个 Wave".into());
+        }
+        // replace waves
+        conn.execute("DELETE FROM waves WHERE version_id=?1", params![version_id])
+            .map_err(|e| e.to_string())?;
+        let ts = now();
+        for (i, w) in input.waves.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO waves(id,version_id,group_id,idx,title,status,phase,phase_cursor,play_state,summary,created_at,updated_at)
+                 VALUES(?1,?2,?3,?4,?5,'pending','assign','','paused','',?6,?7)",
+                params![id(), version_id, v.group_id, (i + 1) as i64, w.title, ts, ts],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         conn.execute(
-            "INSERT INTO waves(id,version_id,group_id,idx,title,status,phase,phase_cursor,play_state,summary,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,'pending','assign','','paused','',?6,?7)",
-            params![id(), version_id, v.group_id, (i + 1) as i64, w.title, ts, ts],
+            "UPDATE project_versions SET status='ready', updated_at=?1 WHERE id=?2",
+            params![ts, version_id],
         )
         .map_err(|e| e.to_string())?;
-    }
-    conn.execute(
-        "UPDATE project_versions SET status='ready', updated_at=?1 WHERE id=?2",
-        params![ts, version_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok((
-        get_version(conn, version_id)?,
-        list_waves(conn, version_id)?,
-    ))
+        Ok((
+            get_version(conn, version_id)?,
+            list_waves(conn, version_id)?,
+        ))
+    })
 }
 
 /// Default wave titles from roadmap one-liner / what (S3 helper when agent hasn't proposed).
@@ -551,88 +582,104 @@ pub fn phase_label(phase: &str) -> String {
 }
 
 pub fn play_wave(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
-    let w = get_wave(conn, wave_id)?;
-    conn.execute(
-        "UPDATE waves SET play_state='playing', status='running', updated_at=?1 WHERE id=?2",
-        params![now(), wave_id],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
-        "UPDATE project_versions SET status='wave_running', updated_at=?1 WHERE id=?2",
-        params![now(), w.version_id],
-    )
-    .map_err(|e| e.to_string())?;
-    get_wave(conn, wave_id)
-}
-
-pub fn pause_wave(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
-    conn.execute(
-        "UPDATE waves SET play_state='paused', status='paused', updated_at=?1 WHERE id=?2",
-        params![now(), wave_id],
-    )
-    .map_err(|e| e.to_string())?;
-    get_wave(conn, wave_id)
-}
-
-pub fn advance_wave_phase(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
-    let w = get_wave(conn, wave_id)?;
-    let idx = WAVE_PHASES.iter().position(|p| *p == w.phase).unwrap_or(0);
-    if idx + 1 >= WAVE_PHASES.len() {
+    versions::write(conn, |conn| {
+        let w = versions::require_wave(conn, wave_id)?;
         conn.execute(
-            "UPDATE waves SET status='done', play_state='paused', phase='summary', updated_at=?1 WHERE id=?2",
+            "UPDATE waves SET play_state='playing', status='running', updated_at=?1 WHERE id=?2",
             params![now(), wave_id],
         )
         .map_err(|e| e.to_string())?;
-        // if all waves done → awaiting_release
-        let pending: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM waves WHERE version_id=?1 AND status!='done' AND status!='skipped'",
-                params![w.version_id],
-                |r| r.get(0),
+        conn.execute(
+            "UPDATE project_versions SET status='wave_running', updated_at=?1 WHERE id=?2",
+            params![now(), w.version_id],
+        )
+        .map_err(|e| e.to_string())?;
+        get_wave(conn, wave_id)
+    })
+}
+
+pub fn pause_wave(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
+    versions::write(conn, |conn| {
+        versions::require_wave(conn, wave_id)?;
+        conn.execute(
+            "UPDATE waves SET play_state='paused', status='paused', updated_at=?1 WHERE id=?2",
+            params![now(), wave_id],
+        )
+        .map_err(|e| e.to_string())?;
+        get_wave(conn, wave_id)
+    })
+}
+
+pub fn advance_wave_phase(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
+    versions::write(conn, |conn| {
+        let w = versions::require_wave(conn, wave_id)?;
+        let idx = WAVE_PHASES.iter().position(|p| *p == w.phase).unwrap_or(0);
+        if idx + 1 >= WAVE_PHASES.len() {
+            conn.execute(
+                "UPDATE waves SET status='done', play_state='paused', phase='summary', updated_at=?1 WHERE id=?2",
+                params![now(), wave_id],
             )
             .map_err(|e| e.to_string())?;
-        if pending == 0 {
+            // if all waves done → awaiting_release
+            let pending: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM waves WHERE version_id=?1 AND status!='done' AND status!='skipped'",
+                    params![w.version_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if pending == 0 {
+                conn.execute(
+                    "UPDATE project_versions SET status='awaiting_release', updated_at=?1 WHERE id=?2",
+                    params![now(), w.version_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        } else {
+            let next = WAVE_PHASES[idx + 1];
             conn.execute(
-                "UPDATE project_versions SET status='awaiting_release', updated_at=?1 WHERE id=?2",
-                params![now(), w.version_id],
+                "UPDATE waves SET phase=?1, updated_at=?2 WHERE id=?3",
+                params![next, now(), wave_id],
             )
             .map_err(|e| e.to_string())?;
         }
-    } else {
-        let next = WAVE_PHASES[idx + 1];
-        conn.execute(
-            "UPDATE waves SET phase=?1, updated_at=?2 WHERE id=?3",
-            params![next, now(), wave_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    get_wave(conn, wave_id)
+        get_wave(conn, wave_id)
+    })
 }
 
 pub fn play_version_roadmap(conn: &Connection, version_id: &str) -> AppResult<Option<Wave>> {
-    let waves = list_waves(conn, version_id)?;
-    let next = waves
-        .into_iter()
-        .find(|w| w.status != "done" && w.status != "skipped");
-    if let Some(w) = next {
-        Ok(Some(play_wave(conn, &w.id)?))
-    } else {
-        conn.execute(
-            "UPDATE project_versions SET status='awaiting_release', updated_at=?1 WHERE id=?2",
-            params![now(), version_id],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(None)
-    }
+    versions::write(conn, |conn| {
+        versions::require_current(conn, version_id)?;
+        let waves = list_waves(conn, version_id)?;
+        if waves.is_empty() {
+            return Err("请先确认 Wave，再开始执行。".into());
+        }
+        let next = waves
+            .into_iter()
+            .find(|w| w.status != "done" && w.status != "skipped");
+        if let Some(w) = next {
+            Ok(Some(play_wave(conn, &w.id)?))
+        } else {
+            conn.execute(
+                "UPDATE project_versions SET status='awaiting_release', updated_at=?1 WHERE id=?2",
+                params![now(), version_id],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(None)
+        }
+    })
 }
 
 pub fn pause_version_roadmap(conn: &Connection, version_id: &str) -> AppResult<()> {
-    conn.execute(
-        "UPDATE waves SET play_state='paused', status=CASE WHEN status='running' THEN 'paused' ELSE status END, updated_at=?1 WHERE version_id=?2 AND play_state='playing'",
-        params![now(), version_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    versions::write(conn, |conn| {
+        versions::require_current(conn, version_id)?;
+        conn.execute(
+            "UPDATE waves SET play_state='paused', status=CASE WHEN status='running' THEN 'paused' ELSE status END, updated_at=?1 WHERE version_id=?2 AND play_state='playing'",
+            params![now(), version_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 pub fn mark_released(
@@ -640,13 +687,20 @@ pub fn mark_released(
     version_id: &str,
     git_tag: Option<String>,
 ) -> AppResult<ProjectVersion> {
-    let ts = now();
-    conn.execute(
-        "UPDATE project_versions SET status='released', released_at=?1, updated_at=?1, git_tag=COALESCE(?2, git_tag), kind=CASE WHEN ?2 IS NOT NULL THEN 'tag' ELSE kind END WHERE id=?3",
-        params![ts, git_tag, version_id],
-    )
-    .map_err(|e| e.to_string())?;
-    get_version(conn, version_id)
+    versions::write(conn, |conn| {
+        let version = versions::require_current(conn, version_id)?;
+        if version.status != "awaiting_release" {
+            return Err("只有待发布的当前版本才能手动发布。".into());
+        }
+        crate::groups::version_binding::ensure_settled(conn, version_id)?;
+        let ts = now();
+        conn.execute(
+            "UPDATE project_versions SET status='released', released_at=?1, updated_at=?1, git_tag=COALESCE(?2, git_tag), kind=CASE WHEN ?2 IS NOT NULL THEN 'tag' ELSE kind END WHERE id=?3",
+            params![ts, git_tag, version_id],
+        )
+        .map_err(|e| e.to_string())?;
+        get_version(conn, version_id)
+    })
 }
 
 /// Ask-gate: when group has asking version, only allow runs for admin from requester/owner/@admin/A2A.
@@ -743,6 +797,8 @@ pub fn try_slash_command(
     group_kind: &str,
     member_kind: &str,
     content: &str,
+    sender_member_id: &str,
+    web_user: Option<&str>,
 ) -> AppResult<Option<String>> {
     if group_kind != "project" || member_kind != "user" {
         return Ok(None);
@@ -758,13 +814,16 @@ pub fn try_slash_command(
         Some((c, a)) => (c.trim(), a.trim()),
         None => (rest, ""),
     };
+    if matches!(cmd, "approve" | "wave") {
+        let group = crate::db::get_group(conn, group_id)?;
+        access::require_manager(conn, &group, web_user, Some(sender_member_id))?;
+    }
     match cmd {
         "board" => {
-            let mut versions = list_versions(conn, group_id)?;
-            versions.sort_by_key(|version| std::cmp::Reverse(version.created_at));
-            let Some(v) = versions.first() else {
-                return Ok(Some("当前没有已建立的版本。".into()));
+            let Some(id) = versions::current(conn, group_id)? else {
+                return Ok(Some("当前没有活动版本，请先创建新版本。".into()));
             };
+            let v = get_version(conn, &id)?;
             let waves = list_waves(conn, &v.id)?;
             let done = waves
                 .iter()
@@ -795,14 +854,13 @@ pub fn try_slash_command(
             Ok(Some(text))
         }
         "approve" => {
-            let versions = list_versions(conn, group_id)?;
-            let Some(v) = versions.iter().find(|v| v.status == "asking") else {
+            let Some(id) = asking_version_id(conn, group_id)? else {
                 return Ok(Some("没有处于 Ask 待批准的版本。".into()));
             };
             let input = ApproveWavesInput {
-                waves: default_waves_from_roadmap(v),
+                waves: default_waves_from_roadmap(&get_version(conn, &id)?),
             };
-            let (version, waves) = approve_waves(conn, &v.id, &input)?;
+            let (version, waves) = approve_waves(conn, &id, &input)?;
             let titles: Vec<&str> = waves.iter().map(|w| w.title.as_str()).collect();
             Ok(Some(format!(
                 "已批准版本 {}，生成 {} 个 Wave：{}",
@@ -815,11 +873,10 @@ pub fn try_slash_command(
             if arg.is_empty() {
                 return Ok(Some("用法：/wave <Wave 标题>".into()));
             }
-            let mut versions = list_versions(conn, group_id)?;
-            versions.sort_by_key(|version| std::cmp::Reverse(version.created_at));
-            let Some(v) = versions.first() else {
-                return Ok(Some("还没有版本，无法创建 Wave。".into()));
+            let Some(id) = versions::current(conn, group_id)? else {
+                return Ok(Some("当前没有活动版本，请先创建新版本。".into()));
             };
+            let v = get_version(conn, &id)?;
             let input = ApproveWavesInput {
                 waves: vec![ApproveWaveItem {
                     title: arg.to_string(),
@@ -856,7 +913,7 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,tags) VALUES('o','g','user','o','#000','',1,1,'')",
+            "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,tags,auth_user_id) VALUES('o','g','user','o','#000','',1,1,'','seed-user-root')",
             [],
         )
         .unwrap();
@@ -878,33 +935,37 @@ mod tests {
         .unwrap();
 
         // 群类型 / 成员类型 / 未知命令 → None（不劫持普通消息）
-        assert!(try_slash_command(&conn, "g", "chat", "user", "/board")
-            .unwrap()
-            .is_none());
-        assert!(try_slash_command(&conn, "g", "project", "agent", "/board")
-            .unwrap()
-            .is_none());
         assert!(
-            try_slash_command(&conn, "g", "project", "user", "/frobnicate")
+            try_slash_command(&conn, "g", "chat", "user", "/board", "o", None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            try_slash_command(&conn, "g", "project", "agent", "/board", "o", None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            try_slash_command(&conn, "g", "project", "user", "/frobnicate", "o", None)
                 .unwrap()
                 .is_none()
         );
 
         // /board → 摘要
-        let b = try_slash_command(&conn, "g", "project", "user", "/board")
+        let b = try_slash_command(&conn, "g", "project", "user", "/board", "o", None)
             .unwrap()
             .unwrap();
         assert!(b.contains("v0.1.0"));
 
         // /wave <title> → 生成 1 个 Wave 并置 ready
-        let w = try_slash_command(&conn, "g", "project", "user", "/wave 第一波")
+        let w = try_slash_command(&conn, "g", "project", "user", "/wave 第一波", "o", None)
             .unwrap()
             .unwrap();
         assert!(w.contains("第一波"));
         assert_eq!(list_waves(&conn, &v.id).unwrap().len(), 1);
 
         // /approve 无 asking → 提示
-        let a = try_slash_command(&conn, "g", "project", "user", "/approve")
+        let a = try_slash_command(&conn, "g", "project", "user", "/approve", "o", None)
             .unwrap()
             .unwrap();
         assert!(a.contains("没有处于 Ask"));

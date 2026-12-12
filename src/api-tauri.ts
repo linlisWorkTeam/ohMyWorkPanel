@@ -122,6 +122,8 @@ export const api = {
   listServerDir: (path: string) => invoke<DirListing>("list_server_dir", { path }),
   createServerDir: (parent: string, name: string) =>
     invoke<string>("create_server_dir", { parent, name }).then((path) => ({ path })),
+  selectCurrentVersion: (groupId: string, versionId: string) =>
+    invoke<import("./types").ProjectVersion>("select_current_version", { groupId, versionId }),
   getVersionBoard: async (): Promise<import("./types").VersionBoard> => {
     throw new Error("Desktop mode: 版本页仅 Web 服务可用");
   },

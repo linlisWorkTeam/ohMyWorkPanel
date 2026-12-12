@@ -5,9 +5,10 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api";
+import { VersionView } from "../workflow/VersionView";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
-  ExtensionStatus, Goal, Group, LogEntry, Member, RuntimeSettings, TaskRun, VersionBoard,
+  ExtensionStatus, Goal, Group, LogEntry, Member, RuntimeSettings, TaskRun,
 } from "../types";
 import type { ContentCampaign } from "../marketing/types";
 
@@ -62,110 +63,15 @@ function PageError({ message }: { message: string }) {
 
 /* ---------------------------------------------------------------- 交付 */
 
-export function DeliveryPage(props: PreviewPageProps) {
-  const { group, senderMemberId, onView } = props;
-  const [board, setBoard] = useState<VersionBoard | null>(null);
+export function DeliveryPage({ group, members, senderMemberId, onView }: PreviewPageProps) {
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!group) return;
-    try {
-      setBoard(await api.getVersionBoard(group.id));
-      setError(null);
-    } catch (reason) {
-      setError(errText(reason));
-    }
-  }, [group?.id]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const version = board?.versions.find((v) => v.status !== "released") ?? board?.versions[0] ?? null;
-  const waves = board?.waves ?? [];
-  const done = waves.filter((w) => w.status === "completed").length;
-  const current = waves.find((w) => w.status !== "completed" && w.status !== "blocked") ?? null;
-
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    try {
-      await action();
-      await load();
-    } catch (reason) {
-      setError(errText(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  if (!group) return null;
   return (
     <div className="pageScroll">
-      <Heading
-        over="DELIVERY / VERSION 2.2"
-        title="让进展有迹可循"
-        sub="从路线图到 Wave，每次推进都有明确的交付边界。"
-        action={<button type="button" className="primary" disabled={busy} onClick={() => {
-          const name = window.prompt("版本名称", `v${board?.versions.length ?? 1}.0`);
-          if (!name) return;
-          void run(() => api.createProjectVersion({ groupId: group?.id ?? "", name, mode: "create", requesterMemberId: senderMemberId ?? undefined }));
-        }}>＋ 新建版本</button>}
-      />
-      <Stats items={[
-        ["当前版本", version ? (version.name.length > 9 ? `${version.name.slice(0, 9)}…` : version.name) : "—", VERSION_LABEL[version?.status ?? ""] ?? "未建立"],
-        ["Wave 进度", `${done} / ${waves.length || 0}`, current ? "进行中" : "无进行中"],
-        ["已发布", String(board?.versions.filter((v) => v.status === "released").length ?? 0), "个版本"],
-      ]} />
+      <Heading over="DELIVERY" title="项目交付" sub="按版本查看需求、Wave 和发布记录。" />
       {error && <PageError message={error} />}
-      {version ? (
-        <div className="panel">
-          <div className="panelHead">
-            <h3>{version.name} <span className="tag green">{version.status === "released" ? "已发布" : "当前版本"}</span></h3>
-            <button type="button" className="secondary" onClick={() => document.querySelector(".timeline")?.scrollIntoView({ behavior: "smooth", block: "center" })}>路线图 ↗</button>
-          </div>
-          <p className="small muted">
-            What · {version.what || "—"}<br />
-            Who · {version.who || "—"}<br />
-            How · {version.how || "—"}
-          </p>
-        </div>
-      ) : (
-        <div className="panel"><p className="small muted">尚未建立版本。新建版本后，这里会显示交付边界。</p></div>
-      )}
-      <div className="panel">
-        <div className="panelHead"><h3>Wave 交付时间线</h3><small>{waves.length} 个阶段</small></div>
-        <ol className="timeline">
-          {waves.map((wave) => {
-            const state = wave.status === "completed" ? "done" : wave === current ? "current" : "";
-            return (
-              <li key={wave.id} className={state}>
-                <div className="waveTitle">
-                  {String(wave.idx).padStart(2, "0")} · {wave.title}
-                  <span className={`tag ${wave.status === "completed" ? "green" : state === "current" ? "blue" : ""}`}>
-                    {wave.status === "completed" ? "已完成" : state === "current" ? "进行中" : "待开始"}
-                  </span>
-                </div>
-                <p>{wave.summary || "尚未生成阶段说明"}</p>
-                {state === "current" && (
-                  <div className="buttonRow">
-                    <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api.pauseWave(wave.id))}>Ⅱ 暂停 Wave</button>
-                    <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api.advanceWave(wave.id))}>推进下一阶段 →</button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-          {waves.length === 0 && <li><p className="small muted">当前版本还没有 Wave。</p></li>}
-        </ol>
-      </div>
-      <div className="panel">
-        <div className="panelHead" style={{ marginBottom: 0 }}>
-          <div><h3>准备发布版本？</h3><small>发布版本记录，不等于部署到生产环境。</small></div>
-          <button type="button" className="secondary" disabled={busy || !version} onClick={() => {
-            if (!version || !window.confirm(`发布 ${version.name}？此操作只记录版本，不部署。`)) return;
-            void run(() => api.releaseVersion(version.id));
-          }}>发布确认 ↗</button>
-        </div>
-      </div>
-      <p className="small muted" style={{ marginTop: 18 }}>↗ 需要管理 Wave 时，可在版本页继续；当前页面只呈现交付边界。 <button type="button" style={{ color: "var(--accent)", padding: 0 }} onClick={() => onView("versions")}>打开版本详情</button></p>
+      <VersionView group={group} members={members} senderMemberId={senderMemberId}
+        onError={setError} onGotoChat={() => onView("chat")} />
     </div>
   );
 }
@@ -179,9 +85,6 @@ const GOAL_LABEL: Record<string, string> = {
   awaiting_approval: "等待批准",
   completed: "已完成",
   aborted: "已停止",
-};
-const VERSION_LABEL: Record<string, string> = {
-  draft: "草稿", ready: "规划中", in_progress: "进行中", released: "已发布", archived: "已归档",
 };
 
 export function GoalsPage(props: PreviewPageProps) {

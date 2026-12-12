@@ -68,6 +68,8 @@ import { LogsPanel } from "./observability/LogsPanel";
 import { CreateGroupForm } from "./groups/CreateGroupForm";
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { DeliveryPage } from "./workflow/DeliveryPage";
+import { VersionScope, VersionSendNotice } from "./workflow/VersionScope";
+import { versionActor, versionSendError } from "./workflow/versionOwnership";
 import { resolveSceneView, openSceneGroupScope } from "./scene/host";
 import type { SceneViewProps } from "./scene/SceneView";
 import { GoalStrip } from "./goals/GoalStrip";
@@ -226,7 +228,7 @@ export function App() {
     if (design === "legacy" || params.get("legacy") === "1") return false;
     return window.localStorage.getItem("omwp.design") !== "legacy";
   })();
-  const [adminInAsk, setAdminInAsk] = useState(false);
+  const [versionBlock, setVersionBlock] = useState<string | null>(null);
   const [extensions, setExtensions] = useState<ExtensionStatus[]>([]);
   const [extTogglingId, setExtTogglingId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -342,7 +344,8 @@ export function App() {
   useComposerDraft(current?.group.id, composer, setComposer);
 
   // P2: goal bar——把当前版本/Wave 上移成 chat 视图常驻条（仅项目群）
-  const goalBar = useGoalBar(current?.group);
+  const goalBar = useGoalBar(current?.group, mainView, current?.versionBindings);
+  const adminInAsk = !!goalBar?.adminInAsk;
 
   const scrollMessagesToBottom = (force = false) => {
     const node = messageListRef.current;
@@ -728,22 +731,6 @@ export function App() {
     void reloadExtensions(current.group.id);
   }, [current?.group.id]);
 
-  // Must stay above auth early returns — login→ready must not add hooks (React #310).
-  useEffect(() => {
-    const chat = current?.group.groupKind === "chat";
-    if (!current || chat) {
-      setAdminInAsk(false);
-      return;
-    }
-    let cancelled = false;
-    void api.getVersionBoard(current.group.id).then((board) => {
-      if (!cancelled) setAdminInAsk(Boolean(board.askingVersionId));
-    }).catch(() => {
-      if (!cancelled) setAdminInAsk(false);
-    });
-    return () => { cancelled = true; };
-  }, [current?.group.id, current?.group.groupKind, mainView]);
-
   // P2 键盘快捷键：⌘/Ctrl+1 左栏折叠轨、⌘/Ctrl+2 成员面板、Esc 关浮层
   // Must stay above auth early returns — login→ready must not add hooks (React #310).
   useEffect(() => {
@@ -811,6 +798,7 @@ export function App() {
     currentGroupIdRef.current = group.id;
     if (group.id !== current?.group.id) {
       setCurrent(initial ?? null);
+      setVersionBlock(null);
       setQuote(null);
       setSelectedRunId(null);
       setSelectedMemberId(null);
@@ -875,6 +863,12 @@ export function App() {
   const senderMemberId = current
     ? resolveSenderMemberId(members, current.group.ownerMemberId, authUser?.userId, isAdmin)
     : null;
+  const versionMemberId = versionActor(members, requiresAuth ? authUser?.userId : "seed-user-root");
+  const versionNotice = !isChatGroup && versionBlock && (
+    <VersionSendNotice message={versionBlock}
+      onOpen={() => { setVersionBlock(null); setMainView("versions"); }}
+      onDismiss={() => setVersionBlock(null)} />
+  );
   const activeMembers = members.filter((member) => member.isActive);
   const rosterHint = activeMembers
     .filter((m) => m.kind === "agent" || m.kind === "chatbot")
@@ -977,7 +971,13 @@ export function App() {
     if (!current || !senderMemberId) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
     if (currentGroupIdRef.current !== current.group.id) throw new Error("正在切换群，请稍后再发送");
     const body = quote ? formatQuotePrefix(quote.id) + text : text;
-    await api.sendMessage(current.group.id, senderMemberId, body, mentions);
+    try {
+      await api.sendMessage(current.group.id, senderMemberId, body, mentions);
+      if (currentGroupIdRef.current === current.group.id) setVersionBlock(null);
+    } catch (reason) {
+      if (currentGroupIdRef.current === current.group.id) setVersionBlock(versionSendError(reason));
+      throw reason;
+    }
     setQuote((selected) => selected === quote ? null : selected);
     if (currentGroupIdRef.current === current.group.id) {
       await refresh(current.group.id).catch((reason) => setError(readError(reason)));
@@ -997,13 +997,12 @@ export function App() {
       setShowMarketing(true);
       return;
     }
-    setComposer("");
     setSending(true);
     try {
       await sendRequest(composer);
+      if (currentGroupIdRef.current === current.group.id) setComposer(value => value === composer ? "" : value);
     } catch (reason) {
-      if (currentGroupIdRef.current === current.group.id) setComposer(composer);
-      setError(readError(reason));
+      if (!versionSendError(reason)) setError(readError(reason));
     }
     finally { setSending(false); composerRef.current?.focus(); }
   };
@@ -1376,6 +1375,8 @@ export function App() {
         onCreateGroup={() => setShowCreate(true)}
         onView={(next) => setMainView(next)}
         queuePanel={queuePanel}
+        versionNotice={versionNotice}
+        versionMemberId={versionMemberId}
         canChangeRun={canChangeRun}
         quote={quote}
         onQuote={setQuote}
@@ -1392,10 +1393,13 @@ export function App() {
         onRefresh={async () => { if (current) await refresh(current.group.id); }}
       />
     );
-    return <>{workbench}{createGroupDialog}</>;
+    return <VersionScope bindings={current?.versionBindings} names={goalBar?.versionNames}>
+      {workbench}{createGroupDialog}
+    </VersionScope>;
   }
 
-  return <main className="app-shell" ref={frame.rootRef} style={{ ...frame.rootStyle, display: "flex", flexDirection: "column" }} data-left={frame.leftMode} data-right={frame.rightOpen ? "open" : "closed"}>
+  return <VersionScope bindings={current?.versionBindings} names={goalBar?.versionNames}>
+  <main className="app-shell" ref={frame.rootRef} style={{ ...frame.rootStyle, display: "flex", flexDirection: "column" }} data-left={frame.leftMode} data-right={frame.rightOpen ? "open" : "closed"}>
     {showMembers && <div className="members-backdrop" onClick={() => setShowMembers(false)} />}
     <div style={{ flex: 1, minHeight: 0, width: "100%" }}>
     <Shell
@@ -1580,12 +1584,11 @@ export function App() {
             canManage={isAdmin || Boolean(senderMemberId && current.group.ownerMemberId === senderMemberId)}
           />
         ) : !isChatGroup && mainView === "versions" ? (
-          <DeliveryPage
+          <DeliveryPage key={"versions-" + current.group.id}
             group={current.group}
             members={members}
-            senderMemberId={senderMemberId}
-            canManage={isAdmin || Boolean(senderMemberId && current.group.ownerMemberId === senderMemberId)}
-            onError={(msg) => setError(msg)}
+            senderMemberId={versionMemberId}
+            onError={setError}
             onGotoChat={() => setMainView("chat")}
           />
         ) : mainView === "dsh" ? (
@@ -1680,6 +1683,7 @@ export function App() {
               ))}
             </div>
           )}
+          {versionNotice}
           <Composer
             quote={quote}
             onClearQuote={() => setQuote(null)}
@@ -2209,7 +2213,8 @@ export function App() {
         </ButtonGroup>
       </Modal>
     )}
-  </main>;
+  </main>
+  </VersionScope>;
 }
 
 function DSHView({ onClose }: { onClose?: () => void }) {

@@ -1,3 +1,4 @@
+import { RunVersion } from "../workflow/VersionScope";
 import { UiButton } from "../components/ui";
 import type { GroupState, TaskRun } from "../types";
 import { RunDeliveryButton } from "./RunDelivery";
@@ -19,6 +20,7 @@ export function RunResult({ run, scope, onOpenRun, detail = false }: Props) {
   const showLink = entry && entry.originalRunId !== run.id && onOpenRun;
   return (
     <>
+      <RunVersion runId={run.id} />
       {entry && (!decision || detail || entry.feedback || showLink) && (
         <div className="run-rework">
           {decision ? detail && <strong>管理员决策</strong> :

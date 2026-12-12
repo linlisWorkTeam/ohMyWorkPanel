@@ -110,8 +110,10 @@ pub(crate) fn send(
         &group.group_kind,
         &sender_kind,
         &message.content,
+        sender,
+        web_user,
     )
-    .map_err(Storage)?
+    .map_err(Invalid)?
     {
         slash_reply_id = Some(insert_message(&tx, group_id, admin.unwrap_or(sender), text)?.id);
     } else if !drain_active {
@@ -119,12 +121,27 @@ pub(crate) fn send(
         // inactive members) must not fall back to the administrator.
         let targets =
             db::resolve_target_agent_ids(&tx, group_id, admin, mentions).map_err(Storage)?;
+        let mut version = None;
         for agent_id in targets {
             if workflow::ask_allows_agent_run(&tx, group_id, sender, &agent_id, mentions, false)
                 .map_err(Storage)?
             {
+                // Only actual runs need a version. Human-only messages, Ask
+                // suppression, slash replies and release drain keep working.
+                if group.group_kind == "project" && !group.is_system && version.is_none() {
+                    workflow::versions::ensure_initial(&tx, group_id).map_err(Storage)?;
+                    let current = workflow::versions::current(&tx, group_id)
+                        .map_err(Invalid)?
+                        .ok_or_else(|| {
+                            Invalid("当前项目没有活动版本，请先创建新版本，再发送需求。".into())
+                        })?;
+                    version = Some(current);
+                }
                 let run = db::create_task_run(&tx, group_id, &message.id, &agent_id, None, 0)
                     .map_err(Storage)?;
+                if let Some(version_id) = &version {
+                    super::version_binding::bind(&tx, &run, version_id).map_err(Storage)?;
+                }
                 if sender_kind == "user" && group.group_kind == "project" {
                     db::insert_run_event(&tx, &run, "user_dispatch", "{}").map_err(Storage)?;
                 }

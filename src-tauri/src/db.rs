@@ -360,7 +360,7 @@ pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) ->
         "#,
     );
     let _ = crate::extensions::ensure_extensions_table(&connection);
-    let _ = crate::workflow::ensure_workflow_tables(&connection);
+    crate::workflow::ensure_workflow_tables(&connection)?;
     let _ = connection.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS roadmap_orchestrations (
@@ -427,6 +427,7 @@ pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) ->
     let _ = crate::release_drain::clear_on_startup(&connection);
     crate::auth::ensure_seed_admin(&connection, admin_password)?;
     ensure_default_seed(&connection)?;
+    crate::workflow::versions::backfill(&connection)?;
     Ok(())
 }
 
@@ -1783,6 +1784,7 @@ pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupSt
         messages_total: total,
         messages: project_messages_for_client(connection, messages)?,
         reworks: crate::groups::review_cards::cards(connection, group_id, &runs)?,
+        version_bindings: crate::groups::version_binding::bindings(connection, group_id, &runs)?,
         runs,
         handoffs: crate::groups::handoff::cards(connection, group_id)?,
         queue: crate::groups::queue::snapshot(connection, group_id)?,
@@ -1900,6 +1902,15 @@ pub fn create_task_run(
     parent_run_id: Option<&str>,
     depth: i64,
 ) -> AppResult<String> {
+    // Background callers may not own a transaction. Never commit a child
+    // before both its queue event and its inherited version are durable.
+    let tx = conn
+        .is_autocommit()
+        .then(|| {
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        })
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let run_id = id();
     let ts = now();
     conn.execute(
@@ -1916,6 +1927,12 @@ pub fn create_task_run(
     )
     .map_err(|e| e.to_string())?;
     insert_run_event(conn, &run_id, "queued", "{}")?;
+    if let Some(parent) = parent_run_id {
+        crate::groups::version_binding::inherit(conn, parent, &run_id)?;
+    }
+    if let Some(tx) = tx {
+        tx.commit().map_err(|e| e.to_string())?;
+    }
     Ok(run_id)
 }
 
@@ -2038,6 +2055,7 @@ pub(crate) fn retry_run_in_tx(
         run.parent_run_id.as_deref(),
         run.depth,
     )?;
+    crate::groups::version_binding::inherit(conn, run_id, &new_id)?;
     // Carry the dispatch type, never lifecycle events or an unrelated handoff.
     for kind in [
         "user_dispatch",

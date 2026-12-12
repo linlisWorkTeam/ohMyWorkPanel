@@ -92,6 +92,18 @@
 | GET | `/api/preset-roles` |
 | GET | `/api/adapters`（CLI 目录：内置 ∪ `OHMYWORKPANEL_ADAPTER_ROOTS` 的 `*.adapter.json`） |
 
+## 项目版本
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/groups/{group_id}/version-board` | 当前版本、待确认的旧版本、管理权限、历史和 Wave |
+| POST | `/api/groups/{group_id}/versions/{version_id}/select` | 多个未发布版本时确认唯一当前版本，其他历史只读 |
+| POST | `/api/project-versions` | 手动创建或导入。已有活动版本时拒绝 |
+| PUT | `/api/project-versions/{version_id}/roadmap` | 更新当前版本路线图 |
+| POST | `/api/project-versions/{version_id}/release` | 标记发布，之后锁定。不会自动创建下一版 |
+
+群状态的 `versionBindings` 按近期运行 ID 列出已知版本 ID，空时省略。缺失值代表没有已知归属。版本管理仅开放给该群创建者和平台管理员。
+
 ## 路线图 / 特性 / 编排
 
 | 方法 | 路径 |

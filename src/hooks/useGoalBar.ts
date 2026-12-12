@@ -1,58 +1,48 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import type { Group, VersionBoard } from "../types";
+import { currentVersion } from "../workflow/versionOwnership";
 
 export type GoalBarState = {
+  groupId: string;
+  versionNames: Map<string, string>;
   versionName: string;
   waveTitle: string;
   done: number;
   total: number;
   status: string;
+  adminInAsk: boolean;
 };
 
-/**
- * 项目群 goal bar（P2）：把当前版本 / Wave 上移为 chat 常驻条。
- * 仅项目群（groupKind !== "chat"）；无版本/非项目群时返回 null，失败安静回落。
- * 数据来自 api.getVersionBoard（复用既有接口）。
- */
-export function useGoalBar(group: { id: string; groupKind?: string } | undefined): GoalBarState | null {
-  const [goalBar, setGoalBar] = useState<GoalBarState | null>(null);
+function summary(board: VersionBoard, groupId: string): GoalBarState {
+  const active = currentVersion(board, groupId);
+  const waves = active ? board.waves.filter(w => w.versionId === active.id && w.groupId === groupId) : [];
+  const finished = (status: string) => ["done", "completed", "skipped"].includes(status);
+  const current = waves.find(w => ["running", "paused"].includes(w.status)) ?? waves.find(w => !finished(w.status));
+  return {
+    groupId,
+    versionNames: new Map(board.versions.filter(v => v.groupId === groupId).map(v => [v.id, v.name])),
+    versionName: active?.name ?? (board.conflictVersionIds?.length ? "待选择当前版本" : "暂无活动版本"),
+    waveTitle: current?.title || (waves.length ? "Wave 已完成" : "尚无 Wave"),
+    done: waves.filter(w => finished(w.status)).length,
+    total: waves.length,
+    status: current?.status ?? "idle",
+    adminInAsk: !!active && active.id === board.askingVersionId,
+  };
+}
+
+/** Resolve only this group's version names. Switching back from delivery reloads its current version. */
+export function useGoalBar(group: Group | undefined, view: string, bindings?: Record<string, string>) {
+  const [value, setValue] = useState<GoalBarState | null>(null);
+  const id = group?.groupKind !== "chat" ? group?.id : undefined;
+  const ids = JSON.stringify([...new Set(Object.values(bindings ?? {}))].sort());
   useEffect(() => {
-    const gid = group?.id;
-    const isProject = group?.groupKind !== "chat";
-    setGoalBar(null);
-    if (!gid || !isProject) return;
+    if (!id || view === "versions") return;
     let cancelled = false;
-    api
-      .getVersionBoard(gid)
-      .then((board) => {
-        if (cancelled) return;
-        const versions = [...(board.versions ?? [])].sort((a, b) => b.createdAt - a.createdAt);
-        const version = versions[0];
-        if (!version) {
-          setGoalBar(null);
-          return;
-        }
-        const waves = (board.waves ?? []).filter((w) => w.versionId === version.id).sort((a, b) => a.idx - b.idx);
-        if (waves.length === 0) {
-          setGoalBar(null);
-          return;
-        }
-        const activeWave = waves.find((w) => w.status === "running" || w.status === "paused") ?? waves[waves.length - 1];
-        setGoalBar({
-          versionName: version.name,
-          waveTitle: activeWave.title || `Wave ${activeWave.idx}`,
-          done: waves.filter((w) => w.status === "done" || w.status === "skipped").length,
-          total: waves.length,
-          status: activeWave.status,
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setGoalBar(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [group?.id, group?.groupKind]);
-  return goalBar;
+    api.getVersionBoard(id)
+      .then(board => { if (!cancelled) setValue(summary(board, id)); })
+      .catch(() => { if (!cancelled) setValue(null); });
+    return () => { cancelled = true; };
+  }, [id, view, ids]);
+  return value?.groupId === id ? value : null;
 }

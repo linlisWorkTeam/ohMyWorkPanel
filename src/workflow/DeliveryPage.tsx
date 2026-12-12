@@ -14,12 +14,11 @@ interface DeliveryPageProps {
   group: Group;
   members: Member[];
   senderMemberId: string | null;
-  canManage: boolean;
   onError: (msg: string) => void;
   onGotoChat?: () => void;
 }
 
-export function DeliveryPage({ group, members, senderMemberId, canManage, onError, onGotoChat }: DeliveryPageProps) {
+export function DeliveryPage({ group, members, senderMemberId, onError, onGotoChat }: DeliveryPageProps) {
   const [tab, setTab] = useState<DeliveryTab>("versions");
 
   return (
@@ -62,7 +61,6 @@ export function DeliveryPage({ group, members, senderMemberId, canManage, onErro
             group={group}
             members={members}
             senderMemberId={senderMemberId}
-            canManage={canManage}
             onError={onError}
             onGotoChat={onGotoChat}
           />

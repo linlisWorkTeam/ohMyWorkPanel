@@ -146,6 +146,7 @@ pub fn run() {
             commands::get_run_delivery,
             commands::get_run_phases,
             commands::get_version_board,
+            commands::select_current_version,
             commands::create_project_version,
             commands::update_version_roadmap,
             commands::start_version_ask,

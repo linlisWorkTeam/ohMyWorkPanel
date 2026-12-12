@@ -157,8 +157,7 @@ struct FailedRun {
     reviewer_member_id: Option<String>,
 }
 
-fn load_run(state: &SchedulerState, run_id: &str) -> Option<FailedRun> {
-    let conn = open_db(&state.db_path).ok()?;
+fn load_run(conn: &rusqlite::Connection, run_id: &str) -> Option<FailedRun> {
     conn.query_row(
         "SELECT group_id,root_message_id,agent_member_id,parent_run_id,depth,status,review_status,reviewer_member_id FROM task_runs WHERE id=?1",
         params![run_id],
@@ -186,12 +185,15 @@ pub fn route_failed_run(
     run_id: &str,
     error: &str,
 ) -> Option<(String, Vec<String>)> {
-    let run = load_run(state, run_id)?;
+    // Retry, escalation message, version and routing record are one decision.
+    let mut connection = open_db(&state.db_path).ok()?;
+    let conn = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .ok()?;
+    let run = load_run(&conn, run_id)?;
     if run.status != "failed" {
         return None;
     }
-
-    let conn = open_db(&state.db_path).ok()?;
     let group = get_group(&conn, &run.group_id).ok()?;
     let members = get_members(&conn, &run.group_id).ok()?;
     let settings = get_settings_from(&conn).ok()?;
@@ -248,7 +250,9 @@ pub fn route_failed_run(
                 "retryRunId": retry_id,
             })
             .to_string();
-            let _ = insert_run_event(&conn, run_id, "route", &payload);
+            crate::groups::version_binding::inherit(&conn, run_id, &retry_id).ok()?;
+            insert_run_event(&conn, run_id, "route", &payload).ok()?;
+            conn.commit().ok()?;
             Some((run.group_id, vec![retry_id]))
         }
         RouteAction::Escalate => {
@@ -285,7 +289,9 @@ pub fn route_failed_run(
                 "escalationRunId": escalation_run_id,
             })
             .to_string();
-            let _ = insert_run_event(&conn, run_id, "route", &payload);
+            crate::groups::version_binding::inherit(&conn, run_id, &escalation_run_id).ok()?;
+            insert_run_event(&conn, run_id, "route", &payload).ok()?;
+            conn.commit().ok()?;
             Some((run.group_id, vec![escalation_run_id]))
         }
     }

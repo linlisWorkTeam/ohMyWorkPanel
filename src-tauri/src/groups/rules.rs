@@ -82,7 +82,7 @@ pub(crate) fn creator(conn: &Connection, group: &str, user: Option<&str>) -> App
     .map_err(|e| e.to_string())
 }
 
-pub(super) fn available(conn: &Connection, group: &str, id: &str) -> AppResult<bool> {
+pub(crate) fn available(conn: &Connection, group: &str, id: &str) -> AppResult<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id
          WHERE m.group_id=?1 AND m.id=?2 AND m.kind IN ('agent','chatbot')
