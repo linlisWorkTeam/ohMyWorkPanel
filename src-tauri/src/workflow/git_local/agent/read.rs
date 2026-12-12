@@ -3,7 +3,7 @@
 //! out of the process entirely, including config includes and hooks.
 use super::{AppResult, Group, Path, Request, Stage, UNAVAILABLE};
 use crate::{git_inspect, workflow::git_binding::Reader};
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 const READ_LIMIT: usize = 4 * 1024 * 1024;
 const RESULT_LIMIT: usize = 16 * 1024;
@@ -27,35 +27,7 @@ impl<'a> View<'a> {
                 PathBuf::from("/workspace/.git"),
             ),
         };
-        let scratch = tempfile::tempdir().map_err(|_| UNAVAILABLE)?;
-        let root = scratch.path();
-        fs::create_dir(root.join("refs")).map_err(|_| UNAVAILABLE)?;
-        fs::write(root.join("HEAD"), "ref: refs/heads/unused\n").map_err(|_| UNAVAILABLE)?;
-        if stage.head.len() == 64 {
-            fs::write(
-                root.join("config"),
-                "[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=sha256\n",
-            )
-            .map_err(|_| UNAVAILABLE)?;
-        }
-        // The runner drops privileges. Only constant configuration is
-        // shared through this extra directory, never a working file.
-        #[cfg(target_os = "linux")]
-        if web {
-            use std::os::unix::fs::PermissionsExt;
-            for path in [
-                root.to_path_buf(),
-                root.join("refs"),
-                root.join("HEAD"),
-                root.join("config"),
-            ] {
-                if path.exists() {
-                    let mode = if path.is_dir() { 0o755 } else { 0o644 };
-                    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-                        .map_err(|_| UNAVAILABLE)?;
-                }
-            }
-        }
+        let scratch = super::super::neutral_config(&stage.head, web)?;
         Ok(Self {
             reader,
             scratch,

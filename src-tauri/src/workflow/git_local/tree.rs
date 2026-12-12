@@ -14,7 +14,7 @@ fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
-fn safe(path: &str) -> bool {
+pub(super) fn safe(path: &str) -> bool {
     !path
         .chars()
         .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
@@ -30,7 +30,12 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    fn parse(branch: String, head: String, raw: String, identity: String) -> AppResult<Self> {
+    pub(super) fn parse(
+        branch: String,
+        head: String,
+        raw: String,
+        identity: String,
+    ) -> AppResult<Self> {
         if !raw.is_empty() && !raw.ends_with('\0') {
             return Err(BAD.into());
         }
@@ -69,6 +74,18 @@ impl Snapshot {
             raw,
             changes,
         })
+    }
+
+    pub(super) fn workspace_blobs(&self) -> AppResult<std::collections::BTreeSet<&str>> {
+        self.changes
+            .iter()
+            .filter_map(|(_, v)| v.as_deref())
+            .map(|v| {
+                v.strip_prefix("100644 blob ")
+                    .or_else(|| v.strip_prefix("100755 blob "))
+                    .ok_or_else(|| BAD.to_string())
+            })
+            .collect()
     }
 
     pub async fn build(&self, repo: &Repo<'_>) -> AppResult<String> {

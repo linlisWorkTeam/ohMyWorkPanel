@@ -219,7 +219,12 @@ impl<'a> Reader<'a> {
         Self::output(cmd, args, limit).await
     }
 
-    pub(super) async fn output(mut cmd: Command, args: &[&str], limit: usize) -> AppResult<String> {
+    pub(super) async fn output(cmd: Command, args: &[&str], limit: usize) -> AppResult<String> {
+        let out = Self::bytes(cmd, args, limit).await?;
+        String::from_utf8(out).map_err(|_| UNAVAILABLE.to_owned())
+    }
+
+    pub(super) async fn bytes(mut cmd: Command, args: &[&str], limit: usize) -> AppResult<Vec<u8>> {
         let mut child = cmd
             .args(args)
             .stdin(Stdio::null())
@@ -244,7 +249,7 @@ impl<'a> Reader<'a> {
             if !child.wait().await.map_err(|_| UNAVAILABLE)?.success() {
                 return Err(UNAVAILABLE.to_owned());
             }
-            String::from_utf8(out).map_err(|_| UNAVAILABLE.to_owned())
+            Ok(out)
         })
         .await
         .map_err(|_| "本地 Git 校验超时。")?

@@ -160,7 +160,7 @@ export default function RoadmapEditor({
     />
     <VersionAcceptance
       key={JSON.stringify([acceptance?.reportId, acceptance?.status, senderMemberId, workspacePath, binding])}
-      binding={binding} receipt={receipt}
+      binding={binding} receipt={receipt} workspacePath={workspacePath}
       complete={waves.every(wave => wave.status === "done" || wave.status === "skipped")}
       version={version} record={acceptance} members={members} run={run}
       canManage={canManage} senderMemberId={senderMemberId} busy={busy} dirty={!!local}

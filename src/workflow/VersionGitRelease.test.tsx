@@ -56,6 +56,27 @@ describe("Git release", () => {
     expect(released).not.toContain("核对提交");
   });
 
+  it("makes a full snapshot opt-in and distinguishes pending and failed references from released commits", () => {
+    const options = render({});
+    expect(options).toContain("整个工作区快照");
+    expect(options).not.toContain("确认快照并发布");
+    const snapshotRef = "refs/ohmyworkpanel/releases/" + "6".repeat(64);
+    const snapshot = { ...receipt, mode: "workspace" as const, snapshotRef };
+    const pending = render({ receipt: snapshot });
+    expect(pending).toContain(snapshotRef);
+    expect(pending).toContain("核对提交");
+    expect(pending).not.toContain(receipt.commit);
+    const failed = render({ receipt: { ...snapshot, status: "failed" } });
+    expect(failed).toContain("失败");
+    expect(failed).not.toContain(receipt.commit);
+    const released = render({ version: { id: "v", status: "released" } as ProjectVersion, canManage: false,
+      receipt: { ...snapshot, status: "released" } });
+    expect(released).toContain("已发布 · 整个工作区快照");
+    expect(released).toContain(snapshotRef);
+    expect(released).toContain(receipt.commit);
+    expect(released).not.toContain("预览发布");
+  });
+
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends only mode, preview ID or an empty recovery request to the scoped Web route", async () => {
@@ -63,11 +84,12 @@ describe("Git release", () => {
     const request = vi.fn(async () => Response.json({}));
     vi.stubGlobal("fetch", request);
     const { api } = await import("../api-web");
+    await api.previewGitRelease("v/1", "workspace");
     await api.previewGitRelease("v/1", "panel");
     await api.confirmGitRelease("v/1", "preview");
     await api.recoverGitRelease("v/1");
-    expect(request).toHaveBeenCalledTimes(3);
-    const calls = [["preview", { mode: "panel" }], ["confirm", { previewId: "preview" }], ["recover", {}]] as const;
+    expect(request).toHaveBeenCalledTimes(4);
+    const calls = [["preview", { mode: "workspace" }], ["preview", { mode: "panel" }], ["confirm", { previewId: "preview" }], ["recover", {}]] as const;
     calls.forEach(([step, input], i) => {
       expect(request).toHaveBeenNthCalledWith(i + 1, "/api/project-versions/v%2F1/git-release/" + step,
         expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));

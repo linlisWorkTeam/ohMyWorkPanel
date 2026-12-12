@@ -48,6 +48,10 @@ try {
   const publishCalls = [];
   const stagedPaths = ["M  src/目录/" + "a".repeat(95) + ".ts", "D  old <code>.txt"];
   const publishedSha = "5".repeat(64);
+  const snapshotRef = "refs/ohmyworkpanel/releases/" + "bd".repeat(32);
+  const snapshotSha = "ab".repeat(32);
+  const snapshotPaths = ["M src/目录/" + "long".repeat(30) + ".ts", "A 其他群/新文件.txt", "D Removed.log"];
+  let badSnapshot = false;
   let publishPreview;
   let emptyStage = false;
   const roadmapCalls = [];
@@ -448,21 +452,30 @@ try {
         assert.ok(versionBoard.gitBindings[versionId]);
         publishCalls.push({ name, args });
         if (name === "preview_git_release") {
-          const commit = args.mode === "commit";
-          assert.deepEqual(args, { versionId, mode: commit ? "commit" : "panel" });
-          if (commit && emptyStage) throw new Error("暂存区没有可提交的变更。");
+          const workspace = args.mode === "workspace";
+          const commit = args.mode === "commit" || workspace;
+          assert.deepEqual(args, { versionId, mode: workspace ? "workspace" : commit ? "commit" : "panel" });
+          if (args.mode === "commit" && emptyStage) throw new Error("暂存区没有可提交的变更。");
           publishPreview = { versionId, mode: args.mode, previewId: "opaque-" + publishCalls.length,
-            workspacePath: "/review/shared", branch: commit ? "stable/v1" : null, head: commit ? commitSha : null,
-            files: commit ? stagedPaths : [], message: commit ? "publish " + current.name : "本次仅登记" };
+            workspacePath: reopenedProject.group.workspacePath, branch: commit ? "stable/v1" : null, head: commit ? commitSha : null,
+            ...(workspace ? { snapshotRef: badSnapshot ? "refs/heads/main" : snapshotRef } : {}),
+            files: workspace ? snapshotPaths : commit ? stagedPaths : [], message: commit ? "publish " + current.name : "本次仅登记" };
           return publishPreview;
         }
         const receipts = versionBoard.gitReleases ??= {};
         if (name === "confirm_git_release") {
           assert.deepEqual(args, { versionId, previewId: publishPreview.previewId });
-          const { mode, branch } = publishPreview;
+          const { mode, branch, snapshotRef: target } = publishPreview;
           publishPreview = undefined;
           const receipt = { versionId, mode, branch, commit: branch ? publishedSha : null, reason: "" };
-          if (branch && versionId !== "new-4") {
+          if (mode === "workspace") {
+            assert.equal(target, snapshotRef);
+            Object.assign(receipt, { snapshotRef: target, commit: snapshotSha });
+            if (!receipts[versionId]) {
+              receipts[versionId] = { ...receipt, status: "failed", reason: "工作区内容已变化，请重新预览。" };
+              throw new Error("工作区已改变");
+            }
+          } else if (branch && versionId !== "new-4") {
             const failed = versionId === "new-2";
             const reason = failed ? "暂存内容已变动" : "本地写入结果待核对";
             receipts[versionId] = { ...receipt, status: failed ? "failed" : "pending", reason };
@@ -2061,7 +2074,7 @@ try {
     await reviewRelease.click();
     await commitRelease.waitFor();
     const releaseText = await gitRelease.innerText();
-    for (const text of ["/review/shared", "stable/v1", commitSha, "publish v0.7.0", "共享", "未暂存", "推送", ...stagedPaths]) {
+    for (const text of [reopenedProject.group.workspacePath, "stable/v1", commitSha, "publish v0.7.0", "共享", "未暂存", "推送", ...stagedPaths]) {
       assert.ok(releaseText.includes(text), text);
     }
     assert.ok(await gitRelease.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -2129,6 +2142,82 @@ try {
     assert.deepEqual(publishCalls.slice(publishAt).map(call => call.args.mode ?? call.name), [
       "commit", "commit", "commit", "confirm_git_release", "panel", "confirm_git_release",
       "commit", "confirm_git_release", "recover_git_release", "commit", "commit", "confirm_git_release",
+    ]);
+    // B21a. A snapshot is an explicit scope, with its own immutable local reference.
+    const snapshotAt = publishCalls.length;
+    nextVersion("new-5", "v0.10.0");
+    prepareRelease();
+    await versionButton("刷新进度").click();
+    await versionButton("查看版本 v0.10.0").click();
+    const makeSnapshot = versionButton("确认快照并发布");
+    assert.equal(await releaseMode.inputValue(), "commit");
+    assert.ok((await releaseMode.locator("option").allTextContents()).includes("整个工作区快照"));
+    await releaseMode.selectOption("workspace");
+    assert.equal(await makeSnapshot.count(), 0);
+    assert.equal(publishCalls.length, snapshotAt);
+    const exclusions = [".ohmyworkpanel/", ".gitignore", ".git/info/exclude", "全局", "敏感文件"];
+    const beforeSnapshot = await gitRelease.innerText();
+    for (const text of exclusions) assert.ok(beforeSnapshot.includes(text), text);
+    await holdResponse("preview_git_release", "new-5");
+    await reviewRelease.click();
+    await waitForHeldResponse();
+    if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
+    await goChat();
+    await groupButton(destination.group.name).click();
+    await inDestination.waitFor();
+    await releaseResponse();
+    assert.equal(await page.getByText(snapshotRef, { exact: true }).count(), 0);
+    await groupButton(reopenedProject.group.name).click();
+    await bubbles.filter({ hasText: "为下一版补全检查" }).waitFor();
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    await goDelivery();
+    assert.equal(await releaseMode.inputValue(), "commit");
+    assert.equal(await makeSnapshot.count(), 0);
+    await releaseMode.selectOption("workspace");
+    badSnapshot = true;
+    await reviewRelease.click();
+    await gitRelease.getByRole("alert").filter({ hasText: "发布预览" }).waitFor();
+    assert.equal(await makeSnapshot.count(), 0);
+    badSnapshot = false;
+    await reviewRelease.click();
+    await makeSnapshot.waitFor();
+    const workspaceText = await gitRelease.innerText();
+    for (const text of [snapshotRef, "stable/v1", commitSha, "其他群", "未暂存", "未忽略", "磁盘",
+      ...exclusions, "不推进当前分支", "不改动暂存区", "不推送", ...snapshotPaths]) {
+      assert.ok(workspaceText.includes(text), text);
+    }
+    assert.doesNotMatch(workspaceText, /全部暂存文件|仅在面板记录发布/);
+    assert.ok(workspaceText.indexOf("敏感文件") > workspaceText.indexOf(snapshotPaths.at(-1)),
+      "Keep the sensitive-file warning near confirmation after long lists");
+    assert.ok(await gitRelease.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (!legacy) assert.ok(await makeSnapshot.evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+    await releaseMode.selectOption("commit");
+    assert.equal(await makeSnapshot.count() + await commitRelease.count(), 0);
+    assert.ok(!(await gitRelease.innerText()).includes(snapshotRef));
+    await releaseMode.selectOption("workspace");
+    await reviewRelease.click();
+    await makeSnapshot.click();
+    await gitRelease.getByText(/工作区内容已变化/).waitFor();
+    assert.equal(await makeSnapshot.count(), 0);
+    assert.ok(!(await gitRelease.innerText()).includes(snapshotSha));
+    await releaseMode.selectOption("workspace");
+    await reviewRelease.click();
+    await holdResponse("confirm_git_release", "new-5");
+    await makeSnapshot.click();
+    await waitForHeldResponse();
+    assert.equal(await makeSnapshot.count(), 0);
+    await releaseResponse();
+    await ownership.getByText("暂无活动版本", { exact: true }).waitFor();
+    await gitRelease.getByText("已发布 · 整个工作区快照", { exact: true }).waitFor();
+    await gitRelease.getByText(snapshotSha, { exact: true }).waitFor();
+    await gitRelease.getByText(snapshotRef, { exact: true }).waitFor();
+    assert.equal(await reviewRelease.count() + await makeSnapshot.count(), 0);
+    assert.ok(await gitRelease.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await versionButton("查看版本 v0.9.0").click();
+    await gitRelease.getByText(publishedSha, { exact: true }).waitFor();
+    assert.equal(await gitRelease.getByText(snapshotRef, { exact: true }).count(), 0);
+    assert.deepEqual(publishCalls.slice(snapshotAt).map(c => c.args.mode ?? c.name), [
+      "workspace", "workspace", "workspace", "workspace", "confirm_git_release", "workspace", "confirm_git_release",
     ]);
     await goChat();
     // B20b. Git activity remains discoverable when the ordinary task queue is empty.
@@ -2339,7 +2428,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, Agent Git decisions and one-time push/merge approval in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval in both layouts");
 } finally {
   await browser.close();
 }

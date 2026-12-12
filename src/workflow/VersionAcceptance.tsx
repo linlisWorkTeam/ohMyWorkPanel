@@ -71,6 +71,7 @@ type Props = {
   version: ProjectVersion;
   record?: Acceptance;
   binding?: VersionGitBinding;
+  workspacePath?: string;
   receipt?: GitReleaseReceipt;
   members: Member[];
   canManage: boolean;
@@ -82,7 +83,7 @@ type Props = {
 };
 
 export function VersionAcceptance({
-  version, record, binding, receipt, members, canManage, senderMemberId, complete, busy, dirty, run,
+  version, record, binding, receipt, workspacePath, members, canManage, senderMemberId, complete, busy, dirty, run,
 }: Props) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
@@ -169,7 +170,7 @@ export function VersionAcceptance({
       </>}
       {(publication || (mayRelease && binding)) && (
         <VersionGitRelease key={JSON.stringify([dirty, publication])}
-          version={version} binding={binding} receipt={publication} canManage={canManage}
+          version={version} binding={binding} receipt={publication} workspacePath={workspacePath} canManage={canManage}
           mayRelease={mayRelease} blocked={blocked} run={run} />
       )}
     </section>

@@ -448,12 +448,13 @@ export interface VersionGitPreview extends VersionGitBinding {
   previewId: string;
 }
 
-export type GitReleaseMode = "commit" | "panel";
+export type GitReleaseMode = "commit" | "workspace" | "panel";
 
 export interface GitReleasePreview {
   previewId: string;
   versionId: string;
   mode: GitReleaseMode;
+  snapshotRef?: string | null;
   workspacePath: string;
   branch: string | null;
   head: string | null;
@@ -464,6 +465,7 @@ export interface GitReleasePreview {
 export interface GitReleaseReceipt {
   versionId: string;
   mode: GitReleaseMode;
+  snapshotRef?: string | null;
   status: "pending" | "failed" | "released";
   branch: string | null;
   commit: string | null;

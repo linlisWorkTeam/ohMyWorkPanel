@@ -35,6 +35,7 @@ enum Access {
     Adapter,
     GitRead,
     GitWrite,
+    GitSnapshot,
     GitPush,
 }
 
@@ -286,6 +287,35 @@ impl RunnerWorkspace {
         self.launch(Path::new("/usr/bin/git"), Access::GitRead)
     }
 
+    // Only a panel-created scratch directory may be writable to the offline
+    // scanner. The workspace itself keeps its usual read-only FD mount.
+    pub(crate) fn prepare_snapshot(&self, view: &tempfile::TempDir) -> AppResult<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        let data = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .open(view.path().join("data"))
+            .map_err(|_| "无法打开临时快照目录。")?;
+        data.set_permissions(fs::Permissions::from_mode(0o700))
+            .map_err(|_| "无法设置临时目录权限。")?;
+        // SAFETY: data is a live descriptor for our new empty directory.
+        if unsafe { libc::geteuid() } == 0
+            && unsafe { libc::fchown(data.as_raw_fd(), self.config.uid, self.config.gid) } != 0
+        {
+            return Err("无法将临时快照目录交给 Runner。".into());
+        }
+        Ok(fd_path(&self.directory))
+    }
+
+    pub(crate) fn git_snapshot_command(&self, view: &tempfile::TempDir) -> AppResult<Command> {
+        let view = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .open(view.path())
+            .map_err(|_| "无法打开临时 Git 目录。")?;
+        self.launch_with_view(Path::new("/usr/bin/git"), Access::GitSnapshot, Some(view))
+    }
+
     pub(crate) fn git_view_command(&self, view: &Path) -> AppResult<Command> {
         let view = File::open(view).map_err(|_| "无法打开临时 Git 目录。")?;
         self.launch_with_view(Path::new("/usr/bin/git"), Access::GitRead, Some(view))
@@ -394,7 +424,10 @@ impl RunnerWorkspace {
         cmd.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
             .args(["--dir", "/tmp/runner-home"])
             .args([
-                if matches!(access, Access::GitRead | Access::GitPush) {
+                if matches!(
+                    access,
+                    Access::GitRead | Access::GitPush | Access::GitSnapshot
+                ) {
                     "--ro-bind-fd"
                 } else {
                     "--bind-fd"
@@ -403,7 +436,12 @@ impl RunnerWorkspace {
                 SANDBOX_WORKSPACE,
             ]);
         if let Some(fd) = view_fd {
-            cmd.args(["--ro-bind-fd", &fd, "/git-view"]);
+            let mount = if access == Access::GitSnapshot {
+                "--bind-fd"
+            } else {
+                "--ro-bind-fd"
+            };
+            cmd.args([mount, &fd, "/git-view"]);
         }
         cmd.args(["--chdir", SANDBOX_WORKSPACE])
             .args(["--setenv", "HOME", "/tmp/runner-home"])
@@ -471,6 +509,14 @@ impl RunnerWorkspace {
         Err("Web Git 推送需要 Linux Runner。".into())
     }
 
+    pub(crate) fn prepare_snapshot(&self, _: &tempfile::TempDir) -> AppResult<std::path::PathBuf> {
+        Err("Web 工作区快照需要 Linux Runner。".into())
+    }
+
+    pub(crate) fn git_snapshot_command(&self, _: &tempfile::TempDir) -> AppResult<Command> {
+        Err("Web 工作区快照需要 Linux Runner。".into())
+    }
+
     pub(crate) fn git_view_command(&self, _: &Path) -> AppResult<Command> {
         Err("Web 本地 CLI Runner 需要 Linux。".into())
     }
@@ -518,6 +564,19 @@ mod tests {
         assert!(args.contains(&"/git-view"));
         assert!(!args.contains(&"--bind-fd") && !args.contains(&"--share-net"));
 
+        let snapshot = runner.git_snapshot_command(&view).unwrap();
+        let args: Vec<_> = snapshot
+            .as_std()
+            .get_args()
+            .filter_map(|v| v.to_str())
+            .collect();
+        assert!(args
+            .windows(3)
+            .any(|s| s[0] == "--ro-bind-fd" && s[2] == SANDBOX_WORKSPACE));
+        assert!(args
+            .windows(3)
+            .any(|s| s[0] == "--bind-fd" && s[2] == "/git-view"));
+        assert!(!args.contains(&"--share-net"));
         assert!(runner.git_push_command(view.path()).is_err());
         fs::create_dir_all(workspace.join(".git/objects")).unwrap();
         let denied = RunnerWorkspace::open_grant(
@@ -834,6 +893,38 @@ Path('/workspace/owned').touch()
                 .trim(),
             "ref: refs/heads/main"
         );
+        // Workspace snapshots are offline too. Only a new scratch index can
+        // be written by the reader. The real branch still has "staged".
+        use git_local::workspace as whole;
+        fs::create_dir_all(selected.join(".git/info")).unwrap();
+        fs::write(selected.join(".git/info/exclude"), "local-only.txt\n").unwrap();
+        let preview = whole::inspect(&g, &db, true).await.unwrap();
+        assert!(preview.files.iter().any(|p| p == "M sample.txt"));
+        assert!(!preview.files.iter().any(|p| p.contains("local-only.txt")));
+        let release = whole::prepare(&g, &db, true, &preview, "release: shared")
+            .await
+            .unwrap();
+        let reference = format!("refs/ohmyworkpanel/releases/{}", "7".repeat(64));
+        whole::apply(&g, &db, true, &preview, &release, &reference, || Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(
+            whole::head(&g, &db, true, &preview, &reference)
+                .await
+                .unwrap(),
+            Some(release)
+        );
+        assert_eq!(git_local::head(&g, &db, true, &snapshot).await.unwrap(), id);
+        assert_eq!(fs::read(selected.join(".git/index")).unwrap(), index);
+        let saved = runner
+            .git_command()
+            .unwrap()
+            .args(["show", &format!("{reference}:sample.txt")])
+            .output()
+            .await
+            .unwrap();
+        assert!(saved.status.success());
+        assert_eq!(saved.stdout, b"unstaged");
         let committed = runner
             .git_command()
             .unwrap()
