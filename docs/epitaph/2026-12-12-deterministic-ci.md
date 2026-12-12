@@ -20,5 +20,5 @@ status: active
 ## 验证和待办
 
 - Windows 上的隔离副本已跑通完整门禁、Chromium 登录与 Mock 回复和 NSIS 构建。故障注入使用占位二进制，只证明打包脚本能拒绝损坏的归档。
-- 新工作流尚需 GitHub Linux 运行，检查三项专项日志、两次实际构建摘要及解包冒烟。不要将旧 main 的绿色记录用作本分支证据。
-- 合并前复核 PR #26 的回放检查是否已加入，保留其步骤。行为变更按仓库流程先验灰度，遵守生产审批边界。
+- [PR #28](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/28) 以 `296c089` 合入 main。[合并前流水线](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/48981656197) 通过 Vitest 220 项、Rust 321 项及单独执行的 3 项 Linux 隔离测试。两轮 Linux 归档摘要一致，解包冒烟及 Windows 安装包检查通过。
+- 合并时 PR #26 仍独立开发。模拟合并保留了回放检查，后续更改工作流时需复核。行为变更按仓库流程先验灰度，遵守生产审批边界。

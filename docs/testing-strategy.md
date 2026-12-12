@@ -6,6 +6,8 @@ status: active
 
 # ohMyWorkPanel 自动化测试策略
 
+业务场景从[业务验收基线](reference/business-baseline/README.md)按链路查找。制定断言前先看[一致性审查](reference/business-baseline/review.md)，区分产品目标、现有实现和待确认项。
+
 ## 目标
 
 在**不碰生产数据 / 不破坏双槽位发布**的前提下，用可重复的自动化门禁挡住关键回归，并把后续补测路径写清楚。

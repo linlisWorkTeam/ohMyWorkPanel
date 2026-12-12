@@ -185,7 +185,11 @@ status: active
 
 修复启动重置管理员凭据，按群授权工作区并使用非 root Runner。验收范围为隔离环境和 PR CI。详见 [Web Runner 与账户引导](how-to/web-runner-isolation.md)。
 
-### 轨道 E — 确定性 CI（进行中）
+### 轨道 E — 确定性 CI 与业务验收
+
+[PR #28](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/28) 已合入 main。[四项检查](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/48981656197)覆盖下表范围。后续按业务链路设计目标行为测试。
+
+**业务验收基线（2026-12-12）** 已登记 B01～B47、BR-001～392。见[业务规格及实现对照](reference/business-baseline/README.md)与[一致性审查](reference/business-baseline/review.md)。本轮只登记目标和差距。下方历史阶段中的传播功能按 B38 退出产品，扩展及 Live 按 B45 暂不公开，七主题按 B46 收敛。历史实现记录仍保留。
 
 | 阶段 | 验收 |
 |---|---|
