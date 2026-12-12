@@ -18,7 +18,7 @@ import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
 import { RunResult } from "../chat/RunResult";
-import { MessageHandoffs } from "../chat/MessageHandoffs";
+import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
 import { findMentions } from "../chat/mentions";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
@@ -444,7 +444,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                           {!decision && !streaming && message.parentRunId && (
                             <AppendedInstructions entries={current?.queue?.appendHistory?.[message.parentRunId]} />
                           )}
-                          {!decision && <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />}
+                          {!decision && <MessageCards message={message} members={members} state={current} />}
                           {run && current && <RunResult run={run} scope={current} onOpenRun={setRunView} />}
                           {!decision && !own && !streaming && (
                             <div className="messageTools">
@@ -498,6 +498,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     <div className="composerTools">
                       <button type="button" title="提及成员" onClick={() => setMentionOpen(true)}>＠</button>
                       <button type="button" title="命令菜单" onClick={() => setCommandsOpen(true)}>/</button>
+                      <CollaborationHelp />
                       <button type="button" title="OCR" onClick={() => showToast("OCR 入口示意：提取图片文字后填入草稿")}>▧</button>
                       <span style={{ height: 12, width: 1, background: "var(--border)" }} />
                       <small>默认响应：{agents.find((a) => a.id === group?.adminMemberId)?.displayName ?? "未设置"}</small>

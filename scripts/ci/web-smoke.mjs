@@ -129,6 +129,7 @@ async function mockRoundTrip(token) {
 // Fail through the real HTTP adapter on loopback. No API key or provider is needed.
 const requests = [];
 const repliesForReview = [];
+const holdCollaboration = Symbol("hold a collaboration decision");
 let blocked;
 const seen = new Set();
 const provider = createServer(async (req, res) => {
@@ -146,6 +147,13 @@ const provider = createServer(async (req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "application/json" });
+  if (repliesForReview[0] === holdCollaboration) {
+    repliesForReview.shift();
+    blocked = { name: "ci-a2a", response: res, reply: (content) => {
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    } };
+    return;
+  }
   if (repliesForReview.length) {
     res.end(JSON.stringify({ choices: [{ message: { content: repliesForReview.shift() } }] }));
     return;
@@ -638,6 +646,118 @@ async function checkProjectVersions(executor) {
   console.log("Versions OK: one initial version, inherited review history, release lock, restart, explicit suggestion adoption and Git scope");
 }
 
+// Exercise normal member dispatch, authorization, serial scheduling, projection,
+// and restart through HTTP. The provider is the only substituted component.
+async function checkCollaboration() {
+  let token = await login();
+  const make = async (name) => {
+    const { group: g } = await api("/api/groups", {
+      token, body: { name, ownerName: "Owner", groupKind: "chat", workspacePath: "" },
+    });
+    const path = "/api/groups/" + g.id;
+    const bot = await api(path + "/members", {
+      token, body: {
+        groupId: g.id, kind: "chatbot", chatbotProvider: "custom", displayName: "CI assistant",
+        roleDescription: "CI", apiUrl: "http://127.0.0.1:" + provider.address().port + "/v1",
+        apiKey: randomBytes(24).toString("hex"), model: "deepseek-v4.1-flash",
+      },
+    });
+    await api(path + "/admin", { token, method: "PUT", body: { memberId: bot.id } });
+    return { ...g, path, bot: bot.id };
+  };
+  const send = (g, content) => api("/api/messages", { token, body: {
+    groupId: g.id, senderMemberId: g.ownerMemberId, content, mentionMemberIds: [g.bot],
+  } });
+  const source = await make("CI source");
+  const target = await make("CI target");
+  const privateNote = "ci-target-only-evidence";
+  repliesForReview.push("ci-ack");
+  const { runIds: [seed] } = await send(target, privateNote);
+  await waitForQueue(token, s => s.runs.some(r => r.id === seed && r.status === "completed"), target.path);
+  for (const decision of ["accept", "reject"]) {
+    const start = requests.length;
+    const question = "ci-share-question-" + decision;
+    const next = "!collab " + JSON.stringify({ group: target.name, scope: "conversation", question });
+    const secret = "ci-internal-rejection-note";
+    const summary = "ci-authorized-summary";
+    const closed = decision === "accept" ? "accepted" : "rejected";
+    assert.equal(repliesForReview.length, 0);
+    repliesForReview.push(next, holdCollaboration);
+    if (decision === "accept") repliesForReview.push("ci-returned-" + decision);
+    const { runIds: [id] } = await send(source, "Please ask CI target about " + question);
+    const sent = await waitForQueue(token, s => s.runs.some(r => r.id === id && r.status === "completed"), source.path);
+    const outgoing = sent.collaborations?.find(item => item.question === question);
+    assert.equal(outgoing?.status, "pending", "BR-170: sender card missing");
+    assert.equal(outgoing.direction, "outgoing");
+    assert.equal(outgoing.messageId, sent.runs.find(r => r.id === id).outputMessageId);
+    assert.ok(!outgoing.summary);
+    assert.ok(!JSON.stringify(sent).includes(privateNote));
+    const incoming = await waitForQueue(token, s =>
+      blocked?.name === "ci-a2a" && s.collaborations?.some(item => item.id === outgoing.id), target.path);
+    const card = incoming.collaborations.find(item => item.id === outgoing.id);
+    assert.equal(card.direction, "incoming");
+    assert.equal(card.peerName, source.name);
+    assert.notEqual(card.messageId, outgoing.messageId);
+    assert.ok(incoming.messages.some(m => m.id === card.messageId));
+    const request = JSON.stringify(requests[start + 1].body.messages);
+    assert.ok(request.includes(privateNote) && request.includes(question) && request.includes(outgoing.id));
+    assert.ok(!JSON.stringify(requests[start].body.messages).includes(privateNote));
+    blocked.reply("!collab-result " + JSON.stringify({
+      requestId: outgoing.id, decision, ...(decision === "accept" ? { summary } : { reason: secret }),
+    }));
+    blocked = null;
+    const result = await waitForQueue(token, s =>
+      s.collaborations?.some(item => item.id === outgoing.id && item.status === closed)
+        && (decision === "reject" || s.messages.some(m => m.content === "ci-returned-" + decision)), source.path);
+    const receiving = await api(target.path, { token });
+    const replyId = receiving.runs.find(r => r.rootMessageId === card.messageId)?.outputMessageId;
+    assert.ok(replyId);
+    for (const [g, messageId] of [[source, outgoing.messageId], [target, replyId]]) {
+      for (const channel of ["thinking", "artifact", "final"]) {
+        const part = await api(g.path + "/messages/" + messageId + "/parts/" + channel, { token });
+        assert.ok(!part.text.includes("!collab") && !part.text.includes(secret));
+      }
+    }
+    for (const state of [result, receiving]) {
+      assert.ok(!JSON.stringify(state).includes(secret));
+      const item = state.collaborations.find(item => item.id === outgoing.id);
+      assert.equal(item.status, closed);
+      assert.equal(item.summary ?? null, decision === "accept" ? summary : null);
+    }
+    assert.equal(requests.length, start + (decision === "accept" ? 3 : 2), "only an authorized summary resumes the sender");
+    const answer = decision === "accept" ? JSON.stringify(requests.at(-1).body.messages) : "";
+    assert.ok(!answer.includes(privateNote) && !answer.includes(secret));
+    assert.ok(!JSON.stringify(result).includes(privateNote) && !JSON.stringify(result).includes(secret));
+    assert.equal(answer.includes(summary), decision === "accept");
+  }
+  const beforeRestart = requests.length;
+  await stop();
+  origin = await start(false);
+  token = await login();
+  for (const g of [target, source]) {
+    const state = await api(g.path, { token });
+    assert.deepEqual(state.collaborations.map(c => c.status).sort(), ["accepted", "rejected"]);
+    assert.ok(!state.runs.some(r => ["running", "queued"].includes(r.status)));
+  }
+  assert.equal(requests.length, beforeRestart);
+  // A model must not turn a near-match in the user's text into a delivery.
+  const misdirected = "ci-unaddressed";
+  repliesForReview.push("!collab " + JSON.stringify({
+    group: target.name, scope: "conversation", question: misdirected,
+  }));
+  await send(source, "Ask CI target-extra about a different request");
+  const local = await waitForQueue(token, state =>
+    state.collaborations?.some(c => c.question === misdirected), source.path);
+  const unavailable = local.collaborations.find(c => c.question === misdirected);
+  assert.equal(unavailable.status, "unavailable");
+  assert.notEqual(unavailable.peerName, target.name);
+  const untouched = await api(target.path, { token });
+  assert.equal(untouched.collaborations.length, 2);
+  assert.ok(!JSON.stringify(untouched).includes(misdirected));
+  assert.equal(requests.length, beforeRestart + 1);
+  console.log("Collaboration OK: bilateral cards, permission, return, refusal and restart");
+}
+
 async function checkClarification(executor, reviewer) {
   const groupId = "ci-project";
   const group = "/api/groups/" + groupId;
@@ -889,6 +1009,7 @@ try {
   const reviewer = await checkRework(afterRestart, executor);
   await checkProjectVersions(executor);
   await checkClarification(executor, reviewer);
+  await checkCollaboration();
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

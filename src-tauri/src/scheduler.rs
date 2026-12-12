@@ -4,7 +4,8 @@ use crate::db::{
     member_from_row, now, open_db, run_from_row, set_run_phase, AppResult,
 };
 use crate::event_sender::EventSender;
-use crate::groups::conversation;
+use crate::groups::{collaboration as exchange, conversation};
+mod collaboration;
 use crate::logger;
 use crate::memory;
 use crate::message_content::{apply_channel_delta, parts_to_plain_text};
@@ -183,26 +184,41 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         };
-        if crate::workflow::wave::ready(&tx, &run_id)?
+        let mode = exchange::environment(&tx, &run_id)?;
+        if web
+            .zip(mode)
+            .is_some_and(|(current, bound)| current != bound)
+        {
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+        if !exchange::retire_invalid(&tx, &run_id, web.or(mode).unwrap_or(false))?
+            && crate::workflow::wave::ready(&tx, &run_id)?
             && crate::workflow::precheck::ready(&tx, &run_id)?
             && !crate::workflow::ask::retire(&tx, &run_id)?
             && !crate::groups::rework::retire_invalid(&tx, &run_id)?
             && !crate::groups::rules::retire_unavailable_review(&tx, group_id, &run_id)?
         {
-            break (run_id, agent_id);
+            if let Some(web) = web {
+                if !crate::groups::git_actions::matches_mode(&tx, &run_id, web)? {
+                    tx.commit().map_err(|e| e.to_string())?;
+                    return Ok(None);
+                }
+            }
+            if crate::groups::rule_conflicts::prepare(&tx, group_id, &run_id)? {
+                break (run_id, agent_id);
+            }
+            *blocked = true;
+            if !exchange::isolated(&tx, &run_id)? {
+                tx.commit().map_err(|e| e.to_string())?;
+                return Ok(None);
+            }
+            // An isolated instruction cannot be edited into a new grant.
+            exchange::unavailable(&tx, &run_id)?;
+            insert_run_event(&tx, &run_id, "queue_resolved", "{}")?;
         }
         *blocked = true;
     };
-    if let Some(web) = web {
-        if !crate::groups::git_actions::matches_mode(&tx, &run_id, web)? {
-            return Ok(None);
-        }
-    }
-    if !crate::groups::rule_conflicts::prepare(&tx, group_id, &run_id)? {
-        tx.commit().map_err(|e| e.to_string())?;
-        *blocked = true;
-        return Ok(None);
-    }
     let message_id = id();
     let ts = now();
     tx.execute(
@@ -220,7 +236,8 @@ fn try_claim_next(
     if updated != 1 {
         return Err("任务状态已变化，无法启动。".into());
     }
-    if !crate::groups::conversation::workflow_step(&tx, &run_id)?
+    if !exchange::isolated(&tx, &run_id)?
+        && !crate::groups::conversation::workflow_step(&tx, &run_id)?
         && !crate::workflow::ask::followup(&tx, &run_id)?
     {
         crate::groups::handoff::receive(&tx, &run_id)?;
@@ -232,6 +249,15 @@ fn try_claim_next(
 }
 
 pub fn schedule_group(state: SchedulerState, group_id: String) {
+    schedule_local(state.clone(), group_id.clone());
+    if collaboration::wake(&state, &group_id).is_err() {
+        let mut event = ChatEvent::bare("scheduler_error", &group_id);
+        event.error = Some("暂时无法刷新协作请求。".into());
+        emit(&state, event);
+    }
+}
+
+fn schedule_local(state: SchedulerState, group_id: String) {
     use crate::groups::git_actions;
     enum Work {
         Git(Box<git_actions::Job>),
@@ -673,7 +699,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         )
         .map_err(|e| e.to_string())?;
     let mut group = get_group(&conn, &run.group_id)?;
-    group.announcement = crate::groups::rules::prompt(&conn, &run)?;
+    let exchange_instruction = exchange::instructions(&conn, &run, web_sender(state).is_some())?;
     let agent = conn
         .query_row(
             "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1 AND m.group_id=?2 AND m.roster_hidden=0",
@@ -685,6 +711,10 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         return Err("该 Agent 已被移除。".into());
     }
     let settings = get_settings_from(&conn)?;
+    if exchange::isolated(&conn, &run.id)? {
+        return collaboration::context(&conn, run, group, agent, settings, exchange_instruction);
+    }
+    group.announcement = crate::groups::rules::prompt(&conn, &run)?;
     let history_limit = crate::context_policy::effective_context_message_limit(
         &group.group_kind,
         &agent.kind,
@@ -771,6 +801,10 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         String::new()
     };
+    if let Some((text, false)) = exchange_instruction {
+        collaboration_instructions.push('\n');
+        collaboration_instructions.push_str(&text);
+    }
     let git = crate::groups::git_actions::prompt(&conn, &run, web_sender(state).is_some())?;
     if let Some((text, _)) = &git {
         collaboration_instructions.push_str(text);
@@ -1099,6 +1133,10 @@ async fn run_agent(
     token: &Arc<AtomicBool>,
 ) -> AppResult<()> {
     let adapter_name = context.agent.adapter.as_deref().unwrap_or("mock");
+    let isolated = exchange::isolated(&open_db(&state.db_path)?, &context.run.id)?;
+    if isolated && adapters::connecter_remote::is_connecter_remote(adapter_name) {
+        return Err("跨群协作不支持远程执行器。".into());
+    }
 
     // Non-CLI provider: WorkPanel owns the local run/message lifecycle while Connecter
     // dispatches to a remote Runner with writeBack=false. A persisted dispatch id resumes
@@ -1177,7 +1215,7 @@ async fn run_agent(
         };
         let ann = context.group.announcement.trim();
         let role = truncate_chars(context.agent.role_description.trim(), 4000);
-        let workflow_step = conversation::workflow_context(&conn, &context.run)?;
+        let workflow_step = isolated || conversation::workflow_context(&conn, &context.run)?;
         let live_block = crate::live_prompt::live_prompt_suffix(
             !workflow_step && state.is_live_active(&context.group.id),
             &context.agent.kind,
@@ -1185,7 +1223,9 @@ async fn run_agent(
             context.group.admin_member_id.as_deref(),
         );
         // 人设（role_description）必须进 system：否则 chatbot 只剩空壳昵称，无法做剧本/NPC。
-        let system = if workflow_step {
+        let system = if isolated {
+            context.collaboration_instructions.clone()
+        } else if workflow_step {
             format!(
                 "你是「{}」。职责：{}。不要调用工具、不要改代码或文件。\n{}\n{}",
                 context.agent.display_name, role, ann, context.collaboration_instructions
@@ -1233,7 +1273,9 @@ async fn run_agent(
             .await
             .unwrap_or_else(|_| context.recent_chat.clone())
         };
-        crate::groups::review_context::capture_window(&conn, &context.run, &window)?;
+        if !isolated {
+            crate::groups::review_context::capture_window(&conn, &context.run, &window)?;
+        }
         if token.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -1264,6 +1306,9 @@ async fn run_agent(
         )
         .await
         .map_err(|e| {
+            if isolated {
+                return "协作模型未能完成此次请求。".into();
+            }
             // 诊断事件：失败时把 provider/model/apiUrl 落进 run_events，便于桌面端日志排障
             let _ = insert_run_event(
                 &conn,
@@ -1282,7 +1327,9 @@ async fn run_agent(
         if token.load(Ordering::SeqCst) {
             return Ok(());
         }
-        crate::groups::delivery::record(&conn, &context.run, &evidence)?;
+        if !isolated {
+            crate::groups::delivery::record(&conn, &context.run, &evidence)?;
+        }
         emit_phase(state, &context.group.id, &context.run.id, "streaming");
         append_delta(state, &context.run, "final", &text, false)?;
         return Ok(());
@@ -1300,6 +1347,13 @@ async fn run_agent(
         )?)
     } else {
         None
+    };
+    let (runner, _private_folder) = match runner {
+        Some(runner) if isolated => {
+            let (runner, temp) = runner.for_collaboration()?;
+            (Some(runner), Some(temp))
+        }
+        runner => (runner, None),
     };
     let delta_count = Arc::new(AtomicU64::new(0));
     let hb_stop = Arc::new(AtomicBool::new(false));
@@ -1367,6 +1421,8 @@ async fn run_agent(
     };
     let directory = if runner.is_some() {
         CliDirectory::Web
+    } else if isolated {
+        CliDirectory::Guide(tempfile::tempdir().map_err(|_| "无法创建临时协作目录。")?)
     } else {
         CliDirectory::desktop(
             &context.group,
@@ -1374,7 +1430,8 @@ async fn run_agent(
             context.agent.workspace_path.as_deref(),
         )?
     };
-    let persists_session = !context.has_handoff
+    let persists_session = !isolated
+        && !context.has_handoff
         && !context.continued
         && directory.can_resume()
         && spec.persists_session()
@@ -1408,7 +1465,7 @@ async fn run_agent(
         "awaiting_first_token",
     );
     let on_evidence = |evidence: adapters::evidence::Evidence| {
-        if token.load(Ordering::SeqCst) {
+        if isolated || token.load(Ordering::SeqCst) {
             return Ok(());
         }
         crate::groups::delivery::record(&open_db(&state.db_path)?, &context.run, &evidence)
@@ -1707,13 +1764,18 @@ fn append_delta(
         Some(value) => value,
         None => return Ok(()),
     };
+    let isolated = exchange::isolated(&conn, &run.id)?;
+    if isolated && crate::message_content::normalize_channel(channel) != "final" {
+        return Ok(());
+    }
     let next = apply_channel_delta(&current, channel, delta, replace);
     conn.execute(
         "UPDATE messages SET content=?1 WHERE id=?2 AND status='streaming'",
         params![next, output_id],
     )
     .map_err(|e| e.to_string())?;
-    if crate::db::is_review_decision(&conn, &run.id)?
+    if isolated
+        || crate::db::is_review_decision(&conn, &run.id)?
         || crate::db::holds_workflow_output(&conn, &run.id)?
     {
         // Decision output can arrive as many fragments. Keep it off the
@@ -1751,6 +1813,14 @@ fn append_delta(
 }
 
 async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
+    let isolated = open_db(&state.db_path)
+        .and_then(|c| exchange::isolated(&c, run_id))
+        .unwrap_or(true);
+    let error = if isolated {
+        "跨群协作未完成。"
+    } else {
+        error
+    };
     let result = open_db(&state.db_path)
         .and_then(|mut conn| crate::groups::queue_lifecycle::fail(&mut conn, run_id, error));
     if let Ok(Some((run, ordinary))) = result {
@@ -1776,6 +1846,9 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
                 rss_mib: None,
             },
         );
+        if isolated {
+            return;
+        }
         if let Some(tx) = web_sender(state) {
             orchestrator::on_run_terminal(
                 &state.db_path,
@@ -1842,7 +1915,11 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
                 rss_mib: None,
             },
         );
-        if !is_review {
+        if !is_review
+            && !open_db(&state.db_path)
+                .and_then(|c| exchange::isolated(&c, &context.run.id))
+                .unwrap_or(true)
+        {
             if let Some(tx) = web_sender(state) {
                 orchestrator::on_run_terminal(
                     &state.db_path,
@@ -1858,6 +1935,8 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
     }
 }
 
+#[cfg(test)]
+mod collaboration_tests;
 #[cfg(test)]
 mod wave_tests;
 

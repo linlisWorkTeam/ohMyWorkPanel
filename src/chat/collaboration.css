@@ -1,0 +1,42 @@
+.wp-composer-tools button.collab-help, .pv-root .composerTools button.collab-help {
+  flex: none;
+  color: var(--lp-text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.collaboration-guide {
+  display: grid;
+  gap: 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--lp-text-primary);
+}
+.collaboration-guide p, .collaboration-guide blockquote { margin: 0; }
+.collaboration-guide blockquote {
+  border-inline-start: 3px solid var(--lp-accent);
+  padding: 10px 14px;
+  background: var(--lp-bg-panel);
+}
+.collaboration-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 12px;
+}
+.chat-collaboration .collaboration-head strong { margin: 0; color: var(--lp-text-secondary); }
+.chat-collaboration .collaboration-head strong[data-status="accepted"] { color: var(--lp-success); }
+.chat-collaboration .collaboration-head strong[data-status="pending"] { color: var(--lp-warn); }
+.pv-root .composerTools small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 720px), (pointer: coarse) {
+  .wp-composer-tools button.collab-help, .pv-root .composerTools button.collab-help,
+  .ui-modal:has(.collaboration-guide) .ui-modal-close { min-width: 44px; min-height: 44px; }
+  .pv-root .composer .composerTools { gap: 5px; flex-wrap: wrap; }
+  .pv-root .composerTools small { flex: 1 1 0; min-width: 0; }
+  .wp-composer-tools { flex-wrap: wrap; align-items: center; }
+}
+@media (max-width: 720px) {
+  .pv-root .composerTools > span { display: none; }
+}

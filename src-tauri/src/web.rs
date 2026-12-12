@@ -1,6 +1,6 @@
 use axum::{
     extract::ws::{Message as WsMessage, WebSocket},
-    extract::{Path, Query, State, WebSocketUpgrade},
+    extract::{Path, State, WebSocketUpgrade},
     http::{Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -10,10 +10,10 @@ use axum::{
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+use crate::accounts::events as audience;
 use crate::adapters::runner::{RunnerWorkspace, WorkspaceUpdate};
 use crate::auth::Claims;
 use crate::db::{
@@ -128,7 +128,7 @@ where
 }
 
 // === Auth Middleware ===
-async fn auth_middleware(req: Request<axum::body::Body>, next: Next) -> Response {
+async fn auth_middleware(mut req: Request<axum::body::Body>, next: Next) -> Response {
     let header_token = req
         .headers()
         .get("Authorization")
@@ -148,7 +148,10 @@ async fn auth_middleware(req: Request<axum::body::Body>, next: Next) -> Response
 
     match token {
         Some(token) => match crate::auth::validate_jwt(&token) {
-            Ok(_) => next.run(req).await,
+            Ok(claims) => {
+                req.extensions_mut().insert(Arc::new(claims));
+                next.run(req).await
+            }
             Err(e) => (StatusCode::UNAUTHORIZED, e).into_response(),
         },
         None => (StatusCode::UNAUTHORIZED, "Missing token".to_string()).into_response(),
@@ -374,10 +377,11 @@ async fn list_group_members_web(
 
 async fn list_presence_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(_claims): ClaimsExtractor,
+    ClaimsExtractor(claims): ClaimsExtractor,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let conn = message_connection(&state)?;
     Ok(Json(json!({
-        "onlineUserIds": state.presence.online_user_ids(),
+        "onlineUserIds": audience::online(&conn, &claims.sub, state.presence.online_user_ids()),
     })))
 }
 
@@ -392,6 +396,7 @@ async fn heartbeat_presence_web(
     if claims.sub.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "missing user".into()));
     }
+    let conn = message_connection(&state)?;
     let first = state.presence.touch_http(&claims.sub, HTTP_PRESENCE_TTL_MS);
     if first {
         emit_presence(&state.tx, &claims.sub, true);
@@ -399,7 +404,7 @@ async fn heartbeat_presence_web(
     Ok(Json(json!({
         "ok": true,
         "ttlMs": HTTP_PRESENCE_TTL_MS,
-        "onlineUserIds": state.presence.online_user_ids(),
+        "onlineUserIds": audience::online(&conn, &claims.sub, state.presence.online_user_ids()),
     })))
 }
 
@@ -614,14 +619,10 @@ fn emit_dispatch_web(
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
-    Query(query): Query<HashMap<String, String>>,
+    axum::Extension(claims): axum::Extension<Arc<Claims>>,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    let user_id = query
-        .get("token")
-        .and_then(|t| crate::auth::validate_jwt(t).ok())
-        .map(|c| c.sub);
-    ws.on_upgrade(move |socket| handle_socket(socket, state, user_id))
+    ws.on_upgrade(move |socket| handle_socket(socket, state, claims))
 }
 
 fn emit_presence(tx: &broadcast::Sender<String>, user_id: &str, online: bool) {
@@ -634,26 +635,32 @@ fn emit_presence(tx: &broadcast::Sender<String>, user_id: &str, online: bool) {
     let _ = tx.send(payload.to_string());
 }
 
-async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>, user_id: Option<String>) {
-    let mut rx = state.tx.subscribe();
-    if let Some(ref uid) = user_id {
-        if state.presence.connect(uid) {
-            emit_presence(&state.tx, uid, true);
-        }
-        // Snapshot for this client.
-        let snap = json!({
-            "kind": "presence_snapshot",
-            "onlineUserIds": state.presence.online_user_ids(),
-            "ts": now(),
-        });
-        let _ = socket.send(WsMessage::Text(snap.to_string().into())).await;
+async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>, claims: Arc<Claims>) {
+    let Ok(conn) = open_db(&state.db_path) else {
+        return;
+    };
+    let expired = || chrono::Utc::now().timestamp() as usize >= claims.exp;
+    if expired() {
+        return;
     }
+    let uid = &claims.sub;
+    let mut rx = state.tx.subscribe();
+    if state.presence.connect(uid) {
+        emit_presence(&state.tx, uid, true);
+    }
+    let snap = json!({
+        "kind": "presence_snapshot",
+        "onlineUserIds": audience::online(&conn, uid, state.presence.online_user_ids()),
+        "ts": now(),
+    });
+    let _ = socket.send(WsMessage::Text(snap.to_string().into())).await;
     // Keep proxies from idle-closing the socket; browsers deliver Text frames to JS.
     let mut beat = tokio::time::interval(std::time::Duration::from_secs(25));
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = beat.tick() => {
+                if expired() {break;}
                 let payload = json!({
                     "kind": "heartbeat",
                     "ts": now(),
@@ -669,6 +676,8 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>, user_id: Opt
             msg = rx.recv() => {
                 match msg {
                     Ok(text) => {
+                        if expired() {break;}
+                        if !audience::visible(&conn, uid, &text) {continue;}
                         if socket.send(WsMessage::Text(text.into())).await.is_err() { break; }
                     }
                     // Client fell behind: drop lagged messages but keep the socket alive.
@@ -707,10 +716,8 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>, user_id: Opt
             }
         }
     }
-    if let Some(ref uid) = user_id {
-        if state.presence.disconnect(uid) {
-            emit_presence(&state.tx, uid, false);
-        }
+    if state.presence.disconnect(uid) {
+        emit_presence(&state.tx, uid, false);
     }
 }
 

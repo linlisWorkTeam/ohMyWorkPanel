@@ -76,7 +76,9 @@ WITH RECURSIVE requests(id,root,sender,agent,output,depth) AS (
     JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
     JOIN members u ON u.id=m.sender_member_id AND u.group_id=t.group_id
     WHERE t.group_id=?1 AND t.depth=0 AND t.parent_run_id IS NULL
-      AND u.kind='user' AND m.parent_run_id IS NULL AND m.status='completed'
+      AND (u.kind='user' OR (u.id=t.agent_member_id AND u.kind IN ('agent','chatbot')
+           AND EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind='collab_request')))
+      AND m.parent_run_id IS NULL AND m.status='completed'
       AND t.id IN (SELECT run_id FROM run_events WHERE kind='user_dispatch')
     UNION ALL
     SELECT child.id,p.root,p.sender,child.agent_member_id,child.output_message_id,child.depth
@@ -255,6 +257,9 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
     let mut state = QueueState::default();
     for row in rows {
         let (queued, mut item) = row.map_err(|e| e.to_string())?;
+        if with_text && super::collaboration::isolated(conn, &item.run_id)? {
+            item.instruction = "跨群协作的独立任务，内容请查看协作卡片。".into();
+        }
         if with_text && !queued {
             if let Some(issue) = super::rule_conflicts::pending(conn, &item.run_id)? {
                 item.instruction = issue.instruction;
@@ -551,6 +556,11 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
         matches!(action.action.as_str(), "retry" | "resume"),
     )?;
     let id = action.run_id.as_deref().unwrap_or_default();
+    if matches!(action.action.as_str(), "edit" | "retry" | "resume")
+        && super::collaboration::isolated(conn, id)?
+    {
+        return Err("跨群协作任务不能修改、转派或重复执行。".into());
+    }
     let mut created = None;
     match action.action.as_str() {
         "retry" | "resume" | "skip" | "terminate" => {

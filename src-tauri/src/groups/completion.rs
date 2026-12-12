@@ -37,6 +37,11 @@ fn terminated(conn: &Connection, run: &TaskRun) -> AppResult<bool> {
 
 fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     if terminated(conn, run)? {
+        super::collaboration::unavailable(conn, &run.id)?;
+        return Ok(());
+    }
+    if super::collaboration::isolated(conn, &run.id)? {
+        super::collaboration::publish(conn, run, output)?;
         return Ok(());
     }
     // Both direct success and later human/Agent approval enter here. A
@@ -45,6 +50,10 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
         || crate::workflow::wave::publish(conn, run, output)?
         || handoff::workflow_control(output)
     {
+        return Ok(());
+    }
+    if super::collaboration::control(output) {
+        super::collaboration::publish(conn, run, output)?;
         return Ok(());
     }
     if crate::workflow::ask::publish(conn, run, output)?
@@ -83,6 +92,7 @@ pub(super) fn decide(
         &serde_json::json!({"reviewer":reviewer,"decision":decision}).to_string(),
     )?;
     if decision == "rejected" && reviewer == "human" {
+        super::collaboration::unavailable(conn, id)?;
         let reason = "人工审查未通过，请处理后继续。";
         crate::workflow::wave::abandon(conn, id, reason)?;
         crate::workflow::precheck::abandon(conn, id, reason)?;
@@ -170,6 +180,8 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     let planning = crate::workflow::ask::reserved(&tx, &run, &output)?;
     let step = super::conversation::workflow_step(&tx, id)?;
     let workflow_command = handoff::workflow_control(&output);
+    let collaboration =
+        super::collaboration::isolated(&tx, id)? || super::collaboration::control(&output);
     if decision {
         if !stopped {
             rework::finish_decision(&tx, &run, &output)?;
@@ -179,7 +191,11 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
             params![output_id, rework::PUBLIC_DECISION],
         )
         .map_err(|e| e.to_string())?;
-    } else if !planning && !workflow_command && !crate::workflow::precheck::marked(&tx, id)? {
+    } else if !collaboration
+        && !planning
+        && !workflow_command
+        && !crate::workflow::precheck::marked(&tx, id)?
+    {
         super::delivery::report(&tx, &run, &output)?;
     }
     let continuing = !decision && !stopped && super::continuation::needs_next(&tx, id)?;
@@ -189,7 +205,7 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
         None
     } else {
         match super::rules::review(&tx, &run)? {
-            super::rules::Review::None if workflow_command && !step => None,
+            super::rules::Review::None if collaboration || (workflow_command && !step) => None,
             super::rules::Review::None => {
                 let reviewer = delegation::reviewer(&tx, &run, &output)?;
                 if step

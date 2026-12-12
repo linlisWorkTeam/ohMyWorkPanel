@@ -182,6 +182,9 @@ pub(super) fn send_in_tx(
                         super::git_actions::grant(tx, &run, web_user).map_err(Storage)?;
                     }
                 }
+                if sender_kind == "user" && auth_user.as_deref() == Some(actor) {
+                    super::collaboration::grant(tx, &run, web_user).map_err(Storage)?;
+                }
                 run_ids.push(run);
             }
         }

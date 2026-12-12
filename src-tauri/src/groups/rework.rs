@@ -234,6 +234,12 @@ pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> A
         )?;
         return Ok(());
     }
+    if super::collaboration::control(output)
+        || (super::collaboration::isolated(conn, parent_id)?
+            && !output.trim().eq_ignore_ascii_case("APPROVED"))
+    {
+        return manual(conn, parent_id, "跨群协作未通过独立审查，请人工处理。");
+    }
     if super::handoff::workflow_control(output) {
         manual(conn, parent_id, "审查回复混入版本控制指令，请人工处理。")?;
         return Ok(());

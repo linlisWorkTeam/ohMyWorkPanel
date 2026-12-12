@@ -4,7 +4,7 @@ import { MessagePartsBody, TypingIndicator } from "../components/furniture";
 import { PHASE_LABEL, dayLabel, time } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
 import { RunResult } from "../chat/RunResult";
-import { MessageHandoffs } from "../chat/MessageHandoffs";
+import { MessageCards } from "../chat/MessageCards";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { hasRenderableContent } from "../chat/messageContent";
 import { MarketingMessage } from "../marketing/MarketingMessage";
@@ -13,7 +13,7 @@ import type { GroupState, Member, TaskRun } from "../types";
 
 export type ChatTranscriptProps = {
   appendHistory?: Record<string, string[]>;
-  handoffs?: GroupState["handoffs"];
+  cardScope?: Pick<GroupState, "group" | "handoffs" | "collaborations">;
   reworks?: GroupState["reworks"];
   messages: GroupState["messages"];
   members: Member[];
@@ -97,7 +97,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
 const TranscriptRow = memo(function TranscriptRow({
   appendHistory,
   reworks,
-  handoffs,
+  cardScope,
   message,
   members,
   runs,
@@ -255,7 +255,7 @@ const TranscriptRow = memo(function TranscriptRow({
           )}
         </div>
         {!decision && !responding && message.parentRunId && <AppendedInstructions entries={appendHistory?.[message.parentRunId]} />}
-        {!decision && <MessageHandoffs message={message} members={members} handoffs={handoffs} />}
+        {!decision && <MessageCards message={message} members={members} state={cardScope} />}
         {run && <RunResult run={run} scope={{ runs, reworks }} onOpenRun={onOpenRun} />}
         <div className="wp-time">
           {time(message.createdAt)}
