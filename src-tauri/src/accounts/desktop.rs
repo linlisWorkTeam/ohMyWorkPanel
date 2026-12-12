@@ -2,6 +2,7 @@
 //! a pre-existing installation, never permission to reclaim an account.
 use super::auth;
 use crate::db::{self, AppResult};
+use crate::groups::guide::{self, Access};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::Serialize;
 use std::path::Path;
@@ -12,8 +13,14 @@ const STEP: &str = "desktop_setup_step";
 #[serde(tag = "step", rename_all = "camelCase")]
 pub enum Startup {
     Admin,
-    Environment { username: String },
-    Ready { username: Option<String> },
+    Environment {
+        username: String,
+    },
+    Ready {
+        username: Option<String>,
+        #[serde(rename = "guideAccess", skip_serializing_if = "Option::is_none")]
+        guide_access: Option<Access>,
+    },
 }
 
 pub fn initialize(path: &Path) -> AppResult<()> {
@@ -42,7 +49,10 @@ pub fn initialize(path: &Path) -> AppResult<()> {
 
 pub fn startup(conn: &Connection) -> AppResult<Startup> {
     match db::get_setting_str(conn, STEP)?.as_deref() {
-        None => Ok(Startup::Ready { username: None }),
+        None => Ok(Startup::Ready {
+            username: None,
+            guide_access: None,
+        }),
         Some("admin") => Ok(Startup::Admin),
         Some(step @ ("environment" | "ready")) => {
             let username: String = conn
@@ -57,6 +67,7 @@ pub fn startup(conn: &Connection) -> AppResult<Startup> {
             } else {
                 Ok(Startup::Ready {
                     username: Some(username),
+                    guide_access: guide::access(conn)?,
                 })
             }
         }
@@ -107,7 +118,17 @@ pub fn create_admin(conn: &mut Connection, username: &str, password: &str) -> Ap
 }
 
 pub fn finish(conn: &Connection) -> AppResult<Startup> {
-    let changed = conn
+    let detected = crate::agent_config::cli_presence()
+        .into_iter()
+        .filter(|tool| tool.present)
+        .map(|tool| tool.cli)
+        .collect::<Vec<_>>();
+    finish_with(conn, &detected)
+}
+
+pub(crate) fn finish_with(conn: &Connection, detected: &[String]) -> AppResult<Startup> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let changed = tx
         .execute(
             "UPDATE app_settings SET value='ready' WHERE key=?1 AND value='environment'",
             [STEP],
@@ -115,6 +136,21 @@ pub fn finish(conn: &Connection) -> AppResult<Startup> {
         .map_err(|e| e.to_string())?;
     if changed != 1 {
         return Err("请先创建本地管理员，或重新加载当前进度。".into());
+    }
+    guide::populate(&tx, detected)?;
+    let result = startup(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+pub fn resume(conn: &Connection) -> AppResult<Startup> {
+    let changed = conn.execute(
+        "UPDATE app_settings SET value='environment' WHERE key=?1 AND value='ready'
+         AND EXISTS (SELECT 1 FROM app_settings WHERE key='desktop_guide_access' AND value IN ('empty','chat'))",
+        [STEP],
+    ).map_err(|e|e.to_string())?;
+    if changed != 1 {
+        return Err("当前不能重新进入初始化。".into());
     }
     startup(conn)
 }
@@ -176,11 +212,12 @@ mod tests {
             .unwrap();
         assert_ne!(hash, SECRET);
         assert!(auth::verify_password(SECRET, &hash).unwrap());
-        let ready = finish(&conn).unwrap();
+        let ready = finish_with(&conn, &[]).unwrap();
         assert_eq!(
             ready,
             Startup::Ready {
-                username: Some("alice".into())
+                username: Some("alice".into()),
+                guide_access: Some(Access::Empty)
             }
         );
         drop(conn);
@@ -225,7 +262,13 @@ mod tests {
             drop(conn);
             initialize(file.path()).unwrap();
             let mut conn = db::open_db(file.path()).unwrap();
-            assert_eq!(startup(&conn).unwrap(), Startup::Ready { username: None });
+            assert_eq!(
+                startup(&conn).unwrap(),
+                Startup::Ready {
+                    username: None,
+                    guide_access: None
+                }
+            );
             assert!(create_admin(&mut conn, "alice", SECRET).is_err());
             let name: String = conn
                 .query_row(

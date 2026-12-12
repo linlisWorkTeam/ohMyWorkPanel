@@ -1,14 +1,16 @@
 use crate::adapters::AdapterKind;
 use crate::db::{
-    create_feature_db, create_feature_task_db, create_roadmap_item_db, create_task_run,
-    delete_experience as delete_experience_db, delete_feature_db, delete_feature_task_db,
-    delete_roadmap_item_db, get_feature_tasks, get_features, get_group, get_groups,
-    get_preset_roles, get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id,
-    insert_run_event, member_from_row, now, open_db, query_experiences as query_experiences_db,
-    resolve_target_agent_ids, run_from_row, save_experience as save_experience_db,
-    update_feature_db, update_feature_task_db, update_roadmap_item_db, AppResult,
+    assert_member_mutable, create_feature_db, create_feature_task_db, create_roadmap_item_db,
+    create_task_run, delete_experience as delete_experience_db, delete_feature_db,
+    delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks, get_features, get_group,
+    get_groups, get_preset_roles, get_roadmap_items, get_roadmap_state_db, get_settings_from,
+    group_state, id, insert_run_event, member_from_row, now, open_db,
+    query_experiences as query_experiences_db, resolve_target_agent_ids, run_from_row,
+    save_experience as save_experience_db, update_feature_db, update_feature_task_db,
+    update_roadmap_item_db, AppResult,
 };
 use crate::event_sender::EventSender;
+use crate::groups::guide_access;
 use crate::logger::{self, LogEntry, LogQuery};
 use crate::models::{
     AddMemberInput, Bootstrap, ChatEvent, CreateFeatureInput, CreateFeatureTaskInput,
@@ -61,23 +63,6 @@ pub(crate) fn to_scheduler(state: &AppState, app: &AppHandle) -> SchedulerState 
         scheduling_groups: state.scheduling_groups.clone(),
         live_sessions: state.live_sessions.clone(),
     }
-}
-
-/// Reject mutations on platform-locked bootstrap agents (`agent_profiles.system_locked=1`).
-fn assert_member_mutable(conn: &rusqlite::Connection, member_id: &str) -> AppResult<()> {
-    let locked: i64 = conn
-        .query_row(
-            "SELECT COALESCE(p.system_locked,0) FROM agent_profiles p WHERE p.member_id=?1",
-            params![member_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-    if locked != 0 {
-        return Err(
-            "平台锁定的自举 Agent（bootstrap-dsh / linlis-super-harness）不可修改或移除。".into(),
-        );
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -159,6 +144,8 @@ pub fn create_group(input: CreateGroupInput, state: State<'_, AppState>) -> AppR
         return Err("群名称和群主名称不能为空。".into());
     }
     let group_kind = normalize_group_kind(input.group_kind.as_deref());
+    let conn = open_db(&state.db_path)?;
+    guide_access::require_create(&conn, &group_kind)?;
     let workspace_path = if group_kind == "chat" {
         String::new()
     } else {
@@ -169,7 +156,6 @@ pub fn create_group(input: CreateGroupInput, state: State<'_, AppState>) -> AppR
     let group_id = id();
     let owner_id = id();
     let created_at = now();
-    let conn = open_db(&state.db_path)?;
     conn.execute(
         "INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind,archived) VALUES(?1,?2,?3,?4,NULL,?5,?6,0)",
         params![group_id, name, workspace_path, owner_id, created_at, group_kind],
@@ -219,8 +205,9 @@ pub fn update_group_workspace_cmd(
     workspace_path: String,
     state: State<'_, AppState>,
 ) -> AppResult<crate::models::Group> {
-    let workspace = crate::fs_browse::resolve_server_dir(&workspace_path)?;
     let conn = open_db(&state.db_path)?;
+    guide_access::require_mutable(&conn, &group_id)?;
+    let workspace = crate::fs_browse::resolve_server_dir(&workspace_path)?;
     crate::db::update_group_workspace(&conn, &group_id, workspace.to_string_lossy().as_ref())
 }
 

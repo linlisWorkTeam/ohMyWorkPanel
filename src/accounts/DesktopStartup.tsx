@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ButtonGroup, FormField, PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
-import { DesktopUsername, desktopSetup, type DesktopEnvironment, type Startup } from "./desktopSetup";
+import { DesktopGuide, DesktopUsername, desktopSetup, type DesktopEnvironment, type Startup } from "./desktopSetup";
 import { AgentSetup, CliSetup } from "./AgentSetup";
 import "./desktopStartup.css";
 
@@ -13,6 +13,7 @@ export function DesktopStartup({ children }: { children: ReactNode }) {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [openGuide, setOpenGuide] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -46,7 +47,18 @@ export function DesktopStartup({ children }: { children: ReactNode }) {
     void save(() => desktopSetup.create(username, password));
   }
 
-  if (state?.step === "ready") return <DesktopUsername.Provider value={state.username}>{children}</DesktopUsername.Provider>;
+  const resume = () => void save(desktopSetup.resume);
+  const finish = () => void save(async () => {
+    const next = await desktopSetup.finish();
+    setOpenGuide(true);
+    return next;
+  });
+  if (state?.step === "ready" && state.guideAccess !== "empty") {
+    const guide = state.guideAccess ? { access: state.guideAccess, openGuide, resume, saving, error } : null;
+    return <DesktopUsername.Provider value={state.username}>
+      <DesktopGuide.Provider value={guide}>{children}</DesktopGuide.Provider>
+    </DesktopUsername.Provider>;
+  }
   const alert = error && <p role="alert" className="desktop-setup-error">{error}</p>;
 
   return (
@@ -54,8 +66,15 @@ export function DesktopStartup({ children }: { children: ReactNode }) {
       <PageShell>
         <div className="desktop-setup-brand">
           <strong>ohMyWorkPanel</strong>
-          {state && <span>初次设置 · {state.step === "admin" ? 1 : 2} / 2</span>}
+          {state && state.step !== "ready" && <span>初次设置 · {state.step === "admin" ? 1 : 2} / 2</span>}
         </div>
+        {state?.step === "ready" && <>
+          <PageHeader title="工作台暂无可用成员" description="配置 ChatBot 或可用的 Agent CLI 后就能进入引导群。创建项目群还需要可用的 CLI。" />
+          <PageSection>
+            {alert}
+            <UiButton variant="primary" disabled={saving} onClick={resume}>继续配置</UiButton>
+          </PageSection>
+        </>}
         {!state && <PageSection>
           {alert || <p role="status">正在读取本地设置…</p>}
           {error && <UiButton onClick={() => { setError(""); setAttempt(n => n + 1); }}>重新加载</UiButton>}
@@ -77,7 +96,7 @@ export function DesktopStartup({ children }: { children: ReactNode }) {
           </PageSection>
         </>}
         {state?.step === "environment" && <EnvironmentStep username={state.username} saving={saving}
-          error={alert} finish={() => void save(desktopSetup.finish)} />}
+          error={alert} finish={finish} />}
       </PageShell>
     </main>
   );
@@ -98,6 +117,7 @@ function EnvironmentStep({ username, saving, error, finish }: {
     return () => { active = false; };
   }, [attempt]);
   const [installing, setInstalling] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [configBusy, setConfigBusy] = useState(false);
   const detecting = !environment && !failure;
   function detect() {
@@ -105,19 +125,20 @@ function EnvironmentStep({ username, saving, error, finish }: {
     setEnvironment(undefined);
     setAttempt(n => n + 1);
   }
+  const busy = saving || confirming || !!installing;
   return <>
     <PageHeader title="检查运行环境" description={`${username}，这里列出这台电脑上检测到的命令行工具。检测结果不代表已登录。`} />
     <PageSection>
       {detecting && <p role="status">正在检测 Node.js 和 Agent CLI…</p>}
       {failure && <p className="desktop-setup-error" role="alert">{failure}</p>}
-      {environment && <CliSetup environment={environment} disabled={saving} installing={installing}
+      {environment && <CliSetup environment={environment} disabled={busy} installing={installing} setConfirming={setConfirming}
         setInstalling={setInstalling} detect={detect} />}
-      <AgentSetup disabled={saving} setConfigBusy={setConfigBusy} />
+      <AgentSetup disabled={busy} setConfigBusy={setConfigBusy} detect={detect} />
       {error}
       <ButtonGroup>
         <UiButton disabled={saving} onClick={finish}>跳过初始化</UiButton>
-        <UiButton disabled={saving || detecting || !!installing} onClick={detect}>重新检测</UiButton>
-        <UiButton variant="primary" disabled={saving || !environment || !!installing || configBusy} onClick={finish}>完成初始化</UiButton>
+        <UiButton disabled={busy || detecting} onClick={detect}>重新检测</UiButton>
+        <UiButton variant="primary" disabled={busy || !environment || configBusy} onClick={finish}>完成初始化</UiButton>
       </ButtonGroup>
     </PageSection>
   </>;

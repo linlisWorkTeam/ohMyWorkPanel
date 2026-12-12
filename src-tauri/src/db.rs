@@ -464,6 +464,10 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
             |r| r.get(0),
         )
         .unwrap_or(0);
+    if crate::groups::guide::access(connection)?.is_some() {
+        // Never restore the development harness in an initialized tutorial group.
+        return Ok(());
+    }
     if group_exists > 0 {
         let _ = connection.execute(
             "UPDATE groups SET is_system=1 WHERE id=?1",
@@ -593,6 +597,7 @@ pub fn ensure_minimal_bootstrap_dsh(
 
 /// Reject mutations on platform-locked bootstrap agents (system_locked=1).
 pub fn assert_member_mutable(connection: &Connection, member_id: &str) -> AppResult<()> {
+    crate::groups::guide_access::require_member_mutable(connection, member_id)?;
     let locked: i64 = connection
         .query_row(
             "SELECT COALESCE(p.system_locked,0) FROM agent_profiles p WHERE p.member_id=?1",
@@ -714,6 +719,7 @@ pub fn get_message_channel_text(
     message_id: &str,
     channel: &str,
 ) -> AppResult<String> {
+    crate::groups::guide_access::require_visible(connection, group_id)?;
     let content: String = connection
         .query_row(
             "SELECT content FROM messages WHERE id=?1 AND group_id=?2",
@@ -750,6 +756,9 @@ pub fn run_from_row(row: &Row<'_>) -> rusqlite::Result<TaskRun> {
 pub const RUN_SELECT: &str = "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM task_runs";
 
 pub fn get_groups(connection: &Connection) -> AppResult<Vec<Group>> {
+    if crate::groups::guide::access(connection)? == Some(crate::groups::guide::Access::Empty) {
+        return Ok(vec![]);
+    }
     let mut stmt = connection
         .prepare(&format!(
             "{GROUP_SELECT} ORDER BY archived ASC, created_at DESC"
@@ -1003,6 +1012,7 @@ pub fn require_admin(connection: &Connection, user_id: &str) -> AppResult<()> {
 }
 
 pub fn get_group(connection: &Connection, group_id: &str) -> AppResult<Group> {
+    crate::groups::guide_access::require_visible(connection, group_id)?;
     connection
         .query_row(
             &format!("{GROUP_SELECT} WHERE id=?1"),
@@ -1019,6 +1029,7 @@ pub fn set_group_archived(
     group_id: &str,
     archived: bool,
 ) -> AppResult<Group> {
+    crate::groups::guide_access::require_mutable(connection, group_id)?;
     let n = connection
         .execute(
             "UPDATE groups SET archived=?1 WHERE id=?2",
@@ -1078,6 +1089,7 @@ pub fn set_member_executable(
     member_id: &str,
     executable: Option<&str>,
 ) -> AppResult<()> {
+    crate::groups::guide_access::require_member_mutable(connection, member_id)?;
     let n = connection
         .execute(
             "UPDATE agent_profiles SET executable_path=?1, updated_at=?2 WHERE member_id=?3",
@@ -1157,6 +1169,7 @@ pub fn set_group_announcement(
     group_id: &str,
     announcement: &str,
 ) -> AppResult<Group> {
+    crate::groups::guide_access::require_mutable(connection, group_id)?;
     let ts = now();
     let n = connection
         .execute(
@@ -1175,6 +1188,7 @@ pub fn update_group_workspace(
     group_id: &str,
     workspace_path: &str,
 ) -> AppResult<Group> {
+    crate::groups::guide_access::require_mutable(connection, group_id)?;
     let n = connection
         .execute(
             "UPDATE groups SET workspace_path=?1 WHERE id=?2",
@@ -1303,6 +1317,7 @@ pub fn set_member_workspace(
     member_id: &str,
     workspace_path: &str,
 ) -> AppResult<()> {
+    crate::groups::guide_access::require_member_mutable(connection, member_id)?;
     let n = connection
         .execute(
             "UPDATE agent_profiles SET workspace_path=?1, updated_at=?2 WHERE member_id=?3",
@@ -1316,6 +1331,7 @@ pub fn set_member_workspace(
 }
 
 pub fn get_members(connection: &Connection, group_id: &str) -> AppResult<Vec<Member>> {
+    crate::groups::guide_access::require_visible(connection, group_id)?;
     let mut stmt = connection
         .prepare(&format!(
             "{MEMBER_SELECT} WHERE m.group_id=?1 AND COALESCE(m.roster_hidden,0)=0 ORDER BY m.created_at"
@@ -1367,6 +1383,7 @@ pub fn create_group_invite(
     member_id: &str,
     created_by_user_id: Option<&str>,
 ) -> AppResult<GroupInvite> {
+    crate::groups::guide_access::require_mutable(connection, group_id)?;
     let token = id();
     let created_at = now();
     let expires_at = created_at + INVITE_TTL_MS;
@@ -1519,6 +1536,7 @@ pub fn hard_delete_member(
     group_id: &str,
     member_id: &str,
 ) -> AppResult<()> {
+    crate::groups::guide_access::require_mutable(connection, group_id)?;
     let group = get_group(connection, group_id)?;
     if group.owner_member_id == member_id {
         return Err("不能删除群主".into());
@@ -1601,6 +1619,7 @@ pub fn get_messages_recent(
     group_id: &str,
     limit: i64,
 ) -> AppResult<Vec<Message>> {
+    crate::groups::guide_access::require_visible(connection, group_id)?;
     let limit = limit.clamp(1, 5_000);
     let mut stmt = connection
         .prepare(
@@ -1702,6 +1721,7 @@ pub fn get_messages_before(
     before_id: &str,
     limit: i64,
 ) -> AppResult<Vec<Message>> {
+    crate::groups::guide_access::require_visible(connection, group_id)?;
     let limit = limit.clamp(1, 200);
     let mut stmt = connection
         .prepare(
@@ -2329,6 +2349,9 @@ pub fn save_experience(
 ) -> AppResult<String> {
     let eid = insert_experience(conn, group_id, source_member_id, title, content, tags)?;
     if let Ok(group) = get_group(conn, group_id) {
+        if group.workspace_path.is_empty() {
+            return Ok(eid);
+        }
         let ws = std::path::Path::new(&group.workspace_path);
         let _ = crate::memory::append_group_memory(ws, title, content);
         let kind: Option<String> = conn

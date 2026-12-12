@@ -53,3 +53,22 @@
 @container (max-width: 420px) {
   .desktop-setup .ui-button-group { flex-direction: column; align-items: stretch; }
 }
+
+.desktop-guide-next {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 16px;
+  color: var(--lp-text-secondary);
+  background: var(--lp-bg-app);
+  border-bottom: 1px solid var(--lp-border-l1);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.desktop-guide-next > span:first-child { flex: 1 1 200px; }
+.desktop-guide-next [role="alert"] { color: var(--lp-error); }
+.desktop-guide-next .ui-button { min-height: 44px; flex-shrink: 0; }
+@media (max-width: 720px) {
+  .desktop-guide-next { padding: 6px 12px; gap: 4px 10px; }
+}

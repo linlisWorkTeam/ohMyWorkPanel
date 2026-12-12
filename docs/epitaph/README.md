@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-12 · [新桌面默认引导群](./2026-12-12-desktop-guide-group.md)
+
 - 2026-12-12 · [三条入口的门禁和桌面 Agent 设置](./2026-12-12-desktop-agent-setup.md)
 
 - 2026-12-12 · [桌面管理员及首次环境自检](./2026-12-12-desktop-first-run.md)

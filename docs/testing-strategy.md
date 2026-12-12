@@ -55,8 +55,11 @@ status: active
 | 管理员创建成功 | 自动检查本机 CLI 及运行环境。可以重新检测、完成或跳过，未完成时重启仍在自检。 | Rust 验证进度持久化，浏览器以受控 IPC 响应验证桌面界面及调用顺序 |
 | 缺少 CLI 或尚未登录 | 用户可单独安装缺少的工具，安装后重新检测。原生登录需用户操作，检测到命令不代表已登录。 | Chromium 模拟安装失败、重试和复制命令，门禁不访问真实账户或安装软件 |
 | 本地面板配置 | 仅 Codex 和 API Key 型 ChatBot。预览可取消，确认后写入加密密钥，不修改 CLI 目录。 | Rust 临时库验证范围、回滚与重启，浏览器检查确认顺序 |
+| 引导群与空工作台 | 可用 CLI 需要本机有命令且用户确认登录或 Codex 已配面板密钥。无可用成员时可继续配置。仅 ChatBot 可入群，不能建项目。 | 受控检测、临时库验证成员与权限，浏览器验证登录确认和空态恢复 |
 | 已完成或旧版数据库 | 自动进入原工作台，不重复创建，不修改历史。 | 重开同一数据库并对照原身份及历史记录 |
 | 网页 | 沿用独立管理员引导及鉴权，网页无法调用桌面初始化命令。 | 真实 Web API 与解包后的 Chromium 冒烟，Web 登录不作为桌面启动证据 |
+
+新桌面向导里，Codex 只有原生登录确认时使用 CLI 自己的认证。配置新密钥时，优先保留已有成员地址或 `OHMYWORKPANEL_CODEX_BASE_URL` 指定的地址，缺省为 `https://api.openai.com/v1`。预览显示实际地址，确认后将其与密钥绑定。导入文件不能指定接收密钥的地址。OpenCode Go ChatBot 可单独配置，连接失败不会自动改用其他服务。旧桌面及 Web 的代理行为不变。参见 [Codex 提供商配置](https://developers.openai.com/codex/config-advanced/)和 [Responses 接口](https://developers.openai.com/api/reference/resources/responses/methods/create)。
 
 面板导入接受 1 MiB 以内、`schemaVersion: 1` 的 JSON。识别 `codex` 及 `agents[]` 下的 `codex`、`chatbot-deepseek`、`chatbot-opencode-go`，仅应用 `model` 和 `apiKey`。同一对象的冲突值要求用户先取舍。预览令牌只能使用一次。既不导入第三方服务地址，也不写入用户的 CLI 文件。
 

@@ -5,6 +5,10 @@ pub fn ensure_ohmyworkpanel_layout(
     group_ws: &Path,
     agent_member_id: Option<&str>,
 ) -> Result<(), String> {
+    // Joining to an empty path would write into the process working directory.
+    if group_ws.as_os_str().is_empty() {
+        return Err("未绑定项目目录，不能写入文件记忆。".into());
+    }
     let root = group_ws.join(".ohmyworkpanel");
     std::fs::create_dir_all(root.join("memory")).map_err(|e| e.to_string())?;
     if let Some(aid) = agent_member_id {
@@ -54,6 +58,9 @@ pub fn read_memory_excerpt(
     agent_member_id: Option<&str>,
     max_chars: usize,
 ) -> String {
+    if group_ws.as_os_str().is_empty() {
+        return String::new();
+    }
     let mut out = String::new();
     let group_path = group_ws
         .join(".ohmyworkpanel")
@@ -173,6 +180,14 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unbound_group_never_uses_process_directory_for_memory() {
+        let unbound = Path::new("");
+        assert!(read_memory_excerpt(unbound, Some("agent"), 100).is_empty());
+        assert!(append_group_memory(unbound, "example", "text").is_err());
+        assert!(append_agent_memory(unbound, "agent", "example", "text").is_err());
+    }
 
     #[test]
     fn agent_ws_must_stay_under_group() {
