@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ProjectVersion, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
@@ -175,6 +176,12 @@ export const api = {
   dispatchA2a: async () => {
     throw new Error("Desktop mode: A2A dispatch 仅 Web 服务可用");
   },
+  acceptVersionSuggestion: (groupId: string, runId: string) =>
+    invoke<ProjectVersion>("accept_version_suggestion", { groupId, runId }),
+  previewVersionGit: (versionId: string, kind: VersionGitBinding["kind"], value: string) =>
+    invoke<VersionGitPreview>("preview_version_git", { versionId, kind, value }),
+  setVersionGit: (versionId: string, binding: VersionGitPreview | null) =>
+    invoke<ProjectVersion>("set_version_git", { versionId, binding }),
   selectCurrentVersion: (groupId: string, versionId: string) =>
     invoke<import("./types").ProjectVersion>("select_current_version", { groupId, versionId }),
   getVersionBoard: (groupId: string) => invoke<import("./types").VersionBoard>("get_version_board", { groupId }),

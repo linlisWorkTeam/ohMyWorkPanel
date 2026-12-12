@@ -31,8 +31,8 @@ describe("run delivery", () => {
     expect(html).toContain('<th scope="row">Token</th><td>未提供</td><td>未提供</td>');
   });
 
-  it("hides control lines from partial output without interpreting examples or user messages", () => {
-    const command = '!delivery {"artifacts":["private.zip"]}';
+  it.each(['!delivery {"artifacts":["private.zip"]}', '!version {"name":"v0.2.0","reason":"新需求"}'])(
+    "hides %s in streamed output but preserves examples and user messages", command => {
     const examples = ["~~~", command, "~~~", "    " + command].join("\n");
     const source = { id: "m", senderMemberId: "a", groupId: "g", createdAt: 1, status: "streaming",
       content: examples + "\n" + command, parentRunId: "r" };

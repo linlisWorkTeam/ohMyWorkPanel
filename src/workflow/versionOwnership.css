@@ -25,7 +25,7 @@
 .version-ownership strong { font-size: 16px; }
 .version-ownership p { flex-basis: 100%; margin: 0; color: var(--lp-text-secondary); }
 .version-ownership .ui-form-field { flex: 1 1 180px; min-width: 0; }
-.version-ownership :is(input, select) {
+.version-ownership :is(input, select), .version-reference :is(input, select) {
   width: 100%;
   min-width: 0;
   padding: 8px;
@@ -52,6 +52,55 @@
 }
 .version-view .version-list .version-item.is-active { border-color: var(--lp-accent); }
 .version-view :is(button, summary) { cursor: pointer; }
+.version-view .ui-button.is-primary:not(:disabled) {
+  color: var(--lp-text-invert);
+  background: var(--lp-accent);
+}
+.version-ownership > .ui-button, .version-ownership > .version-actions { align-self: flex-end; }
+
+.version-git-panel, .version-suggestion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--lp-bg-elev);
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  color: var(--lp-text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.version-view :is(.version-git-panel, .version-suggestion) h3 { margin: 0; font-size: 14px; }
+.version-view :is(.version-git-panel, .version-suggestion) p { margin: 0; color: var(--lp-text-secondary); }
+.version-view .version-git-panel p[role="alert"] { color: var(--lp-error); }
+.version-reference, .version-commit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.version-reference { width: 100%; align-items: flex-end; }
+.version-reference .ui-form-field { min-width: 0; flex: 1 1 108px; }
+.version-reference .ui-form-field:nth-child(2) { flex: 3 1 144px; }
+.version-commit code {
+  user-select: all;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.version-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  justify-items: start;
+  width: 100%;
+  border-top: 1px solid var(--lp-border-l1);
+  padding-top: 10px;
+}
 .version-view button:disabled { opacity: .55; cursor: not-allowed; }
 .version-view .version-release { padding: 10px; color: var(--lp-warn); font-size: 13px; }
 .version-release button { margin-inline-end: 8px; }

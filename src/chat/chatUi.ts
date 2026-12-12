@@ -68,15 +68,19 @@ function hideControlLines(text: string) {
       if (!fence) fence = marker[1];
       else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
     }
-    return fence || !/^ {0,3}!(?:delivery|rework)(?:\s|$)/.test(line);
+    return fence || !/^ {0,3}!(?:delivery|rework|version)(?:\s|$)/.test(line);
   }).join("\n");
+}
+
+function hasReport(text: string) {
+  return text.includes("!delivery") || text.includes("!version");
 }
 
 function visibleOutput(message: Message, sender?: Member) {
   const { content } = message;
   const rework = content.includes("!rework");
   if ((!message.parentRunId && (!rework || sender?.kind === "user")) ||
-      (!rework && !content.includes("!delivery"))) return message;
+      (!rework && !hasReport(content))) return message;
   const doc = parseMessageContent(content);
   if (doc) {
     if (rework) doc.parts = doc.parts.filter(part => part.channel === "final");
@@ -95,7 +99,7 @@ export function messagesForDisplay(
 ): Message[] {
   const decisions = new Set(runs.filter(run => reworks?.[run.id]?.decision).map(run => run.outputMessageId));
   if (!decisions.size && !messages.some(m => m.content.startsWith("[引用消息 ") ||
-    m.content.includes("!rework") || (m.parentRunId && (m.content.includes("!delivery") || reworks?.[m.parentRunId]?.decision)))) {
+    m.content.includes("!rework") || (m.parentRunId && (hasReport(m.content) || reworks?.[m.parentRunId]?.decision)))) {
     return messages;
   }
   const senders = new Map(members.map(m => [m.id, m]));

@@ -2476,6 +2476,57 @@ fn versions<'a>(state: &'a AppState, claims: &'a Claims) -> crate::workflow::acc
     }
 }
 
+async fn accept_version_suggestion_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path((group_id, run_id)): Path<(String, String)>,
+) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
+    versions(&state, &claims)
+        .accept_suggestion(&group_id, &run_id)
+        .map(Json)
+        .map_err(version_error)
+}
+
+#[derive(Deserialize)]
+struct GitReference {
+    kind: String,
+    value: String,
+}
+
+async fn preview_version_git_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(version_id): Path<String>,
+    Json(reference): Json<GitReference>,
+) -> Result<Json<crate::workflow::git_access::Preview>, (StatusCode, String)> {
+    versions(&state, &claims)
+        .preview_git(&version_id, &reference.kind, &reference.value)
+        .await
+        .map(Json)
+        .map_err(version_error)
+}
+
+#[derive(Deserialize)]
+struct GitConfirmation {
+    // Missing fields must not be interpreted as explicit unlink requests.
+    binding: serde_json::Value,
+}
+
+async fn set_version_git_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(version_id): Path<String>,
+    Json(body): Json<GitConfirmation>,
+) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
+    let preview = serde_json::from_value(body.binding)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Git 预览数据无效。".into()))?;
+    versions(&state, &claims)
+        .set_git(&version_id, preview)
+        .await
+        .map(Json)
+        .map_err(version_error)
+}
+
 async fn select_current_version_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
@@ -2494,6 +2545,7 @@ async fn version_board_web(
 ) -> Result<Json<crate::workflow::VersionBoard>, (StatusCode, String)> {
     versions(&state, &claims)
         .board(&group_id)
+        .await
         .map(Json)
         .map_err(version_error)
 }
@@ -2505,6 +2557,7 @@ async fn create_version_web(
 ) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
     versions(&state, &claims)
         .create(&input)
+        .await
         .map(Json)
         .map_err(version_error)
 }
@@ -3077,6 +3130,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/groups/{group_id}/versions/{version_id}/select",
             post(select_current_version_web),
         )
+        .route(
+            "/api/groups/{group_id}/version-suggestions/{run_id}/accept",
+            post(accept_version_suggestion_web),
+        )
+        .route(
+            "/api/project-versions/{version_id}/git/preview",
+            post(preview_version_git_web),
+        )
+        .route(
+            "/api/project-versions/{version_id}/git",
+            post(set_version_git_web),
+        )
         .route("/api/project-versions", post(create_version_web))
         .route(
             "/api/project-versions/{version_id}/roadmap",
@@ -3450,6 +3515,204 @@ mod acl_tests {
             )
             .unwrap();
         fixture
+    }
+
+    fn git_fixture(conn: &rusqlite::Connection) -> tempfile::TempDir {
+        let folder = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .current_dir(folder.path())
+                .args(args)
+                .status()
+                .unwrap()
+                .success())
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.test",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "one",
+        ]);
+        conn.execute(
+            "UPDATE groups SET workspace_path=?1 WHERE id='g'",
+            [folder.path().to_str().unwrap()],
+        )
+        .unwrap();
+        folder
+    }
+
+    #[tokio::test]
+    async fn version_preview_requires_authority_and_an_explicit_confirmation() {
+        let (_file, state, conn) = version_fixture().await;
+        let _repo = git_fixture(&conn);
+        let invite = || claims("u-scoped", "guest");
+        let git = || {
+            Json(GitReference {
+                kind: "branch".into(),
+                value: "main".into(),
+            })
+        };
+        let err = preview_version_git_web(State(state.clone()), invite(), Path("v".into()), git())
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, StatusCode::FORBIDDEN);
+        let err = accept_version_suggestion_web(
+            State(state.clone()),
+            invite(),
+            Path(("g".into(), "other".into())),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, StatusCode::FORBIDDEN);
+        assert!(serde_json::from_value::<GitConfirmation>(json!({})).is_err());
+        let err = set_version_git_web(
+            State(state.clone()),
+            invite(),
+            Path("v".into()),
+            Json(GitConfirmation {
+                binding: serde_json::Value::Null,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, StatusCode::FORBIDDEN);
+        let desktop = crate::workflow::access::Versions {
+            path: &state.db_path,
+            user: None,
+        };
+        let preview = desktop.preview_git("v", "branch", "main").await.unwrap();
+        let value = serde_json::to_value(&preview).unwrap();
+        assert!(value["previewId"].is_string());
+        let preview: crate::workflow::git_access::Preview =
+            serde_json::from_value(value.clone()).unwrap();
+        assert!(crate::workflow::get_version(&conn, "v")
+            .unwrap()
+            .git_sha
+            .is_none());
+        let err = set_version_git_web(
+            State(state.clone()),
+            claims("u-owner", "owner"),
+            Path("v".into()),
+            Json(GitConfirmation { binding: value }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        let mut forged = preview.clone();
+        forged.binding.sha = "0".repeat(40);
+        assert!(desktop.set_git("v", Some(forged)).await.is_err());
+        let saved = desktop.set_git("v", Some(preview.clone())).await.unwrap();
+        assert_eq!(saved.git_sha.as_deref(), Some(preview.binding.sha.as_str()));
+        assert_eq!(
+            desktop.board("g").await.unwrap().git_bindings["v"],
+            preview.binding
+        );
+        assert!(desktop.set_git("v", Some(preview)).await.is_err());
+        conn.execute(
+            "UPDATE project_versions SET status='awaiting_release' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        assert!(desktop
+            .release("v", None, Some("unexpected".into()))
+            .is_err());
+        let unlinked = desktop.set_git("v", None).await.unwrap();
+        assert!(unlinked.git_sha.is_none());
+        assert!(desktop.board("g").await.unwrap().git_bindings.is_empty());
+        let pending = desktop.preview_git("v", "branch", "main").await.unwrap();
+        desktop.release("v", None, None).unwrap();
+        assert!(desktop.set_git("v", Some(pending)).await.is_err());
+        assert!(desktop.set_git("v", None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn version_preview_rechecks_workspace_and_commit_before_saving() {
+        let (_file, state, conn) = version_fixture().await;
+        let folder = git_fixture(&conn);
+        let desktop = crate::workflow::access::Versions {
+            path: &state.db_path,
+            user: None,
+        };
+        let preview = desktop.preview_git("v", "branch", "main").await.unwrap();
+        assert!(std::process::Command::new("git")
+            .current_dir(folder.path())
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.test",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "two"
+            ])
+            .status()
+            .unwrap()
+            .success());
+        assert!(desktop.set_git("v", Some(preview)).await.is_err());
+        let latest = desktop.preview_git("v", "branch", "main").await.unwrap();
+        // Keep the very same commit accessible at a different workspace path.
+        let moved = tempfile::tempdir().unwrap();
+        let other = moved.path();
+        std::fs::rename(folder.path().join(".git"), other.join(".git")).unwrap();
+        conn.execute(
+            "UPDATE groups SET workspace_path=?1 WHERE id='g'",
+            [other.to_str().unwrap()],
+        )
+        .unwrap();
+        assert!(desktop.set_git("v", Some(latest)).await.is_err());
+        assert!(crate::workflow::get_version(&conn, "v")
+            .unwrap()
+            .git_sha
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn version_web_board_and_import_never_open_the_host_repository() {
+        let (_file, state, conn) = version_fixture().await;
+        let workspace = tempfile::tempdir().unwrap();
+        assert!(std::process::Command::new("git")
+            .current_dir(workspace.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        conn.execute(
+            "UPDATE groups SET workspace_path=?1 WHERE id='g'",
+            [workspace.path().to_str().unwrap()],
+        )
+        .unwrap();
+        let claims = || claims("u-owner", "owner");
+        let board = version_board_web(State(state.clone()), claims(), Path("g".into()))
+            .await
+            .unwrap()
+            .0;
+        assert!(
+            !board.git.is_git_repo,
+            "Web read a local repository with no Runner grant"
+        );
+        assert!(board.git.error.is_some());
+        assert!(board.can_manage);
+        conn.execute(
+            "UPDATE project_versions SET status='released', released_at=2 WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        let input = serde_json::from_value(json!({"groupId":"g","mode":"import"})).unwrap();
+        let err = create_version_web(State(state), claims(), Json(input))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert_eq!(crate::workflow::list_versions(&conn, "g").unwrap().len(), 1);
     }
 
     #[tokio::test]

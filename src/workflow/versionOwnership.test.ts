@@ -35,6 +35,27 @@ describe("version ownership", () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+  it("posts the original Git preview for confirmation, explicit null to unlink and only IDs to adopt", async () => {
+    vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
+    const preview = { kind: "branch", value: "release/v1", sha: "a".repeat(64), previewId: "nonce" } as const;
+    const request = vi.fn().mockResolvedValueOnce(Response.json(preview));
+    request.mockImplementation(() => Promise.resolve(Response.json(versions[1])));
+    vi.stubGlobal("fetch", request);
+    const { api } = await import("../api-web");
+    const verified = await api.previewVersionGit("v#2", preview.kind, preview.value);
+    expect(verified).toEqual(preview);
+    await api.setVersionGit("v#2", verified);
+    await api.setVersionGit("v#2", null);
+    await api.acceptVersionSuggestion("g/1", "r#3");
+    const git = "/api/project-versions/v%232/git";
+    expect(request.mock.calls.map(([path, options]) => [path, options.method, options.body && JSON.parse(options.body)])).toEqual([
+      [git + "/preview", "POST", { kind: preview.kind, value: preview.value }],
+      [git, "POST", { binding: preview }],
+      [git, "POST", { binding: null }],
+      ["/api/groups/g%2F1/version-suggestions/r%233/accept", "POST", undefined],
+    ]);
+  });
+
   it("selects a version with both IDs scoped and encoded", async () => {
     vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
     const request = vi.fn(async () => Response.json(versions[1]));

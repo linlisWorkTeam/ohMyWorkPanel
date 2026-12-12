@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ProjectVersion, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
@@ -122,6 +123,12 @@ export const api = {
   listServerDir: (path: string) => invoke<DirListing>("list_server_dir", { path }),
   createServerDir: (parent: string, name: string) =>
     invoke<string>("create_server_dir", { parent, name }).then((path) => ({ path })),
+  acceptVersionSuggestion: (groupId: string, runId: string) =>
+    invoke<ProjectVersion>("accept_version_suggestion", { groupId, runId }),
+  previewVersionGit: (versionId: string, kind: VersionGitBinding["kind"], value: string) =>
+    invoke<VersionGitPreview>("preview_version_git", { versionId, kind, value }),
+  setVersionGit: (versionId: string, binding: VersionGitPreview | null) =>
+    invoke<ProjectVersion>("set_version_git", { versionId, binding }),
   selectCurrentVersion: (groupId: string, versionId: string) =>
     invoke<import("./types").ProjectVersion>("select_current_version", { groupId, versionId }),
   getVersionBoard: async (): Promise<import("./types").VersionBoard> => {

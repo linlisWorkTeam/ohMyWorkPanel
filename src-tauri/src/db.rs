@@ -698,6 +698,7 @@ pub fn project_message_for_client(mut message: Message) -> Message {
         && message.status == "completed"
         && (message.content.contains("!handoff")
             || message.content.contains("!delivery")
+            || message.content.contains("!version")
             || message.content.contains("!rework"))
     {
         let text = crate::message_content::extract_channel_text(&message.content, "final");
@@ -707,7 +708,7 @@ pub fn project_message_for_client(mut message: Message) -> Message {
                 visible
             } else if text.contains("!rework") {
                 "管理员已提交审查处理决定。".into()
-            } else if text.contains("!delivery") {
+            } else if text.contains("!delivery") || text.contains("!version") {
                 "任务已完成。".to_string()
             } else {
                 "已提交交接决定。".to_string()
@@ -737,17 +738,22 @@ pub fn get_message_channel_text(
     channel: &str,
 ) -> AppResult<String> {
     crate::groups::guide_access::require_visible(connection, group_id)?;
-    let content: String = connection
+    let (content, from_run): (String, bool) = connection
         .query_row(
-            "SELECT content FROM messages WHERE id=?1 AND group_id=?2
+            "SELECT content,parent_run_id IS NOT NULL FROM messages WHERE id=?1 AND group_id=?2
               AND NOT EXISTS(SELECT 1 FROM run_events WHERE run_id=messages.parent_run_id AND kind='review_decision')",
             params![message_id, group_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|_| "消息不存在。".to_string())?;
-    Ok(crate::message_content::extract_channel_text(
-        &content, channel,
-    ))
+    let text = crate::message_content::extract_channel_text(&content, channel);
+    if from_run
+        && crate::message_content::normalize_channel(channel) == "final"
+        && text.contains("!version ")
+    {
+        return Ok(crate::groups::handoff::visible_text(&text));
+    }
+    Ok(text)
 }
 
 pub fn run_from_row(row: &Row<'_>) -> rusqlite::Result<TaskRun> {

@@ -41,6 +41,8 @@ try {
   const humanReviews = [];
   const versionActions = [];
   let versionBoard;
+  const commitSha = "0123456789abcdef".repeat(4);
+  const gitCalls = [];
   const projectVersion = (id, name, status = "planning") => ({
     id, name, status, groupId: reopenedProject.group.id, kind: "virtual", oneLiner: "", what: "计划 " + name, who: "", how: "",
     createdAt: 1, updatedAt: 1,
@@ -252,6 +254,38 @@ try {
         }
         return input.action === "retry" ? "retried" : null;
       }
+      case "preview_version_git": {
+        assert.equal(versionBoard.canManage && versionBoard.git.isGitRepo, true);
+        assert.equal(args.versionId, versionBoard.activeVersionId);
+        if (args.value === "missing") throw new Error("找不到对应的 Git 引用");
+        const preview = { kind: args.kind, value: args.value, sha: commitSha, previewId: "nonce-" + gitCalls.length };
+        gitCalls.push({ name, args, preview });
+        return preview;
+      }
+      case "set_version_git": {
+        assert.equal(versionBoard.canManage, true);
+        assert.equal(args.versionId, versionBoard.activeVersionId);
+        if (args.binding === null) {
+          delete versionBoard.gitBindings[args.versionId];
+        } else {
+          assert.deepEqual(args.binding, gitCalls.at(-1).preview);
+          const { kind, value, sha } = args.binding;
+          versionBoard.gitBindings[args.versionId] = { kind, value, sha };
+        }
+        gitCalls.push({ name, args });
+        return versionBoard.versions.find(v => v.id === args.versionId);
+      }
+      case "accept_version_suggestion": {
+        assert.equal(versionBoard.canManage, true);
+        assert.equal(versionBoard.activeVersionId, null);
+        assert.deepEqual(args, { groupId: reopenedProject.group.id, runId: versionBoard.nextSuggestion.runId });
+        versionActions.push({ name, args });
+        const created = projectVersion("adopted", versionBoard.nextSuggestion.name);
+        versionBoard.versions.unshift(created);
+        versionBoard.activeVersionId = created.id;
+        versionBoard.nextSuggestion = null;
+        return created;
+      }
       case "select_current_version": {
         assert.equal(versionBoard.canManage, true);
         assert.ok(versionBoard.conflictVersionIds.includes(args.versionId));
@@ -301,8 +335,8 @@ try {
         return;
       case "get_version_board": return {
         versions: [], waves: [],
-        ...(versionBoard && reopenedProject?.group.id === args.groupId ? versionBoard : {}),
         git: { isGitRepo: false, headMatchesLatestTag: false, finishLastRound: false, tags: [], recentCommits: [] },
+        ...(versionBoard && reopenedProject?.group.id === args.groupId ? versionBoard : {}),
       };
       case "list_goals": return [];
       case "get_preset_roles_command": return state.guideAccess === "project" ? availableRoles : [];
@@ -624,7 +658,7 @@ try {
     const tauri = window.__TAURI_INTERNALS__;
     const invoke = tauri.invoke;
     tauri.invoke = async (name, args) => {
-      if (name !== command || (args.groupId ?? args.runId) !== id) return invoke(name, args);
+      if (name !== command || (args.groupId ?? args.runId ?? args.versionId) !== id) return invoke(name, args);
       tauri.invoke = invoke;
       const response = await invoke(name, args);
       return new Promise(resolve => {
@@ -865,10 +899,10 @@ try {
     assert.ok(await bubbles.filter({ hasText: "当前进度 active" }).isVisible(), "Show the running task in chat");
     await page.evaluate(groupId => window.emitChat({
       groupId, kind: "message_delta", runId: "active", messageId: "output-active", channel: "final",
-      delta: '，已校验\n!delivery {"files":["not-for-chat"]}',
+      delta: '，已校验\n!delivery {"files":["not-for-chat"]}\n!version {"name":"next","reason":"hidden"}',
     }), groupId);
     await bubbles.filter({ hasText: "当前进度 active，已校验" }).waitFor();
-    assert.ok(!(await page.locator("body").innerText()).includes("!delivery"));
+    assert.doesNotMatch(await page.locator("body").innerText(), /!(delivery|version)/);
     reopenedProject.messages.at(-1).content += "，已校验";
     assert.equal(await bar.getByRole("alert").count(), 0);
     const warn = async id => {
@@ -1280,6 +1314,7 @@ try {
     await ownership.getByText("暂无活动版本", { exact: true }).waitFor();
     await goChat();
     await waitDraft("发布后补充需求", "没有活动版本");
+    assert.equal(await versionButton("导入版本").count(), 0, "A workspace without Git must not offer Git import");
     await ownership.getByLabel("版本名称", { exact: true }).fill("v0.4.0");
     await versionButton("新建版本").click();
     await ownership.getByText("当前版本 · v0.4.0", { exact: true }).waitFor();
@@ -1294,6 +1329,84 @@ try {
     assert.equal(await composer.inputValue(), "发布后补充需求");
     await composer.press("Enter");
     await bubbles.filter({ hasText: "发布后补充需求" }).waitFor();
+    assert.equal(projectRequests.length, sentBeforeVersions + 1);
+    // Ordinary members see evidence without the controls to change it.
+    const gitStart = gitCalls.length;
+    const suggestionStart = versionActions.length;
+    versionBoard.git = { isGitRepo: true, headSha: commitSha, tags: [], recentCommits: [] };
+    versionBoard.gitBindings = { kept: { kind: "tag", value: "previous", sha: "e".repeat(40) } };
+    versionBoard.nextSuggestion = { versionId: "manual", runId: "advice", name: "v0.5.0", reason: "集中验证下一批需求" };
+    versionBoard.canManage = false;
+    await goDelivery();
+    const gitPanel = ownership.getByRole("region", { name: "Git 关联" });
+    const gitValue = gitPanel.getByLabel("引用值", { exact: true });
+    const gitKind = gitPanel.getByLabel("引用类型", { exact: true });
+    const suggestion = ownership.getByRole("region", { name: "下一版本建议" });
+    await suggestion.getByText("集中验证下一批需求", { exact: true }).waitFor();
+    await gitPanel.waitFor();
+    assert.equal(await versionButton("采用建议并新建").count(), 0);
+    assert.equal(await gitValue.count(), 0);
+    versionBoard.canManage = true;
+    await goChat();
+    await goDelivery();
+    await gitValue.waitFor();
+    assert.equal(await versionButton("采用建议并新建").count(), 0);
+    assert.deepEqual(await gitKind.locator("option").allTextContents(), ["标签", "本地分支", "提交号"]);
+    await gitValue.fill("missing");
+    await versionButton("预览提交").click();
+    await gitPanel.getByRole("alert").filter({ hasText: "找不到对应的 Git 引用" }).waitFor();
+    assert.equal(await versionButton("确认关联").count(), 0);
+    await holdResponse("preview_version_git", "manual");
+    await gitValue.fill("v0.4.0");
+    await versionButton("预览提交").click();
+    await waitForHeldResponse();
+    await versionButton("查看版本 v0.2.0").click();
+    await gitPanel.getByText("e".repeat(40), { exact: true }).waitFor();
+    assert.equal(await versionButton("解除关联").count(), 0);
+    assert.equal(await gitValue.count(), 0);
+    await versionButton("查看版本 v0.4.0").click();
+    await releaseResponse();
+    assert.equal(await versionButton("确认关联").count(), 0, "Discard old previews after version switches");
+    await gitKind.selectOption("commit");
+    await gitValue.fill(commitSha);
+    await versionButton("预览提交").click();
+    await gitPanel.getByText(commitSha, { exact: true }).waitFor();
+    await gitValue.fill("changed");
+    assert.equal(await versionButton("确认关联").count(), 0, "Editing an input invalidates the preview");
+    await gitKind.selectOption("branch");
+    await gitValue.fill("release/next");
+    await versionButton("预览提交").click();
+    await versionButton("确认关联").waitFor();
+    assert.deepEqual(gitCalls.slice(gitStart).map(call => call.args.kind), ["tag", "commit", "branch"]);
+    await versionButton("复制提交号").click();
+    await page.waitForFunction(sha => globalThis.copied === sha, commitSha);
+    assert.ok(await gitPanel.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (!legacy) assert.ok(await versionButton("确认关联").evaluate(el => el.offsetHeight >= 44));
+    await versionButton("确认关联").click();
+    await gitPanel.getByText("release/next", { exact: true }).waitFor();
+    assert.deepEqual(gitCalls.at(-1).args, { versionId: "manual", binding: gitCalls.at(-2).preview });
+    await versionButton("解除关联").click();
+    assert.equal(gitCalls.length, gitStart + 4);
+    await versionButton("确认解绑").click();
+    await gitPanel.getByText("未关联", { exact: true }).waitFor();
+    assert.deepEqual(gitCalls.at(-1).args, { versionId: "manual", binding: null });
+    await goChat();
+    versionBoard.versions.find(v => v.id === "manual").status = "released";
+    versionBoard.activeVersionId = null;
+    await goDelivery();
+    await versionButton("采用建议并新建").waitFor();
+    await versionButton("暂时忽略").click();
+    assert.equal(await suggestion.count(), 0);
+    await ownership.getByLabel("版本名称", { exact: true }).fill("v0.6.0");
+    assert.equal(versionActions.length, suggestionStart, "A suggestion never dispatches on its own");
+    await goChat();
+    await goDelivery();
+    await versionButton("采用建议并新建").click();
+    await ownership.getByText("当前版本 · v0.5.0", { exact: true }).waitFor();
+    assert.equal(await suggestion.count(), 0);
+    assert.deepEqual(versionActions.slice(suggestionStart), [
+      { name: "accept_version_suggestion", args: { groupId, runId: "advice" } },
+    ]);
     assert.equal(projectRequests.length, sentBeforeVersions + 1);
     versionBoard = undefined;
     delete reopenedProject.versionBindings;
@@ -1320,7 +1433,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock and preserved drafts in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews and version suggestions in both layouts");
 } finally {
   await browser.close();
 }

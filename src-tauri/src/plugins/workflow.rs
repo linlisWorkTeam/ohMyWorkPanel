@@ -28,6 +28,26 @@ impl WorkflowService {
         board_for_group(db_path, group)
     }
 
+    /// Web snapshots come exclusively from an authorized workspace runner.
+    pub(crate) fn board_with_git(
+        &self,
+        path: &Path,
+        group: &Group,
+        git: crate::git_inspect::GitSnapshot,
+    ) -> AppResult<VersionBoard> {
+        crate::workflow::board_with_git(path, group, git)
+    }
+
+    pub(crate) fn import_with_git(
+        &self,
+        conn: &Connection,
+        group: &Group,
+        input: &CreateVersionInput,
+        git: &crate::git_inspect::GitSnapshot,
+    ) -> AppResult<ProjectVersion> {
+        crate::workflow::create_with_git(conn, group, input, Some(git))
+    }
+
     /// 新建版本（有副作用的写用例）。
     pub fn create_version(
         &self,

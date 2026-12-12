@@ -66,7 +66,7 @@ pub(crate) fn require_manager(
     Ok(())
 }
 
-enum Target<'a> {
+pub(super) enum Target<'a> {
     Project(&'a str),
     Version(&'a str),
     Wave(&'a str),
@@ -78,18 +78,38 @@ pub(crate) struct Versions<'a> {
 }
 
 impl Versions<'_> {
-    pub fn board(&self, group_id: &str) -> Result<VersionBoard, Error> {
+    pub(super) fn group(&self, group_id: &str) -> Result<Group, Error> {
         let conn = db::open_db(self.path).map_err(Error::Storage)?;
         if let Some(user) = self.user {
             db::require_group_access(&conn, user, group_id).map_err(Error::Denied)?;
         }
-        let group = db::get_group(&conn, group_id).map_err(Error::NotFound)?;
-        let mut board = require_workflow_service()
-            .map_err(Error::Kernel)?
-            .board(self.path, &group)
-            .map_err(Error::Storage)?;
+        db::get_group(&conn, group_id).map_err(Error::NotFound)
+    }
+
+    pub async fn board(&self, group_id: &str) -> Result<VersionBoard, Error> {
+        let group = self.group(group_id)?;
+        let service = require_workflow_service().map_err(Error::Kernel)?;
+        let mut board = if self.user.is_some() {
+            let git = flow::git_binding::web_snapshot(&group, self.path)
+                .await
+                .unwrap_or_else(|_| {
+                    crate::git_inspect::GitSnapshot::unavailable(
+                        "Web Git 暂不可用，请检查项目授权和仓库。仍可管理版本。",
+                    )
+                });
+            // Do not return a stale workspace snapshot if somebody moved the project.
+            let current = self.group(group_id)?;
+            if current.workspace_path != group.workspace_path {
+                return Err(Error::Invalid("工作区已变更，请刷新版本页。".into()));
+            }
+            service.board_with_git(self.path, &current, git)
+        } else {
+            service.board(self.path, &group)
+        }
+        .map_err(Error::Storage)?;
+        let conn = db::open_db(self.path).map_err(Error::Storage)?;
         board.can_manage = is_manager(&conn, &group, self.user).map_err(Error::Storage)?;
-        // Sharing a workspace never grants access to another group's name.
+        // Directory sharing never grants access to another group's name.
         if let Some(user) = self.user {
             if !db::is_admin_user(&conn, user).map_err(Error::Storage)? {
                 board.workspace_shared_with.clear();
@@ -98,7 +118,7 @@ impl Versions<'_> {
         Ok(board)
     }
 
-    fn change<T>(
+    pub(super) fn change<T>(
         &self,
         target: Target<'_>,
         sender: Option<&str>,
@@ -128,12 +148,51 @@ impl Versions<'_> {
         Ok(result)
     }
 
-    pub fn create(&self, input: &CreateVersionInput) -> Result<ProjectVersion, Error> {
-        self.change(
-            Target::Project(&input.group_id),
-            input.requester_member_id.as_deref(),
-            |s, c, g| s.create_version(c, g, input),
-        )
+    pub async fn create(&self, input: &CreateVersionInput) -> Result<ProjectVersion, Error> {
+        let target = Target::Project(&input.group_id);
+        let sender = input.requester_member_id.as_deref();
+        if input.mode.as_deref() == Some("import") {
+            let group = self.group(&input.group_id)?;
+            require_manager(
+                &db::open_db(self.path).map_err(Error::Storage)?,
+                &group,
+                self.user,
+                sender,
+            )
+            .map_err(Error::Denied)?;
+            let git = if self.user.is_some() {
+                flow::git_binding::web_snapshot(&group, self.path)
+                    .await
+                    .map_err(|_| {
+                        Error::Invalid("无法读取 Web Git 仓库，请检查项目授权和提交记录。".into())
+                    })?
+            } else {
+                crate::git_inspect::inspect_workspace(&group.workspace_path)
+            };
+            return self.change(target, sender, |s, c, g| {
+                if g.workspace_path != group.workspace_path {
+                    return Err("工作区已变更，请重新导入。".into());
+                }
+                s.import_with_git(c, g, input, &git)
+            });
+        }
+        self.change(target, sender, |s, c, g| s.create_version(c, g, input))
+    }
+
+    pub fn accept_suggestion(&self, group_id: &str, run_id: &str) -> Result<ProjectVersion, Error> {
+        self.change(Target::Project(group_id), None, |_, c, g| {
+            use rusqlite::OptionalExtension;
+            let requester: Option<String> = c
+                .query_row(
+                    "SELECT id FROM members WHERE group_id=?1 AND auth_user_id=?2
+                    AND is_active=1 AND roster_hidden=0 AND kind='user' ORDER BY rowid LIMIT 1",
+                    params![g.id, self.user.unwrap_or("seed-user-root")],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            flow::suggestions::accept(c, group_id, run_id, requester.as_deref())
+        })
     }
     pub fn select(&self, group_id: &str, version_id: &str) -> Result<ProjectVersion, Error> {
         self.change(Target::Project(group_id), None, |_, c, _| {

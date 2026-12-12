@@ -408,7 +408,19 @@ export interface Wave {
   updatedAt: number;
 }
 
+export interface VersionGitBinding {
+  kind: "tag" | "branch" | "commit";
+  value: string;
+  sha: string;
+}
+
+export interface VersionGitPreview extends VersionGitBinding {
+  previewId: string;
+}
+
 export interface VersionBoard {
+  gitBindings?: Record<string, VersionGitBinding>;
+  nextSuggestion?: { versionId: string; runId: string; name: string; reason: string } | null;
   activeVersionId?: string | null;
   conflictVersionIds?: string[];
   canManage?: boolean;
