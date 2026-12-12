@@ -1,10 +1,12 @@
 //! 版本视图（设计 P06）：左侧版本列表 + 右侧详情。
 //!
-//! 只重排布局，不改变接口调用：Ask / Wave / Release 仍按服务端状态提供。
+//! 查看历史记录和确认唯一当前版本是两个独立操作。
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
+import { FormField, UiButton } from "../components/ui";
+import { currentVersion } from "./versionOwnership";
 import type { Group, Member, ProjectVersion, VersionBoard, Wave } from "../types";
 
 const PHASE_LABEL: Record<string, string> = {
@@ -31,26 +33,26 @@ interface Props {
   group: Group;
   members: Member[];
   senderMemberId: string | null;
-  canManage: boolean;
   onError: (msg: string) => void;
   onGotoChat?: () => void;
 }
 
-export function VersionView({ group, members, senderMemberId, canManage, onError, onGotoChat }: Props) {
+export function VersionView({ group, members, senderMemberId, onError, onGotoChat }: Props) {
   const [board, setBoard] = useState<VersionBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [candidate, setCandidate] = useState("");
+  const [releasing, setReleasing] = useState(false);
   const [draft, setDraft] = useState({ name: "", what: "", who: "", how: "", oneLiner: "" });
 
   const refresh = useCallback(async () => {
     try {
       const next = await api.getVersionBoard(group.id);
       setBoard(next);
-      setSelectedId((previous) => {
-        if (previous && next.versions.some((version) => version.id === previous)) return previous;
-        return next.versions[0]?.id ?? null;
-      });
+      setSelectedId(currentVersion(next, group.id)?.id ?? null);
+      setReleasing(false);
+      setCandidate("");
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -73,6 +75,7 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
   }, [board?.waves]);
 
   const run = async (key: string, fn: () => Promise<void>) => {
+    if (busy) return;
     setBusy(key);
     try {
       await fn();
@@ -86,7 +89,6 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
 
   const onCreate = (mode: "create" | "import") =>
     run(`create-${mode}`, async () => {
-      if (!senderMemberId) throw new Error("无发送者成员身份");
       await api.createProjectVersion({
         groupId: group.id,
         mode,
@@ -95,7 +97,7 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
         who: draft.who || undefined,
         how: draft.how || undefined,
         oneLiner: draft.oneLiner || undefined,
-        requesterMemberId: senderMemberId,
+        requesterMemberId: senderMemberId ?? undefined,
       });
       setDraft({ name: "", what: "", who: "", how: "", oneLiner: "" });
     });
@@ -119,11 +121,18 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
   if (!board) return <div className="version-view empty-chat">无法加载版本板</div>;
 
   const admin = members.find((member) => member.id === board.adminMemberId);
-  const selected = board.versions.find((version) => version.id === selectedId) ?? null;
+  const versions = board.versions.filter(v => v.groupId === group.id);
+  const active = currentVersion(board, group.id);
+  const selected = versions.find(version => version.id === selectedId) ?? null;
+  const conflicts = board.conflictVersionIds ?? [];
+  const candidates = conflicts.map(id => versions.find(v => v.id === id)).filter(v => !!v && v.status !== "released" && v.releasedAt == null);
+  const canCreate = board.canManage === true && board.activeVersionId === null && conflicts.length === 0;
+  const canManage = board.canManage === true && !!active && active.id === selectedId;
+  const candidateId = candidates.find(v => v?.id === candidate)?.id ?? "";
   const waves = selected ? (wavesByVersion.get(selected.id) ?? []) : [];
 
   return (
-    <div className="version-view">
+    <div className="version-view" role="region" aria-label="项目版本">
       <header className="version-head">
         <div>
           <p className="version-git">
@@ -143,33 +152,40 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
             </p>
           )}
         </div>
-        {canManage && (
-          <div className="version-actions">
-            <button
-              type="button"
-              className="pm-btn sm"
-              disabled={!!busy || !board.adminMemberId}
-              title={board.adminMemberId ? undefined : "请先在成员面板指定管理员 Agent"}
-              onClick={() => void onCreate("import")}
-            >
-              导入版本
-            </button>
-            <button
-              type="button"
-              className="pm-btn primary sm"
-              disabled={!!busy || !board.adminMemberId}
-              title={board.adminMemberId ? undefined : "请先在成员面板指定管理员 Agent"}
-              onClick={() => void onCreate("create")}
-            >
-              新建版本
-            </button>
-          </div>
-        )}
       </header>
 
-      {board.git.finishLastRound && (
-        <div className="version-banner">本轮已完成（HEAD 停在最新 Tag）。可新建版本开启下一轮。</div>
-      )}
+      <section className="version-ownership">
+        <strong>{active ? `当前版本 · ${active.name}` : conflicts.length ? "待选择当前版本" : "暂无活动版本"}</strong>
+        {conflicts.length > 0 && <>
+          <p>当前项目存在多个未发布版本。确认后，只有选中的版本可以修改，其余版本保留为只读历史。</p>
+          {board.canManage && <>
+            <FormField label="选择当前版本">
+              <select value={candidateId} disabled={!!busy} onChange={event => { setCandidate(event.target.value); setSelectedId(event.target.value); }}>
+                <option value="">请选择</option>
+                {candidates.map(v => v && <option key={v.id} value={v.id}>{v.name}</option>)}
+              </select>
+            </FormField>
+            <UiButton type="button" variant="primary" disabled={!!busy || !candidateId}
+              onClick={() => void run("select", async () => { await api.selectCurrentVersion(group.id, candidateId); })}>
+              确认当前版本
+            </UiButton>
+          </>}
+        </>}
+        {!active && !conflicts.length && <p>创建下一版本后，可以回到协作重新发送需求。</p>}
+        {!board.canManage && <p>仅群创建者和平台管理员可以管理版本。</p>}
+        {canCreate && <>
+          <FormField label="版本名称">
+            <input value={draft.name} placeholder="例如 v1.3.0" onChange={event => setDraft({ ...draft, name: event.target.value })} />
+          </FormField>
+          <div className="version-actions">
+            <UiButton type="button" variant="primary" disabled={!!busy || !board.adminMemberId}
+              onClick={() => void onCreate("create")}>新建版本</UiButton>
+            <UiButton type="button" disabled={!!busy || !board.adminMemberId}
+              onClick={() => void onCreate("import")}>导入版本</UiButton>
+          </div>
+        </>}
+        {board.canManage && !senderMemberId && <p>请先将当前账号加入本群，再发起 Ask 或执行 Wave。</p>}
+      </section>
       {(board.workspaceSharedWith?.length ?? 0) > 0 && (
         <div className="version-banner warn">
           多个项目群指向同一工作区时，Git Tag 时间线会看起来一样；左侧版本列表仍只属于本群。
@@ -180,11 +196,10 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
       )}
       {board.git.error && <div className="version-banner warn">{board.git.error}</div>}
 
-      {canManage && (
+      {canCreate && (
         <details className="version-draft">
           <summary>新建/导入时可选填 Roadmap 草稿</summary>
           <div className="version-draft-grid">
-            <input placeholder="版本名（如 v1.3.0）" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             <input placeholder="一句话需求" value={draft.oneLiner} onChange={(e) => setDraft({ ...draft, oneLiner: e.target.value })} />
             <textarea placeholder="What" value={draft.what} onChange={(e) => setDraft({ ...draft, what: e.target.value })} />
             <textarea placeholder="Who" value={draft.who} onChange={(e) => setDraft({ ...draft, who: e.target.value })} />
@@ -196,24 +211,26 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
       <div className="version-pane">
         <aside className="version-list" aria-label="版本列表">
           <h3>版本</h3>
-          {board.versions.length === 0 ? (
+          {versions.length === 0 ? (
             <p className="version-list-empty">
               {board.git.tags.length > 0 ? "暂无入库版本；可导入已有 Tag。" : "还没有版本。"}
             </p>
           ) : (
             <ul>
-              {board.versions.map((version) => (
+              {versions.map((version) => (
                 <li key={version.id}>
                   <button
                     type="button"
                     className={`version-item${version.id === selectedId ? " is-active" : ""}`}
                     aria-current={version.id === selectedId}
-                    onClick={() => setSelectedId(version.id)}
+                    aria-label={`查看版本 ${version.name}`}
+                    disabled={!!busy}
+                    onClick={() => { setSelectedId(version.id); setCandidate(""); setReleasing(false); }}
                   >
                     <span className="version-item-name">{version.name}</span>
                     <span className="version-item-meta">
                       <span>{STATUS_LABEL[version.status] ?? version.status}</span>
-                      <span>{version.kind}</span>
+                      <span>{active?.id === version.id ? "当前版本" : conflicts.includes(version.id) ? "候选版本" : "只读历史"}</span>
                       {version.gitTag && <code>{version.gitTag}</code>}
                     </span>
                   </button>
@@ -247,7 +264,7 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
                 </div>
               </header>
 
-              <form className="version-roadmap" onSubmit={(e) => saveRoadmap(selected, e)}>
+              <form key={selected.id} className="version-roadmap" onSubmit={(e) => saveRoadmap(selected, e)}>
                 <label>名称<input name="name" defaultValue={selected.name} disabled={!canManage} /></label>
                 <label>一句话<input name="oneLiner" defaultValue={selected.oneLiner} disabled={!canManage} /></label>
                 <label>What<textarea name="what" defaultValue={selected.what} disabled={!canManage} rows={3} /></label>
@@ -297,11 +314,18 @@ export function VersionView({ group, members, senderMemberId, canManage, onError
                         <button type="button" className="pm-btn sm" disabled={!!busy} onClick={() => void run(`vpause-${selected.id}`, () => api.pauseVersion(selected.id).then(() => undefined))}>⏸ 暂停</button>
                       </>
                     )}
-                    {selected.status === "awaiting_release" && (
-                      <button type="button" className="pm-btn primary sm" disabled={!!busy} onClick={() => void run(`rel-${selected.id}`, () => api.releaseVersion(selected.id, selected.name).then(() => undefined))}>
-                        标记已发布（SIT 后）
-                      </button>
-                    )}
+                    {selected.status === "awaiting_release" && (releasing ? (
+                      <div className="version-release" role="group" aria-label="发布确认">
+                        <p>发布后，{selected.name} 将永久锁定。历史保留，下一版本需要手动创建。本操作只记录发布状态。</p>
+                        <UiButton type="button" disabled={!!busy} onClick={() => setReleasing(false)}>取消</UiButton>
+                        <UiButton type="button" variant="primary" disabled={!!busy}
+                          onClick={() => void run(`rel-${selected.id}`, () => api.releaseVersion(selected.id).then(() => undefined))}>
+                          确认发布
+                        </UiButton>
+                      </div>
+                    ) : (
+                      <UiButton type="button" disabled={!!busy} onClick={() => setReleasing(true)}>标记已发布</UiButton>
+                    ))}
                   </div>
                 )}
               </form>

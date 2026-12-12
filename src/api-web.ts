@@ -470,6 +470,8 @@ export const api = {
       body: JSON.stringify(envelope),
     }),
 
+  selectCurrentVersion: (groupId: string, versionId: string) =>
+    apiFetch<import("./types").ProjectVersion>(`/api/groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/select`, { method: "POST" }),
   getVersionBoard: (groupId: string) =>
     apiFetch<import("./types").VersionBoard>(`/api/groups/${groupId}/version-board`),
   createProjectVersion: (input: {

@@ -166,6 +166,50 @@ fn decide_escalate_without_leader_stops() {
 }
 
 #[test]
+fn routing_keeps_version_of_failed_child_and_rolls_back_escalation_if_binding_fails() {
+    use crate::groups::version_binding;
+    for (escalate, fail) in [(false, false), (true, false), (true, true)] {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed(file.path());
+        let conn = open_db(file.path()).unwrap();
+        conn.execute(
+            "INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+            VALUES('version','g','v1','virtual','planning',1,1)",
+            [],
+        )
+        .unwrap();
+        if escalate {
+            insert_child(&conn, "previous", "a", "failed");
+        }
+        insert_child(&conn, "source", "a", "failed");
+        version_binding::bind(&conn, "source", "version").unwrap();
+        if fail {
+            conn.execute_batch("CREATE TRIGGER reject_new_binding BEFORE INSERT ON run_events WHEN NEW.kind='version_binding'
+               BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+        }
+        let outcome = route_failed_run(&state(file.path()), "source", "timed out");
+        if fail {
+            assert!(outcome.is_none());
+            let count: usize = conn
+                .query_row(
+                    "SELECT (SELECT count(*) FROM messages WHERE group_id='g') +
+                (SELECT count(*) FROM task_runs WHERE group_id='g' AND status='queued')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1);
+        } else {
+            let (_, runs) = outcome.unwrap();
+            let map =
+                version_binding::bindings(&conn, "g", &crate::db::get_runs(&conn, "g").unwrap())
+                    .unwrap();
+            assert_eq!(map.get(&runs[0]).map(String::as_str), Some("version"));
+        }
+    }
+}
+
+#[test]
 fn first_failure_creates_retry_run() {
     let file = tempfile::NamedTempFile::new().unwrap();
     seed(file.path());

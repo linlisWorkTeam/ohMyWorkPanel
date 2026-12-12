@@ -1,0 +1,295 @@
+//! Trusted workflow entry points shared by Web, desktop and chat commands.
+use super::{
+    self as flow, ApproveWavesInput, CreateVersionInput, ProjectVersion, UpdateRoadmapInput,
+    VersionBoard, Wave,
+};
+use crate::db::{self, AppResult};
+use crate::groups::{rules, version_binding};
+use crate::models::{ChatEvent, Group};
+use crate::plugins::{require_workflow_service, workflow::WorkflowService};
+use crate::scheduler::{self, SchedulerState};
+use rusqlite::{params, Connection, TransactionBehavior};
+use serde_json::{json, Value};
+use std::path::Path;
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    NotFound(String),
+    Denied(String),
+    Invalid(String),
+    Storage(String),
+    Kernel(String),
+}
+impl From<Error> for String {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::NotFound(e)
+            | Error::Denied(e)
+            | Error::Invalid(e)
+            | Error::Storage(e)
+            | Error::Kernel(e) => e,
+        }
+    }
+}
+
+fn is_manager(conn: &Connection, group: &Group, user: Option<&str>) -> AppResult<bool> {
+    if group.is_system || group.archived || group.group_kind != "project" {
+        return Ok(false);
+    }
+    Ok(db::is_admin_user(conn, user.unwrap_or("seed-user-root"))?
+        || rules::creator(conn, &group.id, user)?)
+}
+
+pub(crate) fn require_manager(
+    conn: &Connection,
+    group: &Group,
+    web_user: Option<&str>,
+    sender: Option<&str>,
+) -> AppResult<()> {
+    if !is_manager(conn, group, web_user)? {
+        return Err("仅项目群创建者或平台管理员可管理未归档的项目版本。".into());
+    }
+    // Managing a project as platform admin does not authorize impersonation.
+    if let Some(sender) = sender {
+        let valid: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM members WHERE group_id=?1 AND id=?2
+             AND auth_user_id=?3 AND kind='user' AND is_active=1 AND roster_hidden=0)",
+                params![group.id, sender, web_user.unwrap_or("seed-user-root")],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !valid {
+            return Err("只能以本人在该群的活跃成员身份管理版本。".into());
+        }
+    }
+    Ok(())
+}
+
+enum Target<'a> {
+    Project(&'a str),
+    Version(&'a str),
+    Wave(&'a str),
+}
+
+pub(crate) struct Versions<'a> {
+    pub path: &'a Path,
+    pub user: Option<&'a str>,
+}
+
+impl Versions<'_> {
+    pub fn board(&self, group_id: &str) -> Result<VersionBoard, Error> {
+        let conn = db::open_db(self.path).map_err(Error::Storage)?;
+        if let Some(user) = self.user {
+            db::require_group_access(&conn, user, group_id).map_err(Error::Denied)?;
+        }
+        let group = db::get_group(&conn, group_id).map_err(Error::NotFound)?;
+        let mut board = require_workflow_service()
+            .map_err(Error::Kernel)?
+            .board(self.path, &group)
+            .map_err(Error::Storage)?;
+        board.can_manage = is_manager(&conn, &group, self.user).map_err(Error::Storage)?;
+        // Sharing a workspace never grants access to another group's name.
+        if let Some(user) = self.user {
+            if !db::is_admin_user(&conn, user).map_err(Error::Storage)? {
+                board.workspace_shared_with.clear();
+            }
+        }
+        Ok(board)
+    }
+
+    fn change<T>(
+        &self,
+        target: Target<'_>,
+        sender: Option<&str>,
+        write: impl FnOnce(&WorkflowService, &Connection, &Group) -> AppResult<T>,
+    ) -> Result<T, Error> {
+        let service = require_workflow_service().map_err(Error::Kernel)?;
+        let mut conn = db::open_db(self.path).map_err(Error::Storage)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        let group_id = match target {
+            Target::Project(id) => id.to_owned(),
+            Target::Version(id) => {
+                flow::get_version(&tx, id)
+                    .map_err(Error::NotFound)?
+                    .group_id
+            }
+            Target::Wave(id) => flow::get_wave(&tx, id).map_err(Error::NotFound)?.group_id,
+        };
+        if let Some(user) = self.user {
+            db::require_group_access(&tx, user, &group_id).map_err(Error::Denied)?;
+        }
+        let group = db::get_group(&tx, &group_id).map_err(Error::NotFound)?;
+        require_manager(&tx, &group, self.user, sender).map_err(Error::Denied)?;
+        let result = write(&service, &tx, &group).map_err(Error::Invalid)?;
+        tx.commit().map_err(|e| Error::Storage(e.to_string()))?;
+        Ok(result)
+    }
+
+    pub fn create(&self, input: &CreateVersionInput) -> Result<ProjectVersion, Error> {
+        self.change(
+            Target::Project(&input.group_id),
+            input.requester_member_id.as_deref(),
+            |s, c, g| s.create_version(c, g, input),
+        )
+    }
+    pub fn select(&self, group_id: &str, version_id: &str) -> Result<ProjectVersion, Error> {
+        self.change(Target::Project(group_id), None, |_, c, _| {
+            flow::versions::select(c, group_id, version_id)?;
+            flow::versions::require_current(c, version_id)
+        })
+    }
+    pub fn roadmap(&self, id: &str, input: &UpdateRoadmapInput) -> Result<ProjectVersion, Error> {
+        self.change(
+            Target::Version(id),
+            input.requester_member_id.as_deref(),
+            |s, c, _| s.update_roadmap(c, id, input),
+        )
+    }
+    pub fn cancel(&self, id: &str, sender: Option<&str>) -> Result<ProjectVersion, Error> {
+        self.change(Target::Version(id), sender, |s, c, _| s.cancel_ask(c, id))
+    }
+    pub fn approve(
+        &self,
+        id: &str,
+        sender: Option<&str>,
+        mut input: ApproveWavesInput,
+    ) -> Result<Value, Error> {
+        self.change(Target::Version(id), sender, |_, c, _| {
+            if input.waves.is_empty() {
+                input.waves =
+                    flow::default_waves_from_roadmap(&flow::versions::require_current(c, id)?);
+            }
+            let (version, waves) = flow::approve_waves(c, id, &input)?;
+            Ok(json!({"version":version,"waves":waves}))
+        })
+    }
+    pub fn pause_wave(&self, id: &str) -> Result<Wave, Error> {
+        self.change(Target::Wave(id), None, |s, c, _| s.pause_wave(c, id))
+    }
+    pub fn advance(&self, id: &str) -> Result<Wave, Error> {
+        self.change(Target::Wave(id), None, |_, c, _| {
+            flow::advance_wave_phase(c, id)
+        })
+    }
+    pub fn pause(&self, id: &str) -> Result<Value, Error> {
+        self.change(Target::Version(id), None, |_, c, _| {
+            flow::pause_version_roadmap(c, id)?;
+            Ok(json!({"ok":true}))
+        })
+    }
+    pub fn release(
+        &self,
+        id: &str,
+        sender: Option<&str>,
+        tag: Option<String>,
+    ) -> Result<ProjectVersion, Error> {
+        self.change(Target::Version(id), sender, |s, c, _| {
+            s.mark_released(c, id, tag)
+        })
+    }
+
+    pub fn kickoff(
+        &self,
+        sched: &SchedulerState,
+        action: Kickoff<'_>,
+        sender: &str,
+    ) -> Result<Value, Error> {
+        let target = match action {
+            Kickoff::Ask(id) | Kickoff::Play(id) => Target::Version(id),
+            Kickoff::Wave(id) => Target::Wave(id),
+        };
+        let (response, event) = self.change(target, Some(sender), |service, conn, group| {
+            let for_wave = |wave: Wave| -> AppResult<_> {
+                let v = flow::versions::require_current(conn, &wave.version_id)?;
+                if v.group_id != group.id {
+                    return Err("版本不属于本群。".into());
+                }
+                let prompt = flow::build_wave_kickoff_prompt(&v, &wave);
+                Ok((v.id, prompt, json!({"wave":wave})))
+            };
+            let (version, prompt, mut response) = match action {
+                Kickoff::Ask(id) => {
+                    let v = service.start_ask(conn, group, id)?;
+                    let prompt = flow::build_ask_kickoff_prompt(&v);
+                    let response = json!({"version":v});
+                    (v.id, prompt, response)
+                }
+                Kickoff::Wave(id) => for_wave(service.play_wave(conn, id)?)?,
+                Kickoff::Play(id) => {
+                    let Some(wave) = flow::play_version_roadmap(conn, id)? else {
+                        return Ok((json!({"wave":null,"status":"awaiting_release"}), None));
+                    };
+                    for_wave(wave)?
+                }
+            };
+            let (run, event) = enqueue(conn, group, sender, &version, &prompt)?;
+            response["runId"] = json!(run);
+            Ok((response, Some(event)))
+        })?;
+        // Only notify either UI and wake the worker after a successful commit.
+        if let Some(event) = event {
+            let group = event.group_id.clone();
+            scheduler::emit(sched, event);
+            scheduler::schedule_group(sched.clone(), group);
+        }
+        Ok(response)
+    }
+}
+
+pub(crate) enum Kickoff<'a> {
+    Ask(&'a str),
+    Wave(&'a str),
+    Play(&'a str),
+}
+
+fn enqueue(
+    conn: &Connection,
+    group: &Group,
+    sender: &str,
+    version: &str,
+    prompt: &str,
+) -> AppResult<(String, ChatEvent)> {
+    let admin = group
+        .admin_member_id
+        .as_deref()
+        .ok_or("未设置管理员 Agent")?;
+    if !rules::available(conn, &group.id, admin)? {
+        return Err("本群管理员 Agent 已不可用。".into());
+    }
+    let name: String = conn
+        .query_row(
+            "SELECT display_name FROM members WHERE id=?1",
+            [admin],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let msg = db::id();
+    conn.execute(
+        "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+          VALUES(?1,?2,?3,?4,'completed',?5)",
+        params![
+            msg,
+            group.id,
+            sender,
+            format!("@{name} {prompt}"),
+            db::now()
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO mentions(message_id,member_id) VALUES(?1,?2)",
+        params![msg, admin],
+    )
+    .map_err(|e| e.to_string())?;
+    let run = db::create_task_run(conn, &group.id, &msg, admin, None, 0)?;
+    version_binding::bind(conn, &run, version)?;
+    let event = ChatEvent {
+        message_id: Some(msg),
+        status: Some("completed".into()),
+        ..ChatEvent::bare("message_created", &group.id)
+    };
+    Ok((run, event))
+}

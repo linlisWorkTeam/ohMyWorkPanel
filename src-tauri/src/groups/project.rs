@@ -125,6 +125,9 @@ fn create_with(
     // governance account remains in the database, outside the chat roster.
     let guided = web_user.is_none() && super::guide::access(&tx).map_err(Storage)?.is_some();
     db::ensure_minimal_bootstrap_dsh(&tx, &group_id, kind, guided).map_err(Storage)?;
+    if !chat {
+        crate::workflow::versions::ensure_initial(&tx, &group_id).map_err(Storage)?;
+    }
     let state = db::group_state(&tx, &group_id).map_err(Storage)?;
     tx.commit()?;
     Ok(state)
@@ -248,6 +251,17 @@ mod tests {
         ] {
             let state = db::group_state(&conn, &id).unwrap();
             assert_eq!(state.group.group_kind, "project");
+            let versions = crate::workflow::list_versions(&conn, &id).unwrap();
+            assert_eq!(versions.len(), 1);
+            let version = &versions[0];
+            assert_eq!(version.name, "v0.1.0");
+            assert_eq!(version.status, "planning");
+            assert_eq!(version.kind, "draft");
+            assert_eq!(
+                version.requester_member_id.as_ref(),
+                Some(&state.group.owner_member_id)
+            );
+            assert!(version.git_tag.is_none() && version.git_sha.is_none());
             assert_eq!(Path::new(&state.group.workspace_path), dir.path());
             assert!(state.messages.is_empty() && state.runs.is_empty());
             let users: Vec<_> = state.members.iter().filter(|m| m.kind == "user").collect();
@@ -333,9 +347,32 @@ mod tests {
         })
         .unwrap();
         assert!(state.group.workspace_path.is_empty());
+        assert!(crate::workflow::list_versions(&conn, &state.group.id)
+            .unwrap()
+            .is_empty());
         assert!(state.group.admin_member_id.is_none());
         assert_eq!(state.members.len(), 1);
         assert!(state.runs.is_empty());
+    }
+
+    #[test]
+    fn initial_version_failure_rolls_back_the_project() {
+        let (_file, mut conn) = setup();
+        let dir = tempfile::tempdir().unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER refuse_initial BEFORE INSERT ON project_versions
+           BEGIN SELECT RAISE(ABORT, 'no version'); END;",
+        )
+        .unwrap();
+        assert!(create_with(&mut conn, project(dir.path(), &["Codex"]), None, catalog).is_err());
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM groups WHERE workspace_path=?1",
+                [dir.path().to_str().unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
     }
 
     #[test]

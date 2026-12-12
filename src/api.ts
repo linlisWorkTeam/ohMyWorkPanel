@@ -175,6 +175,8 @@ export const api = {
   dispatchA2a: async () => {
     throw new Error("Desktop mode: A2A dispatch 仅 Web 服务可用");
   },
+  selectCurrentVersion: (groupId: string, versionId: string) =>
+    invoke<import("./types").ProjectVersion>("select_current_version", { groupId, versionId }),
   getVersionBoard: (groupId: string) => invoke<import("./types").VersionBoard>("get_version_board", { groupId }),
   createProjectVersion: (input: { groupId: string; name?: string; mode?: string; what?: string; who?: string; how?: string; oneLiner?: string; requesterMemberId?: string }): Promise<import("./types").ProjectVersion> =>
     invoke<import("./types").ProjectVersion>("create_project_version", { input }),

@@ -39,6 +39,12 @@ try {
   const deliveryCalls = [];
   const ruleSaves = [];
   const humanReviews = [];
+  const versionActions = [];
+  let versionBoard;
+  const projectVersion = (id, name, status = "planning") => ({
+    id, name, status, groupId: reopenedProject.group.id, kind: "virtual", oneLiner: "", what: "计划 " + name, who: "", how: "",
+    createdAt: 1, updatedAt: 1,
+  });
   let groupRules;
   const noEvidence = { files: [], diff: null, tokens: null, tests: [], artifacts: [] };
   const adapterEvidence = {
@@ -246,7 +252,39 @@ try {
         }
         return input.action === "retry" ? "retried" : null;
       }
+      case "select_current_version": {
+        assert.equal(versionBoard.canManage, true);
+        assert.ok(versionBoard.conflictVersionIds.includes(args.versionId));
+        versionActions.push({ name, args });
+        versionBoard.conflictVersionIds = [];
+        versionBoard.activeVersionId = args.versionId;
+        return versionBoard.versions.find(v => v.id === args.versionId);
+      }
+      case "release_version": {
+        assert.equal(versionBoard.activeVersionId, args.versionId);
+        const current = versionBoard.versions.find(v => v.id === args.versionId);
+        assert.equal(current.status, "awaiting_release");
+        assert.ok(!args.gitTag);
+        versionActions.push({ name, args });
+        current.status = "released";
+        versionBoard.activeVersionId = null;
+        return current;
+      }
+      case "create_project_version": {
+        assert.equal(versionBoard.canManage, true);
+        assert.equal(versionBoard.activeVersionId, null);
+        assert.equal(versionBoard.conflictVersionIds.length, 0);
+        versionActions.push({ name, args });
+        const created = projectVersion("manual", args.input.name);
+        versionBoard.versions.unshift(created);
+        versionBoard.activeVersionId = created.id;
+        return created;
+      }
       case "send_message":
+        if (reopenedProject && versionBoard && args.groupId === reopenedProject.group.id) {
+          if (versionBoard.conflictVersionIds.length) throw new Error("当前项目存在多个未发布版本，请先选择一个当前版本。");
+          if (!versionBoard.activeVersionId) throw new Error("当前项目没有活动版本，请先创建新版本，再发送需求。");
+        }
         if (reopenedProject) {
           projectRequests.push(args);
           createdStates.get(args.groupId).queue?.waiting.push(queueItem("w4", args.content));
@@ -263,6 +301,7 @@ try {
         return;
       case "get_version_board": return {
         versions: [], waves: [],
+        ...(versionBoard && reopenedProject?.group.id === args.groupId ? versionBoard : {}),
         git: { isGitRepo: false, headMatchesLatestTag: false, finishLastRound: false, tags: [], recentCommits: [] },
       };
       case "list_goals": return [];
@@ -1169,6 +1208,95 @@ try {
     await queue.waitFor({ state: "hidden" });
     delete reopenedProject.queue;
     delete reopenedProject.reworks;
+    // B15: task history follows its persisted version, not the active version or list order.
+    const ownershipStart = versionActions.length;
+    const sentBeforeVersions = projectRequests.length;
+    reopenedProject.members.find(m => m.id === "owner").authUserId = "seed-user-root";
+    reopenedProject.versionBindings = { "rework-run": "released" };
+    versionBoard = {
+      versions: [projectVersion("released", "v0.1.0", "released"), projectVersion("other", "v0.3.0"), projectVersion("kept", "v0.2.0")],
+      conflictVersionIds: ["other", "kept"], activeVersionId: null, canManage: false,
+      adminMemberId: "Claude Code",
+      waves: [{ id: "other-wave", groupId, versionId: "other", idx: 1, title: "历史任务", status: "ready", playState: "paused" }],
+    };
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    await page.reload();
+    await latest.waitFor();
+    await latest.getByText("所属版本 · v0.1.0", { exact: true }).waitFor();
+    const goDelivery = () => groupTabs.getByRole("button", { name: /交付/ }).click();
+    const goChat = () => groupTabs.getByRole("button", { name: /协作/ }).click();
+    const ownership = page.getByRole("region", { name: "项目版本" });
+    const versionButton = name => ownership.getByRole("button", { name, exact: true });
+    const waitDraft = async (draft, reason) => {
+      await composer.fill(draft);
+      await composer.press("Enter");
+      await page.getByRole("alert").filter({ hasText: reason }).waitFor();
+      assert.equal(await composer.inputValue(), draft);
+      await button("前往交付").click();
+      await ownership.waitFor();
+    };
+    await goDelivery();
+    await ownership.getByText("待选择当前版本", { exact: true }).waitFor();
+    assert.equal(await versionButton("确认当前版本").count(), 0);
+    assert.equal(await versionButton("新建版本").count(), 0);
+    versionBoard.canManage = true;
+    await page.reload();
+    await latest.waitFor();
+    await waitDraft("先选定一个版本", "多个未发布版本");
+    const chooseVersion = ownership.getByLabel("选择当前版本", { exact: true });
+    await chooseVersion.waitFor();
+    assert.equal(await chooseVersion.inputValue(), "", "Never guess which legacy version should be active");
+    assert.ok(await versionButton("确认当前版本").isDisabled());
+    assert.deepEqual(await chooseVersion.locator("option").allTextContents(), ["请选择", "v0.3.0", "v0.2.0"]);
+    await chooseVersion.selectOption("kept");
+    assert.ok(await ownership.getByText(/其余版本.*只读历史/).isVisible());
+    assert.equal(versionActions.length, ownershipStart);
+    if (!legacy) assert.ok(await versionButton("确认当前版本").evaluate(el => el.offsetHeight >= 44));
+    await versionButton("确认当前版本").click();
+    await ownership.getByText("当前版本 · v0.2.0", { exact: true }).waitFor();
+    assert.equal(await versionButton("新建版本").count(), 0);
+    assert.equal(await page.getByText("历史任务", { exact: true }).count(), 0);
+    assert.ok(await versionButton("保存 Roadmap").isVisible());
+    await versionButton("查看版本 v0.3.0").click();
+    const detail = page.getByRole("region", { name: "版本详情" });
+    await detail.getByText(/历史任务/).waitFor();
+    assert.equal(await detail.getByRole("button").count(), 0);
+    assert.equal(await detail.getByLabel("名称", { exact: true }).inputValue(), "v0.3.0");
+    assert.ok(await detail.getByLabel("名称", { exact: true }).isDisabled());
+    await versionButton("查看版本 v0.1.0").click();
+    await detail.getByText("已发布", { exact: true }).waitFor();
+    assert.equal(await detail.getByRole("button").count(), 0);
+    assert.ok(await ownership.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await goChat();
+    await latest.getByText("所属版本 · v0.1.0", { exact: true }).waitFor();
+    assert.equal(await composer.inputValue(), "先选定一个版本");
+    // The release is irreversible. A fresh version only appears after an explicit creation.
+    versionBoard.versions.find(v => v.id === "kept").status = "awaiting_release";
+    await goDelivery();
+    await versionButton("标记已发布").click();
+    await ownership.getByText(/发布后.*永久锁定/).waitFor();
+    assert.equal(versionActions.length, ownershipStart + 1);
+    await versionButton("确认发布").click();
+    await ownership.getByText("暂无活动版本", { exact: true }).waitFor();
+    await goChat();
+    await waitDraft("发布后补充需求", "没有活动版本");
+    await ownership.getByLabel("版本名称", { exact: true }).fill("v0.4.0");
+    await versionButton("新建版本").click();
+    await ownership.getByText("当前版本 · v0.4.0", { exact: true }).waitFor();
+    assert.equal(projectRequests.length, sentBeforeVersions, "Never replay a blocked request without a new Send");
+    assert.deepEqual(versionActions.slice(ownershipStart).map(action => action.name),
+      ["select_current_version", "release_version", "create_project_version"]);
+    assert.deepEqual(versionActions[ownershipStart].args, { groupId, versionId: "kept" });
+    assert.equal(versionActions.at(-1).args.input.groupId, groupId);
+    assert.equal(versionActions.at(-1).args.input.requesterMemberId, "owner");
+    await goChat();
+    await composer.waitFor();
+    assert.equal(await composer.inputValue(), "发布后补充需求");
+    await composer.press("Enter");
+    await bubbles.filter({ hasText: "发布后补充需求" }).waitFor();
+    assert.equal(projectRequests.length, sentBeforeVersions + 1);
+    versionBoard = undefined;
+    delete reopenedProject.versionBindings;
     reopenedProject.runs = [];
   }
   // Chat-only groups keep their announcement without project-only controls.
@@ -1192,7 +1320,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval and queue priority in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock and preserved drafts in both layouts");
 } finally {
   await browser.close();
 }

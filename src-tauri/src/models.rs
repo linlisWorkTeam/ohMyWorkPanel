@@ -131,6 +131,8 @@ pub struct GroupState {
     pub members: Vec<Member>,
     pub messages: Vec<Message>,
     pub runs: Vec<TaskRun>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub version_bindings: std::collections::HashMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoffs: Vec<crate::groups::handoff::Card>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]

@@ -7,6 +7,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { createPortal } from "react-dom";
 import { Modal } from "../components/ui";
+import { versionSendError } from "../workflow/versionOwnership";
 import { GroupRulesView } from "../groups/GroupRulesView";
 import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
@@ -23,7 +24,7 @@ import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
 import { parseMarketingMarker } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
-import type { Goal, Group, GroupState, Member, Message, TaskRun, VersionBoard } from "../types";
+import type { Goal, Group, GroupState, Member, Message, TaskRun } from "../types";
 import "./preview.css";
 
 const TABS = [
@@ -58,6 +59,8 @@ export type PreviewWorkbenchProps = {
   onMember: (member: Member) => void;
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
   queuePanel: React.ReactNode;
+  versionNotice: React.ReactNode;
+  versionMemberId: string | null;
   canChangeRun: (run: TaskRun) => boolean;
   onCancelRun: (run: TaskRun) => void;
   onOpenSettings: () => void;
@@ -150,7 +153,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [noRight, setNoRight] = useState(false);
   const [memberView, setMemberView] = useState<Member | null>(null);
   const [inspectorGoal, setInspectorGoal] = useState<Goal | null>(null);
-  const [summaryBoard, setSummaryBoard] = useState<VersionBoard | null>(null);
   const [messageId, selectMessage] = useState<string | null>(null);
   const [runViewId, setRunViewId] = useState<string | null>(null);
   const setRunView = (run: TaskRun | null) => setRunViewId(run?.id ?? null);
@@ -198,15 +200,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   );
 
   useEffect(() => {
-    if (!group) { setSummaryBoard(null); return; }
-    let cancelled = false;
-    api.getVersionBoard(group.id)
-      .then((board) => { if (!cancelled) setSummaryBoard(board); })
-      .catch(() => { if (!cancelled) setSummaryBoard(null); });
-    return () => { cancelled = true; };
-  }, [group?.id]);
-
-  useEffect(() => {
     if (!group) { setInspectorGoal(null); return; }
     let cancelled = false;
     api.listGoals(group.id)
@@ -246,7 +239,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
       await onSend(text);
       setDraft((value) => value === draft ? "" : value);
     } catch (reason) {
-      showToast(reason instanceof Error ? reason.message : String(reason));
+      if (!versionSendError(reason)) showToast(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setSending(false);
     }
@@ -259,14 +252,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
       setNoRight((open) => !open);
     }
   };
-
-  const summaryVersion = summaryBoard?.versions.find((v) => v.status !== "released") ?? summaryBoard?.versions[0] ?? null;
-  const summaryWaves = summaryBoard?.waves ?? [];
-  const summaryDone = summaryWaves.filter((wave) => wave.status === "completed").length;
-  const summaryCurrent = summaryWaves.find((wave) => wave.status !== "completed" && wave.status !== "blocked");
-  const waveLabel = summaryWaves.length
-    ? `Wave ${String(summaryCurrent?.idx ?? summaryDone + 1).padStart(2, "0")} / ${String(summaryWaves.length).padStart(2, "0")}`
-    : "尚无 Wave";
 
   const runFor = (message: Message) => runs.find((run) => run.outputMessageId === message.id);
   const runView = runs.find(run => run.id === runViewId);
@@ -378,9 +363,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 {!isChatGroup && (
                   <div className="summary">
                     <span style={{ color: "var(--accent)" }}>◉</span>
-                    <strong>{summaryVersion?.name || goalBar?.versionName || "v2.1.2 · 当前工作台"}</strong>
-                    <span className="tag green">{waveLabel}</span>
-                    <div className="progress"><i style={{ width: `${summaryWaves.length ? Math.round((summaryDone / summaryWaves.length) * 100) : 0}%` }} /></div>
+                    <strong>{goalBar?.versionName ?? "项目交付"}</strong>
+                    <span className="tag green">{goalBar?.total ? `Wave ${goalBar.done} / ${goalBar.total} 已完成` : "尚无 Wave"}</span>
+                    <div className="progress"><i style={{ width: `${goalBar?.total ? Math.round((goalBar.done / goalBar.total) * 100) : 0}%` }} /></div>
                     <button type="button" onClick={() => onView("versions")}>查看交付 →</button>
                   </div>
                 )}
@@ -488,6 +473,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   )}
                 </div>
                 <div className="composerWrap">
+                  {props.versionNotice}
                   {quote && (
                     <div className="chat-reply-preview">
                       <span>引用 {quote.author}：{quote.excerpt}</span>
@@ -540,7 +526,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
               };
               switch (view) {
                 case "versions":
-                  return <DeliveryPage {...pageProps} />;
+                  return !isChatGroup && group ?
+                    <DeliveryPage key={"versions-" + group.id} {...pageProps} senderMemberId={props.versionMemberId} /> : null;
                 case "goals":
                   return <GoalsPage {...pageProps} />;
                 case "marketing":
@@ -698,7 +685,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div className="modalTop"><h2>命令入口</h2><button type="button" onClick={() => setCommandsOpen(false)}>×</button></div>
           <p>导航示例；命令清单以现有 contrib 注册表为准。</p>
           <div className="buttonRow">
-            <button type="button" className="secondary" onClick={() => { onView("versions"); setCommandsOpen(false); }}>/ 交付</button>
+            {!isChatGroup && <button type="button" className="secondary" onClick={() => { onView("versions"); setCommandsOpen(false); }}>/ 交付</button>}
             <button type="button" className="secondary" onClick={() => { onView("goals"); setCommandsOpen(false); }}>/ 目标</button>
             <button type="button" className="secondary" onClick={() => { onView("agent-config"); setCommandsOpen(false); }}>/ Agent 环境</button>
           </div>

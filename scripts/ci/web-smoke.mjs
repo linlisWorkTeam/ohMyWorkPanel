@@ -430,6 +430,68 @@ async function checkRework(token, executor) {
   console.log("Rework OK: independent review, administrator decision, linked correction, re-review and manual fallback");
 }
 
+async function checkProjectVersions(executor) {
+  const groupId = "ci-project";
+  const group = "/api/groups/" + groupId;
+  const endpoint = "/api/project-versions";
+  let token = await login();
+  const board = () => api(group + "/version-board", { token });
+  const initial = await board();
+  assert.equal(initial.canManage, true);
+  assert.equal(initial.versions.length, 1);
+  const [first] = initial.versions;
+  assert.equal(first.name, "v0.1.0");
+  assert.equal(first.status, "planning");
+  assert.equal(first.gitSha, null);
+  assert.equal(initial.activeVersionId, first.id);
+  const before = await api(group, { token });
+  assert.ok(before.runs.length >= 5);
+  for (const run of before.runs) assert.equal(before.versionBindings[run.id], first.id);
+  const create = (status) => api(endpoint, {
+    token, status, body: { groupId, name: "v0.2.0", requesterMemberId: "ci-owner" },
+  });
+  await create(400);
+  const release = (status) => api(endpoint + "/" + first.id + "/release", { token, status, body: {} });
+  await release(400);
+  await api(endpoint + "/" + first.id + "/ask", { token, status: 403, body: { senderMemberId: executor } });
+  assert.equal((await board()).versions[0].status, "planning");
+
+  // Model a project that has already passed acceptance. The acceptance transition belongs to B18.
+  await stop();
+  const db = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
+  try {
+    const update = db.prepare("UPDATE project_versions SET status='awaiting_release' WHERE id=? AND group_id=?");
+    assert.equal(update.run(first.id, groupId).changes, 1);
+  } finally {
+    db.close();
+  }
+  origin = await start(false);
+  token = await login();
+  assert.equal((await release(200)).status, "released");
+  await release(400);
+  await stop();
+  origin = await start(false);
+  token = await login();
+  const empty = await board();
+  assert.equal(empty.activeVersionId ?? null, null);
+  assert.equal(empty.versions.length, 1);
+  const count = requests.length;
+  const body = { groupId, senderMemberId: "ci-owner", content: "ci-version-fix", mentionMemberIds: [executor] };
+  await api("/api/messages", { token, status: 400, body });
+  const blocked = await api(group, { token });
+  assert.ok(!blocked.messages.some((message) => message.content === body.content));
+  assert.equal(blocked.runs.length, before.runs.length);
+  assert.equal(requests.length, count);
+
+  const next = await create(200);
+  assert.notEqual(next.id, first.id);
+  assert.equal((await board()).activeVersionId, next.id);
+  const { runIds: [id] } = await api("/api/messages", { token, body: { ...body, mentionMemberIds: [initial.adminMemberId] } });
+  const saved = await waitForQueue(token, ({ runs }) => runs.some((r) => r.id === id && r.status === "completed"), group);
+  assert.equal(saved.versionBindings[id], next.id);
+  for (const run of before.runs) assert.equal(saved.versionBindings[run.id], first.id);
+  console.log("Versions OK: one initial version, inherited review history, release lock, restart and manual creation");
+}
 
 try {
   await writeFile(passwordFile, password, { mode: 0o600 });
@@ -502,6 +564,7 @@ try {
   await checkDelivery(afterRestart, result);
   const executor = await checkRules(afterRestart);
   await checkRework(afterRestart, executor);
+  await checkProjectVersions(executor);
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

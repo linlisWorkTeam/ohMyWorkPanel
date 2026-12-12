@@ -260,6 +260,7 @@ export interface ReworkInfo {
 }
 
 export interface GroupState {
+  versionBindings?: Record<string, string>;
   reworks?: Record<string, ReworkInfo>;
   queue?: QueueState;
   group: Group;
@@ -408,6 +409,9 @@ export interface Wave {
 }
 
 export interface VersionBoard {
+  activeVersionId?: string | null;
+  conflictVersionIds?: string[];
+  canManage?: boolean;
   git: GitSnapshot;
   versions: ProjectVersion[];
   waves: Wave[];

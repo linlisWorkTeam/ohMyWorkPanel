@@ -1,3 +1,4 @@
+import { RunVersion } from "../workflow/VersionScope";
 import { useRef, useState } from "react";
 import { Badge, ButtonGroup, FormField, UiButton } from "../components/ui";
 import type { GroupState, Member, QueueAction, QueueItem } from "../types";
@@ -174,6 +175,7 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
             }} onDragEnd={() => { drag.current = null; }}>拖动排序</span>
           )}
         </div>
+        <RunVersion runId={runId} />
         {!item.reviewDecision && <p>{displayReply(item.instruction, () => undefined)}</p>}
         {!!item.conflictKeywords?.length && <>
           <p className="queue-error">命中冲突关键词 · {item.conflictKeywords.join("、")}</p>

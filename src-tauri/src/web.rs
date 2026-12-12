@@ -17,9 +17,9 @@ use tokio::sync::broadcast;
 use crate::adapters::runner::{RunnerWorkspace, WorkspaceUpdate};
 use crate::auth::Claims;
 use crate::db::{
-    create_feature_db, create_feature_task_db, create_roadmap_item_db, create_task_run,
-    delete_feature_db, delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks,
-    get_features, get_group as db_get_group, get_groups_for_user, get_members, get_messages_before,
+    create_feature_db, create_feature_task_db, create_roadmap_item_db, delete_feature_db,
+    delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks, get_features,
+    get_group as db_get_group, get_groups_for_user, get_members, get_messages_before,
     get_roadmap_items, get_roadmap_state_db, get_runs, get_settings_from, group_state, id,
     is_admin_user, mark_group_read, member_from_row, now, open_db, require_admin,
     require_group_access, update_feature_db, update_feature_task_db, update_group_workspace,
@@ -35,12 +35,13 @@ use crate::groups::{
 use crate::logger::{self, LogEntry, LogQuery};
 use crate::models::{
     CreateFeatureInput, CreateFeatureTaskInput, CreateRoadmapItemInput, Experience, Feature,
-    FeatureTask, Group, GroupState, Member, Message, PresetRole, RoadmapItem, RoadmapState,
-    RuntimeSettings, TaskRun, UpdateFeatureInput, UpdateFeatureTaskInput, UpdateRoadmapItemInput,
+    FeatureTask, Group, GroupState, Member, PresetRole, RoadmapItem, RoadmapState, RuntimeSettings,
+    TaskRun, UpdateFeatureInput, UpdateFeatureTaskInput, UpdateRoadmapItemInput,
 };
 use crate::ops;
 use crate::presence::PresenceRegistry;
 use crate::scheduler::{self, SchedulerState};
+use crate::workflow::access::Kickoff;
 // Helper to emit events to WebSocket clients
 fn web_emit(
     tx: &broadcast::Sender<String>,
@@ -2457,79 +2458,33 @@ async fn ops_drain_put_web(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-fn require_version_manager(
-    conn: &rusqlite::Connection,
-    user_id: &str,
-    group: &Group,
-) -> Result<(), (StatusCode, String)> {
-    if is_admin_user(conn, user_id).unwrap_or(false) {
-        return Ok(());
-    }
-    let linked: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM members WHERE id=?1 AND auth_user_id=?2 AND is_active=1",
-            params![group.owner_member_id, user_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if linked == 1 {
-        Ok(())
-    } else {
-        Err((StatusCode::FORBIDDEN, "仅群主或平台管理员可管理版本".into()))
+fn version_error(error: crate::workflow::access::Error) -> (StatusCode, String) {
+    use crate::workflow::access::Error;
+    match error {
+        Error::NotFound(e) => (StatusCode::NOT_FOUND, e),
+        Error::Denied(e) => (StatusCode::FORBIDDEN, e),
+        Error::Invalid(e) => (StatusCode::BAD_REQUEST, e),
+        Error::Storage(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+        Error::Kernel(e) => kernel_unavailable(e),
     }
 }
 
-fn kickoff_admin_run(
-    conn: &rusqlite::Connection,
-    state: &AppState,
-    group: &Group,
-    sender_member_id: &str,
-    content: String,
-) -> Result<String, (StatusCode, String)> {
-    let admin = group
-        .admin_member_id
-        .clone()
-        .ok_or((StatusCode::CONFLICT, "未设置管理员 Agent".into()))?;
-    let msg = Message {
-        id: id(),
-        group_id: group.id.clone(),
-        sender_member_id: sender_member_id.to_string(),
-        parent_run_id: None,
-        content: content.clone(),
-        status: "completed".into(),
-        created_at: now(),
-        has_thinking: false,
-        has_artifact: false,
-    };
-    conn.execute(
-        "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES(?1,?2,?3,NULL,?4,?5,?6)",
-        params![
-            msg.id,
-            msg.group_id,
-            msg.sender_member_id,
-            msg.content,
-            msg.status,
-            msg.created_at
-        ],
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO mentions(message_id,member_id) VALUES(?1,?2)",
-        params![msg.id, admin],
-    );
-    let rid = create_task_run(conn, &group.id, &msg.id, &admin, None, 0)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    web_emit(
-        &state.tx,
-        &group.id,
-        "message_created",
-        Some(&msg.id),
-        None,
-        Some("completed"),
-        None,
-    );
-    scheduler::schedule_group(state.sched.clone(), group.id.clone());
-    Ok(rid)
+fn versions<'a>(state: &'a AppState, claims: &'a Claims) -> crate::workflow::access::Versions<'a> {
+    crate::workflow::access::Versions {
+        path: &state.db_path,
+        user: Some(&claims.sub),
+    }
+}
+
+async fn select_current_version_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path((group_id, version_id)): Path<(String, String)>,
+) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
+    versions(&state, &claims)
+        .select(&group_id, &version_id)
+        .map(Json)
+        .map_err(version_error)
 }
 
 async fn version_board_web(
@@ -2537,16 +2492,10 @@ async fn version_board_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(group_id): Path<String>,
 ) -> Result<Json<crate::workflow::VersionBoard>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    // 优先走内核服务；未装载时回退自由函数。
-    let board = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .board(&state.db_path, &group);
-    board
+    versions(&state, &claims)
+        .board(&group_id)
         .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+        .map_err(version_error)
 }
 
 async fn create_version_web(
@@ -2554,15 +2503,10 @@ async fn create_version_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Json(input): Json<crate::workflow::CreateVersionInput>,
 ) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_group_access(&conn, &claims.sub, &input.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &input.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    // 优先走内核服务；未装载时回退自由函数。
-    let created = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .create_version(&state.db_path, &group, &input);
-    created.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    versions(&state, &claims)
+        .create(&input)
+        .map(Json)
+        .map_err(version_error)
 }
 
 async fn update_version_roadmap_web(
@@ -2571,17 +2515,10 @@ async fn update_version_roadmap_web(
     Path(version_id): Path<String>,
     Json(input): Json<crate::workflow::UpdateRoadmapInput>,
 ) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let v =
-        crate::workflow::get_version(&conn, &version_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &v.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &v.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    // 优先走内核服务；未装载时回退自由函数。
-    let updated = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .update_roadmap(&state.db_path, &version_id, &input);
-    updated.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    versions(&state, &claims)
+        .roadmap(&version_id, &input)
+        .map(Json)
+        .map_err(version_error)
 }
 
 #[derive(Deserialize)]
@@ -2596,35 +2533,14 @@ async fn start_ask_web(
     Path(version_id): Path<String>,
     Json(body): Json<StartAskBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let v0 =
-        crate::workflow::get_version(&conn, &version_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &v0.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &v0.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    let v = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .start_ask(&state.db_path, &group, &version_id)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let prompt = crate::workflow::build_ask_kickoff_prompt(&v);
-    let content = format!(
-        "@{} {}",
-        group
-            .admin_member_id
-            .as_ref()
-            .and_then(|aid| {
-                conn.query_row(
-                    "SELECT display_name FROM members WHERE id=?1",
-                    params![aid],
-                    |r| r.get::<_, String>(0),
-                )
-                .ok()
-            })
-            .unwrap_or_else(|| "管理员".into()),
-        prompt
-    );
-    let run_id = kickoff_admin_run(&conn, &state, &group, &body.sender_member_id, content)?;
-    Ok(Json(json!({ "version": v, "runId": run_id })))
+    versions(&state, &claims)
+        .kickoff(
+            &state.sched,
+            Kickoff::Ask(&version_id),
+            &body.sender_member_id,
+        )
+        .map(Json)
+        .map_err(version_error)
 }
 
 async fn cancel_ask_web(
@@ -2632,38 +2548,22 @@ async fn cancel_ask_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(version_id): Path<String>,
 ) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let v =
-        crate::workflow::get_version(&conn, &version_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &v.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &v.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    let cancelled = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .cancel_ask(&state.db_path, &version_id);
-    cancelled
+    versions(&state, &claims)
+        .cancel(&version_id, None)
         .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+        .map_err(version_error)
 }
 
 async fn approve_waves_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(version_id): Path<String>,
-    Json(mut input): Json<crate::workflow::ApproveWavesInput>,
+    Json(input): Json<crate::workflow::ApproveWavesInput>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let v =
-        crate::workflow::get_version(&conn, &version_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &v.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &v.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    if input.waves.is_empty() {
-        input.waves = crate::workflow::default_waves_from_roadmap(&v);
-    }
-    let (version, waves) = crate::workflow::approve_waves(&conn, &version_id, &input)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(json!({ "version": version, "waves": waves })))
+    versions(&state, &claims)
+        .approve(&version_id, None, input)
+        .map(Json)
+        .map_err(version_error)
 }
 
 #[derive(Deserialize)]
@@ -2678,38 +2578,14 @@ async fn play_wave_web(
     Path(wave_id): Path<String>,
     Json(body): Json<WavePlayBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let w0 = crate::workflow::get_wave(&conn, &wave_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &w0.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &w0.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    let w = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .play_wave(&state.db_path, &wave_id)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let v = crate::workflow::get_version(&conn, &w.version_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let prompt = crate::workflow::build_wave_kickoff_prompt(&v, &w);
-    let admin_name = group
-        .admin_member_id
-        .as_ref()
-        .and_then(|aid| {
-            conn.query_row(
-                "SELECT display_name FROM members WHERE id=?1",
-                params![aid],
-                |r| r.get::<_, String>(0),
-            )
-            .ok()
-        })
-        .unwrap_or_else(|| "管理员".into());
-    let run_id = kickoff_admin_run(
-        &conn,
-        &state,
-        &group,
-        &body.sender_member_id,
-        format!("@{admin_name} {prompt}"),
-    )?;
-    Ok(Json(json!({ "wave": w, "runId": run_id })))
+    versions(&state, &claims)
+        .kickoff(
+            &state.sched,
+            Kickoff::Wave(&wave_id),
+            &body.sender_member_id,
+        )
+        .map(Json)
+        .map_err(version_error)
 }
 
 async fn pause_wave_web(
@@ -2717,15 +2593,10 @@ async fn pause_wave_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(wave_id): Path<String>,
 ) -> Result<Json<crate::workflow::Wave>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let w0 = crate::workflow::get_wave(&conn, &wave_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &w0.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &w0.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    let paused = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .pause_wave(&state.db_path, &wave_id);
-    paused.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    versions(&state, &claims)
+        .pause_wave(&wave_id)
+        .map(Json)
+        .map_err(version_error)
 }
 
 async fn advance_wave_web(
@@ -2733,14 +2604,10 @@ async fn advance_wave_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(wave_id): Path<String>,
 ) -> Result<Json<crate::workflow::Wave>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let w0 = crate::workflow::get_wave(&conn, &wave_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &w0.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &w0.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    crate::workflow::advance_wave_phase(&conn, &wave_id)
+    versions(&state, &claims)
+        .advance(&wave_id)
         .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+        .map_err(version_error)
 }
 
 async fn play_version_web(
@@ -2749,40 +2616,14 @@ async fn play_version_web(
     Path(version_id): Path<String>,
     Json(body): Json<WavePlayBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let v =
-        crate::workflow::get_version(&conn, &version_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &v.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &v.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    let wave = crate::workflow::play_version_roadmap(&conn, &version_id)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    if let Some(w) = wave {
-        let v = crate::workflow::get_version(&conn, &w.version_id)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        let prompt = crate::workflow::build_wave_kickoff_prompt(&v, &w);
-        let admin_name = group
-            .admin_member_id
-            .as_ref()
-            .and_then(|aid| {
-                conn.query_row(
-                    "SELECT display_name FROM members WHERE id=?1",
-                    params![aid],
-                    |r| r.get::<_, String>(0),
-                )
-                .ok()
-            })
-            .unwrap_or_else(|| "管理员".into());
-        let run_id = kickoff_admin_run(
-            &conn,
-            &state,
-            &group,
+    versions(&state, &claims)
+        .kickoff(
+            &state.sched,
+            Kickoff::Play(&version_id),
             &body.sender_member_id,
-            format!("@{admin_name} {prompt}"),
-        )?;
-        return Ok(Json(json!({ "wave": w, "runId": run_id })));
-    }
-    Ok(Json(json!({ "wave": null, "status": "awaiting_release" })))
+        )
+        .map(Json)
+        .map_err(version_error)
 }
 
 async fn pause_version_web(
@@ -2790,15 +2631,10 @@ async fn pause_version_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(version_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let v =
-        crate::workflow::get_version(&conn, &version_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &v.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &v.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    crate::workflow::pause_version_roadmap(&conn, &version_id)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(json!({ "ok": true })))
+    versions(&state, &claims)
+        .pause(&version_id)
+        .map(Json)
+        .map_err(version_error)
 }
 
 #[derive(Deserialize)]
@@ -2813,17 +2649,10 @@ async fn release_version_web(
     Path(version_id): Path<String>,
     Json(body): Json<ReleaseBody>,
 ) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let v =
-        crate::workflow::get_version(&conn, &version_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &v.group_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &v.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_version_manager(&conn, &claims.sub, &group)?;
-    // 优先走内核服务；未装载时回退自由函数。
-    let released = crate::plugins::require_workflow_service()
-        .map_err(kernel_unavailable)?
-        .mark_released(&state.db_path, &version_id, body.git_tag);
-    released.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    versions(&state, &claims)
+        .release(&version_id, None, body.git_tag)
+        .map(Json)
+        .map_err(version_error)
 }
 
 async fn ops_job_web(
@@ -3244,6 +3073,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/groups/{group_id}/version-board",
             get(version_board_web),
         )
+        .route(
+            "/api/groups/{group_id}/versions/{version_id}/select",
+            post(select_current_version_web),
+        )
         .route("/api/project-versions", post(create_version_web))
         .route(
             "/api/project-versions/{version_id}/roadmap",
@@ -3605,6 +3438,233 @@ mod acl_tests {
             .unwrap();
         crate::db::insert_run_event(&conn, "other-fail", "queue_pending", "{}").unwrap();
         (file, state, conn)
+    }
+
+    async fn version_fixture() -> (NamedTempFile, Arc<AppState>, rusqlite::Connection) {
+        let fixture = queue_fixture().await;
+        fixture
+            .2
+            .execute_batch(
+                "INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+             VALUES ('v','g','v1','draft','planning',1,1)",
+            )
+            .unwrap();
+        fixture
+    }
+
+    #[tokio::test]
+    async fn version_kickoff_rejects_an_impersonated_sender_before_any_write() {
+        let (_file, state, conn) = version_fixture().await;
+        for sender in ["a", "sm", "am", ""] {
+            let error = start_ask_web(
+                State(state.clone()),
+                claims("u-owner", "owner"),
+                Path("v".into()),
+                Json(StartAskBody {
+                    sender_member_id: sender.into(),
+                }),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.0, StatusCode::FORBIDDEN);
+            assert_eq!(
+                crate::workflow::get_version(&conn, "v").unwrap().status,
+                "planning"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn version_kickoff_reverts_status_and_message_if_enqueue_fails() {
+        let (_file, state, conn) = version_fixture().await;
+        conn.execute_batch(
+            "CREATE TRIGGER fail_run BEFORE INSERT ON task_runs
+            BEGIN SELECT RAISE(ABORT,'enqueue failed'); END",
+        )
+        .unwrap();
+        let error = start_ask_web(
+            State(state),
+            claims("u-owner", "owner"),
+            Path("v".into()),
+            Json(StartAskBody {
+                sender_member_id: "om".into(),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.1.contains("enqueue failed"), "{error:?}");
+        assert_eq!(
+            crate::workflow::get_version(&conn, "v").unwrap().status,
+            "planning"
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM messages WHERE group_id='g'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn version_authorization_is_scoped_to_real_humans_across_transports() {
+        let (_file, state, conn) = version_fixture().await;
+        conn.execute_batch("UPDATE groups SET workspace_path='' WHERE id='g';
+          INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,group_kind)
+          VALUES('h','private','.','other',1,'project');
+          INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+          VALUES ('old','g','v2','draft','planning',2,2),('foreign','h','v3','draft','planning',1,1)").unwrap();
+        let desktop = crate::workflow::access::Versions {
+            path: &state.db_path,
+            user: None,
+        };
+        for id in ["a", "om", "am", "sm"] {
+            assert!(desktop.cancel("v", Some(id)).is_err());
+        }
+        for (who, allowed) in [("u-admin", true), ("u-owner", true), ("u-scoped", false)] {
+            let board =
+                version_board_web(State(state.clone()), claims(who, "me"), Path("g".into()))
+                    .await
+                    .unwrap()
+                    .0;
+            assert_eq!(board.can_manage, allowed);
+            assert!(board.active_version_id.is_none());
+            assert_eq!(board.conflict_version_ids.len(), 2);
+        }
+        for (user, version, status) in [
+            ("u-scoped", "v", StatusCode::FORBIDDEN),
+            ("u-alone", "v", StatusCode::FORBIDDEN),
+            ("u-owner", "foreign", StatusCode::BAD_REQUEST),
+            ("u-admin", "foreign", StatusCode::BAD_REQUEST),
+        ] {
+            let err = select_current_version_web(
+                State(state.clone()),
+                claims(user, "me"),
+                Path(("g".into(), version.into())),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.0, status);
+        }
+        let selected = select_current_version_web(
+            State(state.clone()),
+            claims("u-owner", "owner"),
+            Path(("g".into(), "v".into())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(selected.0.id, "v");
+        assert!(desktop.pause("old").is_err());
+        assert!(desktop.pause("v").is_ok());
+        let error = cancel_ask_web(
+            State(state.clone()),
+            claims("u-scoped", "scoped"),
+            Path("v".into()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.0, StatusCode::FORBIDDEN);
+        conn.execute("UPDATE members SET roster_hidden=1 WHERE id='om'", [])
+            .unwrap();
+        let error = cancel_ask_web(State(state), claims("u-owner", "owner"), Path("v".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn version_board_does_not_disclose_uninvited_projects_in_the_same_folder() {
+        let (_file, state, conn) = version_fixture().await;
+        let folder = tempfile::tempdir().unwrap();
+        conn.execute(
+            "UPDATE groups SET workspace_path=?1 WHERE id='g'",
+            [folder.path().to_str().unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,group_kind)
+          SELECT 'h','private',workspace_path,'other',1,'project' FROM groups WHERE id='g'",
+            [],
+        )
+        .unwrap();
+        for (who, expected) in [
+            ("u-scoped", vec![]),
+            ("u-owner", vec![]),
+            ("u-admin", vec!["private"]),
+        ] {
+            let board =
+                version_board_web(State(state.clone()), claims(who, "me"), Path("g".into()))
+                    .await
+                    .unwrap()
+                    .0;
+            assert_eq!(board.workspace_shared_with, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn version_kickoff_binds_ask_and_wave_and_prevents_premature_release() {
+        let (_file, state, conn) = version_fixture().await;
+        let actor = || claims("u-admin", "admin");
+        let id = || Path("v".to_string());
+        let ask = start_ask_web(
+            State(state.clone()),
+            actor(),
+            id(),
+            Json(StartAskBody {
+                sender_member_id: "am".into(),
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let ask = ask["runId"].as_str().unwrap();
+        assert_eq!(group_state(&conn, "g").unwrap().version_bindings[ask], "v");
+        conn.execute("UPDATE task_runs SET status='completed' WHERE id=?1", [ask])
+            .unwrap();
+        let _ = cancel_ask_web(State(state.clone()), actor(), id())
+            .await
+            .unwrap();
+        let _ = approve_waves_web(
+            State(state.clone()),
+            actor(),
+            id(),
+            Json(crate::workflow::ApproveWavesInput { waves: vec![] }),
+        )
+        .await
+        .unwrap();
+        let wave = play_version_web(
+            State(state.clone()),
+            actor(),
+            id(),
+            Json(WavePlayBody {
+                sender_member_id: "am".into(),
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let run = wave["runId"].as_str().unwrap();
+        assert_eq!(group_state(&conn, "g").unwrap().version_bindings[run], "v");
+        conn.execute(
+            "UPDATE project_versions SET status='awaiting_release' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        let err = release_version_web(
+            State(state),
+            actor(),
+            id(),
+            Json(ReleaseBody { git_tag: None }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            crate::workflow::get_version(&conn, "v").unwrap().status,
+            "awaiting_release"
+        );
     }
 
     #[tokio::test]

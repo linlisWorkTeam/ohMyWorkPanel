@@ -1,3 +1,4 @@
+import { RunVersion } from "../workflow/VersionScope";
 import { useState } from "react";
 import { LazyChannelPart, PhaseTrail } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
@@ -96,6 +97,7 @@ export function RunControls({ task, state, allowed, onAction, warningOnly = fals
   return (
     <section aria-label="正在执行">
       <h3>{agent} · {decision && "管理员决策 · "}{runPhase(task, state)}</h3>
+      <RunVersion runId={runId} />
       {warning}
       {failure}
       {allowed && actions}

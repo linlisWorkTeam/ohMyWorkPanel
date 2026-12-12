@@ -1,17 +1,18 @@
 //! 内置插件：版本 / Wave 工作流（P4 深水区）。
 //!
-//! 已收口：版本板读数 + 版本创建。其余写操作仍走既有 use case。
+//! 写操作复用入口鉴权时持有的事务，避免另开连接绕过版本锁。
 
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::db::{open_db, AppResult};
+use crate::db::AppResult;
 use crate::kernel::{Context, PluginManifest, PluginRegistry};
 use crate::models::Group;
 use crate::workflow::{
     board_for_group, cancel_ask, create_version, mark_released, pause_wave, play_wave, start_ask,
     update_roadmap, CreateVersionInput, ProjectVersion, UpdateRoadmapInput, VersionBoard, Wave,
 };
+use rusqlite::Connection;
 
 pub const ENTRY: &str = "builtin:workflow";
 pub const SERVICE_KEY: &str = "svc.workflow";
@@ -30,63 +31,56 @@ impl WorkflowService {
     /// 新建版本（有副作用的写用例）。
     pub fn create_version(
         &self,
-        db_path: &Path,
+        conn: &Connection,
         group: &Group,
         input: &CreateVersionInput,
     ) -> AppResult<ProjectVersion> {
-        let conn = open_db(db_path)?;
-        create_version(&conn, group, input)
+        create_version(conn, group, input)
     }
 
     /// 更新 Roadmap（What / Who / How / 一句话 / 名称）。
     pub fn update_roadmap(
         &self,
-        db_path: &Path,
+        conn: &Connection,
         version_id: &str,
         input: &UpdateRoadmapInput,
     ) -> AppResult<ProjectVersion> {
-        let conn = open_db(db_path)?;
-        update_roadmap(&conn, version_id, input)
+        update_roadmap(conn, version_id, input)
     }
 
     /// 播放 Wave（状态机写操作）。
-    pub fn play_wave(&self, db_path: &Path, wave_id: &str) -> AppResult<Wave> {
-        let conn = open_db(db_path)?;
-        play_wave(&conn, wave_id)
+    pub fn play_wave(&self, conn: &Connection, wave_id: &str) -> AppResult<Wave> {
+        play_wave(conn, wave_id)
     }
 
     /// 暂停 Wave。
-    pub fn pause_wave(&self, db_path: &Path, wave_id: &str) -> AppResult<Wave> {
-        let conn = open_db(db_path)?;
-        pause_wave(&conn, wave_id)
+    pub fn pause_wave(&self, conn: &Connection, wave_id: &str) -> AppResult<Wave> {
+        pause_wave(conn, wave_id)
     }
 
     /// 进入 Ask 模式。
     pub fn start_ask(
         &self,
-        db_path: &Path,
+        conn: &Connection,
         group: &Group,
         version_id: &str,
     ) -> AppResult<ProjectVersion> {
-        let conn = open_db(db_path)?;
-        start_ask(&conn, group, version_id)
+        start_ask(conn, group, version_id)
     }
 
     /// 取消 Ask。
-    pub fn cancel_ask(&self, db_path: &Path, version_id: &str) -> AppResult<ProjectVersion> {
-        let conn = open_db(db_path)?;
-        cancel_ask(&conn, version_id)
+    pub fn cancel_ask(&self, conn: &Connection, version_id: &str) -> AppResult<ProjectVersion> {
+        cancel_ask(conn, version_id)
     }
 
     /// 标记发布（可携带 Git tag）。
     pub fn mark_released(
         &self,
-        db_path: &Path,
+        conn: &Connection,
         version_id: &str,
         git_tag: Option<String>,
     ) -> AppResult<ProjectVersion> {
-        let conn = open_db(db_path)?;
-        mark_released(&conn, version_id, git_tag)
+        mark_released(conn, version_id, git_tag)
     }
 }
 
@@ -167,6 +161,7 @@ mod tests {
     #[test]
     fn service_creates_a_version_like_the_free_function() {
         let (file, mut group) = group_db();
+        let conn = open_db(file.path()).unwrap();
         group.admin_member_id = Some("m-agent".into());
         let mut registry = PluginRegistry::new();
         register(&mut registry);
@@ -184,7 +179,7 @@ mod tests {
             mode: Some("create".into()),
         };
 
-        let via_service = service.create_version(file.path(), &group, &input).unwrap();
+        let via_service = service.create_version(&conn, &group, &input).unwrap();
         assert_eq!(via_service.status, "planning");
         assert_eq!(via_service.kind, "draft");
         assert_eq!(via_service.name, "v-next");
@@ -200,6 +195,7 @@ mod tests {
     #[test]
     fn service_updates_roadmap_like_the_free_function() {
         let (file, mut group) = group_db();
+        let conn = open_db(file.path()).unwrap();
         group.admin_member_id = Some("m-agent".into());
         let mut registry = PluginRegistry::new();
         register(&mut registry);
@@ -208,7 +204,7 @@ mod tests {
         let service = from_context(&ctx).unwrap();
         let created = service
             .create_version(
-                file.path(),
+                &conn,
                 &group,
                 &CreateVersionInput {
                     group_id: "g".into(),
@@ -225,7 +221,7 @@ mod tests {
 
         let updated = service
             .update_roadmap(
-                file.path(),
+                &conn,
                 &created.id,
                 &UpdateRoadmapInput {
                     what: Some("做版本页".into()),
@@ -253,6 +249,7 @@ mod tests {
     #[test]
     fn service_plays_and_pauses_a_wave() {
         let (file, mut group) = group_db();
+        let conn = open_db(file.path()).unwrap();
         group.admin_member_id = Some("m-agent".into());
         let mut registry = PluginRegistry::new();
         register(&mut registry);
@@ -261,7 +258,7 @@ mod tests {
         let service = from_context(&ctx).unwrap();
         let version = service
             .create_version(
-                file.path(),
+                &conn,
                 &group,
                 &CreateVersionInput {
                     group_id: "g".into(),
@@ -276,7 +273,6 @@ mod tests {
             )
             .unwrap();
         {
-            let conn = open_db(file.path()).unwrap();
             conn.execute(
                 "INSERT INTO waves (id, version_id, group_id, idx, title, status, phase, phase_cursor, play_state, summary, created_at, updated_at)
                  VALUES ('w1', ?1, 'g', 0, 'Wave1', 'idle', 'assign', 'assign', 'idle', '', 1, 1)",
@@ -285,11 +281,11 @@ mod tests {
             .unwrap();
         }
 
-        let playing = service.play_wave(file.path(), "w1").unwrap();
+        let playing = service.play_wave(&conn, "w1").unwrap();
         assert_eq!(playing.status, "running");
         assert_eq!(playing.play_state, "playing");
 
-        let paused = service.pause_wave(file.path(), "w1").unwrap();
+        let paused = service.pause_wave(&conn, "w1").unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.play_state, "paused");
     }
@@ -297,6 +293,7 @@ mod tests {
     #[test]
     fn service_starts_and_cancels_ask() {
         let (file, mut group) = group_db();
+        let conn = open_db(file.path()).unwrap();
         group.admin_member_id = Some("m-agent".into());
         let mut registry = PluginRegistry::new();
         register(&mut registry);
@@ -305,7 +302,7 @@ mod tests {
         let service = from_context(&ctx).unwrap();
         let version = service
             .create_version(
-                file.path(),
+                &conn,
                 &group,
                 &CreateVersionInput {
                     group_id: "g".into(),
@@ -320,7 +317,7 @@ mod tests {
             )
             .unwrap();
 
-        let asking = service.start_ask(file.path(), &group, &version.id).unwrap();
+        let asking = service.start_ask(&conn, &group, &version.id).unwrap();
         assert_eq!(asking.status, "asking");
         assert_eq!(
             service
@@ -330,7 +327,7 @@ mod tests {
             Some(version.id.clone())
         );
 
-        let cancelled = service.cancel_ask(file.path(), &version.id).unwrap();
+        let cancelled = service.cancel_ask(&conn, &version.id).unwrap();
         assert_eq!(cancelled.status, "planning");
         assert!(service
             .board(file.path(), &group)
@@ -342,6 +339,7 @@ mod tests {
     #[test]
     fn service_marks_a_version_released() {
         let (file, mut group) = group_db();
+        let conn = open_db(file.path()).unwrap();
         group.admin_member_id = Some("m-agent".into());
         let mut registry = PluginRegistry::new();
         register(&mut registry);
@@ -350,7 +348,7 @@ mod tests {
         let service = from_context(&ctx).unwrap();
         let version = service
             .create_version(
-                file.path(),
+                &conn,
                 &group,
                 &CreateVersionInput {
                     group_id: "g".into(),
@@ -365,8 +363,13 @@ mod tests {
             )
             .unwrap();
 
+        conn.execute(
+            "UPDATE project_versions SET status='awaiting_release' WHERE id=?1",
+            [&version.id],
+        )
+        .unwrap();
         let released = service
-            .mark_released(file.path(), &version.id, Some("v9.9.9".into()))
+            .mark_released(&conn, &version.id, Some("v9.9.9".into()))
             .unwrap();
 
         assert_eq!(released.status, "released");

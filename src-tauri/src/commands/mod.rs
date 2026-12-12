@@ -1,10 +1,10 @@
 use crate::adapters::AdapterKind;
 use crate::db::{
     assert_member_mutable, create_feature_db, create_feature_task_db, create_roadmap_item_db,
-    create_task_run, delete_experience as delete_experience_db, delete_feature_db,
-    delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks, get_features, get_group,
-    get_groups, get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id,
-    member_from_row, now, open_db, query_experiences as query_experiences_db, run_from_row,
+    delete_experience as delete_experience_db, delete_feature_db, delete_feature_task_db,
+    delete_roadmap_item_db, get_feature_tasks, get_features, get_group, get_groups,
+    get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id, member_from_row,
+    now, open_db, query_experiences as query_experiences_db, run_from_row,
     save_experience as save_experience_db, update_feature_db, update_feature_task_db,
     update_roadmap_item_db, AppResult,
 };
@@ -18,7 +18,7 @@ use crate::logger::{self, LogEntry, LogQuery};
 use crate::models::{
     AddMemberInput, Bootstrap, ChatEvent, CreateFeatureInput, CreateFeatureTaskInput,
     CreateGroupInput, CreateRoadmapItemInput, Experience, Feature, FeatureTask, GroupState, Member,
-    Message, PresetRole, RoadmapItem, RoadmapState, RuntimeSettings, SendResult, TaskRun,
+    PresetRole, RoadmapItem, RoadmapState, RuntimeSettings, SendResult, TaskRun,
     UpdateFeatureInput, UpdateFeatureTaskInput, UpdateRoadmapItemInput,
 };
 use crate::scheduler::{schedule_group, SchedulerState};
@@ -290,100 +290,3 @@ const DEFAULT_MANIFEST_CANDIDATES: [&str; 2] = [
 // ============================================================================
 // 版本 / Wave 工作流（Desktop 桥——与 web handler 同语义；桌面为单机无登录）
 // ============================================================================
-
-/// 桌面版版本管理权限：发送者须为本群活跃成员，且为群主或管理员成员。
-fn require_desktop_version_manager(
-    conn: &rusqlite::Connection,
-    group: &crate::models::Group,
-    sender_member_id: &str,
-) -> AppResult<()> {
-    let count: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM members WHERE id=?1 AND group_id=?2 AND is_active=1",
-            params![sender_member_id, group.id],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if count != 1 {
-        return Err("发送者不是本群活跃成员。".into());
-    }
-    let is_manager = group.owner_member_id == sender_member_id
-        || group.admin_member_id.as_deref() == Some(sender_member_id);
-    if !is_manager {
-        return Err("仅群主或管理员可管理版本".into());
-    }
-    Ok(())
-}
-
-/// 桌面版：以群管理员 Agent 发起一次 kickoff 任务（消息 + mention + run + 调度）。
-fn kickoff_admin_run_desktop(
-    conn: &rusqlite::Connection,
-    state: &AppState,
-    app: &AppHandle,
-    group: &crate::models::Group,
-    sender_member_id: &str,
-    content: String,
-) -> AppResult<String> {
-    let admin = group
-        .admin_member_id
-        .clone()
-        .ok_or_else(|| "未设置管理员 Agent".to_string())?;
-    let msg = Message {
-        id: id(),
-        group_id: group.id.clone(),
-        sender_member_id: sender_member_id.to_string(),
-        parent_run_id: None,
-        content,
-        status: "completed".into(),
-        created_at: now(),
-        has_thinking: false,
-        has_artifact: false,
-    };
-    conn.execute(
-        "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES(?1,?2,?3,NULL,?4,?5,?6)",
-        params![msg.id, msg.group_id, msg.sender_member_id, msg.content, msg.status, msg.created_at],
-    )
-    .map_err(|e| e.to_string())?;
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO mentions(message_id,member_id) VALUES(?1,?2)",
-        params![msg.id, admin],
-    );
-    let rid = create_task_run(conn, &group.id, &msg.id, &admin, None, 0)?;
-    let _ = app.emit(
-        "chat-event",
-        ChatEvent {
-            kind: "message_created".into(),
-            group_id: group.id.clone(),
-            run_id: None,
-            message_id: Some(msg.id),
-            delta: None,
-            status: Some("completed".into()),
-            error: None,
-            channel: None,
-            replace: None,
-            phase: None,
-            elapsed_ms: None,
-            total_ms: None,
-            seq: None,
-            delta_count: None,
-            rss_mib: None,
-        },
-    );
-    schedule_group(to_scheduler(state, app), group.id.clone());
-    Ok(rid)
-}
-
-fn admin_display_name(conn: &rusqlite::Connection, group: &crate::models::Group) -> String {
-    group
-        .admin_member_id
-        .as_ref()
-        .and_then(|aid| {
-            conn.query_row(
-                "SELECT display_name FROM members WHERE id=?1",
-                params![aid],
-                |r| r.get::<_, String>(0),
-            )
-            .ok()
-        })
-        .unwrap_or_else(|| "管理员".into())
-}
