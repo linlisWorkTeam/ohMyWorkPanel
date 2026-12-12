@@ -10,6 +10,8 @@ use std::collections::HashMap;
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_activity: Option<String>,
     pub running: Option<super::run_control::Running>,
     #[serde(default)]
     pub append_history: HashMap<String, Vec<String>>,
@@ -135,6 +137,7 @@ fn save_order(conn: &Connection, group: &str, items: &[QueueItem]) -> AppResult<
 
 pub(crate) fn snapshot(conn: &Connection, group_id: &str) -> AppResult<QueueState> {
     let mut state = load(conn, group_id, true)?;
+    state.git_activity = db::get_setting_str(conn, &format!("group.git.activity.{group_id}"))?;
     state.running = super::run_control::running(conn, group_id)?;
     // Match the task window used in group_state, including retries whose
     // user message is older than the visible message window.
@@ -278,7 +281,14 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
     Ok(state)
 }
 
+pub(super) fn paused(c: &Connection, group: &str) -> AppResult<bool> {
+    Ok(!load(c, group, false)?.pending.is_empty())
+}
+
 pub(crate) fn next(conn: &Connection, group_id: &str) -> AppResult<Option<(String, String)>> {
+    if super::git_actions::blocked(conn, group_id)? {
+        return Ok(None);
+    }
     // A paused Wave stays visible and editable. Apply the same predicate
     // to ordinary FIFO and priority jumps, without blocking the rest of the group.
     const RUNNABLE: &str = "FROM task_runs t WHERE t.group_id=?1 AND t.status='queued'

@@ -2,7 +2,7 @@
 // Uses fetch() + WebSocket instead of Tauri invoke().
 import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
 import type {
-  AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
+  AddMemberResult, AgentGitDecision, AgentGitView, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
   RoadmapItem, Feature, FeatureTask, RoadmapState, RoadmapOrchestration,
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
@@ -283,6 +283,12 @@ export const api = {
   getRunDelivery: (runId: string) =>
     apiFetch<import("./types").RunDelivery>(`/api/runs/${encodeURIComponent(runId)}/delivery`, { method: "GET" }),
 
+  listAgentGitActions: (groupId: string) =>
+    apiFetch<AgentGitView>(`/api/groups/${encodeURIComponent(groupId)}/git-actions`, { method: "GET" }),
+  decideAgentGitAction: (groupId: string, id: string, decision: AgentGitDecision) =>
+    apiFetch<AgentGitView>(`/api/groups/${encodeURIComponent(groupId)}/git-actions/${encodeURIComponent(id)}`, {
+      method: "POST", body: JSON.stringify({ decision }),
+    }),
   queueAction: (input: QueueAction) =>
     apiFetch<string | null>(`/api/groups/${encodeURIComponent(input.groupId)}/queue`, {
       method: "POST",

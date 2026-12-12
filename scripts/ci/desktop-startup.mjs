@@ -33,6 +33,8 @@ try {
   let reopenedProject;
   const projectRequests = [];
   const queueActions = [];
+  let gitOps;
+  const gitDecisions = [];
   const queueItem = (runId, instruction, error = null) => ({
     runId, instruction, agentMemberId: "Codex", requesterMemberId: "owner", error, priority: false,
   });
@@ -246,6 +248,28 @@ try {
         return { ...args, text: "工具日志：已读取项目目录" };
       case "get_run_phases":
         return [{ phase: "streaming", note: "开始流式输出", createdAt: 2 }];
+      case "list_agent_git_actions": {
+        assert.ok(gitOps, "No list request for a group without Git activity");
+        assert.deepEqual(args, { groupId: reopenedProject.group.id });
+        return gitOps;
+      }
+      case "decide_agent_git_action": {
+        const { id, decision } = args;
+        assert.deepEqual(args, { groupId: reopenedProject.group.id, id, decision });
+        gitDecisions.push(args);
+        if (!gitOps.canManage) throw new Error("管理权限已撤回");
+        const item = gitOps.items.find(action => action.id === id);
+        assert.equal(item.status, "failed");
+        if (decision === "retry") {
+          assert.ok(item.canRetry);
+          item.status = "queued";
+        } else {
+          assert.equal(decision, "skip");
+          item.status = "skipped";
+        }
+        item.reason = "";
+        return gitOps;
+      }
       case "queue_action": {
         const input = args.input;
         const queue = createdStates.get(input.groupId).queue;
@@ -1084,10 +1108,10 @@ try {
     assert.ok(await bubbles.filter({ hasText: "当前进度 active" }).isVisible(), "Show the running task in chat");
     await page.evaluate(groupId => window.emitChat({
       groupId, kind: "message_delta", runId: "active", messageId: "output-active", channel: "final",
-      delta: '，已校验\n!delivery {"files":["not-for-chat"]}\n!version {"name":"next","reason":"hidden"}\n!ask {"question":"hidden"}\n!roadmap {"what":"hidden"}\n!wave-plan {"title":"hidden"}\n!wave-check {"decision":"hidden"}\n!precheck {"decision":"hidden"}',
+      delta: '，已校验\n!delivery {"files":["not-for-chat"]}\n!version {"name":"next","reason":"hidden"}\n!ask {"question":"hidden"}\n!roadmap {"what":"hidden"}\n!wave-plan {"title":"hidden"}\n!wave-check {"decision":"hidden"}\n!precheck {"decision":"hidden"}\n!git {"action":"diff"}',
     }), groupId);
     await bubbles.filter({ hasText: "当前进度 active，已校验" }).waitFor();
-    assert.doesNotMatch(await page.locator("body").innerText(), /!(delivery|version|ask|roadmap|wave-plan|wave-check|precheck)/);
+    assert.doesNotMatch(await page.locator("body").innerText(), /!(delivery|version|ask|roadmap|wave-plan|wave-check|precheck|git)/);
     reopenedProject.messages.at(-1).content += "，已校验";
     assert.equal(await bar.getByRole("alert").count(), 0);
     const warn = async id => {
@@ -2099,6 +2123,95 @@ try {
       "commit", "confirm_git_release", "recover_git_release", "commit", "commit", "confirm_git_release",
     ]);
     await goChat();
+    // B20b. Git activity remains discoverable when the ordinary task queue is empty.
+    const gitStartAt = gitDecisions.length;
+    const beforeGitQueue = queueActions.length;
+    const op = (action, status, fields) => ({
+      id: "op-" + action, runId: "run-" + action, agentMemberId: "Codex", createdAt: 1,
+      action, status, reason: "", canRetry: false, ...fields,
+    });
+    const failedCommit = op("commit", "failed", { reason: "暂存基线已更新", canRetry: true });
+    const log = op("log", "queued");
+    gitOps = { canManage: false, items: [
+      failedCommit, log, op("status", "completed"), op("diff", "completed", { result: "private-diff-bytes" }),
+    ] };
+    reopenedProject.queue = { pending: [], waiting: [] };
+    const signalGit = async revision => {
+      reopenedProject.queue.gitActivity = revision;
+      await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+    };
+    await signalGit("one");
+    await bar.getByText(/Git 操作待处理/).waitFor();
+    const gitReads = () => calls.filter(name => name === "list_agent_git_actions").length;
+    const beforeSameSignal = gitReads();
+    await holdNextGroupState(groupId);
+    await signalGit("one");
+    await waitForHeldResponse();
+    await releaseResponse();
+    assert.equal(gitReads(), beforeSameSignal, "Refreshing an unchanged group cannot amplify Git list requests");
+    await manage.click();
+    const gitList = queue.getByRole("region", { name: "Agent Git 操作" });
+    const gitRetry = gitList.getByRole("button", { name: "重试操作", exact: true });
+    const gitSkip = gitList.getByRole("button", { name: "跳过操作", exact: true });
+    await gitList.getByText("暂存基线已更新", { exact: true }).waitFor();
+    const showGitHistory = gitList.locator("summary").filter({ hasText: "操作历史" });
+    await showGitHistory.click();
+    await row("查看差异").filter({ hasText: "已完成" }).waitFor();
+    assert.doesNotMatch(await gitList.innerText(), /private-diff-bytes|run-commit|op-commit/);
+    assert.equal(await gitRetry.count(), 0);
+    assert.equal(await gitSkip.count(), 0);
+    gitOps.canManage = true;
+    await holdResponse("list_agent_git_actions", groupId);
+    await signalGit("two");
+    await waitForHeldResponse();
+    gitOps.canManage = false;
+    failedCommit.reason = "最新状态仅查看";
+    await signalGit("three");
+    await gitList.getByText("最新状态仅查看", { exact: true }).waitFor();
+    await releaseResponse();
+    assert.equal(await gitRetry.count(), 0, "Stale management rights must not replace the fresh read-only response");
+    gitOps.canManage = true;
+    await signalGit("four");
+    await gitRetry.waitFor();
+    if (!legacy) {
+      assert.ok(await gitList.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await gitRetry.evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    }
+    gitOps.canManage = false;
+    await gitRetry.click();
+    await queue.getByRole("alert").filter({ hasText: "管理权限已撤回" }).waitFor();
+    assert.equal(await gitRetry.count(), 0, "Do not leave stale retry controls after a rejected decision");
+    gitOps.canManage = true;
+    await signalGit("five");
+    await holdResponse("decide_agent_git_action", groupId);
+    await gitRetry.click();
+    await waitForHeldResponse();
+    assert.ok(await gitRetry.evaluateAll(elements => elements.every(button => button.disabled)));
+    await releaseResponse();
+    await row("提交暂存内容").filter({ hasText: "等待执行" }).waitFor();
+    log.status = "completed";
+    failedCommit.status = "running";
+    await signalGit("six");
+    await row("提交暂存内容").filter({ hasText: "执行中" }).waitFor();
+    failedCommit.status = "completed";
+    gitOps.items.unshift(op("branch", "failed", { reason: "分支结果待核对" }));
+    reopenedProject.queue.waiting = [queueItem("normal-wait", "仍在排队")];
+    await signalGit("seven");
+    await row("创建本地分支").filter({ hasText: "分支结果待核对" }).waitFor();
+    await row("仍在排队").waitFor();
+    assert.equal(await gitRetry.count(), 0, "Never expose retry for uncertain writes");
+    await gitSkip.click();
+    await showGitHistory.filter({ hasText: "5" }).click();
+    await row("创建本地分支").filter({ hasText: "已跳过" }).waitFor();
+    assert.deepEqual(gitDecisions.slice(gitStartAt), [
+      { groupId, id: "op-commit", decision: "retry" }, { groupId, id: "op-commit", decision: "retry" },
+      { groupId, id: "op-branch", decision: "skip" },
+    ]);
+    assert.equal(queueActions.length, beforeGitQueue);
+    await queue.getByRole("button", { name: "关闭弹窗" }).click();
+    await queue.waitFor({ state: "hidden" });
+    gitOps = undefined;
+    delete reopenedProject.queue;
     versionBoard = undefined;
     delete reopenedProject.versionBindings;
     reopenedProject.runs = [];
@@ -2124,7 +2237,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery and panel-only publication in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication and Agent Git decisions in both layouts");
 } finally {
   await browser.close();
 }

@@ -5,6 +5,7 @@
 use super::*;
 use crate::groups::{
     dispatch::{Dispatch, SendError},
+    git_actions,
     queue::QueueAction,
     queue_access, waiting,
 };
@@ -51,6 +52,36 @@ fn dispatch_error(err: SendError) -> String {
         | SendError::Missing(e)
         | SendError::Storage(e) => e,
     }
+}
+
+#[tauri::command]
+pub async fn list_agent_git_actions(
+    group_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<git_actions::View> {
+    git_actions::list(&open_db(&state.db_path)?, &group_id, None).map_err(dispatch_error)
+}
+
+#[tauri::command]
+pub async fn decide_agent_git_action(
+    group_id: String,
+    id: String,
+    decision: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<git_actions::View> {
+    let view = git_actions::decide(
+        &mut open_db(&state.db_path)?,
+        &group_id,
+        None,
+        &id,
+        &decision,
+    )
+    .map_err(dispatch_error)?;
+    let sched = to_scheduler(state.inner(), &app);
+    crate::scheduler::emit(&sched, ChatEvent::bare("refresh", &group_id));
+    schedule_group(sched, group_id);
+    Ok(view)
 }
 
 #[tauri::command]

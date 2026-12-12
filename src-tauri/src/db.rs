@@ -698,6 +698,7 @@ pub fn project_message_for_client(mut message: Message) -> Message {
         && message.status == "completed"
         && (message.content.contains("!handoff")
             || message.content.contains("!delivery")
+            || message.content.contains("!git ")
             || message.content.contains("!version")
             || message.content.contains("!ask ")
             || message.content.contains("!roadmap ")

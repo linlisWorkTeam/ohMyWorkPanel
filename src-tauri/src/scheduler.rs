@@ -161,7 +161,7 @@ fn claim_next_run(
     conn: &mut rusqlite::Connection,
     group_id: &str,
 ) -> AppResult<Option<(String, String)>> {
-    try_claim_next(conn, group_id, &mut false)
+    try_claim_next(conn, group_id, &mut false, None)
 }
 
 /// Serialize only the claim, never the agent execution. A simultaneous wakeup
@@ -170,6 +170,7 @@ fn try_claim_next(
     conn: &mut rusqlite::Connection,
     group_id: &str,
     blocked: &mut bool,
+    web: Option<bool>,
 ) -> AppResult<Option<(String, String)>> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -192,6 +193,11 @@ fn try_claim_next(
         }
         *blocked = true;
     };
+    if let Some(web) = web {
+        if !crate::groups::git_actions::matches_mode(&tx, &run_id, web)? {
+            return Ok(None);
+        }
+    }
     if !crate::groups::rule_conflicts::prepare(&tx, group_id, &run_id)? {
         tx.commit().map_err(|e| e.to_string())?;
         *blocked = true;
@@ -226,6 +232,11 @@ fn try_claim_next(
 }
 
 pub fn schedule_group(state: SchedulerState, group_id: String) {
+    use crate::groups::git_actions;
+    enum Work {
+        Git(Box<git_actions::Job>),
+        Agent(String, String),
+    }
     // A cancel can commit while the old worker is still draining. Mark the
     // group occupied through the worker's return, then always wake it again.
     let mut blocked = false;
@@ -237,7 +248,20 @@ pub fn schedule_group(state: SchedulerState, group_id: String) {
         if occupied.contains(&group_id) {
             return Ok(None);
         }
-        let next = try_claim_next(&mut open_db(&state.db_path)?, &group_id, &mut blocked)?;
+        let mut c = open_db(&state.db_path)?;
+        let next = if let Some(job) =
+            git_actions::claim(&mut c, &group_id, web_sender(&state).is_some())?
+        {
+            Some(Work::Git(Box::new(job)))
+        } else {
+            try_claim_next(
+                &mut c,
+                &group_id,
+                &mut blocked,
+                Some(web_sender(&state).is_some()),
+            )?
+            .map(|(run, message)| Work::Agent(run, message))
+        };
         if next.is_some() {
             occupied.insert(group_id.clone());
         }
@@ -246,7 +270,24 @@ pub fn schedule_group(state: SchedulerState, group_id: String) {
     match claim {
         Ok(None) if blocked => emit(&state, ChatEvent::bare("refresh", &group_id)),
         Ok(None) => {}
-        Ok(Some((run_id, message_id))) => {
+        Ok(Some(Work::Git(job))) => {
+            emit(&state, ChatEvent::bare("refresh", &group_id));
+            tokio::spawn(async move {
+                let result = git_actions::execute(&state.db_path, *job).await;
+                if let Ok(mut occupied) = state.scheduling_groups.lock() {
+                    occupied.remove(&group_id);
+                }
+                emit(&state, ChatEvent::bare("refresh", &group_id));
+                if result.is_ok() {
+                    schedule_group(state, group_id);
+                } else {
+                    let mut error = ChatEvent::bare("scheduler_error", &group_id);
+                    error.error = Some("保存 Git 操作状态失败，重启后请核对。".into());
+                    emit(&state, error);
+                }
+            });
+        }
+        Ok(Some(Work::Agent(run_id, message_id))) => {
             emit(
                 &state,
                 ChatEvent {
@@ -730,6 +771,10 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         String::new()
     };
+    let git = crate::groups::git_actions::prompt(&conn, &run, web_sender(state).is_some())?;
+    if let Some((text, _)) = &git {
+        collaboration_instructions.push_str(text);
+    }
     let inheritance = crate::workflow::inheritance::context(&conn, &run)?;
     if let Some(summary) = &inheritance {
         collaboration_instructions.push_str(summary);
@@ -942,7 +987,10 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         root_task: root,
         collaboration_instructions,
         has_handoff: handoff.is_some(),
-        continued: continuation.is_some() || original.is_some() || omit_ambient,
+        continued: continuation.is_some()
+            || original.is_some()
+            || omit_ambient
+            || git.is_some_and(|(_, private)| private),
         context_ledger,
     })
 }

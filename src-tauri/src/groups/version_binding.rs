@@ -66,6 +66,7 @@ pub(crate) fn inherit(conn: &Connection, source: &str, target: &str) -> AppResul
 }
 
 pub(crate) fn ensure_settled(conn: &Connection, version_id: &str) -> AppResult<()> {
+    super::git_actions::ensure_settled(conn, version_id)?;
     // Non-binding events can contain plain text, including restart reasons.
     // A broken binding must block publication only in the affected group.
     let sql = "SELECT bound.id IS NULL

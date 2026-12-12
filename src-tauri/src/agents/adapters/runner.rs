@@ -285,7 +285,21 @@ impl RunnerWorkspace {
         self.launch(Path::new("/usr/bin/git"), Access::GitRead)
     }
 
+    pub(crate) fn git_view_command(&self, view: &Path) -> AppResult<Command> {
+        let view = File::open(view).map_err(|_| "无法打开临时 Git 目录。")?;
+        self.launch_with_view(Path::new("/usr/bin/git"), Access::GitRead, Some(view))
+    }
+
     fn launch(&self, executable: &Path, access: Access) -> AppResult<Command> {
+        self.launch_with_view(executable, access, None)
+    }
+
+    fn launch_with_view(
+        &self,
+        executable: &Path,
+        access: Access,
+        view: Option<File>,
+    ) -> AppResult<Command> {
         // SAFETY: these POSIX calls take no pointers and have no preconditions.
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
         let mut cmd = if uid == 0 {
@@ -304,12 +318,15 @@ impl RunnerWorkspace {
 
         let workspace = self.directory.try_clone().map_err(|e| e.to_string())?;
         let workspace_fd = workspace.as_raw_fd().to_string();
-        // SAFETY: the child only clears CLOEXEC on the captured directory FD.
-        // Bubblewrap consumes and closes it before starting the adapter.
+        let view_fd = view.as_ref().map(|file| file.as_raw_fd().to_string());
+        // SAFETY: the child only clears CLOEXEC on captured directory FDs.
+        // Bubblewrap consumes and closes them before starting the executable.
         unsafe {
             cmd.pre_exec(move || {
-                if libc::fcntl(workspace.as_raw_fd(), libc::F_SETFD, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
+                for directory in std::iter::once(&workspace).chain(view.iter()) {
+                    if libc::fcntl(directory.as_raw_fd(), libc::F_SETFD, 0) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });
@@ -352,8 +369,11 @@ impl RunnerWorkspace {
                 },
                 &workspace_fd,
                 SANDBOX_WORKSPACE,
-            ])
-            .args(["--chdir", SANDBOX_WORKSPACE])
+            ]);
+        if let Some(fd) = view_fd {
+            cmd.args(["--ro-bind-fd", &fd, "/git-view"]);
+        }
+        cmd.args(["--chdir", SANDBOX_WORKSPACE])
             .args(["--setenv", "HOME", "/tmp/runner-home"])
             .args(["--setenv", "PATH", TOOL_PATH])
             .args(["--setenv", "LANG", "C.UTF-8"])
@@ -411,6 +431,10 @@ impl RunnerWorkspace {
         Err("Web 本地 CLI Runner 需要 Linux。".into())
     }
 
+    pub(crate) fn git_view_command(&self, _: &Path) -> AppResult<Command> {
+        Err("Web 本地 CLI Runner 需要 Linux。".into())
+    }
+
     pub(crate) fn command(&self, _: &Path) -> AppResult<Command> {
         Err("Web 本地 CLI Runner 需要 Linux。".into())
     }
@@ -446,6 +470,13 @@ mod tests {
         assert!(!args.contains(&"--bind-fd"));
         assert!(!args.contains(&"--share-net"));
         assert_eq!(args.last(), Some(&"/usr/bin/git"));
+
+        let view = tempfile::tempdir().unwrap();
+        let cmd = runner.git_view_command(view.path()).unwrap();
+        let args: Vec<_> = cmd.as_std().get_args().filter_map(|s| s.to_str()).collect();
+        assert_eq!(args.iter().filter(|s| **s == "--ro-bind-fd").count(), 2);
+        assert!(args.contains(&"/git-view"));
+        assert!(!args.contains(&"--bind-fd") && !args.contains(&"--share-net"));
 
         fs::create_dir(workspace.join(".git")).unwrap();
         let (store, meta) = runner.into_git_store().unwrap();
@@ -690,6 +721,60 @@ Path('/workspace/owned').touch()
             .await
             .unwrap();
         assert_eq!(git_local::head(&g, &db, true, &snapshot).await.unwrap(), id);
+        // The Agent uses the same Web grant. Its worktree comparison gets
+        // no filters, and the only writable mount for branch creation is Git.
+        use git_local::agent::{self, Request};
+        fs::write(selected.join(".gitattributes"), "*.txt filter=blocked\n").unwrap();
+        fs::write(selected.join("local-only.txt"), "must-not-appear").unwrap();
+        for args in [
+            ["filter.blocked.clean", "exit 1"],
+            ["filter.blocked.required", "true"],
+        ] {
+            assert!(runner
+                .command(Path::new("/usr/bin/git"))
+                .unwrap()
+                .arg("config")
+                .args(args)
+                .status()
+                .await
+                .unwrap()
+                .success());
+        }
+        let index = fs::read(selected.join(".git/index")).unwrap();
+        for (req, expect) in [
+            (Request::Status, "local-only.txt"),
+            (Request::Diff, "+unstaged"),
+            (Request::Log, "release: offline"),
+            (
+                Request::Branch {
+                    name: "topic/demo".into(),
+                },
+                "topic/demo",
+            ),
+        ] {
+            let p = agent::prepare(&g, &db, true, &req).await.unwrap();
+            let result = agent::apply(&g, &db, true, &p, || Ok(())).await.unwrap();
+            assert!(result.contains(expect) && !result.contains("must-not-appear"));
+            if req.writes() {
+                assert_eq!(
+                    agent::reconcile(&g, &db, true, &p).await.unwrap(),
+                    Some(result)
+                );
+            }
+        }
+        assert_eq!(fs::read(selected.join(".git/index")).unwrap(), index);
+        assert_eq!(
+            fs::read_to_string(selected.join(".git/refs/heads/topic/demo"))
+                .unwrap()
+                .trim(),
+            id
+        );
+        assert_eq!(
+            fs::read_to_string(selected.join(".git/HEAD"))
+                .unwrap()
+                .trim(),
+            "ref: refs/heads/main"
+        );
         let committed = runner
             .git_command()
             .unwrap()

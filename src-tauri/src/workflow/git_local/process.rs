@@ -231,6 +231,10 @@ impl<'a> Repo<'a> {
     }
 
     pub(super) async fn head(&self, branch: &str) -> AppResult<String> {
+        self.lookup(branch).await?.ok_or_else(|| INVALID.into())
+    }
+
+    pub(super) async fn lookup(&self, branch: &str) -> AppResult<Option<String>> {
         if !valid("branch", branch) {
             return Err(INVALID.into());
         }
@@ -246,6 +250,9 @@ impl<'a> Repo<'a> {
                 2048,
             )
             .await?;
+        if output.is_empty() && !local_entry(&self.common.join(&name))? {
+            return Ok(None);
+        }
         let mut fields = output.trim_end().split('\0');
         if fields.next() != Some(&name) || fields.next() != Some("") {
             return Err(INVALID.into());
@@ -254,7 +261,7 @@ impl<'a> Repo<'a> {
         if fields.next() != Some("commit") || fields.next().is_some() {
             return Err(INVALID.into());
         }
-        Ok(oid.into())
+        Ok(Some(oid.into()))
     }
 
     pub(super) async fn checkout(&self) -> AppResult<String> {
@@ -294,6 +301,33 @@ impl<'a> Repo<'a> {
         id: &str,
         before_cas: impl FnOnce() -> AppResult<()> + Send,
     ) -> AppResult<()> {
+        let ops = format!("update refs/heads/{} {id} {}\n", stage.branch, stage.head);
+        self.change_refs(stage, ops, before_cas).await
+    }
+
+    pub(super) async fn create_branch(
+        &self,
+        stage: &Stage,
+        name: &str,
+        before_cas: impl FnOnce() -> AppResult<()> + Send,
+    ) -> AppResult<()> {
+        if self.lookup(name).await?.is_some() {
+            return Err(CHANGED.into());
+        }
+        self.check_write(name)?;
+        let ops = format!(
+            "verify refs/heads/{} {}\ncreate refs/heads/{name} {}\n",
+            stage.branch, stage.head, stage.head
+        );
+        self.change_refs(stage, ops, before_cas).await
+    }
+
+    async fn change_refs(
+        &self,
+        stage: &Stage,
+        ops: String,
+        before_cas: impl FnOnce() -> AppResult<()> + Send,
+    ) -> AppResult<()> {
         self.check_write(&stage.branch)?;
         let mut child = self
             .command(true)?
@@ -302,10 +336,7 @@ impl<'a> Repo<'a> {
             .map_err(|_| ERROR)?;
         let mut input = child.stdin.take().ok_or(ERROR)?;
         let mut output = child.stdout.take().ok_or(ERROR)?;
-        let request = format!(
-            "start\nupdate refs/heads/{} {id} {}\nprepare\n",
-            stage.branch, stage.head
-        );
+        let request = format!("start\n{ops}prepare\n");
         input
             .write_all(request.as_bytes())
             .await

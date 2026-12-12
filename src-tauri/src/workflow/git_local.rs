@@ -16,6 +16,7 @@ use super::git_binding;
 use process::Repo;
 use tokio::time::{timeout, Duration};
 
+pub(crate) mod agent;
 mod process;
 #[cfg(test)]
 mod tests;
@@ -39,7 +40,16 @@ fn safe_title(title: &str) -> bool {
 
 pub(crate) async fn inspect(group: &Group, path: &Path, web: bool) -> AppResult<Stage> {
     let repo = Repo::open(group, path, web)?;
-    Ok(repo.snapshot().await?.stage)
+    let stage = repo.snapshot().await?.stage;
+    require_changes(&stage)?;
+    Ok(stage)
+}
+
+fn require_changes(stage: &Stage) -> AppResult<()> {
+    if stage.files.is_empty() {
+        return Err("没有已暂存的改动，请先在本地暂存需要发布的文件。".into());
+    }
+    Ok(())
 }
 
 pub(crate) async fn prepare(
@@ -49,6 +59,7 @@ pub(crate) async fn prepare(
     stage: &Stage,
     message: &str,
 ) -> AppResult<String> {
+    require_changes(stage)?;
     if !safe_title(message) {
         return Err(BAD_COMMIT.into());
     }
@@ -84,6 +95,7 @@ pub(crate) async fn apply(
     commit: &str,
     before_cas: impl FnOnce() -> AppResult<()> + Send,
 ) -> AppResult<()> {
+    require_changes(stage)?;
     if !git_binding::sha(commit) || commit.len() != stage.head.len() {
         return Err(BAD_COMMIT.into());
     }

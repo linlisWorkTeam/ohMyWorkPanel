@@ -137,6 +137,8 @@ pub fn run() {
             commands::remove_member,
             commands::set_admin,
             commands::send_message,
+            commands::list_agent_git_actions,
+            commands::decide_agent_git_action,
             commands::list_waiting_requests,
             commands::save_waiting_request,
             commands::remove_waiting_request,

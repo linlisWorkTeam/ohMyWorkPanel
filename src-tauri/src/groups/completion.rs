@@ -47,7 +47,9 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     {
         return Ok(());
     }
-    if crate::workflow::ask::publish(conn, run, output)? {
+    if crate::workflow::ask::publish(conn, run, output)?
+        || super::git_actions::publish(conn, run, output)?
+    {
         return Ok(());
     }
     let depth = db::get_settings_from(conn)?.max_delegation_depth;

@@ -68,12 +68,12 @@ function hideControlLines(text: string) {
       if (!fence) fence = marker[1];
       else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
     }
-    return fence || !/^ {0,3}!(?:delivery|rework|version|ask|roadmap|wave-plan|wave-check|precheck)(?:\s|$)/.test(line);
+    return fence || !/^ {0,3}!(?:delivery|rework|version|git|ask|roadmap|wave-plan|wave-check|precheck)(?:\s|$)/.test(line);
   }).join("\n");
 }
 
 function hasReport(text: string) {
-  return /!(delivery|version|ask|roadmap|wave-plan|wave-check|precheck)/.test(text);
+  return /!(delivery|version|git|ask|roadmap|wave-plan|wave-check|precheck)/.test(text);
 }
 
 function visibleOutput(message: Message, sender?: Member) {

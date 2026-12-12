@@ -5,6 +5,7 @@ pub(crate) mod conversation;
 pub(crate) mod delegation;
 pub(crate) mod delivery;
 pub(crate) mod dispatch;
+pub(crate) mod git_actions;
 pub(crate) mod guide;
 pub(crate) mod guide_access;
 pub(crate) mod handoff;
