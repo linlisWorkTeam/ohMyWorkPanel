@@ -206,10 +206,13 @@ pub(crate) fn instructions(
         })
         .map(|m| m.display_name.as_str())
         .collect();
+    let mut rules = r#"
+如有交付结果，在最终答复中另起一行写 !delivery 后接单行 JSON，不加代码围栏。只包含真实结果，未提供的字段省略。不要报告耗时或 Token。格式如下。
+!delivery {"files":["修改的文件路径"],"diff":"本次变更的补丁","tests":["测试命令与结果"],"artifacts":["交付物路径"]}"#.to_string();
     if targets.is_empty() {
-        return Ok(String::new());
+        return Ok(rules);
     }
-    let mut rules=format!("\n本群可协作成员：{}。自行决定是否拆分任务。需要主动委派时，先清晰写明任务，在最终答复中另起一行写 !delegate @完整成员名。申请审查用 !review @完整成员名。普通提及不会派发。不要重复委派给用户已指定的成员。", serde_json::json!(targets));
+    rules.push_str(&format!("\n本群可协作成员：{}。自行决定是否拆分任务。需要主动委派时，先清晰写明任务，在最终答复中另起一行写 !delegate @完整成员名。申请审查用 !review @完整成员名。普通提及不会派发。不要重复委派给用户已指定的成员。", serde_json::json!(targets)));
     if kind == "user_dispatch" {
         rules.push_str(r#"
 用户分别指定的成员只共享用户原文。请自行判断对方是否需要你的结果。若要交接，最终答复另起一行输出 !handoff 后接下列格式的单行 JSON，替换示例中的值。不要加代码围栏。七项均为非空文字，不适用填“无”。

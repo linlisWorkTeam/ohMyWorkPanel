@@ -695,15 +695,17 @@ pub fn project_message_for_client(mut message: Message) -> Message {
     message.content = projected.content;
     if message.parent_run_id.is_some()
         && message.status == "completed"
-        && message.content.contains("!handoff")
+        && (message.content.contains("!handoff") || message.content.contains("!delivery"))
     {
         let text = crate::message_content::extract_channel_text(&message.content, "final");
         let visible = crate::groups::handoff::visible_text(&text);
         if visible != text {
-            message.content = if visible.trim().is_empty() {
-                "已提交交接决定。".to_string()
-            } else {
+            message.content = if !visible.trim().is_empty() {
                 visible
+            } else if text.contains("!delivery") {
+                "任务已完成。".to_string()
+            } else {
+                "已提交交接决定。".to_string()
             };
         }
     }

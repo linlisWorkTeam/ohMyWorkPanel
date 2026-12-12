@@ -138,6 +138,7 @@ pub fn run() {
             commands::set_run_review,
             commands::vote_message,
             commands::get_message_feedback,
+            commands::get_run_delivery,
             commands::get_run_phases,
             commands::get_version_board,
             commands::create_project_version,

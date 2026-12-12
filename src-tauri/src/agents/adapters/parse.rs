@@ -33,6 +33,10 @@ pub fn parse_agent_event(line: &str) -> ParsedEvent {
         };
     };
 
+    parse_json_event(value)
+}
+
+pub(super) fn parse_json_event(value: Value) -> ParsedEvent {
     let session_id = extract_session_id(&value);
     let type_hint = value
         .get("type")

@@ -2,6 +2,7 @@
 //!
 //! 只读展示 + 允许的操作（取消 / 重试 / 审阅）；不伪造调度图。
 
+import { RunDeliveryButton } from "../chat/RunDelivery";
 import { PHASE_LABEL } from "../components/uiShared";
 import type { Member, TaskRun } from "../types";
 
@@ -82,6 +83,7 @@ export function RunDetails({ canChange, run, member, parent, onClose, onCancel, 
         <p className="run-details-error" role="alert">{run.errorMessage}</p>
       )}
 
+      <RunDeliveryButton run={run} />
       <div className="run-details-actions">
         {canCancel && (
           <button type="button" className="pm-btn sm" onClick={() => onCancel(run)}>请求停止</button>

@@ -169,6 +169,7 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     }
     let output_id = run.output_message_id.clone().ok_or("任务缺少输出消息。")?;
     let output = final_output(&tx, &run)?;
+    super::delivery::report(&tx, &run, &output)?;
     let stopped = terminated(&tx, &run)?;
     let continuing = !stopped && super::continuation::needs_next(&tx, id)?;
     let is_review = !stopped && !continuing && review_parent(&tx, &run, &output)?;

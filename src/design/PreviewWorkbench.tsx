@@ -13,6 +13,7 @@ import { api } from "../api";
 import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
+import { RunDeliveryButton } from "../chat/RunDelivery";
 import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { findMentions } from "../chat/mentions";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
@@ -263,6 +264,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     : "尚无 Wave";
 
   const runFor = (message: Message) => runs.find((run) => run.outputMessageId === message.id);
+  const selectedRun = selectedMessage && runFor(selectedMessage);
   const activeRuns = runs.filter((run) => run.status === "running" || run.status === "queued");
 
   return (
@@ -450,6 +452,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                             <AppendedInstructions entries={current?.queue?.appendHistory?.[message.parentRunId]} />
                           )}
                           <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />
+                          {run && <RunDeliveryButton run={run} />}
                           {!own && !streaming && (
                             <div className="messageTools">
                               {run?.reviewStatus === "pending" && canChangeRun(run) && <>
@@ -645,11 +648,12 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                         <button type="button" style={{ fontSize: 9, color: "var(--accent)", padding: 0 }} onClick={() => { setSelectedMessage(null); }}>清除选择</button>
                       </footer>
                     </div>
-                    {runFor(selectedMessage) && (
+                    {selectedRun && (
                       <div className="rightCard">
                         <h4>关联运行</h4>
-                        <p>状态：{runFor(selectedMessage)?.status}<br />阶段：{runFor(selectedMessage)?.phase || "—"}</p>
-                        <button type="button" className="secondary" onClick={() => { const run = runFor(selectedMessage); if (run) setRunView(run); }}>执行详情 ↗</button>
+                        <p>状态：{selectedRun.status}<br />阶段：{selectedRun.phase || "—"}</p>
+                        <RunDeliveryButton run={selectedRun} />
+                        <button type="button" className="secondary" onClick={() => setRunView(selectedRun)}>执行详情 ↗</button>
                       </div>
                     )}
                   </>
@@ -702,6 +706,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             深度：{runView.depth} · 父任务：{runView.parentRunId?.slice(0, 6) ?? "无"}<br />
             开始：{runView.startedAt ? timeLabel(runView.startedAt) : "—"} · 完成：{runView.completedAt ? timeLabel(runView.completedAt) : "—"}
           </p>
+          <RunDeliveryButton run={runView} />
           {runView.errorMessage && <p style={{ color: "var(--red)" }}>{runView.errorMessage}</p>}
           {["running", "queued"].includes(runView.status) && canChangeRun(runView) && (
             <button type="button" className="secondary" onClick={() => { onCancelRun(runView); setRunView(null); }}>取消运行</button>

@@ -115,6 +115,7 @@ async fn exercise(
             lines.push(text);
             std::future::ready(Ok(()))
         },
+        |_| panic!("a plain manifest cannot provide trusted metadata"),
     )
     .await?;
     Ok(lines)

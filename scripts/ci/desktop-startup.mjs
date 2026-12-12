@@ -36,6 +36,16 @@ try {
   const queueItem = (runId, instruction, error = null) => ({
     runId, instruction, agentMemberId: "Codex", requesterMemberId: "owner", error, priority: false,
   });
+  const deliveryCalls = [];
+  const noEvidence = { files: [], diff: null, tokens: null, tests: [], artifacts: [] };
+  const adapterEvidence = {
+    files: ["src/adapter.ts"], diff: "+ <em>literal diff</em>\n- " + "text".repeat(40),
+    tokens: 27, tests: ["adapter test passed"], artifacts: ["adapter.zip"],
+  };
+  const reportedEvidence = {
+    files: ["src/report.ts"], diff: "- removed", tokens: null,
+    tests: ["Agent test passed"], artifacts: ["report.html"],
+  };
   const stoppedRuns = [];
   const projectRun = (runId, appended = []) => {
     const groupId = reopenedProject.group.id;
@@ -168,6 +178,13 @@ try {
           messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" }],
         };
       }
+      case "get_run_delivery":
+        deliveryCalls.push(args.runId);
+        if (args.runId === "delivery-a") return {
+          runId: args.runId, elapsedMs: 1234, adapter: adapterEvidence, reported: reportedEvidence,
+        };
+        assert.equal(args.runId, "delivery-b");
+        return { runId: args.runId, elapsedMs: null, adapter: noEvidence, reported: noEvidence };
       case "cancel_run":
         stoppedRuns.push(args.runId);
         interrupt(args.runId, "cancelled");
@@ -543,24 +560,25 @@ try {
   const sourceId = "source-reply-42";
   const destination = createdStates.get("group-1");
   // Hold the next real IPC response in the renderer. Release explicitly instead of timing the network.
-  const holdNextGroupState = (id) => page.evaluate(groupId => {
+  const holdResponse = (command, id) => page.evaluate(([command, id]) => {
     const tauri = window.__TAURI_INTERNALS__;
     const invoke = tauri.invoke;
     tauri.invoke = async (name, args) => {
-      if (name !== "get_group_state" || args.groupId !== groupId) return invoke(name, args);
+      if (name !== command || (args.groupId ?? args.runId) !== id) return invoke(name, args);
       tauri.invoke = invoke;
       const response = await invoke(name, args);
       return new Promise(resolve => {
-        window.releaseGroupState = () => {
-          delete window.releaseGroupState;
+        window.releaseResponse = () => {
+          delete window.releaseResponse;
           resolve(response);
         };
       });
     };
-  }, id);
-  const waitForHeldState = () => page.waitForFunction(() => typeof window.releaseGroupState === "function");
-  const releaseGroupState = () => page.evaluate(async () => {
-    window.releaseGroupState();
+  }, [command, id]);
+  const holdNextGroupState = id => holdResponse("get_group_state", id);
+  const waitForHeldResponse = () => page.waitForFunction(() => typeof window.releaseResponse === "function");
+  const releaseResponse = () => page.evaluate(async () => {
+    window.releaseResponse();
     // Allow the resumed invoke and React commit to run before inspecting the selected group.
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
@@ -619,13 +637,13 @@ try {
     const sendButton = page.locator(legacy ? ".send-btn" : ".composer .send");
     await holdNextGroupState(destination.group.id);
     await groupButton(destination.group.name).click();
-    await waitForHeldState();
+    await waitForHeldResponse();
     assert.ok(await composer.isHidden() || await composer.isDisabled(),
       "Group switch: the previous group's editor still accepts input while B is loading");
     assert.ok(await sendButton.isHidden() || await sendButton.isDisabled(),
       "Group switch: sending to the previous group is still enabled while B is loading");
     assert.equal(projectRequests.length, start + 4);
-    await releaseGroupState();
+    await releaseResponse();
     await inDestination.waitFor();
     await sendProject("只发给目标群", "只发给目标群");
     assert.equal(projectRequests[start + 4].groupId, destination.group.id);
@@ -636,11 +654,11 @@ try {
     await holdNextGroupState(reopenedProject.group.id);
     await composer.fill("源群刷新中");
     await composer.press("Enter");
-    await waitForHeldState();
+    await waitForHeldResponse();
     assert.equal(projectRequests[start + 5].groupId, reopenedProject.group.id);
     await groupButton(destination.group.name).click();
     await inDestination.waitFor();
-    await releaseGroupState();
+    await releaseResponse();
     assert.ok(await inDestination.isVisible(), "Group switch: late response from A replaced B");
     await sendProject("目标群后续消息", "目标群后续消息");
     assert.equal(projectRequests[start + 6].groupId, destination.group.id);
@@ -786,9 +804,11 @@ try {
     await bar.getByText(/流式输出/).waitFor();
     assert.ok(await bubbles.filter({ hasText: "当前进度 active" }).isVisible(), "Show the running task in chat");
     await page.evaluate(groupId => window.emitChat({
-      groupId, kind: "message_delta", runId: "active", messageId: "output-active", channel: "final", delta: "，已校验",
+      groupId, kind: "message_delta", runId: "active", messageId: "output-active", channel: "final",
+      delta: '，已校验\n!delivery {"files":["not-for-chat"]}',
     }), groupId);
     await bubbles.filter({ hasText: "当前进度 active，已校验" }).waitFor();
+    assert.ok(!(await page.locator("body").innerText()).includes("!delivery"));
     reopenedProject.messages.at(-1).content += "，已校验";
     assert.equal(await bar.getByRole("alert").count(), 0);
     const warn = async id => {
@@ -861,8 +881,62 @@ try {
     assert.ok(await original.getByText("请同时核对日志", { exact: true }).isVisible(),
       "Show appended instructions on the original run after reload");
     assert.equal(await historical.filter({ hasText: "当前进度 resumed" }).getByText("请同时核对日志").count(), 0);
-    reopenedProject.runs = [];
+    // BR-092: delivery data is requested for one run, never derived from the shared workspace.
     delete reopenedProject.queue;
+    const beforeDelivery = deliveryCalls.length;
+    reopenedProject.runs = ["delivery-a", "delivery-b"].map(id => ({
+      id, groupId, agentMemberId: "Codex", rootMessageId: "request", outputMessageId: "out-" + id,
+      status: "completed", createdAt: 2, startedAt: 2, completedAt: 1236, depth: 0,
+    }));
+    reopenedProject.messages = reopenedProject.runs.map((run, i) => ({
+      id: run.outputMessageId, groupId, senderMemberId: run.agentMemberId, parentRunId: run.id,
+      status: "completed", content: i === 0 ? "完成第一项" : "完成第二项", createdAt: i + 3,
+    }));
+    await page.reload();
+    const first = historical.filter({ hasText: "完成第一项" });
+    const second = historical.filter({ hasText: "完成第二项" });
+    await first.waitFor();
+    const showDelivery = scope => scope.getByRole("button", { name: "交付结果", exact: true });
+    assert.ok(await showDelivery(first).isVisible(), "BR-092: completed output has no delivery evidence entry");
+    assert.equal(deliveryCalls.length, beforeDelivery);
+    await showDelivery(first).click();
+    const delivery = page.getByRole("region", { name: "交付结果", exact: true });
+    await delivery.getByText("运行耗时", { exact: true }).waitFor();
+    await delivery.getByText("1234 毫秒", { exact: true }).waitFor();
+    assert.deepEqual(await delivery.locator("thead th").allTextContents(), ["交付项", "适配器数据", "Agent 自报"]);
+    assert.deepEqual(await delivery.locator("tbody th").allTextContents(), ["文件", "Diff", "Token", "测试", "交付物"]);
+    for (const [column, evidence] of [[2, adapterEvidence], [3, reportedEvidence]]) {
+      assert.deepEqual(await delivery.locator(`tbody td:nth-child(${column})`).allTextContents(),
+        [evidence.files[0], evidence.diff, String(evidence.tokens ?? "未提供"), evidence.tests[0], evidence.artifacts[0]]);
+    }
+    assert.equal(await delivery.locator("em, a").count(), 0, "Evidence must render as plain text");
+    assert.ok(await delivery.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (!legacy) assert.ok(await button("收起交付结果").evaluate(el => el.offsetHeight >= 44));
+    await button("收起交付结果").click();
+    await page.setViewportSize({ width: 1800, height: 980 });
+    const details = page.locator(legacy ? ".run-details" : ".rightCard").filter({ hasText: legacy ? "运行详情" : "关联运行" });
+    const selectRun = message => legacy
+      ? message.getByRole("button", { name: "详情", exact: true }).click()
+      : message.locator(".bubble").click();
+    await selectRun(first);
+    await holdResponse("get_run_delivery", "delivery-a");
+    await showDelivery(details).click();
+    await waitForHeldResponse();
+    await selectRun(second);
+    await showDelivery(details).click();
+    await delivery.getByText("未提供", { exact: true }).first().waitFor();
+    await releaseResponse();
+    assert.equal(await delivery.getByText("未提供", { exact: true }).count(), 11);
+    assert.ok(!(await page.locator("body").innerText()).includes("src/adapter.ts"));
+    await holdResponse("get_run_delivery", "delivery-a");
+    await showDelivery(first).click();
+    await waitForHeldResponse();
+    await groupButton(destination.group.name).click();
+    await inDestination.waitFor();
+    await releaseResponse();
+    assert.equal(await delivery.count(), 0);
+    assert.deepEqual(deliveryCalls.slice(beforeDelivery), ["delivery-a", "delivery-a", "delivery-b", "delivery-a"]);
+    reopenedProject.runs = [];
   }
   reopenedProject = undefined;
 
@@ -871,7 +945,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs and silence decisions in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions and lazy delivery evidence in both layouts");
 } finally {
   await browser.close();
 }

@@ -1385,6 +1385,22 @@ async fn get_message_feedback_web(
     Ok(Json(to_feedback(res)))
 }
 
+async fn get_run_delivery_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(run_id): Path<String>,
+) -> Result<Json<crate::groups::delivery::Delivery>, (StatusCode, String)> {
+    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    // Read authorization and the report from one consistent group snapshot.
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_run_access(&tx, &claims.sub, &run_id)?;
+    crate::groups::delivery::get(&tx, &run_id)
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 async fn get_run_phases_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
@@ -3045,6 +3061,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/runs/{run_id}/cancel", post(cancel_run_web))
         .route("/api/runs/{run_id}/retry", post(retry_run_web))
         .route("/api/runs/{run_id}/review", post(set_run_review_web))
+        .route("/api/runs/{run_id}/delivery", get(get_run_delivery_web))
         .route("/api/runs/{run_id}/phases", get(get_run_phases_web))
         // Settings / metrics
         .route("/api/settings", get(get_settings_web))
@@ -3535,6 +3552,34 @@ mod acl_tests {
             Err((StatusCode::FORBIDDEN, _))
         ));
         assert!(review("u-owner").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn delivery_uses_the_runs_owning_group_and_follows_removal() {
+        let (_file, state, conn) = queue_fixture().await;
+        let get = |user, run: &str| {
+            get_run_delivery_web(
+                State(state.clone()),
+                claims(user, "viewer"),
+                Path(run.into()),
+            )
+        };
+        assert!(matches!(
+            get("u-alone", "parent").await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        assert!(matches!(
+            get("u-scoped", "unknown").await,
+            Err((StatusCode::NOT_FOUND, _))
+        ));
+        assert!(get("u-scoped", "parent").await.is_ok());
+        conn.execute("UPDATE members SET is_active=0 WHERE id='sm'", [])
+            .unwrap();
+        assert!(matches!(
+            get("u-scoped", "parent").await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        assert!(get("u-admin", "parent").await.is_ok());
     }
 
     #[tokio::test]
