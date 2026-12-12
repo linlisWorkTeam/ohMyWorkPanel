@@ -43,8 +43,16 @@ export function formatQuotePrefix(messageId: string): string {
   return `[引用消息 ${messageId}]\n`;
 }
 
+const replyMarker = /^\[引用消息 ([^\s[\]]{1,128})\]\r?\n/u;
+
+/** Edit only the request body and preserve its linked result. */
+export function splitReply(content: string) {
+  const prefix = content.match(replyMarker)?.[0] ?? "";
+  return { prefix, body: content.slice(prefix.length) };
+}
+
 export function displayReply(content: string, authorOf: (messageId: string) => string | undefined): string {
-  return content.replace(/^\[引用消息 ([^\s[\]]{1,128})\]\r?\n/u, (_, id) => {
+  return content.replace(replyMarker, (_, id) => {
     const author = authorOf(id);
     return author ? `引用 ${author} 的消息\n` : "引用了较早的消息\n";
   });

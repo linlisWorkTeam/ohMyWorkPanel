@@ -23,7 +23,11 @@ fn quote_id(text: &str) -> Option<&str> {
 /// The marker is a request to look up a message, never a trusted copy of its content.
 pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
     if let Some(summary) = super::delegation::summary_input(conn, run)? {
-        return Ok(summary);
+        let override_text = super::queue::instruction(conn, &run.id)?;
+        return Ok(match override_text {
+            Some(note) => format!("{note}\n\n{summary}"),
+            None => summary,
+        });
     }
     let (content, user, active): (String, bool, bool) = conn
         .query_row(
@@ -41,6 +45,9 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
     let mut text = extract_channel_text(&content, "final");
     if !user {
         text = super::handoff::visible_text(&text);
+    }
+    if let Some(edited) = super::queue::instruction(conn, &run.id)? {
+        text = edited;
     }
     if user && active {
         if let Some(quoted) = quote_id(&text) {
@@ -92,6 +99,11 @@ pub(crate) fn user_history(
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
+    // Keep the original shared message for peers, but do not reintroduce a
+    // replaced instruction into this run via CLI or ChatBot history.
+    if super::queue::instruction(conn, &run.id)?.is_some() {
+        history.retain(|message| message.id != run.root_message_id);
+    }
     history.reverse();
     Ok(history)
 }

@@ -87,6 +87,19 @@ pub fn run() {
                 scheduling_groups: state.scheduling_groups.clone(),
                 live_sessions: state.live_sessions.clone(),
             };
+            let wake = sched.clone();
+            tauri::async_runtime::spawn(async move {
+                match db::open_db(&wake.db_path)
+                    .and_then(|conn| groups::queue_lifecycle::desktop_wakeups(&conn))
+                {
+                    Ok(groups) => {
+                        for group in groups {
+                            scheduler::schedule_group(wake.clone(), group);
+                        }
+                    }
+                    Err(err) => eprintln!("恢复项目等待队列失败：{err}"),
+                }
+            });
             tauri::async_runtime::spawn(crate::goals::autopilot_loop::run_forever(
                 state.db_path.clone(),
                 sched,
@@ -119,6 +132,7 @@ pub fn run() {
             commands::remove_member,
             commands::set_admin,
             commands::send_message,
+            commands::queue_action,
             commands::cancel_run,
             commands::retry_run,
             commands::set_run_review,

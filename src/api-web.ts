@@ -1,7 +1,7 @@
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
 import type {
-  AddMemberResult, GroupState, Member, MessageChannelPart, MessagePage, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
+  AddMemberResult, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
   RoadmapItem, Feature, FeatureTask, RoadmapState, RoadmapOrchestration,
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
@@ -266,6 +266,12 @@ export const api = {
     }),
   exportMarketingCampaign: (campaignId: string) =>
     apiFetch<CampaignExport>(`/api/marketing/campaigns/${encodeURIComponent(campaignId)}/export`),
+
+  queueAction: (input: QueueAction) =>
+    apiFetch<string | null>(`/api/groups/${encodeURIComponent(input.groupId)}/queue`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
 
   cancelRun: (runId: string) =>
     apiFetch<void>(`/api/runs/${runId}/cancel`, { method: "POST" }),

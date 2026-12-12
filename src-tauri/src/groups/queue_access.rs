@@ -1,0 +1,262 @@
+//! Resolve the caller and the task's original requester inside the same write
+//! transaction as the decision. Legacy run endpoints use this boundary too.
+use super::{
+    guide_access,
+    queue::{self, QueueAction},
+};
+use crate::{
+    db::{self, CancelRunInfo},
+    models::ChatEvent,
+    scheduler::{self, SchedulerState},
+};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+
+#[derive(Debug)]
+pub(crate) enum Error {
+    Forbidden(String),
+    Invalid(String),
+    Missing(String),
+    Storage(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+impl From<String> for Error {
+    fn from(error: String) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<Error> for String {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Forbidden(e) | Error::Invalid(e) | Error::Missing(e) | Error::Storage(e) => e,
+        }
+    }
+}
+
+// None is only passed by the local desktop. For Web, the creator is the
+// active human owner, not the Agent selected to administer the group.
+fn manager(conn: &Connection, group: &str, user: Option<&str>) -> Result<bool, Error> {
+    guide_access::require_visible(conn, group).map_err(Error::Forbidden)?;
+    if !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM groups WHERE id=?1)",
+        [group],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(Error::Missing("找不到群组。".into()));
+    }
+    let Some(user) = user else { return Ok(true) };
+    if db::is_admin_user(conn, user)? {
+        return Ok(true);
+    }
+    conn.query_row(
+        "SELECT m.id=g.owner_member_id FROM members m JOIN groups g ON g.id=m.group_id
+         WHERE m.group_id=?1 AND m.auth_user_id=?2 AND m.kind='user'
+           AND m.is_active=1 AND m.roster_hidden=0
+         ORDER BY m.id=g.owner_member_id DESC LIMIT 1",
+        params![group, user],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| Error::Forbidden("无权访问该群组。".into()))
+}
+
+fn require_requester(
+    conn: &Connection,
+    group: &str,
+    user: Option<&str>,
+    run: &str,
+) -> Result<(), Error> {
+    let requester = queue::requester(conn, run).map_err(Error::Forbidden)?;
+    let belongs: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM members WHERE group_id=?1 AND id=?2
+           AND auth_user_id=?3 AND kind='user' AND is_active=1 AND roster_hidden=0)",
+        params![group, requester, user],
+        |r| r.get(0),
+    )?;
+    if !belongs {
+        return Err(Error::Forbidden("只能处理自己发起的任务。".into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn act(
+    conn: &mut Connection,
+    user: Option<&str>,
+    action: &QueueAction,
+) -> Result<Option<String>, Error> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let group = &action.group_id;
+    let all = manager(&tx, group, user)?;
+    if !all && matches!(action.action.as_str(), "jump" | "reorder" | "clear") {
+        return Err(Error::Forbidden(
+            "仅群创建者和平台管理员可插队、重排或清空队列。".into(),
+        ));
+    }
+    if !matches!(action.action.as_str(), "reorder" | "clear") {
+        let run = action
+            .run_id
+            .as_deref()
+            .ok_or_else(|| Error::Invalid("缺少任务。".into()))?;
+        let here: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND group_id=?2)",
+            params![run, group],
+            |r| r.get(0),
+        )?;
+        if !here || !db::is_ordinary_run(&tx, run)? {
+            return Err(Error::Missing("找不到本群队列任务。".into()));
+        }
+        if !all {
+            require_requester(&tx, group, user, run)?;
+        }
+    }
+    let result = queue::apply(&tx, action).map_err(Error::Invalid)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+// The original cancel/retry endpoints receive only a run id. Background
+// workflows retain their group-level access and existing lifecycle methods.
+fn legacy<T>(
+    conn: &mut Connection,
+    user: Option<&str>,
+    run: &str,
+    change: impl FnOnce(&Connection, String, bool, &str) -> Result<Option<T>, Error>,
+) -> Result<Option<T>, Error> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let row: Option<(String, String)> = tx
+        .query_row(
+            "SELECT group_id,status FROM task_runs WHERE id=?1",
+            [run],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((group, status)) = row else {
+        return if user.is_some() {
+            Err(Error::Missing("找不到任务。".into()))
+        } else {
+            Ok(None)
+        };
+    };
+    let all = manager(&tx, &group, user)?;
+    let ordinary = db::is_ordinary_run(&tx, run)?;
+    if ordinary && !all {
+        require_requester(&tx, &group, user, run)?;
+    }
+    let result = change(&tx, group, ordinary, &status)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+pub(crate) fn human_review(
+    conn: &mut Connection,
+    user: &str,
+    run: &str,
+    decision: &str,
+) -> Result<bool, Error> {
+    // A human review can release a blocked review task. Authorize it under
+    // the same write lock as a direct decision on that queue entry.
+    legacy(conn, Some(user), run, |tx, _, _, _| {
+        Ok(Some(super::completion::human_review_in_tx(
+            tx, run, decision,
+        )?))
+    })
+    .map(|changed| changed.unwrap_or(false))
+}
+
+pub(crate) fn retry(
+    conn: &mut Connection,
+    user: Option<&str>,
+    run: &str,
+) -> Result<Option<(String, String)>, Error> {
+    legacy(conn, user, run, |tx, group, ordinary, _| {
+        if !ordinary {
+            return Ok(db::retry_run_in_tx(tx, run)?);
+        }
+        let input = QueueAction {
+            group_id: group.clone(),
+            action: "retry".into(),
+            run_id: Some(run.into()),
+            ..Default::default()
+        };
+        let id = queue::apply(tx, &input)
+            .map_err(Error::Invalid)?
+            .ok_or_else(|| Error::Invalid("任务不在待决队列。".into()))?;
+        Ok(Some((id, group)))
+    })
+}
+
+pub(crate) fn cancel(
+    conn: &mut Connection,
+    user: Option<&str>,
+    run: &str,
+) -> Result<Option<CancelRunInfo>, Error> {
+    legacy(conn, user, run, |tx, group, ordinary, status| {
+        if !ordinary || status != "queued" {
+            return Ok(db::cancel_run_in_tx(tx, run)?);
+        }
+        let input = QueueAction {
+            group_id: group.clone(),
+            action: "cancel".into(),
+            run_id: Some(run.into()),
+            ..Default::default()
+        };
+        queue::apply(tx, &input).map_err(Error::Invalid)?;
+        Ok(Some(CancelRunInfo {
+            group_id: group,
+            output_message_id: None,
+        }))
+    })
+}
+
+pub(crate) fn refresh(state: SchedulerState, group: String) {
+    scheduler::emit(&state, ChatEvent::bare("refresh", &group));
+    scheduler::schedule_group(state, group);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::groups::guide::GROUP;
+
+    #[test]
+    fn desktop_queue_and_legacy_controls_obey_first_run_visibility() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        db::init_db(file.path()).unwrap();
+        let mut conn = db::open_db(file.path()).unwrap();
+        let owner = db::get_group(&conn, GROUP).unwrap().owner_member_id;
+        conn.execute(
+            "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+             VALUES('task',?1,?2,'test','completed',1)",
+            [GROUP, &owner],
+        )
+        .unwrap();
+        let run = db::create_task_run(&conn, GROUP, "task", "seed-member-codex", None, 0).unwrap();
+        db::insert_run_event(&conn, &run, "user_dispatch", "{}").unwrap();
+        db::set_setting_str(&conn, "desktop_guide_access", "empty").unwrap();
+        let clear = QueueAction {
+            group_id: GROUP.into(),
+            action: "clear".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            act(&mut conn, None, &clear),
+            Err(Error::Forbidden(_))
+        ));
+        assert!(matches!(
+            cancel(&mut conn, None, &run),
+            Err(Error::Forbidden(_))
+        ));
+        assert!(matches!(
+            retry(&mut conn, None, &run),
+            Err(Error::Forbidden(_))
+        ));
+        db::set_setting_str(&conn, "desktop_guide_access", "project").unwrap();
+        assert_eq!(db::get_runs(&conn, GROUP).unwrap()[0].status, "queued");
+    }
+}

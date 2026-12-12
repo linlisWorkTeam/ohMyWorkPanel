@@ -7,4 +7,7 @@ pub(crate) mod guide;
 pub(crate) mod guide_access;
 pub(crate) mod handoff;
 pub(crate) mod project;
+pub(crate) mod queue;
+pub(crate) mod queue_access;
+pub(crate) mod queue_lifecycle;
 pub(crate) mod team;

@@ -334,7 +334,8 @@ function PhaseTrail({ runId }: { runId: string }) {
   );
 }
 
-export function RunQueuePane({ runs, members, onCancel, onReview }: {
+export function RunQueuePane({ runs, members, canChangeRun, onCancel, onReview }: {
+  canChangeRun: (run: TaskRun) => boolean;
   runs: TaskRun[];
   members: Member[];
   onCancel: (run: TaskRun) => void;
@@ -362,7 +363,7 @@ export function RunQueuePane({ runs, members, onCancel, onReview }: {
           <div className="qc-bar"><i /></div>
           <div className="qc-sub">
             <span>{time(run.createdAt)}</span>
-            <button type="button" className="mini-btn qc-cancel" onClick={() => onCancel(run)}>取消</button>
+            {canChangeRun(run) && <button type="button" className="mini-btn qc-cancel" onClick={() => onCancel(run)}>取消</button>}
           </div>
           <PhaseTrail runId={run.id} />
         </div>
@@ -377,7 +378,7 @@ export function RunQueuePane({ runs, members, onCancel, onReview }: {
                 <span className="st review">待审批</span>
               </div>
               <div className="qc-sub">交由 {run.reviewerMemberId ? nameOf(run.reviewerMemberId) : "审批人"} · 批准后由调度自动继续</div>
-              {run.reviewStatus === "pending" && (
+              {canChangeRun(run) && run.reviewStatus === "pending" && (
                 <div className="qc-actions">
                   <button type="button" className="mini-btn qc-approve" onClick={() => onReview(run, "approved")}>✓ 批准</button>
                   <button type="button" className="mini-btn qc-reject" onClick={() => onReview(run, "rejected")}>✕ 拒绝（返回待修改）</button>

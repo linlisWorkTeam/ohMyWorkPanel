@@ -49,10 +49,12 @@ import {
 import { loadAuthUser, resolveSenderMemberId, saveAuthUser, type AuthUser } from "./accounts/authSession";
 import { ButtonGroup, FormField, Modal, Toast, UiButton, useAppFrame, CONCEDE_RIGHT } from "./components/ui";
 import { loadSendKeyMode, saveSendKeyMode, sendKeyHint, shouldSendOnKey, type SendKeyMode } from "./chat/sendKey";
-import type { ChatEvent, ExtensionStatus, Group, GroupState, Member, PresetRole, RuntimeSettings, TaskRun } from "./types";
+import type { ChatEvent, ExtensionStatus, Group, GroupState, Member, PresetRole, QueueAction, RuntimeSettings, TaskRun } from "./types";
 import { Avatar, Status, TypingIndicator, RunQueuePane, EmptyHome } from "./components/furniture";
 import { RightDockHost } from "./components/RightDockHost";
 import { Shell } from "./shell/Shell";
+import { QueuePanel } from "./chat/QueuePanel";
+import { mayManageQueue, runRoute } from "./chat/queueAccess";
 import { ChatTranscript } from "./shell/ChatTranscript";
 import { Composer } from "./shell/Composer";
 import { Roster } from "./shell/Roster";
@@ -1276,11 +1278,31 @@ export function App() {
     try { await api.detectAgent(member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
     finally { setDetecting(null); }
   };
+  const managesQueue = current ? mayManageQueue(current.group.ownerMemberId, senderMemberId, isAdmin) : false;
+  const queueAction = async (input: Omit<QueueAction, "groupId">) => {
+    if (!current || currentGroupIdRef.current !== current.group.id) throw new Error("群已切换，未执行操作。");
+    await api.queueAction({ groupId: current.group.id, ...input });
+    await refresh(current.group.id);
+  };
+  const queuePanel = current?.queue && (current.queue.pending.length > 0 || current.queue.waiting.length > 0) ? (
+    <QueuePanel key={current.group.id} queue={current.queue} members={members} manager={managesQueue}
+      viewerId={senderMemberId} onAction={queueAction} />
+  ) : null;
+  const canChangeRun = (run: TaskRun) => Boolean(current && runRoute(current, run, senderMemberId, managesQueue));
   const changeRun = async (run: TaskRun, operation: "cancel" | "retry") => {
-    try { if (operation === "cancel") await api.cancelRun(run.id); else await api.retryRun(run.id); await refresh(); } catch (reason) { setError(readError(reason)); }
+    if (!current || currentGroupIdRef.current !== current.group.id) return;
+    const route = runRoute(current, run, senderMemberId, managesQueue);
+    if (!route) return;
+    try {
+      if (route === "queue") return await queueAction({ action: operation, runId: run.id });
+      if (operation === "cancel") await api.cancelRun(run.id);
+      else await api.retryRun(run.id);
+      await refresh(current.group.id);
+    } catch (reason) { setError(readError(reason)); }
   };
   const changeRunReview = async (run: TaskRun, decision: "approved" | "rejected") => {
-    try { await api.setRunReview(run.id, decision); await refresh(); } catch (reason) { setError(readError(reason)); }
+    if (!current || currentGroupIdRef.current !== current.group.id || !canChangeRun(run)) return;
+    try { await api.setRunReview(run.id, decision); await refresh(current.group.id); } catch (reason) { setError(readError(reason)); }
   };
   const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); if (!settings) return;
@@ -1340,6 +1362,8 @@ export function App() {
         onSelectGroup={selectGroup}
         onCreateGroup={() => setShowCreate(true)}
         onView={(next) => setMainView(next)}
+        queuePanel={queuePanel}
+        canChangeRun={canChangeRun}
         quote={quote}
         onQuote={setQuote}
         onSend={sendRequest}
@@ -1556,6 +1580,7 @@ export function App() {
             onStatusChange={setAgentCfgImported}
           />
         ) : <>
+        {queuePanel}
         <div className="message-list-shell">
         <div className="message-list" ref={messageListRef} onScroll={handleMessageScroll}>
           {current.messages.length === 0 && <div className="empty-chat"><strong>{current.group.name}</strong><span>{isChatGroup ? "添加聊天机器人后，输入 @名称 开始对话。" : "添加 Agent 后，在消息中输入 @名称 开始协作。"}</span><span className="empty-chat-sub">{sendKeyHint(sendKeyMode)} · @ 触发成员菜单</span></div>}
@@ -1575,6 +1600,7 @@ export function App() {
               members={members}
               runs={current.runs}
               viewerMemberId={senderMemberId}
+              canChangeRun={canChangeRun}
               onRun={changeRun}
               voiceUxEnabled={liveReady}
               playingMessageId={playingMessageId}
@@ -1729,6 +1755,7 @@ export function App() {
           </div>
         )}
         <Roster
+          canChangeRun={canChangeRun}
           members={members}
           group={current.group}
           runs={current.runs}
@@ -1921,9 +1948,10 @@ export function App() {
           </>}
           <div><button type="button" className="quiet-button" onClick={() => setShowAddMember(false)}>取消</button><button type="submit">添加</button></div>
         </form> : isAdmin ? <button className="add-member-button" onClick={() => { setNewMember(emptyMember); setShowAddMember(true); }}>＋ 邀请成员</button> : null}
-      </> : rightPanelTab === "core.queue" ? <RunQueuePane runs={current.runs} members={members} onCancel={(run) => void changeRun(run, "cancel")} onReview={(run, decision) => void changeRunReview(run, decision)} />
+      </> : rightPanelTab === "core.queue" ? <RunQueuePane canChangeRun={canChangeRun} runs={current.runs} members={members} onCancel={(run) => void changeRun(run, "cancel")} onReview={(run, decision) => void changeRunReview(run, decision)} />
       : rightPanelTab === "core.details" ? (selectedRun ? (
         <RunDetails
+          canChange={canChangeRun(selectedRun)}
           run={selectedRun}
           member={members.find((member) => member.id === selectedRun.agentMemberId)}
           parent={current?.runs.find((candidate) => candidate.id === selectedRun.parentRunId) ?? null}

@@ -176,7 +176,26 @@ export interface HandoffCard {
   } | null;
 }
 
+export interface QueueItem {
+  runId: string;
+  agentMemberId: string;
+  requesterMemberId: string;
+  instruction: string;
+  error: string | null;
+  priority: boolean;
+}
+
+export interface QueueAction {
+  groupId: string;
+  action: "retry" | "skip" | "terminate" | "jump" | "edit" | "cancel" | "reorder" | "clear";
+  runId?: string;
+  instruction?: string;
+  agentMemberId?: string;
+  order?: string[];
+}
+
 export interface GroupState {
+  queue?: { pending: QueueItem[]; waiting: QueueItem[] };
   group: Group;
   members: Member[];
   messages: Message[];
