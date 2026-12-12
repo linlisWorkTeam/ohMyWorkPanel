@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Badge, ButtonGroup, FormField, PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
+import { ButtonGroup, FormField, PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
 import { DesktopUsername, desktopSetup, type DesktopEnvironment, type Startup } from "./desktopSetup";
+import { AgentSetup, CliSetup } from "./AgentSetup";
 import "./desktopStartup.css";
 
 function message(error: unknown) {
@@ -96,25 +97,27 @@ function EnvironmentStep({ username, saving, error, finish }: {
     );
     return () => { active = false; };
   }, [attempt]);
+  const [installing, setInstalling] = useState("");
+  const [configBusy, setConfigBusy] = useState(false);
   const detecting = !environment && !failure;
+  function detect() {
+    setFailure("");
+    setEnvironment(undefined);
+    setAttempt(n => n + 1);
+  }
   return <>
     <PageHeader title="检查运行环境" description={`${username}，这里列出这台电脑上检测到的命令行工具。检测结果不代表已登录。`} />
     <PageSection>
       {detecting && <p role="status">正在检测 Node.js 和 Agent CLI…</p>}
       {failure && <p className="desktop-setup-error" role="alert">{failure}</p>}
-      {environment && <ul className="desktop-setup-tools">
-        {[{ cli: "node", label: "Node.js", present: Boolean(environment.nodePath) }, ...environment.clis].map(tool =>
-          <li key={tool.cli}><span>{tool.label}</span>
-            <Badge tone={tool.present ? "success" : "neutral"}>{tool.present ? "已检测到" : "未检测到"}</Badge>
-          </li>)}
-      </ul>}
+      {environment && <CliSetup environment={environment} disabled={saving} installing={installing}
+        setInstalling={setInstalling} detect={detect} />}
+      <AgentSetup disabled={saving} setConfigBusy={setConfigBusy} />
       {error}
       <ButtonGroup>
         <UiButton disabled={saving} onClick={finish}>跳过初始化</UiButton>
-        <UiButton disabled={saving || detecting} onClick={() => {
-          setFailure(""); setEnvironment(undefined); setAttempt(n => n + 1);
-        }}>重新检测</UiButton>
-        <UiButton variant="primary" disabled={saving || !environment} onClick={finish}>完成初始化</UiButton>
+        <UiButton disabled={saving || detecting || !!installing} onClick={detect}>重新检测</UiButton>
+        <UiButton variant="primary" disabled={saving || !environment || !!installing || configBusy} onClick={finish}>完成初始化</UiButton>
       </ButtonGroup>
     </PageSection>
   </>;

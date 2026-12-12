@@ -1,0 +1,139 @@
+// B29/B30: exercise the built invitation page and retain the same ordinary
+// user's API session across membership changes. No open registration needed.
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { chromium } from "playwright-core";
+import { withWebServer } from "./web-fixture.mjs";
+
+const secret = () => randomBytes(32).toString("hex");
+const groups = "/api/groups";
+const groupInput = (name) => ({ name, ownerName: "Owner", groupKind: "chat", workspacePath: "" });
+const userInput = (groupId, displayName) => ({ groupId, displayName, roleDescription: "CI", kind: "user" });
+const historyText = "Invitation history marker";
+
+async function joinInBrowser(origin, link, username, password) {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.name));
+    // A failed navigation can put the invitation URL into Playwright's call log.
+    const response = await page.goto(origin + link.inviteUrl).catch(() => {
+      throw Error("Failed to navigate to the generated invitation");
+    });
+    assert.equal(response.status(), 200);
+    await page.getByRole("heading", { name: "加入群组" }).waitFor();
+    await page.getByText(link.displayName, { exact: true }).waitFor();
+    await page.getByPlaceholder("用户名").fill(username);
+    await page.getByPlaceholder("密码").fill(password);
+    await page.getByRole("button", { name: "登录并加入" }).click();
+    await page.getByText(historyText, { exact: true }).first().waitFor();
+    assert.ok(page.url() === origin + "/", "Invite URL was not cleared");
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+await withWebServer(async ({ start, stop, login, api }) => {
+  const password = secret();
+  const origin = await start({ password });
+  const admin = await login("root", password);
+  assert.equal(admin.isAdmin, true);
+  const create = async (name) => (await api(groups, { token: admin.token, body: groupInput(name) })).group;
+  const home = await create("Original group");
+  const target = await create("Invitation target");
+  const base = groups + "/" + target.id;
+  const members = base + "/members";
+  const add = (group, displayName, options) => api(groups + "/" + group.id + "/members", {
+    token: admin.token, body: { ...userInput(group.id, displayName), ...options },
+  });
+  async function provision(username) {
+    const password = secret();
+    const member = await add(home, username, { loginUsername: username, loginPassword: password });
+    const auth = await login(username, password);
+    assert.equal(auth.isAdmin, false);
+    assert.ok(auth.user_id && member.authUserId === auth.user_id);
+    return { ...auth, password, memberId: member.id };
+  }
+  async function visible(user, ...expected) {
+    const list = await api(groups, { token: user.token });
+    assert.deepEqual(list.map(g => g.id).sort(), expected.map(g => g.id).sort(), "BR-215: visible groups");
+  }
+  const alice = await provision("alice");
+  const bob = await provision("bob");
+  await api(groups + "/" + home.id + "/members/" + alice.memberId, { token: admin.token, method: "DELETE" });
+  await visible(alice);
+
+  const send = (token, senderMemberId, content, status = 200) => api("/api/messages", {
+    token, status, body: { groupId: target.id, senderMemberId, content, mentionMemberIds: [] },
+  });
+  const prior = await send(admin.token, target.ownerMemberId, historyText);
+  const history = base + "/messages?beforeCreatedAt=" + (prior.message.createdAt + 1) + "&beforeId=end";
+  async function denied(user) {
+    for (const path of [base, members, history]) {
+      await api(path, { token: user.token, status: 403, label: "BR-215: denied outside target" });
+    }
+    await send(user.token, target.ownerMemberId, "Outside target", 403);
+  }
+  await denied(alice);
+
+  async function issue(displayName) {
+    const link = await add(target, displayName, { invite: true });
+    assert.ok(link.invitePending && link.inviteToken && link.inviteUrl === "/invite/" + link.inviteToken);
+    const path = "/api/invites/" + link.inviteToken;
+    const preview = await api(path);
+    assert.equal(preview.valid, true);
+    assert.equal(preview.groupName, target.name);
+    assert.equal(preview.displayName, displayName);
+    return { ...link, path };
+  }
+  // Bob is a separate valid login. A failure merely due to Alice already being
+  // in the group would not prove that a used invitation stopped granting access.
+  async function invalid(link, label) {
+    assert.equal((await api(link.path)).valid, false, label);
+    await api(link.path + "/accept", { token: bob.token, method: "POST", status: 400, label });
+    await visible(bob, home);
+    await denied(bob);
+  }
+  const link = await issue("Invited Alice");
+  await api(link.path + "/accept", { method: "POST", status: 401 });
+  await joinInBrowser(origin, link, alice.username, alice.password);
+  await visible(alice, target);
+  const { token } = alice;
+  const joined = (await api(members, { token })).find(m => m.id === link.id);
+  assert.equal(joined?.authUserId, alice.user_id);
+  assert.equal(joined.invitePending, false);
+  assert.ok((await api(history, { token })).messages.some(m => m.id === prior.message.id && m.content === historyText));
+
+  await invalid(link, "BR-223: consumed invitation");
+  const unused = await issue("Withdrawn");
+  await api(members + "/" + unused.id + "/purge", { token: admin.token, method: "DELETE" });
+  await invalid(unused, "BR-225: withdrawn invitation");
+
+  await api(groups, { token, body: groupInput("Forbidden"), status: 403 });
+  await api(members, { token, body: { ...userInput(target.id, "Forbidden"), invite: true }, status: 403 });
+  await send(token, target.ownerMemberId, "Impersonation", 403);
+  const sent = await send(token, joined.id, "Joined successfully");
+  assert.ok((await api(base, { token: admin.token })).messages.some(m =>
+    m.id === sent.message.id && m.content === "Joined successfully" && m.senderMemberId === joined.id));
+
+  const other = await add(home, "Linked Alice", { existingAuthUserId: alice.user_id });
+  assert.equal(other.authUserId, alice.user_id);
+  await visible(alice, target, home);
+  await api(members + "/" + joined.id, { token: admin.token, method: "DELETE" });
+  await visible(alice, home);
+  await denied(alice);
+  await send(token, joined.id, "Removed", 403);
+  assert.equal((await api(groups + "/" + home.id, { token })).group.id, home.id);
+  // Reauthenticate after restart so the test is independent of JWT persistence.
+  await stop();
+  await start();
+  const returning = await login(alice.username, alice.password);
+  assert.equal(returning.user_id, alice.user_id);
+  await visible(returning, home);
+  await denied(returning);
+  assert.equal((await api(link.path)).valid, false);
+  assert.equal((await api(unused.path)).valid, false);
+  console.log("Invite OK: browser join, single use, withdrawal, group scope, linked account, removal, restart");
+});

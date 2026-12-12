@@ -187,6 +187,10 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
+**三条入口的 CI 设计（进行中）** 桌面首次启动 B01、云端部署 B29、受邀网页访问 B30/31。桌面使用临时 SQLite 库和受控 IPC，云端及邀请各启动独立服务验证鉴权和持久化。入口之后的业务规则按链路逐条补充回归。
+
+**桌面初始化第二批（进行中）** 接续 [PR #30](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/30) 已合入的首次启动流程，验证按需安装、原生登录指引、面板密钥与配置预览。动态引导群及项目群另行验收。
+
 **首个目标行为测试与修复** 从桌面首次启动开始，覆盖 BR-002、003、004、007、012。新桌面空库先创建本地管理员，再进入可跳过的环境自检。重启继续上次进度。已有数据库和网页沿用原入口。详见[桌面启动测试边界](testing-strategy.md#desktop-first-run)。
 
 [PR #28](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/28) 已合入 main。[四项检查](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/48981656197)覆盖下表范围。后续按业务链路设计目标行为测试。
