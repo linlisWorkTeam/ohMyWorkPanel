@@ -1,0 +1,82 @@
+.ohmybot-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+
+.ohmybot-avatar {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: var(--lp-radius-sm);
+  background: var(--lp-bg-active);
+  color: var(--lp-text);
+}
+
+.ohmybot-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ohmybot-channel {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--lp-border);
+}
+
+.ohmybot-form input,
+.ohmybot-form textarea,
+.ohmybot-channel select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.ohmybot-channel h3,
+.ohmybot-channel p,
+.ohmybot-error {
+  margin: 0;
+}
+
+.ohmybot-form textarea { resize: vertical; }
+.ohmybot-error { color: var(--lp-error); }
+
+.ohmybot-receipt {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--lp-border);
+  border-radius: var(--lp-radius-sm);
+  background: var(--lp-bg-panel);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .ohmybot-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (pointer: coarse) {
+  .ohmybot-form :is(input, textarea, button),
+  .ohmybot-channel :is(select, button) { min-height: 44px; }
+}
+
+.ohmybot-channel form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+@media (pointer: coarse) {
+  .ohmybot-channel form input { min-height: 44px; }
+}

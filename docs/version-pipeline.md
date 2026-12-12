@@ -22,6 +22,8 @@ status: active
 
 ## 流水线总览（左→右）
 
+轨道 A · 隔离验证中：[ohMyBot 跨群管理身份与本机测试通道](reference/ohmybot-lab.md)，暂不开放真实执行和审批。
+
 ```text
 [地基 v0.x] → [协作内核 v1.2–v1.7] → [Base V1.0.0 生产基线]
                                               │

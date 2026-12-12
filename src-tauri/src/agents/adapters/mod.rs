@@ -30,6 +30,7 @@ use tokio::{
     time::sleep,
 };
 
+pub(crate) use mock::evaluate_fixture;
 pub use mock::STREAM_EVENTS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

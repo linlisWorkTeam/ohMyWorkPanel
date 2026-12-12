@@ -283,6 +283,27 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         return Err("该 Agent 已被移除。".into());
     }
     let settings = get_settings_from(&conn)?;
+    // The lab accepts only locally-created mock work. Never assemble a real
+    // prompt, read user context or resolve a provider for these jobs.
+    if crate::operations::ohmybot::is_lab(&state.db_path) {
+        let root_task = conn
+            .query_row(
+                "SELECT content FROM messages WHERE id=?1 AND group_id=?2",
+                params![run.root_message_id, group.id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        return Ok(ExecutionContext {
+            run,
+            group,
+            agent,
+            settings,
+            root_task,
+            prompt: String::new(),
+            recent_chat: String::new(),
+            context_ledger: String::new(),
+        });
+    }
     let history_limit = crate::context_policy::effective_context_message_limit(
         &group.group_kind,
         &agent.kind,
@@ -572,6 +593,22 @@ async fn run_agent(
     context: &ExecutionContext,
     token: &Arc<AtomicBool>,
 ) -> AppResult<()> {
+    if crate::operations::ohmybot::is_lab(&state.db_path) {
+        if context.agent.adapter.as_deref() != Some("mock")
+            || context.agent.id != format!("eval:{}", context.group.id)
+            || !context.group.id.starts_with("lab:")
+        {
+            return Err("lab: executor not permitted".into());
+        }
+        emit_phase(state, &context.group.id, &context.run.id, "streaming");
+        let output = if context.root_task.starts_with("DK 评测 · SHA256 ") {
+            crate::operations::dk_eval::execute(&state.db_path, &context.run.id, &context.group.id)
+                .await?
+        } else {
+            adapters::evaluate_fixture(&context.root_task)?
+        };
+        return append_delta(state, &context.run, "final", &output, false);
+    }
     let adapter_name = context.agent.adapter.as_deref().unwrap_or("mock");
 
     // Non-CLI provider: WorkPanel owns the local run/message lifecycle while Connecter

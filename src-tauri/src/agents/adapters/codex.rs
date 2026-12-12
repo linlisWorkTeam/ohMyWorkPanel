@@ -80,7 +80,11 @@ pub(crate) fn native_auth_enabled() -> bool {
         .unwrap_or(false)
 }
 
-fn build_args_with_mode(prompt: &str, model: Option<&str>, native_auth: bool) -> Vec<String> {
+pub(crate) fn build_args_with_mode(
+    prompt: &str,
+    model: Option<&str>,
+    native_auth: bool,
+) -> Vec<String> {
     let mut args = vec![
         "exec".into(),
         "--json".into(),
