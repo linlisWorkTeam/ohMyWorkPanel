@@ -115,7 +115,13 @@ pub(crate) fn act(
             require_requester(&tx, group, user, run)?;
         }
     }
+    if action.action == "allow_conflict" && !super::rules::creator(&tx, group, user)? {
+        return Err(Error::Forbidden("仅群创建者能单次放行。".into()));
+    }
     let result = match action.action.as_str() {
+        "allow_conflict" | "revise_conflict" | "cancel_conflict" => {
+            super::rule_conflicts::decide(&tx, user, action).map_err(Error::Invalid)?
+        }
         "pause" | "append" | "continue_waiting" => {
             super::run_control::apply(&tx, action).map_err(Error::Invalid)?;
             None

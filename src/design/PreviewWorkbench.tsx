@@ -5,6 +5,9 @@
 
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { createPortal } from "react-dom";
+import { Modal } from "../components/ui";
+import { GroupRulesView } from "../groups/GroupRulesView";
 import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { DesktopGuide } from "../accounts/desktopSetup";
@@ -168,6 +171,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     setDraft("");
     setSelectedMessage(null);
     setRunView(null);
+    setNoticeOpen(false);
   }, [group?.id]);
   const members = current?.members ?? [];
   const messages = current?.messages ?? [];
@@ -344,14 +348,14 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             </div>
             <div className="headRight">
               <span className="connected"><span className="dot" /> {connected ? "已连接" : "连接中"}</span>
-              <button type="button" className="icon" title="群公告" onClick={() => setNoticeOpen(true)}>⚑</button>
+              <button type="button" className="icon" title="群公告" aria-label="群公告" disabled={!group} onClick={() => setNoticeOpen(true)}>⚑</button>
               <button type="button" className="membersBtn" onClick={toggleRight}>
                 {agents.slice(0, 3).map((a, index) => (
                   <span key={a.id} className={`tinyAv ${AVATAR_TONES[index % 4]}`}>{a.displayName.slice(0, 1)}</span>
                 ))}
                 <span>{members.length} 位成员</span>
               </button>
-              {!isGuideGroup && <button type="button" className="icon" title="群设置" onClick={onOpenSettings}>⋯</button>}
+              {!isGuideGroup && <button type="button" className="icon" title="群设置" aria-label="群设置" disabled={!group} onClick={() => setNoticeOpen(true)}>⋯</button>}
             </div>
           </header>
 
@@ -450,6 +454,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                           </div>
                           {!streaming && message.parentRunId && (
                             <AppendedInstructions entries={current?.queue?.appendHistory?.[message.parentRunId]} />
+                          )}
+                          {run?.status === "awaiting_review" && run.errorMessage && (
+                            <p className="run-error">{run.errorMessage}</p>
                           )}
                           <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />
                           {run && <RunDeliveryButton run={run} />}
@@ -713,11 +720,14 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           )}
         </PreviewDialog>
       )}
-      {noticeOpen && (
-        <PreviewDialog onClose={() => setNoticeOpen(false)}>
-          <div className="modalTop"><h2>群公告</h2><button type="button" onClick={() => setNoticeOpen(false)}>×</button></div>
-          <p>{group?.announcement?.trim() || "群公告尚未设置。"}</p>
-        </PreviewDialog>
+      {noticeOpen && group && createPortal(
+        <Modal title={isChatGroup ? "群公告" : "项目群规则"} onClose={() => setNoticeOpen(false)}>
+          {isGuideGroup ? <p>{group.announcement?.trim() || "群公告尚未设置。"}</p> : (
+            <GroupRulesView key={group.id} group={group} members={members} onSaved={() => {
+              void Promise.resolve(onRefresh()).catch(() => showToast("公告已保存，请刷新群信息"));
+            }} />
+          )}
+        </Modal>, document.body,
       )}
       {memberView && (
         <PreviewDialog onClose={() => setMemberView(null)}>

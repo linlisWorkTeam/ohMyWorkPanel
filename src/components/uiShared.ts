@@ -2,7 +2,7 @@
 export const PHASE_LABEL: Record<string, string> = {
   queued: "排队", starting: "启动", preparing: "准备", cli_spawn: "拉起 CLI",
   awaiting_first_token: "等待首包", streaming: "流式输出", finalizing: "收尾",
-  completed: "完成", failed: "失败",
+  completed: "完成", failed: "失败", rule_conflict: "群规则冲突",
 };
 export const time = (value: number) => new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(value);
 export const dayLabel = (value: number) => {

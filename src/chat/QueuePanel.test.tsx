@@ -59,6 +59,26 @@ describe("queue controls", () => {
     expect(html).not.toContain("直接重试");
   });
 
+  it("limits conflict decisions to the requester or managers and reserves a waiver for the creator", () => {
+    const decisions = (viewerId: string, manager: boolean, creator = false) => renderToStaticMarkup(
+      <QueueBoard manager={manager} creator={creator} viewerId={viewerId} members={[]} onAction={async () => {}}
+        queue={{ pending: [{ ...item("conflict", "alice"), conflictKeywords: ["发布"] }], waiting: [] }}
+      />,
+    );
+    const admin = decisions("owner", true);
+    expect(admin).toContain("修改指令");
+    expect(admin).toContain("取消任务");
+    expect(admin).not.toContain("仅放行本次");
+    expect(admin).not.toMatch(/重试|跳过|更换 Agent|终止本次需求/);
+    expect(decisions("alice", false)).toContain("命中冲突关键词 · 发布");
+    expect(decisions("alice", false)).toContain("修改指令");
+    expect(decisions("alice", false)).toContain("取消任务");
+    expect(decisions("alice", false)).not.toContain("仅放行本次");
+    expect(decisions("bob", false)).toContain("命中冲突关键词 · 发布");
+    expect(decisions("bob", false)).not.toContain("<button");
+    expect(decisions("owner", true, true)).toContain("仅放行本次");
+  });
+
   it("gives managers the whole queue and sort controls", () => {
     const manager = view("owner", true);
     for (const label of ["直接重试", "修改指令", "插队", "拖动排序", "上移", "下移", "清空等待队列"]) {

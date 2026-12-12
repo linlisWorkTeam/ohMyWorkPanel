@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
+  GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
@@ -172,6 +172,8 @@ export const api = {
     invoke<Group>("update_group_workspace_cmd", { groupId, workspacePath }),
   updateMemberWorkspace: (memberId: string, workspacePath: string) =>
     invoke<Member>("update_member_workspace_cmd", { memberId, workspacePath }),
+  getGroupRules: (groupId: string) => invoke<GroupRules>("get_group_rules", { groupId }),
+  setGroupRules: (input: GroupRulesInput) => invoke<GroupRules>("set_group_rules", { input }),
   getGroupAnnouncement: (groupId: string) =>
     invoke<Group>("get_group_announcement", { groupId }),
   setGroupAnnouncement: (groupId: string, announcement: string) =>

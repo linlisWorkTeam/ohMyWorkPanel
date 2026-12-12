@@ -9,7 +9,11 @@ use crate::db::{
     update_roadmap_item_db, AppResult,
 };
 use crate::event_sender::EventSender;
-use crate::groups::guide_access;
+use crate::groups::{
+    guide_access,
+    rule_access::{self, Change, RuleView},
+    rules::{self, RuleConfig},
+};
 use crate::logger::{self, LogEntry, LogQuery};
 use crate::models::{
     AddMemberInput, Bootstrap, ChatEvent, CreateFeatureInput, CreateFeatureTaskInput,
@@ -189,12 +193,34 @@ pub fn update_member_workspace_cmd(
     .map_err(|e| e.to_string())
 }
 
+fn change_rules(state: &AppState, group: &str, change: Change) -> AppResult<RuleView> {
+    let mut conn = open_db(&state.db_path)?;
+    guide_access::require_mutable(&conn, group)?;
+    if !rules::creator(&conn, group, None)? {
+        return Err("仅群创建者可以修改群规则。".into());
+    }
+    rule_access::desktop_check(&state.db_path, group)?;
+    rule_access::write(&mut conn, group, None, change)
+}
+
+#[tauri::command]
+pub fn get_group_rules(group_id: String, state: State<'_, AppState>) -> AppResult<RuleView> {
+    let conn = open_db(&state.db_path)?;
+    rule_access::view(&conn, &group_id, None)
+}
+
+#[tauri::command]
+pub fn set_group_rules(input: RuleConfig, state: State<'_, AppState>) -> AppResult<RuleView> {
+    change_rules(&state, &input.group_id.clone(), Change::Full(input))
+}
+
 #[tauri::command]
 pub fn get_group_announcement(
     group_id: String,
     state: State<'_, AppState>,
 ) -> AppResult<crate::models::Group> {
     let conn = open_db(&state.db_path)?;
+    guide_access::require_visible(&conn, &group_id)?;
     get_group(&conn, &group_id)
 }
 
@@ -204,13 +230,8 @@ pub fn set_group_announcement_cmd(
     announcement: String,
     state: State<'_, AppState>,
 ) -> AppResult<crate::models::Group> {
-    let conn = open_db(&state.db_path)?;
-    let g = crate::db::set_group_announcement(&conn, &group_id, announcement.trim())?;
-    let _ = crate::fs_browse::sync_announcement_rule(
-        std::path::Path::new(&g.workspace_path),
-        &g.announcement,
-    );
-    Ok(g)
+    change_rules(&state, &group_id, Change::Text(announcement))?;
+    get_group(&open_db(&state.db_path)?, &group_id)
 }
 
 #[tauri::command]

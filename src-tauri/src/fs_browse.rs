@@ -130,19 +130,7 @@ pub fn list_server_dir(raw: &str) -> Result<DirListing, String> {
     })
 }
 
-/// Write group announcement as a Cursor project rule under the workspace.
-pub fn sync_announcement_rule(workspace: &Path, announcement: &str) -> Result<(), String> {
-    let rules_dir = workspace.join(".cursor").join("rules");
-    std::fs::create_dir_all(&rules_dir).map_err(|e| format!("创建 rules 目录失败：{e}"))?;
-    let file = rules_dir.join("group-announcement.mdc");
-    if announcement.trim().is_empty() {
-        let _ = std::fs::remove_file(&file);
-        return Ok(());
-    }
-    std::fs::write(&file, announcement_rule(announcement))
-        .map_err(|e| format!("写入群公告 rule 失败：{e}"))
-}
-
+/// Exact legacy bytes used only to identify panel-generated rules for migration.
 pub(crate) fn announcement_rule(announcement: &str) -> String {
     if announcement.trim().is_empty() {
         return String::new();

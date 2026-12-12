@@ -191,6 +191,25 @@ export interface HandoffCard {
   } | null;
 }
 
+export interface ReviewRule {
+  mode: "all" | "agent" | "keyword";
+  agentMemberId?: string | null;
+  keyword?: string | null;
+  reviewerMemberId: string;
+}
+
+export interface GroupRulesInput {
+  groupId: string;
+  announcement: string;
+  reviewRules: ReviewRule[];
+  conflictKeywords: string[];
+}
+
+export interface GroupRules extends GroupRulesInput {
+  canEdit: boolean;
+  notice?: string | null;
+}
+
 export interface QueueItem {
   runId: string;
   agentMemberId: string;
@@ -199,6 +218,7 @@ export interface QueueItem {
   error: string | null;
   priority: boolean;
   resumable?: boolean;
+  conflictKeywords?: string[];
   appended?: string[];
 }
 
@@ -213,6 +233,7 @@ export interface RunningTask {
 export interface QueueAction {
   groupId: string;
   action: "retry" | "skip" | "terminate" | "jump" | "edit" | "cancel" | "reorder" | "clear"
+    | "allow_conflict" | "cancel_conflict" | "revise_conflict"
     | "pause" | "resume" | "append" | "continue_waiting";
   warningId?: string;
   runId?: string;

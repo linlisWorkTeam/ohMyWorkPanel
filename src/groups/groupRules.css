@@ -1,0 +1,50 @@
+.group-rules,
+.group-rules fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  color: var(--lp-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.group-rules h3,
+.group-rules p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.group-rules h3 { font-size: 16px; }
+.group-rules p { font-size: 13px; color: var(--lp-text-secondary); }
+.group-rules .group-rule {
+  padding: 12px;
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  background: var(--lp-bg-panel);
+}
+
+.group-rule legend { padding-inline: 4px; font-weight: 600; }
+
+.group-rules :is(input, textarea, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  color: var(--lp-text-primary);
+  background: var(--lp-bg-elev);
+  font: inherit;
+}
+
+.group-rules textarea { resize: vertical; }
+.group-rules .rule-notice, .group-rules .rule-problem { color: var(--lp-warn); }
+.group-rules [role="alert"] { color: var(--lp-error); }
+.group-rules [role="status"] { color: var(--lp-accent); }
+
+@media (max-width: 720px), (pointer: coarse) {
+  .group-rules :is(input, select, textarea, .ui-button) { min-height: 44px; min-width: 44px; }
+}
