@@ -92,9 +92,13 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
     setBusy(key);
     try {
       await fn();
-      if (generation === request.current) await refresh();
+      if (generation === request.current) await refresh(key === "git-release");
     } catch (e) {
-      if (generation === request.current) report(e instanceof Error ? e.message : String(e));
+      if (generation === request.current) {
+        report(e instanceof Error ? e.message : String(e));
+        // A lost acknowledgement can still mean Git advanced. Check the receipt before offering another action.
+        if (key === "git-release") await refresh(true);
+      }
     } finally {
       setBusy(null);
     }
@@ -122,10 +126,13 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
   const versions = board.versions.filter(v => v.groupId === group.id);
   const active = currentVersion(board, group.id);
   const selected = versions.find(version => version.id === selectedId) ?? null;
+  const binding = selected ? board.gitBindings?.[selected.id] : undefined;
+  const receipt = selected ? board.gitReleases?.[selected.id] : undefined;
   const conflicts = board.conflictVersionIds ?? [];
   const candidates = conflicts.map(id => versions.find(v => v.id === id)).filter(v => !!v && v.status !== "released" && v.releasedAt == null);
   const canCreate = board.canManage === true && board.activeVersionId === null && conflicts.length === 0;
   const canManage = board.canManage === true && !!active && active.id === selectedId;
+  const canEditBinding = canManage && receipt?.status !== "pending";
   const suggestion = board.nextSuggestion;
   const source = versions.find(v => v.id === suggestion?.versionId);
   const showSuggestion = suggestion && source && ignoredSuggestion !== suggestion.runId && !conflicts.length &&
@@ -282,11 +289,11 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
 
               <Suspense fallback={<p>正在加载 Git 关联…</p>}>
                 <VersionGitPanel
-                  key={JSON.stringify([selected.id, group.workspacePath, board.workspacePath, canManage])}
+                  key={JSON.stringify([selected.id, group.workspacePath, board.workspacePath, canEditBinding])}
                   version={selected}
-                  binding={board.gitBindings?.[selected.id]}
+                  binding={binding}
                   gitAvailable={board.git.isGitRepo}
-                  canManage={canManage}
+                  canManage={canEditBinding}
                   busy={!!busy}
                   onSave={binding => void run("git", async () => { await api.setVersionGit(selected.id, binding); })}
                 />
@@ -300,6 +307,9 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                   waves={waves}
                   progress={board.waveProgress}
                   acceptance={board.acceptance?.find(item => item.versionId === selected.id)}
+                  binding={binding}
+                  receipt={receipt}
+                  workspacePath={board.workspacePath ?? group.workspacePath}
                   inheritance={board.inheritances?.find(item => item.versionId === selected.id)}
                   members={members}
                   canManage={canManage}

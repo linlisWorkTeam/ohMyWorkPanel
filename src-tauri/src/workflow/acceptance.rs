@@ -345,7 +345,7 @@ pub(crate) fn decide(
     Ok(entry.result)
 }
 
-pub(super) fn require_approved(c: &Connection, v: &ProjectVersion) -> AppResult<()> {
+pub(super) fn require_approved(c: &Connection, v: &ProjectVersion) -> AppResult<Acceptance> {
     finished(c, v)?;
     let entry = load(c, v)?.ok_or("请先由管理员预验收并通过用户终验。")?;
     if v.status != "awaiting_release"
@@ -355,5 +355,6 @@ pub(super) fn require_approved(c: &Connection, v: &ProjectVersion) -> AppResult<
     {
         return Err(STALE.into());
     }
-    version_binding::ensure_settled(c, &v.id)
+    version_binding::ensure_settled(c, &v.id)?;
+    Ok(entry.result)
 }

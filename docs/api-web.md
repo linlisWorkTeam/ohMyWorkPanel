@@ -109,7 +109,10 @@
 | POST | `/api/project-versions/{version_id}/play` | 显式执行已批准的路线图，传 `senderMemberId` |
 | POST | `/api/project-versions/{version_id}/pause` | 暂停当前版本的执行 |
 | POST | `/api/project-versions/{version_id}/acceptance` | 发起预验收或提交终验决定。传 `senderMemberId`、`action` 和对应报告的 `reportId` |
-| POST | `/api/project-versions/{version_id}/release` | 用户终验通过后手动标记发布，之后锁定。不会自动创建下一版 |
+| POST | `/api/project-versions/{version_id}/release` | 未确认 Git 关联时，用户终验通过后手动标记发布，之后锁定。不会自动创建下一版 |
+| POST | `/api/project-versions/{version_id}/git-release/preview` | 已关联 Git 的版本通过终验后，管理者预览发布。传 `mode`，默认界面选 `commit`，也可选 `panel`。返回 `previewId`、路径、分支、基线、暂存文件与提交信息 |
+| POST | `/api/project-versions/{version_id}/git-release/confirm` | 本人确认时只传 `previewId`。仅提交已预览的本地暂存内容，或按选择仅记录发布。不会自动推送 |
+| POST | `/api/project-versions/{version_id}/git-release/recover` | 操作中断后由管理者发起核对。只补记有明确证据的已提交结果，不重做 Git 写入。看板 `gitReleases` 按版本展示最近状态 |
 
 群状态的 `versionBindings` 按近期运行 ID 列出已知版本 ID，空时省略。缺失值代表没有已知归属。版本管理仅开放给该群创建者和平台管理员。
 

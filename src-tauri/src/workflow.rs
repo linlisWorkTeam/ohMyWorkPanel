@@ -6,6 +6,8 @@ pub(crate) mod approval;
 pub(crate) mod ask;
 pub(crate) mod git_access;
 pub(crate) mod git_binding;
+pub(crate) mod git_local;
+pub(crate) mod git_release;
 pub(crate) mod inheritance;
 pub(crate) mod precheck;
 pub(crate) mod report;
@@ -107,6 +109,7 @@ pub struct VersionBoard {
     pub conflict_version_ids: Vec<String>,
     pub can_manage: bool,
     pub git: GitSnapshot,
+    pub git_releases: std::collections::HashMap<String, git_release::Receipt>,
     pub git_bindings: std::collections::HashMap<String, git_binding::Binding>,
     pub next_suggestion: Option<suggestions::Suggestion>,
     pub versions: Vec<ProjectVersion>,
@@ -297,6 +300,7 @@ pub(crate) fn board_with_git(
         Some(id) => ask::view(&tx, id)?,
         None => None,
     };
+    let git_releases = git_release::board(&tx, &versions)?;
     let git_bindings = git_binding::bindings(&tx, &group.id)?;
     let next_suggestion = suggestions::latest(&tx, &group.id)?;
     let workspace_shared_with = workspace_peer_group_names(&tx, &group.id, &group.workspace_path)?;
@@ -306,6 +310,7 @@ pub(crate) fn board_with_git(
         conflict_version_ids,
         can_manage: false,
         git,
+        git_releases,
         git_bindings,
         next_suggestion,
         versions,
@@ -732,20 +737,30 @@ pub fn mark_released(
             return Err("只有待发布的当前版本才能手动发布。".into());
         }
         acceptance::require_approved(conn, &version)?;
-        git_access::discard(conn, version_id)?;
-        if git_tag.is_some()
-            && git_binding::bindings(conn, &version.group_id)?.contains_key(version_id)
-        {
-            return Err("请在发布前通过 Git 预览确认关联，发布时不能覆盖已确认的引用。".into());
+        git_release::ensure_clear(conn, version_id)?;
+        if git_binding::bindings(conn, &version.group_id)?.contains_key(version_id) {
+            return Err("此版本已关联 Git，请先预览本次发布并确认。".into());
         }
-        let ts = now();
-        conn.execute(
+        finish_release(conn, version_id, git_tag)
+    })
+}
+
+// Both entry points own an immediate write transaction and have checked the
+// latest acceptance. Only the Git path may finalize an explicitly bound version.
+fn finish_release(
+    conn: &Connection,
+    version_id: &str,
+    git_tag: Option<String>,
+) -> AppResult<ProjectVersion> {
+    git_access::discard(conn, version_id)?;
+    git_release::discard(conn, version_id)?;
+    let ts = now();
+    conn.execute(
             "UPDATE project_versions SET status='released', released_at=?1, updated_at=?1, git_tag=COALESCE(?2, git_tag), kind=CASE WHEN ?2 IS NOT NULL THEN 'tag' ELSE kind END WHERE id=?3",
             params![ts, git_tag, version_id],
         )
         .map_err(|e| e.to_string())?;
-        get_version(conn, version_id)
-    })
+    get_version(conn, version_id)
 }
 
 /// Ask-gate: when group has asking version, only allow runs for admin from requester/owner/@admin/A2A.

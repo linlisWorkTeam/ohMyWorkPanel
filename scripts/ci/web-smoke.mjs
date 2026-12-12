@@ -495,10 +495,18 @@ async function checkProjectVersions(executor) {
   // Previous versions could be waiting for release without an acceptance
   // report. Such a database must now pass the same two decisions.
   await stop();
+  // Simulate a version previously linked on desktop. This service has no
+  // authorized Runner. Local Git must stay inaccessible even to a manager.
+  const priorBinding = {kind: "branch", value: "main", sha: "b".repeat(40)};
   const db = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
   try {
     const update = db.prepare("UPDATE project_versions SET status='awaiting_release' WHERE id=? AND group_id=?");
     assert.equal(update.run(first.id, groupId).changes, 1);
+    db.prepare("UPDATE project_versions SET kind='branch',git_sha=? WHERE id=?").run(priorBinding.sha, first.id);
+    db.prepare("INSERT INTO app_settings(key,value) VALUES(?,?)").run(
+      "version.git.bound." + Buffer.byteLength(groupId) + "." + groupId + "." + first.id,
+      JSON.stringify([groupId, first.id, priorBinding]),
+    );
   } finally {
     db.close();
   }
@@ -518,7 +526,25 @@ async function checkProjectVersions(executor) {
   assert.equal((await board()).versions[0].status, "awaiting_release");
   const total = (await api(group, { token })).runs.length;
   assert.ok(total > before.runs.length);
-  assert.equal((await release(200)).status, "released");
+  const publication = endpoint + "/" + first.id + "/git-release";
+  const preview = (mode, status) => api(publication + "/preview", { token, status, body: { mode } });
+  const confirm = (previewId, status) => api(publication + "/confirm", { token, status, body: { previewId } });
+  assert.deepEqual((await board()).gitBindings[first.id], priorBinding);
+  await release(400);
+  await preview("push", 400);
+  await preview("commit", 400);
+  assert.equal((await board()).versions[0].status, "awaiting_release");
+  const publicationPreview = await preview("panel", 200);
+  assert.equal(publicationPreview.mode, "panel");
+  assert.deepEqual(publicationPreview.files, []);
+  await confirm("forged", 400);
+  assert.equal((await confirm(publicationPreview.previewId, 200)).status, "released");
+  await confirm(publicationPreview.previewId, 400);
+  const receipt = (await board()).gitReleases[first.id];
+  assert.equal(receipt.status, "released");
+  assert.equal(receipt.mode, "panel");
+  assert.equal(receipt.commit, null);
+  console.log("Git release OK: no host fallback, deliberate panel-only choice, single confirmation");
   await release(400);
   await stop();
   origin = await start(false);
@@ -526,6 +552,7 @@ async function checkProjectVersions(executor) {
   const empty = await board();
   assert.equal(empty.activeVersionId ?? null, null);
   assert.equal(empty.versions.length, 1);
+  assert.deepEqual(empty.gitReleases[first.id], receipt);
   const count = requests.length;
   const body = { groupId, senderMemberId: "ci-owner", content: "ci-version-fix", mentionMemberIds: [executor] };
   await api("/api/messages", { token, status: 400, body });

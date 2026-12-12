@@ -200,6 +200,41 @@ pub async fn decide_version_acceptance(
 }
 
 #[tauri::command]
+pub async fn preview_git_release(
+    version_id: String,
+    mode: String,
+    state: State<'_, AppState>,
+) -> AppResult<crate::workflow::git_release::Preview> {
+    versions(&state)
+        .preview_git_release(&version_id, &mode)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn confirm_git_release(
+    version_id: String,
+    preview_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<crate::workflow::ProjectVersion> {
+    versions(&state)
+        .confirm_git_release(&version_id, &preview_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn recover_git_release(
+    version_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<crate::workflow::ProjectVersion> {
+    versions(&state)
+        .recover_git_release(&version_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn release_version(
     version_id: String,
     git_tag: Option<String>,

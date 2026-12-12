@@ -2784,6 +2784,56 @@ async fn decide_version_acceptance_web(
         .map_err(version_error)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitReleaseMode {
+    mode: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GitReleaseConfirmation {
+    preview_id: String,
+}
+
+async fn preview_git_release_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(version_id): Path<String>,
+    Json(body): Json<GitReleaseMode>,
+) -> Result<Json<crate::workflow::git_release::Preview>, (StatusCode, String)> {
+    versions(&state, &claims)
+        .preview_git_release(&version_id, &body.mode)
+        .await
+        .map(Json)
+        .map_err(version_error)
+}
+
+async fn confirm_git_release_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(version_id): Path<String>,
+    Json(body): Json<GitReleaseConfirmation>,
+) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
+    versions(&state, &claims)
+        .confirm_git_release(&version_id, &body.preview_id)
+        .await
+        .map(Json)
+        .map_err(version_error)
+}
+
+async fn recover_git_release_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(version_id): Path<String>,
+) -> Result<Json<crate::workflow::ProjectVersion>, (StatusCode, String)> {
+    versions(&state, &claims)
+        .recover_git_release(&version_id)
+        .await
+        .map(Json)
+        .map_err(version_error)
+}
+
 async fn release_version_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
@@ -3272,6 +3322,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(decide_version_acceptance_web),
         )
         .route(
+            "/api/project-versions/{version_id}/git-release/preview",
+            post(preview_git_release_web),
+        )
+        .route(
+            "/api/project-versions/{version_id}/git-release/confirm",
+            post(confirm_git_release_web),
+        )
+        .route(
+            "/api/project-versions/{version_id}/git-release/recover",
+            post(recover_git_release_web),
+        )
+        .route(
             "/api/project-versions/{version_id}/release",
             post(release_version_web),
         )
@@ -3624,14 +3686,27 @@ mod acl_tests {
     fn git_fixture(conn: &rusqlite::Connection) -> tempfile::TempDir {
         let folder = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            assert!(std::process::Command::new("git")
+            // Keep inherited repository, hook and signing settings out of this fixture.
+            let mut command = std::process::Command::new("git");
+            command
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap());
+            #[cfg(windows)]
+            command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+            assert!(command
                 .current_dir(folder.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" }
+                )
+                .env("GIT_ALLOW_PROTOCOL", "")
                 .args(args)
                 .status()
                 .unwrap()
                 .success())
         };
-        git(&["init", "-q", "-b", "main"]);
+        git(&["init", "-q", "--template=", "-b", "main"]);
         git(&[
             "-c",
             "user.name=test",
@@ -3748,6 +3823,90 @@ mod acl_tests {
                 .count(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn bound_release_cannot_bypass_preview_or_reuse_another_managers_choice() {
+        let (_file, state, mut conn) = version_fixture().await;
+        let _repo = git_fixture(&conn);
+        let desktop = crate::workflow::access::Versions {
+            path: &state.db_path,
+            user: None,
+        };
+        let binding = desktop.preview_git("v", "branch", "main").await.unwrap();
+        desktop.set_git("v", Some(binding)).await.unwrap();
+        conn.execute(
+            "UPDATE project_versions SET status='awaiting_release' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        crate::workflow::acceptance::approve_fixture(&mut conn, "v", "om");
+        let manager = || claims("u-owner", "owner");
+        let old = release_version_web(
+            State(state.clone()),
+            manager(),
+            Path("v".into()),
+            Json(ReleaseBody { git_tag: None }),
+        )
+        .await;
+        assert_eq!(old.unwrap_err().0, StatusCode::BAD_REQUEST);
+        let preview = |user, mode: &str| {
+            preview_git_release_web(
+                State(state.clone()),
+                user,
+                Path("v".into()),
+                Json(GitReleaseMode { mode: mode.into() }),
+            )
+        };
+        let confirm = |user, id: &str| {
+            confirm_git_release_web(
+                State(state.clone()),
+                user,
+                Path("v".into()),
+                Json(GitReleaseConfirmation {
+                    preview_id: id.into(),
+                }),
+            )
+        };
+        let guest = || claims("u-scoped", "guest");
+        assert_eq!(
+            preview(guest(), "panel").await.unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            recover_git_release_web(State(state.clone()), guest(), Path("v".into()))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            preview(manager(), "push").await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        // No Runner authorization in the fixture. The server may never use the host Git.
+        assert!(preview(manager(), "commit").await.is_err());
+        let preview = preview(manager(), "panel").await.unwrap().0;
+        assert!(preview.files.is_empty());
+        assert_eq!(preview.mode, "panel");
+        let id = &preview.preview_id;
+        assert_eq!(
+            confirm(guest(), id).await.unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        assert!(confirm(claims("u-admin", "admin"), id).await.is_err());
+        assert!(confirm(manager(), "forged").await.is_err());
+        assert_eq!(
+            crate::workflow::get_version(&conn, "v").unwrap().status,
+            "awaiting_release"
+        );
+        assert_eq!(confirm(manager(), id).await.unwrap().0.status, "released");
+        assert!(confirm(manager(), id).await.is_err());
+        let board = desktop.board("g").await.unwrap();
+        let receipt = &board.git_releases["v"];
+        assert_eq!(receipt.status, "released");
+        assert_eq!(receipt.mode, "panel");
+        assert!(receipt.commit.is_none());
     }
 
     #[tokio::test]

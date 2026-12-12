@@ -209,6 +209,16 @@
   grid-template-columns: 5.5em minmax(0, 1fr);
   gap: 4px;
 }
+.version-git-release {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lp-border-l1);
+}
+.version-git-release code { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.version-git-release li { unicode-bidi: isolate; }
+.version-git-release > .ui-button { justify-self: start; }
 .report-summary, .report-columns {
   display: grid;
   gap: 6px;

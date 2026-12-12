@@ -419,6 +419,28 @@ export interface VersionGitPreview extends VersionGitBinding {
   previewId: string;
 }
 
+export type GitReleaseMode = "commit" | "panel";
+
+export interface GitReleasePreview {
+  previewId: string;
+  versionId: string;
+  mode: GitReleaseMode;
+  workspacePath: string;
+  branch: string | null;
+  head: string | null;
+  files: string[];
+  message: string;
+}
+
+export interface GitReleaseReceipt {
+  versionId: string;
+  mode: GitReleaseMode;
+  status: "pending" | "failed" | "released";
+  branch: string | null;
+  commit: string | null;
+  reason: string;
+}
+
 export type RoadmapText = Pick<ProjectVersion, "oneLiner" | "what" | "who" | "how">;
 
 export interface UpdateRoadmapInput extends Partial<RoadmapText> {
@@ -521,6 +543,7 @@ export interface VersionBoard {
   waveProgress?: WaveProgress[];
   clarification?: Clarification | null;
   gitBindings?: Record<string, VersionGitBinding>;
+  gitReleases?: Record<string, GitReleaseReceipt>;
   nextSuggestion?: { versionId: string; runId: string; name: string; reason: string } | null;
   activeVersionId?: string | null;
   conflictVersionIds?: string[];

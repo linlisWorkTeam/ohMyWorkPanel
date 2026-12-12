@@ -30,6 +30,56 @@ pub(crate) struct RunnerWorkspace {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(PartialEq, Eq)]
+enum Access {
+    Adapter,
+    GitRead,
+    GitWrite,
+}
+
+// A release grant pins only the repository metadata, never the user's files.
+// Even a network-enabled adapter grant cannot enable networking for Git.
+pub(crate) struct GitStore {
+    #[cfg(target_os = "linux")]
+    runner: RunnerWorkspace,
+}
+
+impl RunnerWorkspace {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn into_git_store(mut self) -> AppResult<(GitStore, PathBuf)> {
+        self.directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(fd_path(&self.directory).join(".git"))
+            .map_err(|_| "无法打开授权目录的 .git 目录。")?;
+        let path = fd_path(&self.directory);
+        Ok((GitStore { runner: self }, path))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn into_git_store(self) -> AppResult<(GitStore, std::path::PathBuf)> {
+        Err("Web Git 发布需要 Linux Runner。".into())
+    }
+}
+
+impl GitStore {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn command(&self, write: bool) -> AppResult<Command> {
+        let access = if write {
+            Access::GitWrite
+        } else {
+            Access::GitRead
+        };
+        self.runner.launch(Path::new("/usr/bin/git"), access)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn command(&self, _write: bool) -> AppResult<Command> {
+        Err("Web Git 发布需要 Linux Runner。".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunnerConfig {
@@ -227,15 +277,15 @@ impl RunnerWorkspace {
     }
 
     pub(crate) fn command(&self, executable: &Path) -> AppResult<Command> {
-        self.launch(executable, false)
+        self.launch(executable, Access::Adapter)
     }
 
     /// Git inspection never inherits a CLI's network or workspace write grant.
     pub(crate) fn git_command(&self) -> AppResult<Command> {
-        self.launch(Path::new("/usr/bin/git"), true)
+        self.launch(Path::new("/usr/bin/git"), Access::GitRead)
     }
 
-    fn launch(&self, executable: &Path, read_only: bool) -> AppResult<Command> {
+    fn launch(&self, executable: &Path, access: Access) -> AppResult<Command> {
         // SAFETY: these POSIX calls take no pointers and have no preconditions.
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
         let mut cmd = if uid == 0 {
@@ -269,7 +319,7 @@ impl RunnerWorkspace {
             "--unshare-user",
             "--disable-userns",
         ]);
-        if self.config.network && !read_only {
+        if self.config.network && access == Access::Adapter {
             cmd.arg("--share-net");
         }
         cmd.args([
@@ -295,7 +345,7 @@ impl RunnerWorkspace {
         cmd.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
             .args(["--dir", "/tmp/runner-home"])
             .args([
-                if read_only {
+                if access == Access::GitRead {
                     "--ro-bind-fd"
                 } else {
                     "--bind-fd"
@@ -396,6 +446,21 @@ mod tests {
         assert!(!args.contains(&"--bind-fd"));
         assert!(!args.contains(&"--share-net"));
         assert_eq!(args.last(), Some(&"/usr/bin/git"));
+
+        fs::create_dir(workspace.join(".git")).unwrap();
+        let (store, meta) = runner.into_git_store().unwrap();
+        assert_eq!(
+            meta.canonicalize().unwrap(),
+            workspace.join(".git").canonicalize().unwrap()
+        );
+        for write in [false, true] {
+            let cmd = store.command(write).unwrap();
+            let args: Vec<_> = cmd.as_std().get_args().filter_map(|v| v.to_str()).collect();
+            assert_eq!(args.contains(&"--bind-fd"), write);
+            assert_eq!(args.contains(&"--ro-bind-fd"), !write);
+            assert!(!args.contains(&"--share-net"));
+            assert_eq!(args.last(), Some(&"/usr/bin/git"));
+        }
     }
 
     #[test]
@@ -576,5 +641,72 @@ Path('/workspace/owned').touch()
             .unwrap();
         assert!(!write.status.success());
         assert!(!selected.join(".git/refs/tags/must-not-write").exists());
+
+        // This smoke runs in its own process. The release grant is scoped to
+        // this checkout, even when normal adapters have a network grant.
+        use crate::{db, workflow::git_local};
+        use std::os::unix::fs::PermissionsExt;
+        let settings = root.path().join("runner.json");
+        fs::write(
+            &settings,
+            serde_json::json!({
+                "uid":runner.config.uid,"gid":runner.config.gid,"network":true,
+                "workspaces":{"g":selected},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::env::set_var("OHMYWORKPANEL_RUNNER_CONFIG", settings);
+        let db = data.join("panel.sqlite3");
+        db::init_db(&db).unwrap();
+        let c = db::open_db(&db).unwrap();
+        c.execute(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at)
+                  VALUES('g','project',?1,'owner',1)",
+            [selected.to_str().unwrap()],
+        )
+        .unwrap();
+        let g = db::get_group(&c, "g").unwrap();
+        let file = selected.join("sample.txt");
+        fs::write(&file, "staged").unwrap();
+        let staged = runner
+            .command(Path::new("/usr/bin/git"))
+            .unwrap()
+            .args(["update-index", "--add", "--", "sample.txt"])
+            .status()
+            .await
+            .unwrap();
+        assert!(staged.success());
+        fs::write(&file, "unstaged").unwrap();
+        let hook = selected.join(".git/hooks/reference-transaction");
+        fs::write(&hook, "#!/bin/sh\ntouch /workspace/hook-fired\nexit 1\n").unwrap();
+        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let snapshot = git_local::inspect(&g, &db, true).await.unwrap();
+        assert_eq!(snapshot.files, ["A sample.txt"]);
+        let id = git_local::prepare(&g, &db, true, &snapshot, "release: offline")
+            .await
+            .unwrap();
+        git_local::apply(&g, &db, true, &snapshot, &id, || Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(git_local::head(&g, &db, true, &snapshot).await.unwrap(), id);
+        let committed = runner
+            .git_command()
+            .unwrap()
+            .args(["show", "HEAD:sample.txt"])
+            .output()
+            .await
+            .unwrap();
+        assert!(committed.status.success());
+        assert_eq!(committed.stdout, b"staged");
+        assert_eq!(fs::read_to_string(file).unwrap(), "unstaged");
+        assert!(!selected.join("hook-fired").exists());
+        assert!(!selected.join(".git/hook-fired").exists());
+        let (store, _) = runner.into_git_store().unwrap();
+        let network=store.runner.launch(Path::new("/usr/bin/python3"),Access::GitWrite).unwrap()
+            .args(["-I","-S","-c","import os,sys;assert os.readlink('/proc/self/ns/net')!=sys.argv[1];assert os.path.isfile('/workspace/HEAD');assert not os.path.exists('/workspace/sample.txt')"])
+            .arg(fs::read_link("/proc/self/ns/net").unwrap())
+            .status().await.unwrap();
+        assert!(network.success());
     }
 }

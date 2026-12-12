@@ -43,6 +43,11 @@ try {
   let versionBoard;
   const commitSha = "0123456789abcdef".repeat(4);
   const gitCalls = [];
+  const publishCalls = [];
+  const stagedPaths = ["M  src/目录/" + "a".repeat(95) + ".ts", "D  old <code>.txt"];
+  const publishedSha = "5".repeat(64);
+  let publishPreview;
+  let emptyStage = false;
   const roadmapCalls = [];
   const acceptanceCalls = [];
   const privateRequests = [];
@@ -399,7 +404,50 @@ try {
         }
         return current;
       }
+      case "preview_git_release":
+      case "confirm_git_release":
+      case "recover_git_release": {
+        const { versionId } = args;
+        const current = versionBoard.versions.find(v => v.id === versionId);
+        assert.equal(versionBoard.canManage, true);
+        assert.equal(versionBoard.activeVersionId, versionId);
+        assert.equal(current.status, "awaiting_release");
+        assert.equal(versionBoard.acceptance.find(r => r.versionId === versionId).status, "approved");
+        assert.ok(versionBoard.gitBindings[versionId]);
+        publishCalls.push({ name, args });
+        if (name === "preview_git_release") {
+          const commit = args.mode === "commit";
+          assert.deepEqual(args, { versionId, mode: commit ? "commit" : "panel" });
+          if (commit && emptyStage) throw new Error("暂存区没有可提交的变更。");
+          publishPreview = { versionId, mode: args.mode, previewId: "opaque-" + publishCalls.length,
+            workspacePath: "/review/shared", branch: commit ? "stable/v1" : null, head: commit ? commitSha : null,
+            files: commit ? stagedPaths : [], message: commit ? "publish " + current.name : "本次仅登记" };
+          return publishPreview;
+        }
+        const receipts = versionBoard.gitReleases ??= {};
+        if (name === "confirm_git_release") {
+          assert.deepEqual(args, { versionId, previewId: publishPreview.previewId });
+          const { mode, branch } = publishPreview;
+          publishPreview = undefined;
+          const receipt = { versionId, mode, branch, commit: branch ? publishedSha : null, reason: "" };
+          if (branch && versionId !== "new-4") {
+            const failed = versionId === "new-2";
+            const reason = failed ? "暂存内容已变动" : "本地写入结果待核对";
+            receipts[versionId] = { ...receipt, status: failed ? "failed" : "pending", reason };
+            throw new Error("发布确认失败");
+          }
+          receipts[versionId] = receipt;
+        } else {
+          assert.deepEqual(args, { versionId });
+          assert.equal(receipts[versionId].status, "pending");
+        }
+        Object.assign(receipts[versionId], { status: "released", reason: "" });
+        current.status = "released";
+        versionBoard.activeVersionId = null;
+        return current;
+      }
       case "release_version": {
+        assert.ok(!versionBoard.gitBindings?.[args.versionId]);
         assert.equal(versionBoard.activeVersionId, args.versionId);
         const current = versionBoard.versions.find(v => v.id === args.versionId);
         assert.equal(current.status, "awaiting_release");
@@ -1947,6 +1995,109 @@ try {
     await inherited.getByText("旧版决策", { exact: true }).waitFor();
     assert.equal(await inherited.getByRole("button").count(), 0);
     assert.equal(await inherited.getByText("离线优先", { exact: true }).count(), 0);
+    // B20a. Only a fresh scoped preview can authorize publishing a Git-bound version.
+    const prepareRelease = () => {
+      const version = versionBoard.versions[0];
+      version.status = "awaiting_release";
+      versionBoard.gitBindings[version.id] = { kind: "branch", value: "stable/v1", sha: commitSha };
+      versionBoard.acceptance.push({ ...acceptanceRecord(version, "report-" + version.id, "approved"), decidedBy: "owner" });
+    };
+    const publishAt = publishCalls.length;
+    const gitRelease = ownership.getByRole("region", { name: "Git 发布" });
+    const releaseMode = gitRelease.getByLabel("发布方式", { exact: true });
+    const reviewRelease = versionButton("预览发布");
+    const commitRelease = versionButton("确认提交并发布");
+    const panelRelease = versionButton("确认仅记录发布");
+    prepareRelease();
+    await versionButton("刷新进度").click();
+    await versionButton("查看版本 v0.7.0").click();
+    await acceptance.getByText("用户终验通过", { exact: true }).waitFor();
+    assert.equal(await reviewRelease.count(), 0);
+    versionBoard.canManage = true;
+    await versionButton("刷新进度").click();
+    await gitValue.waitFor();
+    assert.equal(await release.count(), 0, "Git-bound versions cannot bypass preview through the old release button");
+    assert.equal(await releaseMode.inputValue(), "commit");
+    assert.equal(await commitRelease.count(), 0);
+    await holdResponse("preview_git_release", "new-2");
+    await reviewRelease.click();
+    await waitForHeldResponse();
+    await versionButton("查看版本 v0.6.0").click();
+    await versionButton("查看版本 v0.7.0").click();
+    await releaseResponse();
+    assert.equal(await commitRelease.count(), 0, "A stale preview never returns after changing versions");
+    await reviewRelease.click();
+    await commitRelease.waitFor();
+    const releaseText = await gitRelease.innerText();
+    for (const text of ["/review/shared", "stable/v1", commitSha, "publish v0.7.0", "共享", "未暂存", "推送", ...stagedPaths]) {
+      assert.ok(releaseText.includes(text), text);
+    }
+    assert.ok(await gitRelease.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (!legacy) assert.ok(await commitRelease.evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+    await releaseMode.selectOption("panel");
+    assert.equal(await commitRelease.count(), 0);
+    assert.equal(await panelRelease.count(), 0);
+    assert.equal((await gitRelease.innerText()).includes(stagedPaths[0]), false);
+    await releaseMode.selectOption("commit");
+    await reviewRelease.click();
+    await commitRelease.click();
+    await gitRelease.getByText(/暂存内容已变动/).waitFor();
+    assert.equal(await commitRelease.count(), 0);
+    assert.equal(await releaseMode.inputValue(), "commit");
+    assert.ok(!(await gitRelease.innerText()).includes(publishedSha), "A failed commit has no published SHA");
+    await releaseMode.selectOption("panel");
+    await reviewRelease.click();
+    await panelRelease.waitFor();
+    assert.equal(await commitRelease.count(), 0);
+    assert.equal(publishCalls.length, publishAt + 5);
+    await holdResponse("confirm_git_release", "new-2");
+    await panelRelease.click();
+    await waitForHeldResponse();
+    assert.ok(await panelRelease.evaluateAll(elements => elements.every(button => button.disabled)));
+    await releaseResponse();
+    await ownership.getByText("暂无活动版本", { exact: true }).waitFor();
+    await versionButton("查看版本 v0.7.0").click();
+    await gitRelease.getByText(/仅面板记录/).waitFor();
+    assert.equal(await releaseMode.count(), 0);
+
+    nextVersion("new-3", "v0.8.0");
+    prepareRelease();
+    await versionButton("刷新进度").click();
+    await versionButton("查看版本 v0.8.0").click();
+    assert.equal(await releaseMode.inputValue(), "commit");
+    await reviewRelease.click();
+    await commitRelease.click();
+    const verifyCommit = versionButton("核对提交");
+    await verifyCommit.waitFor();
+    assert.equal(await versionButton("解除关联").count(), 0);
+    assert.equal(await reviewRelease.count(), 0);
+    assert.ok(!(await gitRelease.innerText()).includes(publishedSha));
+    await verifyCommit.click();
+    await ownership.getByText("暂无活动版本", { exact: true }).waitFor();
+    await versionButton("查看版本 v0.8.0").click();
+    await gitRelease.getByText(publishedSha, { exact: true }).waitFor();
+    assert.ok(await gitRelease.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await reviewRelease.count(), 0);
+    nextVersion("new-4", "v0.9.0");
+    prepareRelease();
+    await versionButton("刷新进度").click();
+    await versionButton("查看版本 v0.9.0").click();
+    emptyStage = true;
+    await reviewRelease.click();
+    await gitRelease.getByRole("alert").filter({ hasText: "暂存区没有可提交的变更" }).waitFor();
+    assert.equal(await commitRelease.count(), 0);
+    assert.equal(await panelRelease.count(), 0);
+    assert.equal(await releaseMode.inputValue(), "commit");
+    emptyStage = false;
+    await reviewRelease.click();
+    await commitRelease.click();
+    await ownership.getByText("暂无活动版本", { exact: true }).waitFor();
+    await gitRelease.getByText(publishedSha, { exact: true }).waitFor();
+    assert.equal(await verifyCommit.count(), 0);
+    assert.deepEqual(publishCalls.slice(publishAt).map(call => call.args.mode ?? call.name), [
+      "commit", "commit", "commit", "confirm_git_release", "panel", "confirm_git_release",
+      "commit", "confirm_git_release", "recover_git_release", "commit", "commit", "confirm_git_release",
+    ]);
     await goChat();
     versionBoard = undefined;
     delete reopenedProject.versionBindings;
@@ -1973,7 +2124,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests and inheritance in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery and panel-only publication in both layouts");
 } finally {
   await browser.close();
 }

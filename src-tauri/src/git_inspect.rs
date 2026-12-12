@@ -157,6 +157,21 @@ pub(crate) fn desktop_repository(path: &Path) -> AppResult<PathBuf> {
     } else {
         dotgit
     };
+    validate_common(&git)?;
+    Ok(git)
+}
+
+pub(crate) fn worktree_metadata(path: &Path) -> AppResult<PathBuf> {
+    let dotgit = path.join(".git");
+    if dotgit.is_file() {
+        registered_common(&dotgit)?;
+        pointer(&dotgit, "gitdir: ")
+    } else {
+        Ok(dotgit)
+    }
+}
+
+pub(crate) fn validate_common(git: &Path) -> AppResult<()> {
     for name in [
         "config",
         "HEAD",
@@ -179,7 +194,7 @@ pub(crate) fn desktop_repository(path: &Path) -> AppResult<PathBuf> {
             return Err(INVALID_GITDIR.into());
         }
     }
-    Ok(git)
+    Ok(())
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> AppResult<String> {

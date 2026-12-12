@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { FormField, UiButton } from "../components/ui";
-import type { Acceptance, Clarification, Inheritance, Member, ProjectVersion, Wave, WaveProgress } from "../types";
+import type { Acceptance, Clarification, GitReleaseReceipt, Inheritance, Member, ProjectVersion, VersionGitBinding, Wave, WaveProgress } from "../types";
 import { chooseDraft, fieldsFrom, reviewState, type RoadmapEdit } from "./roadmapReview";
 import { useRoadmapSession } from "./VersionScope";
 import { VersionAcceptance } from "./VersionAcceptance";
@@ -12,6 +12,9 @@ type Props = {
   version: ProjectVersion;
   clarification?: Clarification | null;
   acceptance?: Acceptance;
+  binding?: VersionGitBinding;
+  receipt?: GitReleaseReceipt;
+  workspacePath?: string;
   inheritance?: Inheritance;
   waves: Wave[];
   progress?: WaveProgress[];
@@ -27,7 +30,10 @@ const textFields = [
   ["oneLiner", "一句话"], ["what", "What"], ["who", "Who"], ["how", "How"],
 ] as const;
 
-export default function RoadmapEditor({ version, acceptance, inheritance, clarification, canManage, waves, progress, members, busy, senderMemberId, run, onGotoChat }: Props) {
+export default function RoadmapEditor({
+  version, acceptance, binding, receipt, workspacePath, inheritance, clarification,
+  canManage, waves, progress, members, busy, senderMemberId, run, onGotoChat,
+}: Props) {
   const { edits } = useRoadmapSession();
   const key = JSON.stringify([version.groupId, version.id]);
   const [local, setLocal] = useState(() => canManage ? edits.get(key) : undefined);
@@ -153,7 +159,8 @@ export default function RoadmapEditor({ version, acceptance, inheritance, clarif
       run={run} onGotoChat={onGotoChat}
     />
     <VersionAcceptance
-      key={JSON.stringify([acceptance?.reportId, acceptance?.status, senderMemberId])}
+      key={JSON.stringify([acceptance?.reportId, acceptance?.status, senderMemberId, workspacePath, binding])}
+      binding={binding} receipt={receipt}
       complete={waves.every(wave => wave.status === "done" || wave.status === "skipped")}
       version={version} record={acceptance} members={members} run={run}
       canManage={canManage} senderMemberId={senderMemberId} busy={busy} dirty={!!local}
