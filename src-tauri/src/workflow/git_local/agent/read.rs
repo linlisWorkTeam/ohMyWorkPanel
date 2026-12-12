@@ -8,15 +8,15 @@ use std::{fs, path::PathBuf};
 const READ_LIMIT: usize = 4 * 1024 * 1024;
 const RESULT_LIMIT: usize = 16 * 1024;
 
-struct View<'a> {
-    reader: Reader<'a>,
-    scratch: tempfile::TempDir,
+pub(super) struct View<'a> {
+    pub(super) reader: Reader<'a>,
+    pub(super) scratch: tempfile::TempDir,
     index: PathBuf,
-    objects: PathBuf,
+    pub(super) objects: PathBuf,
 }
 
 impl<'a> View<'a> {
-    fn open(g: &'a Group, db: &Path, web: bool, stage: &Stage) -> AppResult<Self> {
+    pub(super) fn open(g: &'a Group, db: &Path, web: bool, stage: &Stage) -> AppResult<Self> {
         let reader = Reader::open(g, db, web).map_err(|_| UNAVAILABLE)?;
         let (metadata, common) = match &reader {
             Reader::Desktop(path, common) => {
@@ -62,6 +62,20 @@ impl<'a> View<'a> {
             index: metadata.join("index"),
             objects: common.join("objects"),
         })
+    }
+
+    // Ignore repository-local grafts and replacement objects when proving
+    // ancestry. No working tree merge, remote lookup, or implicit fetch.
+    pub(super) async fn ancestor(&self, base: &str, head: &str) -> AppResult<()> {
+        if base == head
+            || self
+                .read(&["merge-base", "--is-ancestor", base, head])
+                .await
+                .is_err()
+        {
+            return Err("仅支持快进到新提交，请先核对分支历史。".into());
+        }
+        Ok(())
     }
 
     async fn read(&self, args: &[&str]) -> AppResult<String> {

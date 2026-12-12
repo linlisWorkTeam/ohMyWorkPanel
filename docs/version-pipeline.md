@@ -187,6 +187,8 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
+**B20 Git 第三阶段（进行中）** 由管理者就每次 Push 和 Merge 单独审批。预览时只核对本地信息，执行时必须匹配批准的仓库、分支和提交。不会发送任意命令，不自动联系外部远端。
+
 **B20 Git 第二阶段（[PR #47](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/47)）** 对管理者授权的项目群 CLI 任务提供本地 Git 读取、建分支和暂存提交，结合调度、审查和用户失败决策。ChatBot 不具有 Git 权限。Push、Merge 及整个工作区的额外范围确认继续单独处理。
 
 **B20 Git 发布第一阶段（[PR #46](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/46)）** 已确认 Git 关联的版本默认提交经预览的本地暂存区，允许本次仅在面板标记发布。终验与用户确认缺一不可。Git 出错保留待发布状态和决策入口。远端操作和 Agent 自主操作单独处理。

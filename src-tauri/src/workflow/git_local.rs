@@ -17,6 +17,7 @@ use process::Repo;
 use tokio::time::{timeout, Duration};
 
 pub(crate) mod agent;
+pub(crate) mod destination;
 mod process;
 #[cfg(test)]
 mod tests;

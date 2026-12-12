@@ -245,12 +245,22 @@ export interface QueueAction {
   order?: string[];
 }
 
+export interface AgentGitApproval {
+  workspacePath: string;
+  sourceBranch: string;
+  sourceSha: string;
+  targetBranch: string;
+  targetSha: string | null;
+  destination: string | null;
+}
+
 export interface AgentGitItem {
   id: string;
   runId: string;
   agentMemberId: string;
-  action: "status" | "diff" | "log" | "branch" | "commit";
-  status: "queued" | "running" | "completed" | "failed" | "skipped";
+  action: "status" | "diff" | "log" | "branch" | "commit" | "push" | "merge";
+  status: "queued" | "running" | "completed" | "failed" | "skipped" | "awaitingApproval" | "rejected";
+  approval?: AgentGitApproval | null;
   reason: string;
   canRetry: boolean;
   createdAt: number;
@@ -261,7 +271,7 @@ export interface AgentGitView {
   items: AgentGitItem[];
 }
 
-export type AgentGitDecision = "retry" | "skip";
+export type AgentGitDecision = "retry" | "skip" | "approve" | "reject";
 
 export interface QueueState {
   gitActivity?: string | null;

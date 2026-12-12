@@ -36,6 +36,34 @@ describe("queue controls", () => {
     expect(done).not.toMatch(/重试操作|跳过操作|private output|opaque/);
   });
 
+  it("restricts one-time push and merge approvals to complete previews and managers", () => {
+    const approval = {
+      workspacePath: "/secret/repo", sourceBranch: "feature", sourceSha: "a".repeat(40), targetBranch: "trunk",
+      targetSha: null, destination: "https://git.example.com/project.git",
+    };
+    const push: AgentGitItem = {
+      id: "ticket", runId: "original-run", agentMemberId: "cli", action: "push", status: "awaitingApproval",
+      reason: "", canRetry: false, createdAt: 1, approval,
+    };
+    const render = (item: AgentGitItem, canManage = true, manager = true) => renderToStaticMarkup(
+      <QueueBoard queue={{ pending: [], waiting: [] }} members={[]} manager={manager} viewerId="alice"
+        onAction={async () => {}} git={{ busy: false, view: { canManage, items: [item] }, update: async () => {} }} />,
+    );
+    expect(render(push)).toContain("批准本次推送");
+    expect(render(push)).toContain("拒绝本次操作");
+    expect(render(push)).toContain("未连接远端");
+    for (const hidden of [render(push, false), render(push, true, false), render({ ...push, status: "rejected" })]) {
+      expect(hidden).not.toMatch(/批准本次推送|拒绝本次操作|secret|git\.example|original-run|feature/);
+    }
+    expect(render({ ...push, approval: null })).not.toContain("批准本次推送");
+    for (const destination of ["https://user:token@example.com/repo", "https://example.com/repo?token", "file:///token"]) {
+      expect(render({ ...push, approval: { ...approval, destination } })).not.toMatch(/token|批准本次推送/);
+    }
+    const merge = { ...push, action: "merge" as const, approval: { ...approval, destination: null } };
+    expect(render(merge)).not.toContain("批准本次合并");
+    expect(render({ ...merge, approval: { ...merge.approval, targetSha: "c".repeat(40) } })).toContain("批准本次合并");
+  });
+
   it("only exposes the current requester's decisions", () => {
     const alice = view("alice", false);
     expect(alice).toContain("直接重试");
@@ -135,6 +163,9 @@ describe("Web queue endpoint", () => {
     expect(request).toHaveBeenNthCalledWith(1, "/api/groups/g%2F1/git-actions", expect.objectContaining({ method: "GET" }));
     expect(request).toHaveBeenNthCalledWith(2, "/api/groups/g%2F1/git-actions/op%232",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ decision: "skip" }) }));
+    await api.decideAgentGitAction("g/1", "ticket/3", "approve");
+    expect(request).toHaveBeenNthCalledWith(3, "/api/groups/g%2F1/git-actions/ticket%2F3",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ decision: "approve" }) }));
   });
 
   it("posts the action directly with an encoded group id", async () => {

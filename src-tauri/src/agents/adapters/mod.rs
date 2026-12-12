@@ -333,6 +333,7 @@ where
         command
     };
     command
+        .env_remove("OHMYWORKPANEL_GIT_TARGETS_FILE")
         .args(
             auth.args(prompt, model)
                 .unwrap_or_else(|| spec.build_args(prompt, session_id, model)),

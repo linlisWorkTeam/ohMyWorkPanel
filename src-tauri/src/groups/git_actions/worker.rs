@@ -44,15 +44,22 @@ fn groups(c: &Connection, status: &str) -> AppResult<Vec<String>> {
         .map_err(|e| e.to_string())
 }
 pub(crate) fn recover(c: &Connection) -> AppResult<()> {
-    for group in groups(c, "running")? {
+    let mut candidates = groups(c, "running")?;
+    candidates.extend(groups(c, "queued")?);
+    candidates.sort();
+    candidates.dedup();
+    for group in candidates {
         let Some(_guard) = guard(c, &group)? else {
             continue;
         };
-        for mut op in actions(c, &group, true)?
-            .into_iter()
-            .filter(|o| o.status == "running")
-        {
-            if op.prepared.is_some() && op.request.writes() {
+        for mut op in actions(c, &group, true)?.into_iter().filter(|o| {
+            o.status == "running" || (o.status == "queued" && o.permit.is_some() && !o.checking)
+        }) {
+            if op.request.needs_approval() && op.prepared.is_some() && !op.attempted(c)? {
+                op.await_approval(true)?;
+            } else if matches!(op.request, Request::Push { .. }) && op.attempted(c)? {
+                op.fail(false, approval::UNKNOWN);
+            } else if op.prepared.is_some() && op.request.writes() {
                 op.checking = true;
                 op.status = "queued".into();
                 op.reason = "重启后等待核对 Git 操作。".into();
@@ -120,6 +127,7 @@ fn held(c: &Connection, op: &Operation) -> AppResult<()> {
         || current.ticket != op.ticket
         || current.grant != op.grant
         || current.request != op.request
+        || current.permit != op.permit
         || current.prepared != op.prepared
         || current.checking != op.checking
     {
@@ -155,6 +163,7 @@ fn transaction<T>(
 }
 
 enum Outcome {
+    Approval(Box<Prepared>),
     Success(String),
     Failed(bool, String),
 }
@@ -170,6 +179,9 @@ async fn perform(path: &Path, op: &mut Operation) -> AppResult<Outcome> {
             Ok(p) => p,
             Err(msg) => return Ok(Outcome::Failed(true, msg)),
         };
+        if op.request.needs_approval() {
+            return Ok(Outcome::Approval(Box::new(prepared)));
+        }
         let mut next = op.clone();
         next.prepared = Some(prepared);
         transaction(path, op, |c| {
@@ -185,12 +197,28 @@ async fn perform(path: &Path, op: &mut Operation) -> AppResult<Outcome> {
     let error = if op.checking {
         "上次 Git 操作中断，已确认尚未生效。".to_owned()
     } else {
-        match agent::apply(&g, path, web, p, || {
-            transaction(path, op, |c| authorize(c, op))
-        })
-        .await
+        if op.request.needs_approval() && transaction(path, op, |c| op.require_approval(c)).is_err()
         {
+            return Ok(Outcome::Failed(true, "本次批准已失效，请重新申请。".into()));
+        }
+        let result = agent::apply(&g, path, web, p, || {
+            transaction(path, op, |c| {
+                authorize(c, op)?;
+                op.before_write(c)
+            })
+        })
+        .await;
+        if op.request.needs_approval() && !transaction(path, op, |c| op.attempted(c))? {
+            return Ok(Outcome::Failed(
+                true,
+                "未通过执行前核验，请重新预览并批准。".into(),
+            ));
+        }
+        match result {
             Ok(result) => return Ok(Outcome::Success(result)),
+            Err(_) if matches!(op.request, Request::Push { .. }) => {
+                return Ok(Outcome::Failed(false, approval::UNKNOWN.into()))
+            }
             Err(reason) if !op.request.writes() => return Ok(Outcome::Failed(true, reason)),
             Err(reason) => reason,
         }
@@ -214,6 +242,14 @@ pub(crate) async fn execute(path: &Path, mut job: Job) -> AppResult<()> {
     transaction(path, op, |c| {
         let mut done = op.clone();
         match outcome {
+            Outcome::Approval(prepared) => {
+                done.prepared = Some(*prepared);
+                if !authorization::valid(c, op).unwrap_or(false)
+                    || done.await_approval(false).is_err()
+                {
+                    done.fail(false, INVALID);
+                }
+            }
             Outcome::Success(result) if authorization::valid(c, op).unwrap_or(false) => {
                 done.status = "completed".into();
                 done.reason.clear();

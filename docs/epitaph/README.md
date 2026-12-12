@@ -8,6 +8,7 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [逐次批准推送和合并](./2026-12-13-git-approval.md)
 - 2026-12-13 · [项目群中 Agent 的本地 Git 操作](./2026-12-13-agent-git-local.md)
 - 2026-12-13 · [已关联 Git 的版本发布](./2026-12-13-git-release.md)
 - 2026-12-13 · [发布后待发送需求与版本移交](./2026-12-13-version-transition.md)

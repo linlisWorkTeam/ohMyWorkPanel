@@ -30,6 +30,7 @@ export function QueueBar(props: QueueProps) {
         {pending.some(item => item.conflictKeywords?.length) && <strong>规则冲突 · </strong>}
         {(!!waiting.length || !git) && <span>{waiting.length} 项等待执行{git ? " · " : ""}</span>}
         {git && (git.error ? <strong>Git 状态待刷新</strong>
+          : actions.some(item => item.status === "awaitingApproval") ? <strong>Git 操作待审批</strong>
           : actions.some(item => item.status === "failed") ? <strong>Git 操作待处理</strong>
           : actions.some(item => item.status === "running") ? "Git 操作执行中"
           : actions.some(item => item.status === "queued") ? "Git 操作排队中"

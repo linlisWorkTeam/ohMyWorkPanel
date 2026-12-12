@@ -35,6 +35,7 @@ enum Access {
     Adapter,
     GitRead,
     GitWrite,
+    GitPush,
 }
 
 // A release grant pins only the repository metadata, never the user's files.
@@ -290,6 +291,19 @@ impl RunnerWorkspace {
         self.launch_with_view(Path::new("/usr/bin/git"), Access::GitRead, Some(view))
     }
 
+    pub(crate) fn check_git_push(&self) -> AppResult<()> {
+        if !self.config.network {
+            return Err("项目 Runner 未授权网络推送。".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn git_push_command(&self, view: &Path) -> AppResult<Command> {
+        self.check_git_push()?;
+        let view = File::open(view).map_err(|_| "无法打开临时 Git 目录。")?;
+        self.launch_with_view(Path::new("/usr/bin/git"), Access::GitPush, Some(view))
+    }
+
     fn launch(&self, executable: &Path, access: Access) -> AppResult<Command> {
         self.launch_with_view(executable, access, None)
     }
@@ -316,7 +330,25 @@ impl RunnerWorkspace {
             return Err("非 root 服务只能使用自身 UID/GID 运行 Runner。".into());
         };
 
-        let workspace = self.directory.try_clone().map_err(|e| e.to_string())?;
+        let workspace = if access == Access::GitPush {
+            // A networked Git process sees only the pinned object database.
+            // Never grant it an index, checkout, lock, hooks, or local config.
+            self.check_git_push()?;
+            if view.is_none() {
+                return Err("缺少推送用的 Git 目录。".into());
+            }
+            let open = |parent: &File, name: &str| {
+                OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                    .open(fd_path(parent).join(name))
+                    .map_err(|_| "无法打开授权项目的对象目录。")
+            };
+            let meta = open(&self.directory, ".git")?;
+            open(&meta, "objects")?
+        } else {
+            self.directory.try_clone().map_err(|e| e.to_string())?
+        };
         let workspace_fd = workspace.as_raw_fd().to_string();
         let view_fd = view.as_ref().map(|file| file.as_raw_fd().to_string());
         // SAFETY: the child only clears CLOEXEC on captured directory FDs.
@@ -336,7 +368,7 @@ impl RunnerWorkspace {
             "--unshare-user",
             "--disable-userns",
         ]);
-        if self.config.network && access == Access::Adapter {
+        if self.config.network && matches!(access, Access::Adapter | Access::GitPush) {
             cmd.arg("--share-net");
         }
         cmd.args([
@@ -362,7 +394,7 @@ impl RunnerWorkspace {
         cmd.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
             .args(["--dir", "/tmp/runner-home"])
             .args([
-                if access == Access::GitRead {
+                if matches!(access, Access::GitRead | Access::GitPush) {
                     "--ro-bind-fd"
                 } else {
                     "--bind-fd"
@@ -431,6 +463,14 @@ impl RunnerWorkspace {
         Err("Web 本地 CLI Runner 需要 Linux。".into())
     }
 
+    pub(crate) fn check_git_push(&self) -> AppResult<()> {
+        Err("Web Git 推送需要 Linux Runner。".into())
+    }
+
+    pub(crate) fn git_push_command(&self, _: &Path) -> AppResult<Command> {
+        Err("Web Git 推送需要 Linux Runner。".into())
+    }
+
     pub(crate) fn git_view_command(&self, _: &Path) -> AppResult<Command> {
         Err("Web 本地 CLI Runner 需要 Linux。".into())
     }
@@ -478,7 +518,26 @@ mod tests {
         assert!(args.contains(&"/git-view"));
         assert!(!args.contains(&"--bind-fd") && !args.contains(&"--share-net"));
 
-        fs::create_dir(workspace.join(".git")).unwrap();
+        assert!(runner.git_push_command(view.path()).is_err());
+        fs::create_dir_all(workspace.join(".git/objects")).unwrap();
+        let denied = RunnerWorkspace::open_grant(
+            config(workspace.clone()),
+            "g",
+            &workspace,
+            None,
+            &root.path().join("data"),
+        )
+        .unwrap();
+        assert!(denied.check_git_push().is_err() && denied.git_push_command(view.path()).is_err());
+        let push = runner.git_push_command(view.path()).unwrap();
+        let args: Vec<_> = push
+            .as_std()
+            .get_args()
+            .filter_map(|s| s.to_str())
+            .collect();
+        assert!(args.contains(&"--share-net"));
+        assert_eq!(args.iter().filter(|s| **s == "--ro-bind-fd").count(), 2);
+        assert!(!args.contains(&"--bind-fd"));
         let (store, meta) = runner.into_git_store().unwrap();
         assert_eq!(
             meta.canonicalize().unwrap(),

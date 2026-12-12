@@ -259,6 +259,14 @@ try {
         gitDecisions.push(args);
         if (!gitOps.canManage) throw new Error("管理权限已撤回");
         const item = gitOps.items.find(action => action.id === id);
+        if (decision === "approve" || decision === "reject") {
+          assert.equal(item.status, "awaitingApproval");
+          assert.ok(item.approval);
+          item.status = decision === "approve" ? "queued" : "rejected";
+          item.reason = "";
+          delete item.approval;
+          return gitOps;
+        }
         assert.equal(item.status, "failed");
         if (decision === "retry") {
           assert.ok(item.canRetry);
@@ -2210,6 +2218,100 @@ try {
     assert.equal(queueActions.length, beforeGitQueue);
     await queue.getByRole("button", { name: "关闭弹窗" }).click();
     await queue.waitFor({ state: "hidden" });
+    // B20c. Remote writes and local fast-forwards have distinct one-use approval tickets.
+    const approvalsStart = gitDecisions.length;
+    const target = "review/" + "release-".repeat(11) + "heads";
+    const preview = {
+      workspacePath: "/work/shared/project", sourceBranch: "feature/check", sourceSha: commitSha,
+      targetBranch: target, targetSha: null, destination: "https://git.example.invalid/team/" + "project".repeat(8) + ".git",
+    };
+    const push = op("push", "awaitingApproval", { approval: preview });
+    gitOps = { canManage: false, items: [push] };
+    reopenedProject.queue.waiting = [];
+    await signalGit("push-read-only");
+    await bar.getByText(/Git 操作待审批/).waitFor();
+    await manage.click();
+    const gitChoice = name => gitList.getByRole("button", { name, exact: true });
+    const pushYes = gitChoice("批准本次推送");
+    const mergeYes = gitChoice("批准本次合并");
+    const refuse = gitChoice("拒绝本次操作");
+    await row("推送").filter({ hasText: "待审批" }).waitFor();
+    assert.doesNotMatch(await gitList.innerText(), /git\.example|work\/shared|run-push|feature\/check/);
+    assert.equal(await pushYes.count() + await refuse.count(), 0);
+    gitOps.canManage = true;
+    await signalGit("push-ready");
+    await pushYes.waitFor();
+    const pushCard = await gitList.innerText();
+    for (const text of ["Codex", "run-push", reopenedProject.group.name, "单次审批", "任务审阅",
+      preview.workspacePath, preview.sourceBranch, commitSha, target, preview.destination, "未连接远端", "未知"]) {
+      assert.ok(pushCard.includes(text), text);
+    }
+    assert.equal(await gitList.getByRole("link").count(), 0);
+    assert.equal(await gitRetry.count() + await gitSkip.count() + await mergeYes.count(), 0);
+    assert.equal(gitDecisions.length, approvalsStart);
+    assert.ok(await gitList.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (!legacy) {
+      for (const choice of [pushYes, refuse]) {
+        assert.ok(await choice.evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+      }
+    }
+    await refuse.click();
+    await gitList.getByRole("status").filter({ hasText: "请求已拒绝，本次不会执行" }).waitFor();
+    await showGitHistory.filter({ hasText: "1" }).click();
+    await row("推送").filter({ hasText: "已拒绝" }).waitFor();
+    assert.equal(await gitRetry.count() + await pushYes.count(), 0);
+    const mergePreview = { ...preview, targetBranch: "main", targetSha: "c".repeat(64), destination: null };
+    const merge = op("merge", "awaitingApproval", { approval: mergePreview });
+    gitOps.items = [merge];
+    await signalGit("merge");
+    await mergeYes.waitFor();
+    assert.ok((await gitList.innerText()).includes(mergePreview.targetSha));
+    assert.match(await gitList.innerText(), /快进/);
+    assert.doesNotMatch(await gitList.innerText(), /git\.example/);
+    await holdResponse("decide_agent_git_action", groupId);
+    await mergeYes.click();
+    await waitForHeldResponse();
+    assert.equal(await mergeYes.count(), 0, "One approval per preview");
+    await releaseResponse();
+    await row("合并").filter({ hasText: "等待执行" }).waitFor();
+    Object.assign(merge, { status: "failed", canRetry: true, reason: "目标分支发生变化" });
+    await signalGit("merge-failed");
+    await gitRetry.waitFor();
+    assert.match(await gitList.innerText(), /重试后需要重新审批/);
+    await gitRetry.click();
+    await row("合并").filter({ hasText: "等待执行" }).waitFor();
+    Object.assign(merge, { status: "awaitingApproval", id: "merge-new", canRetry: false, approval: mergePreview });
+    await signalGit("merge-preview");
+    await mergeYes.click();
+    await row("合并").filter({ hasText: "等待执行" }).waitFor();
+    const again = op("push", "awaitingApproval", { id: "old-ticket", approval: preview });
+    gitOps.items = [again];
+    await holdResponse("list_agent_git_actions", groupId);
+    await signalGit("push-old");
+    await waitForHeldResponse();
+    Object.assign(again, { id: "new-ticket", approval: { ...preview, targetBranch: "after-restart" },
+      reason: "重启后原批准已失效，请重新核对并批准。" });
+    await signalGit("push-new");
+    await gitList.getByText("after-restart", { exact: true }).waitFor();
+    await releaseResponse();
+    assert.match(await gitList.innerText(), /重启后原批准已失效/);
+    assert.ok(!(await gitList.innerText()).includes(target));
+    await pushYes.click();
+    await row("推送").filter({ hasText: "等待执行" }).waitFor();
+    Object.assign(again, { status: "failed", reason: "推送结果未知，请核对远端分支。" });
+    await signalGit("push-unknown");
+    await gitSkip.waitFor();
+    assert.equal(await gitRetry.count() + await pushYes.count(), 0);
+    assert.deepEqual(gitDecisions.slice(approvalsStart), [
+      { groupId, id: "op-push", decision: "reject" },
+      { groupId, id: "op-merge", decision: "approve" },
+      { groupId, id: "op-merge", decision: "retry" },
+      { groupId, id: "merge-new", decision: "approve" },
+      { groupId, id: "new-ticket", decision: "approve" },
+    ]);
+    assert.equal(queueActions.length, beforeGitQueue);
+    await queue.getByRole("button", { name: "关闭弹窗" }).click();
+    await queue.waitFor({ state: "hidden" });
     gitOps = undefined;
     delete reopenedProject.queue;
     versionBoard = undefined;
@@ -2237,7 +2339,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication and Agent Git decisions in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, Agent Git decisions and one-time push/merge approval in both layouts");
 } finally {
   await browser.close();
 }

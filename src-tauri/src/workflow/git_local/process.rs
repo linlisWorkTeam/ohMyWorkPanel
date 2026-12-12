@@ -302,7 +302,7 @@ impl<'a> Repo<'a> {
         before_cas: impl FnOnce() -> AppResult<()> + Send,
     ) -> AppResult<()> {
         let ops = format!("update refs/heads/{} {id} {}\n", stage.branch, stage.head);
-        self.change_refs(stage, ops, before_cas).await
+        self.change_refs(stage, ops, None, before_cas).await
     }
 
     pub(super) async fn create_branch(
@@ -319,13 +319,52 @@ impl<'a> Repo<'a> {
             "verify refs/heads/{} {}\ncreate refs/heads/{name} {}\n",
             stage.branch, stage.head, stage.head
         );
-        self.change_refs(stage, ops, before_cas).await
+        self.change_refs(stage, ops, None, before_cas).await
+    }
+
+    pub(super) fn single_checkout(&self) -> AppResult<()> {
+        let trees = self.common.join("worktrees");
+        if self.common != self.metadata
+            || (local_entry(&trees)?
+                && std::fs::read_dir(trees)
+                    .map_err(|_| UNSAFE)?
+                    .next()
+                    .is_some())
+        {
+            return Err("项目存在多个工作树，不能自动合并。".into());
+        }
+        Ok(())
+    }
+
+    pub(super) async fn fast_forward(
+        &self,
+        stage: &Stage,
+        name: &str,
+        old: &str,
+        before_cas: impl FnOnce() -> AppResult<()> + Send,
+    ) -> AppResult<()> {
+        if name.eq_ignore_ascii_case(&stage.branch)
+            || !sha(old)
+            || old == stage.head
+            || self.head(name).await? != old
+        {
+            return Err(CHANGED.into());
+        }
+        self.single_checkout()?;
+        self.check_write(name)?;
+        let ops = format!(
+            "verify refs/heads/{} {}\nupdate refs/heads/{name} {} {old}\n",
+            stage.branch, stage.head, stage.head
+        );
+        self.change_refs(stage, ops, Some((name, old)), before_cas)
+            .await
     }
 
     async fn change_refs(
         &self,
         stage: &Stage,
         ops: String,
+        merge: Option<(&str, &str)>,
         before_cas: impl FnOnce() -> AppResult<()> + Send,
     ) -> AppResult<()> {
         self.check_write(&stage.branch)?;
@@ -347,11 +386,18 @@ impl<'a> Repo<'a> {
         if &buf[..] != PREPARED {
             return Err(ERROR.into());
         }
-        let checked = self
-            .verify(stage)
-            .await
-            .map_err(|_| CHANGED.to_string())
-            .and_then(|_| before_cas());
+        let checked = async {
+            self.verify(stage).await.map_err(|_| CHANGED.to_string())?;
+            if let Some((name, old)) = merge {
+                self.single_checkout()?;
+                if self.head(name).await? != old {
+                    return Err(CHANGED.into());
+                }
+                self.check_write(name)?;
+            }
+            before_cas()
+        }
+        .await;
         let proceed = checked.is_ok();
         input
             .write_all(if proceed { b"commit\n" } else { b"abort\n" })

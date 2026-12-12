@@ -114,6 +114,10 @@ await withWebServer(async ({ start, stop, login, api }) => {
   await api(groups, { token, body: groupInput("Forbidden"), status: 403 });
   await api(members, { token, body: { ...userInput(target.id, "Forbidden"), invite: true }, status: 403 });
   await send(token, target.ownerMemberId, "Impersonation", 403);
+  assert.deepEqual(await api(base + "/git-actions", { token }), { canManage: false, items: [] });
+  for (const decision of ["approve", "reject"]) {
+    await api(base + "/git-actions/not-a-ticket", { token, status: 403, body: { decision } });
+  }
   const sent = await send(token, joined.id, "Joined successfully");
   assert.ok((await api(base, { token: admin.token })).messages.some(m =>
     m.id === sent.message.id && m.content === "Joined successfully" && m.senderMemberId === joined.id));
@@ -125,6 +129,7 @@ await withWebServer(async ({ start, stop, login, api }) => {
   await visible(alice, home);
   await denied(alice);
   await send(token, joined.id, "Removed", 403);
+  await api(base + "/git-actions", { token, status: 403 });
   assert.equal((await api(groups + "/" + home.id, { token })).group.id, home.id);
   // Reauthenticate after restart so the test is independent of JWT persistence.
   await stop();
