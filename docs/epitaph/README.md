@@ -6,6 +6,12 @@ Active handoff notes for future agents.
 
 ## Active
 
+### CI 与验收
+
+- 2026-12-12 · [确定性 CI 与构建复测](./2026-12-12-deterministic-ci.md)
+
+### 项目交接
+
 | Date | Topic | Status |
 |------|-------|--------|
 | 2026-12-08 | [Web 管理员与 Runner 隔离](./2026-12-08-web-runner-isolation.md) | active |

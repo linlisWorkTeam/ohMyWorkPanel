@@ -129,10 +129,16 @@ async fn main() {
         .layer(middleware::from_fn(html_no_cache));
 
     let port = env::var("OHMYWORKPANEL_PORT").unwrap_or_else(|_| "8080".into());
-    let addr = format!("0.0.0.0:{port}");
+    let host = if env::var("OHMYWORKPANEL_LOOPBACK_ONLY").as_deref() == Ok("1") {
+        "127.0.0.1"
+    } else {
+        "0.0.0.0"
+    };
+    let addr = format!("{host}:{port}");
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .unwrap_or_else(|e| panic!("bind to {addr}: {e}"));
+    let addr = listener.local_addr().expect("bound server address");
     println!("ohMyWorkPanel Web Server -> http://{addr}");
     // Log server start
     if let Ok(conn) = db::open_db(&db_path) {

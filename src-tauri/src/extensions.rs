@@ -95,8 +95,16 @@ pub fn panellive_root() -> PathBuf {
 /// Absolute roots containing `extension.manifest.json`.
 /// `OHMYWORKPANEL_EXTENSION_ROOTS` = `:` / `;` separated list; always merges `OHMYWORKPANEL_PANELLIVE_ROOT` fallback.
 pub fn extension_roots() -> Vec<PathBuf> {
+    roots_from(
+        std::env::var("OHMYWORKPANEL_EXTENSION_ROOTS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn roots_from(configured: Option<&str>) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(raw) = std::env::var("OHMYWORKPANEL_EXTENSION_ROOTS") {
+    if let Some(raw) = configured {
         for part in raw.split([':', ';']) {
             let p = part.trim();
             if !p.is_empty() {
@@ -581,10 +589,8 @@ mod tests {
 
     #[test]
     fn extension_roots_merges_env_without_dup() {
-        std::env::set_var("OHMYWORKPANEL_EXTENSION_ROOTS", "/AI/WorkPanelLive");
-        let roots = extension_roots();
+        let roots = roots_from(Some("/AI/WorkPanelLive"));
         let count = roots.iter().filter(|r| **r == panellive_root()).count();
         assert_eq!(count, 1, "panellive root must not be duplicated");
-        std::env::remove_var("OHMYWORKPANEL_EXTENSION_ROOTS");
     }
 }

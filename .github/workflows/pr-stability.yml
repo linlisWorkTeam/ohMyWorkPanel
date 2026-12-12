@@ -18,11 +18,11 @@ concurrency:
 
 jobs:
   quality:
-    name: Build, test, and Rust checks
-    runs-on: ubuntu-latest
+    name: Project gate and Linux isolation
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: Install Linux build dependencies
@@ -32,25 +32,26 @@ jobs:
             libsqlite3-dev pkg-config ripgrep bubblewrap util-linux meson ninja-build libcap-dev \
             libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - name: Load pinned Rust toolchain
+        run: rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Validate PR structure and committed changes
         env:
-          AI_HARNESS_BASE_REF: origin/${{ github.base_ref || 'main' }}
-        run: pnpm run check:ai
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="$(bash scripts/ci/base.sh)"
+          echo "AI_HARNESS_BASE_REF=$base" >> "$GITHUB_ENV"
+          AI_HARNESS_BASE_REF="$base" pnpm run check:ai
       - name: Run complete project gate
         run: pnpm run test:gate
       - name: Install descriptor-based Bubblewrap
@@ -63,73 +64,82 @@ jobs:
             meson compile -C "$bubblewrap_src/build"
             sudo install -m 0755 "$bubblewrap_src/build/bwrap" /usr/bin/bwrap
           fi
-      - name: Verify Linux Runner mount isolation
-        env:
-          RUNNER_SMOKE_PARENT_ONLY: present
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib runner_mounts_only_selected_workspace_and_runs_non_root -- --ignored
-      - name: Verify Web workspace file boundaries
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib web_workspace_file_boundaries -- --ignored
-      - name: Verify root Runner privilege drop and default network isolation
-        run: |
-          test_bin="$(cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib --no-run --message-format=json | jq -ser '[.[] | select(.profile.test == true and .executable != null) | .executable] | if length == 1 then .[0] else error("expected one library test executable") end')"
-          test_name=agents::adapters::runner::tests::root_runner_drops_identity_and_is_offline_by_default
-          "$test_bin" --list | grep -Fx "$test_name: test"
-          sudo -- "$test_bin" "$test_name" --exact --ignored
+      - name: Verify all Linux isolation contracts
+        run: bash scripts/ci/run-isolation.sh
       - name: Check Rust with all features
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml --all-features
       - name: Check version and documentation consistency
         run: bash scripts/check-ssot.sh
 
+      - name: Upload gate evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gate-evidence
+          path: output/ci/
+          retention-days: 14
+          if-no-files-found: error
+
+  # This exact context is required by main. Skipped dependencies must fail closed.
+  required:
+    name: Build, test, and Rust checks
+    if: always()
+    needs: [quality, linux-server-package, windows-desktop-package]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          QUALITY: ${{ needs.quality.result }}
+          LINUX: ${{ needs.linux-server-package.result }}
+          WINDOWS: ${{ needs.windows-desktop-package.result }}
+        run: test "$QUALITY" = success && test "$LINUX" = success && test "$WINDOWS" = success
+
   linux-server-package:
     name: Linux Web + Server package
     needs: quality
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Load pinned Rust toolchain
+        run: rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build browser frontend
-        run: pnpm run build:web
-      - name: Build Linux server
-        run: cargo build --locked --release --manifest-path src-tauri/Cargo.toml --no-default-features --bin ohmyworkpanel-server
-      - name: Assemble Web and Server deliverables
+      - name: Install pinned Chromium shell
+        run: pnpm exec playwright-core install --with-deps chromium --only-shell
+      - name: Rebuild twice, verify archives and exercise packaged chat
         env:
           BUILD_COMMIT: ${{ github.sha }}
           BUILD_TYPE: ${{ github.event_name == 'pull_request' && 'pull-request' || 'continuous' }}
-        run: bash scripts/package-linux-server.sh
-      - name: Validate packaged server with health check
-        run: bash scripts/smoke-linux-server-package.sh output/packages/ohMyWorkPanel-linux-x64
+        run: bash scripts/ci/rebuild-linux.sh
       - name: Upload Web static bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ohmyworkpanel-web-dist-linux-x64
           path: output/artifacts/web-dist-linux-x64.tar.gz
           if-no-files-found: error
           retention-days: 14
       - name: Upload Linux Web + Server package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ohmyworkpanel-web-server-linux-x64
           path: output/artifacts/ohmyworkpanel-web-server-linux-x64.tar.gz
           if-no-files-found: error
           retention-days: 14
       - name: Upload checksums and build manifest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ohmyworkpanel-linux-build-metadata
           path: |
+            output/artifacts/first-build.sha256
             output/artifacts/SHA256SUMS
             output/artifacts/manifest.json
           if-no-files-found: error
@@ -138,31 +148,31 @@ jobs:
   windows-desktop-package:
     name: Windows Tauri package
     needs: quality
-    runs-on: windows-latest
+    runs-on: windows-2025-vs2026
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Load pinned Rust toolchain
+        run: rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build Windows installer
-        run: pnpm tauri build
+        run: pnpm exec tauri build -- --locked
       - name: Verify installer exists
         shell: pwsh
         run: |
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $installer = "src-tauri/target/release/bundle/nsis/ohMyWorkPanel_$($version)_x64-setup.exe"
           if (-not (Test-Path $installer)) { throw "Installer not found: $installer" }
+          if ((Get-Item $installer).Length -eq 0) { throw "Empty installer" }
           Get-Item $installer | Format-List FullName, Length
       - name: Generate Windows checksums and manifest
         shell: pwsh
@@ -175,19 +185,26 @@ jobs:
           New-Item -ItemType Directory -Force output/artifacts/windows | Out-Null
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content output/artifacts/windows/SHA256SUMS "$hash  $($installer.Name)" -Encoding ascii
-          @{
+          [ordered]@{
             project = "ohMyWorkPanel"
             version = $version
             commit = $env:BUILD_COMMIT
             platform = "windows"
             architecture = "x64"
             build_type = $env:BUILD_TYPE
+            node = (node --version)
+            rust = (rustc --version)
+            pnpm = (pnpm --version)
             installer = $installer.Name
             sha256 = $hash
           } | ConvertTo-Json -Depth 4 | Set-Content output/artifacts/windows/manifest.json -Encoding utf8
+          $manifest = Get-Content output/artifacts/windows/manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.sha256 -ne (Get-FileHash $installer.FullName -Algorithm SHA256).Hash) {
+            throw "Installer checksum mismatch"
+          }
 
       - name: Upload Windows installer and metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ohmyworkpanel-windows-x64-setup
           path: |

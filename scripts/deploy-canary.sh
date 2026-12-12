@@ -11,7 +11,6 @@ echo "==> deploy-canary: slot=${CANARY_SLOT} port=${CANARY_PORT}"
 mkdir -p "${CANARY_SLOT}/bin" "${CANARY_SLOT}/dist" "${CANARY_SLOT}/meta" "${CANARY_SLOT}/scripts" "${CANARY_DATA}"
 
 # Quality gate before any build/install (also runs when BUILD=skip).
-# Break-glass: OHMYWORKPANEL_SKIP_TEST_GATE=1
 echo "==> deploy-canary: running test gate"
 bash "$(dirname "$0")/test-gate.sh"
 

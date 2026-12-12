@@ -41,7 +41,6 @@ const STATIC: Record<string, string[]> = {
   mock: [],
 };
 
-/** Live overlays from server (currently Cursor only; other adapters TODO). */
 let liveOverlays: Record<string, string[]> = {};
 
 export type AgentModelsPayload = {

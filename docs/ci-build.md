@@ -2,6 +2,12 @@
 
 主流水线：[.github/workflows/pr-stability.yml](../.github/workflows/pr-stability.yml)。
 
+## 确定性验收
+
+PR 以事件中的 base SHA 对比被检出的合并结果。推送使用 before SHA，新分支和手动运行检查整棵树。显式基线不可读时门禁失败。三项 Linux 隔离测试逐项核对名称和实际通过数量。分支保护沿用已有质量和 Windows 检查名，Linux 交付也必须成功。
+
+在干净检出上运行 `pnpm run check:ai` 和 `pnpm run test:gate`。本地门禁包含故障注入，CI 额外执行 Linux 隔离、打包和浏览器检查。真实 CLI 和线上数据不参与验收。详见[测试策略](testing-strategy.md)。
+
 ## 触发方式
 
 - Pull Request → main：执行质量门禁，并构建 Web/Server 与 Windows Desktop 产出件。
@@ -12,18 +18,36 @@ PR 和持续集成构建产物保留 14 天；它们是验证产物，不是正�
 
 ## 质量门禁
 
-`Build, test, and Rust checks` 复用仓库现有 `pnpm run test:gate`，并额外执行 Rust all-features 编译检查、版本与文档 SSOT 检查。门禁覆盖前端 lint/build/test、Web build、Rust fmt/clippy/lib tests、AI Harness 和 Extension Host Purity。
+`Project gate and Linux isolation` 复用仓库现有 `pnpm run test:gate`，并额外执行 Rust all-features 编译检查、版本与文档 SSOT 检查。门禁覆盖前端 lint/build/test、Web build、Rust fmt/clippy/lib tests、AI Harness 和 Extension Host Purity。
 
-Linux Server 与 Windows Desktop 打包仅在质量门禁成功后执行。
+Linux Server 与 Windows Desktop 打包仅在质量门禁成功后并行执行。`Build, test, and Rust checks` 保留既有分支保护名称，等待质量门禁和两项打包全部成功。任一依赖失败、取消或跳过都无法通过。
+
+## 复现与证据
+
+Node 版本来自 `.node-version`，pnpm 来自 `package.json`，Rust 来自 `rust-toolchain.toml`。在仓库根目录使用 rustup、Git Bash 或 Bash、GNU tar、gzip、ripgrep 和 Python 3。CI 锁定 Action 提交和系统镜像系列。宿主镜像补丁、系统包仓库、WebView2 下载仍可能变化。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run check:ai
+pnpm run test:gate
+# Linux x64，安装浏览器及系统依赖后验证实际交付包
+pnpm exec playwright-core install --with-deps chromium --only-shell
+bash scripts/ci/rebuild-linux.sh
+```
+
+Linux 在两个独立的 Cargo 构建目录中先后编译，并清空前端构建输出。归档固定顺序、属主、时间和 gzip 头。清单的 `built_at` 使用源码提交时间，可由 `SOURCE_DATE_EPOCH` 指定。比较范围是同一提交、构建类型及工具链下的 Web 和 Linux 压缩包，不含 GitHub 外层 ZIP。Windows 校验当次安装包及清单，尚未保证 NSIS 跨次字节一致。
+
+`output/ci/suite.json` 记录两套单测的通过数和工具版本，单项记录见 `vitest.json`、`rust.log` 和各 Linux 专项日志。该报告仅覆盖运行到的步骤，合并以必需检查状态为准。
 
 ## 产出件
 
 | Artifact | 内容 |
 | --- | --- |
+| `gate-evidence` | 测试报告、工具链与专项日志 |
 | `ohmyworkpanel-web-dist-linux-x64` | Web 静态资源归档 |
 | `ohmyworkpanel-web-server-linux-x64` | Linux Server + Web 完整自托管部署包 |
-| `ohmyworkpanel-linux-build-metadata` | manifest.json 与 SHA256SUMS |
-| `ohmyworkpanel-windows-x64-setup` | Tauri NSIS 安装程序 |
+| `ohmyworkpanel-linux-build-metadata` | manifest.json、first-build.sha256 与 SHA256SUMS |
+| `ohmyworkpanel-windows-x64-setup` | Tauri NSIS 安装程序、清单与校验值 |
 
 在对应 GitHub Actions run 的 **Artifacts** 区域下载。
 
@@ -35,7 +59,7 @@ Linux Server 与 Windows Desktop 打包仅在质量门禁成功后执行。
 ./scripts/start.sh
 ```
 
-默认监听 `0.0.0.0:8080`。支持以下环境变量：
+默认监听 `0.0.0.0:8080`。隔离冒烟设置 `OHMYWORKPANEL_LOOPBACK_ONLY=1` 仅监听本机，`OHMYWORKPANEL_PORT=0` 由操作系统分配端口，`OHMYWORKPANEL_CODEX_PROXY_PORT=0` 关闭内置代理。支持以下环境变量：
 
 - `OHMYWORKPANEL_PORT`：监听端口，默认 8080。
 - `OHMYWORKPANEL_DATA_DIR`：SQLite 数据目录；默认 `$XDG_DATA_HOME/ohmyworkpanel`，未设置 XDG 时为 `$HOME/.local/share/ohmyworkpanel`。

@@ -16,7 +16,7 @@ echo "==> drain-wait :${PORT} timeout=${TIMEOUT}s"
 LOGIN_BODY="$(curl -sS -X POST "${BASE}/api/auth/login" \
   -H 'Content-Type: application/json' \
   -d "{\"username\":\"${USER_NAME}\",\"password\":\"${PASS}\"}" || true)"
-TOK="$(python3 -c 'import sys,json; 
+TOK="$(python3 -c 'import sys,json;
 try:
  d=json.loads(sys.argv[1]); print(d.get("token") or "")
 except Exception:

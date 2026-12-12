@@ -10,4 +10,5 @@ if scripts/ai-harness.sh commit-message "unstructured message" >/dev/null 2>&1; 
   exit 1
 fi
 scripts/ai-harness.sh check
+bash scripts/ci/contracts.sh
 echo "AI harness contract: OK"

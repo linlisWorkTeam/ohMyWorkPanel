@@ -573,6 +573,14 @@ fn step_err(name: &str, detail: &str) -> ImportStep {
 }
 
 fn apply_codex(bundle: &AgentConfigBundle, overwrite: bool) -> Result<String, String> {
+    apply_codex_in(bundle, overwrite, codex_home())
+}
+
+fn apply_codex_in(
+    bundle: &AgentConfigBundle,
+    overwrite: bool,
+    dir: PathBuf,
+) -> Result<String, String> {
     if !bundle.codex.enabled
         || bundle
             .codex
@@ -584,7 +592,6 @@ fn apply_codex(bundle: &AgentConfigBundle, overwrite: bool) -> Result<String, St
     {
         return Ok(String::new());
     }
-    let dir = codex_home();
     let mut detail = String::new();
     // credential 文件：有 key 才写（不会清空已有 key）
     let auth = json!({
@@ -1328,17 +1335,15 @@ mod tests {
     fn apply_codex_writes_auth_only_when_key_present() {
         let dir = TempDir::new().unwrap();
         let home = dir.path().to_path_buf();
-        std::env::set_var("CODEX_HOME", home.join(".codex"));
         let mut b = test_bundle();
         b.codex.api_key = None;
-        let r = apply_codex(&b, true).unwrap();
+        let r = apply_codex_in(&b, true, home.join(".codex")).unwrap();
         assert!(r.trim().is_empty(), "no key -> no write, got {r}");
         b.codex.api_key = Some("sk-write-1234567890".into());
-        let r = apply_codex(&b, true).unwrap();
+        let r = apply_codex_in(&b, true, home.join(".codex")).unwrap();
         assert!(r.contains("auth.json"));
         let auth = std::fs::read_to_string(home.join(".codex").join("auth.json")).unwrap();
         assert!(auth.contains("sk-write-1234567890"));
-        std::env::remove_var("CODEX_HOME");
     }
 
     #[test]

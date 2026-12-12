@@ -35,6 +35,9 @@ pub async fn start_embedded() -> CodexProxyHandle {
         .and_then(|s| s.parse().ok())
         .unwrap_or(DEFAULT_PORT);
 
+    if port == 0 {
+        return CodexProxyHandle { child: None, port };
+    }
     if port_open(port) {
         eprintln!("Codex proxy: 127.0.0.1:{port} already up — reusing (no sidecar spawn)");
         return CodexProxyHandle { child: None, port };
