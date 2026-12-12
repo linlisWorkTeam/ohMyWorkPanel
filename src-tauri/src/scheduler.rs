@@ -1,11 +1,10 @@
 use crate::adapters::{self, chatbot, runner::RunnerWorkspace, AdapterKind};
 use crate::db::{
-    create_task_run, get_agent_api_key, get_chat_context_summary, get_cli_session_id, get_group,
-    get_members, get_messages_after_created_at, get_settings_from, id, insert_run_event,
-    member_from_row, message_from_row, now, open_db, run_from_row, set_cli_session_id,
-    set_run_phase, upsert_chat_context_summary, AppResult,
+    create_task_run, get_agent_api_key, get_group, get_members, get_settings_from, id,
+    insert_run_event, member_from_row, now, open_db, run_from_row, set_run_phase, AppResult,
 };
 use crate::event_sender::EventSender;
+use crate::groups::conversation;
 use crate::logger;
 use crate::memory;
 use crate::message_content::{apply_channel_delta, parts_to_plain_text};
@@ -15,7 +14,7 @@ use rusqlite::{params, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -30,6 +29,7 @@ pub struct SchedulerState {
     pub db_path: PathBuf,
     pub event_sender: EventSender,
     pub cancellations: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// A cancelled task owns the group until its worker has exited.
     pub scheduling_groups: Arc<Mutex<std::collections::HashSet<String>>>,
     /// In-memory Live sessions: group_id → started_at (ms). Cleared on process restart.
     pub live_sessions: Arc<Mutex<HashMap<String, i64>>>,
@@ -110,134 +110,119 @@ fn emit_phase(state: &SchedulerState, group_id: &str, run_id: &str, phase: &str)
     );
 }
 
-/// Decide which queued runs may start now (read-only planning).
-/// Same agent stays serial; different agents may run in parallel up to `available` slots.
-pub(crate) fn plan_queued_starts(
+/// FIFO within a group. The insertion order distinguishes mentions created
+/// in the same millisecond, including when the process restarts.
+fn plan_queued_starts(
     conn: &rusqlite::Connection,
     group_id: &str,
     available: i64,
-) -> AppResult<Vec<(String, String)>> {
-    if available <= 0 {
-        return Ok(Vec::new());
+) -> AppResult<Option<(String, String)>> {
+    if available <= 0 || crate::release_drain::is_enabled(conn)? {
+        return Ok(None);
     }
-    if crate::release_drain::is_enabled(conn)? {
-        return Ok(Vec::new());
-    }
-    let mut busy_agents: HashSet<String> = HashSet::new();
-    {
-        let mut stmt = conn
-            .prepare(
-                "SELECT DISTINCT agent_member_id FROM task_runs WHERE group_id=?1 AND status='running'",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![group_id], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?;
-        for row in rows {
-            busy_agents.insert(row.map_err(|e| e.to_string())?);
-        }
-    }
-    let mut stmt = conn
-        .prepare(
-            "SELECT id,agent_member_id FROM task_runs WHERE group_id=?1 AND status='queued' ORDER BY created_at",
-        )
+    conn.query_row(
+        "SELECT id,agent_member_id FROM task_runs
+         WHERE group_id=?1 AND status='queued'
+           AND NOT EXISTS (SELECT 1 FROM task_runs WHERE group_id=?1 AND status='running')
+         ORDER BY created_at, rowid LIMIT 1",
+        [group_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+/// Serialize only the claim, never the agent execution. A simultaneous wakeup
+/// must see the committed result of the previous claim, even across connections.
+fn claim_next_run(
+    conn: &mut rusqlite::Connection,
+    group_id: &str,
+) -> AppResult<Option<(String, String)>> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    let queued = stmt
-        .query_map(params![group_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    let mut starts = Vec::new();
-    for (run_id, agent_id) in queued {
-        if starts.len() as i64 >= available {
-            break;
-        }
-        if busy_agents.contains(&agent_id) {
-            continue;
-        }
-        busy_agents.insert(agent_id.clone());
-        starts.push((run_id, agent_id));
+    let settings = get_settings_from(&tx)?;
+    let Some((run_id, agent_id)) = plan_queued_starts(&tx, group_id, settings.max_concurrent_runs)?
+    else {
+        return Ok(None);
+    };
+    let message_id = id();
+    let ts = now();
+    tx.execute(
+        "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
+         VALUES(?1,?2,?3,?4,'','streaming',?5)",
+        params![message_id, group_id, agent_id, run_id, ts],
+    )
+    .map_err(|e| e.to_string())?;
+    let updated = tx.execute(
+        "UPDATE task_runs SET status='running',output_message_id=?1,started_at=?2,phase='starting',phase_updated_at=?2
+         WHERE id=?3 AND status='queued'",
+        params![message_id, ts, run_id],
+    )
+    .map_err(|e| e.to_string())?;
+    if updated != 1 {
+        return Err("任务状态已变化，无法启动。".into());
     }
-    Ok(starts)
+    insert_run_event(&tx, &run_id, "started", "{}")?;
+    set_run_phase(&tx, &run_id, "starting")?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(Some((run_id, message_id)))
 }
 
 pub fn schedule_group(state: SchedulerState, group_id: String) {
-    let inserted = {
-        let Ok(mut guard) = state.scheduling_groups.lock() else {
-            return;
-        };
-        guard.insert(group_id.clone())
-    };
-    if !inserted {
-        return;
-    }
-    let scheduled = (|| -> AppResult<Vec<(String, Option<String>)>> {
-        let conn = open_db(&state.db_path)?;
-        let settings = get_settings_from(&conn)?;
-        let running = conn
-            .query_row(
-                "SELECT COUNT(*) FROM task_runs WHERE group_id=?1 AND status='running'",
-                params![group_id],
-                |r| r.get::<_, i64>(0),
-            )
-            .map_err(|e| e.to_string())?;
-        let available = (settings.max_concurrent_runs - running).max(0);
-        let planned = plan_queued_starts(&conn, &group_id, available)?;
-        let mut starts = Vec::new();
-        for (run_id, agent_id) in planned {
-            let message_id = id();
-            conn.execute(
-                "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES(?1,?2,?3,?4,'','streaming',?5)",
-                params![message_id, group_id, agent_id, run_id, now()],
-            )
-            .map_err(|e| e.to_string())?;
-            let ts = now();
-            conn.execute(
-                "UPDATE task_runs SET status='running',output_message_id=?1,started_at=?2,phase='starting',phase_updated_at=?2 WHERE id=?3 AND status='queued'",
-                params![message_id, ts, run_id],
-            )
-            .map_err(|e| e.to_string())?;
-            insert_run_event(&conn, &run_id, "started", "{}")?;
-            let _ = set_run_phase(&conn, &run_id, "starting");
-            starts.push((run_id, Some(message_id)));
+    // A cancel can commit while the old worker is still draining. Mark the
+    // group occupied through the worker's return, then always wake it again.
+    let claim = (|| {
+        let mut occupied = state
+            .scheduling_groups
+            .lock()
+            .map_err(|_| "调度锁不可用".to_string())?;
+        if occupied.contains(&group_id) {
+            return Ok(None);
         }
-        Ok(starts)
+        let next = claim_next_run(&mut open_db(&state.db_path)?, &group_id)?;
+        if next.is_some() {
+            occupied.insert(group_id.clone());
+        }
+        Ok(next)
     })();
-    {
-        if let Ok(mut guard) = state.scheduling_groups.lock() {
-            guard.remove(&group_id);
-        }
-    }
-    match scheduled {
-        Ok(starts) => {
-            for (run_id, message_id) in starts {
-                emit(
-                    &state,
-                    ChatEvent {
-                        kind: "run_status".into(),
-                        group_id: group_id.clone(),
-                        run_id: Some(run_id.clone()),
-                        message_id,
-                        status: Some("running".into()),
-                        delta: None,
-                        error: None,
-                        channel: None,
-                        replace: None,
-                        phase: Some("starting".into()),
-                        elapsed_ms: None,
-                        total_ms: None,
-                        seq: None,
-                        delta_count: None,
-                        rss_mib: None,
-                    },
-                );
-                let child_state = state.clone();
-                tokio::spawn(async move {
-                    execute_run(child_state, run_id).await;
-                });
+    match claim {
+        Ok(None) => {}
+        Ok(Some((run_id, message_id))) => {
+            emit(
+                &state,
+                ChatEvent {
+                    kind: "run_status".into(),
+                    group_id: group_id.clone(),
+                    run_id: Some(run_id.clone()),
+                    message_id: Some(message_id),
+                    status: Some("running".into()),
+                    delta: None,
+                    error: None,
+                    channel: None,
+                    replace: None,
+                    phase: Some("starting".into()),
+                    elapsed_ms: None,
+                    total_ms: None,
+                    seq: None,
+                    delta_count: None,
+                    rss_mib: None,
+                },
+            );
+            let token = Arc::new(AtomicBool::new(false));
+            if let Ok(mut tokens) = state.cancellations.lock() {
+                tokens.insert(run_id.clone(), token.clone());
             }
+            tokio::spawn(async move {
+                execute_run(state.clone(), run_id.clone(), token).await;
+                if let Ok(mut tokens) = state.cancellations.lock() {
+                    tokens.remove(&run_id);
+                }
+                if let Ok(mut occupied) = state.scheduling_groups.lock() {
+                    occupied.remove(&group_id);
+                }
+                schedule_group(state, group_id);
+            });
         }
         Err(error) => emit(
             &state,
@@ -262,6 +247,287 @@ pub fn schedule_group(state: SchedulerState, group_id: String) {
     }
 }
 
+#[cfg(test)]
+mod conversation_context_tests {
+    use super::{get_execution_context, EventSender, SchedulerState};
+    use crate::db::{self, open_db};
+    use rusqlite::params;
+
+    fn fixture() -> (tempfile::NamedTempFile, SchedulerState) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        db::init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at) VALUES('g','g','','u',1),('else','other','','v',1);
+            INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at) VALUES
+             ('u','g','user','U','','',1),('a','g','agent','A','','',1),('b','g','agent','B','','',1),
+             ('c','g','chatbot','C','','',1),('v','else','agent','Other','','',1);
+            INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES
+             ('m1','g','u',NULL,'@A @B first request','completed',1),
+             ('reply','g','a','r1','A-private-result','completed',1),
+             ('m2','g','u',NULL,'@B second request','completed',1),
+             ('unrelated','g','c',NULL,'Bot-private-result','completed',1),
+             ('foreign','else','v',NULL,'Never-other-group','completed',1),
+             ('future','g','u',NULL,'future-request','completed',1);
+            INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,created_at,output_message_id)
+            VALUES('r1','g','m1','a',NULL,0,'completed',1,'reply'),('same','g','m1','b',NULL,0,'queued',1,NULL),
+              ('independent','g','m2','b',NULL,0,'queued',1,NULL),('bot','g','m2','c',NULL,0,'queued',1,NULL),
+              ('delegated','g','reply','b','r1',1,'queued',1,NULL);",
+        ).unwrap();
+        db::upsert_chat_context_summary(&conn, "g", "old-unsanitized-summary", 1).unwrap();
+        let state = SchedulerState {
+            db_path: file.path().to_owned(),
+            event_sender: EventSender::Web(tokio::sync::broadcast::channel(1).0),
+            cancellations: Default::default(),
+            scheduling_groups: Default::default(),
+            live_sessions: Default::default(),
+        };
+        (file, state)
+    }
+
+    #[test]
+    fn isolated_tasks_only_see_user_history_through_their_root() {
+        let (_file, state) = fixture();
+        for id in ["same", "independent", "bot"] {
+            let context = get_execution_context(&state, id).unwrap();
+            assert!(context.recent_chat.contains("first request"));
+            for text in [
+                "A-private-result",
+                "Bot-private-result",
+                "future-request",
+                "old-unsanitized-summary",
+            ] {
+                assert!(!context.prompt.contains(text), "{id}: leaked {text}");
+            }
+            assert_eq!(context.recent_chat.contains("second request"), id != "same");
+        }
+    }
+
+    #[test]
+    fn quote_and_delegation_link_only_the_selected_final_reply() {
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        let doc = r#"{"v":1,"parts":[{"channel":"thinking","text":"secret-thought"},{"channel":"final","text":"selected-result"}]}"#;
+        conn.execute("UPDATE messages SET content=?1 WHERE id='reply'", [doc])
+            .unwrap();
+        conn.execute(
+            "UPDATE messages SET content=?1 WHERE id='m2'",
+            params!["[引用消息 reply]\n@B continue"],
+        )
+        .unwrap();
+        for id in ["independent", "delegated", "bot"] {
+            let context = get_execution_context(&state, id).unwrap();
+            assert!(
+                context.root_task.contains("selected-result"),
+                "{id}: missing linked reply"
+            );
+            assert!(!context.prompt.contains("secret-thought"));
+            assert!(!context.prompt.contains("Bot-private-result"));
+        }
+        conn.execute(
+            "UPDATE messages SET content=?1 WHERE id='m2'",
+            params!["[引用消息 foreign]\n@B continue"],
+        )
+        .unwrap();
+        let context = get_execution_context(&state, "independent").unwrap();
+        assert!(!context.prompt.contains("Never-other-group"));
+    }
+
+    #[test]
+    fn internal_marker_requires_registered_stage_and_group() {
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        let snapshot = serde_json::json!({
+            "schemaVersion":1,"repositoryRoot":"repo","headRef":"head","sourceMode":"committed",
+            "commits":[],"changedFiles":[],"uncommittedFiles":[],"evidence":[],
+            "config":{"projectContext":"protected-repo","brandGuide":"","channelTemplates":{},"bannedPhrases":[]},
+            "truncated":false,"collectedAt":1
+        });
+        conn.execute(
+            "INSERT INTO content_campaigns(id,group_id,requested_by,planner_agent_id,writer_agent_id,
+             status,source_mode,head_ref,snapshot_json,planner_run_id,writer_run_id,created_at,updated_at)
+             VALUES('campaign','g','u','b','c','planning','committed','head',?1,'independent','bot',1,1)",
+            [snapshot.to_string()]
+        ).unwrap();
+        conn.execute(
+            "UPDATE messages SET content='[[MARKETING_INTERNAL:campaign:planning]]' WHERE id='m2'",
+            [],
+        )
+        .unwrap();
+        let expanded = |id: &str| {
+            get_execution_context(&state, id)
+                .unwrap()
+                .root_task
+                .contains("protected-repo")
+        };
+        assert!(expanded("independent"));
+        assert!(!expanded("bot"));
+        conn.execute("UPDATE content_campaigns SET group_id='else'", [])
+            .unwrap();
+        assert!(!expanded("independent"));
+    }
+
+    #[test]
+    fn quote_lookup_rejects_hidden_future_and_incomplete_messages() {
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        let linked = |text: &str| {
+            conn.execute("UPDATE messages SET content=?1 WHERE id='m2'", [text])
+                .unwrap();
+            get_execution_context(&state, "independent")
+                .unwrap()
+                .root_task
+        };
+        for text in [
+            "prefix [引用消息 reply]\n@B continue",
+            "[引用消息 reply] mention\n@B continue",
+            "[引用消息 unrelated]\n@B continue",
+            "[引用消息 m1]\n@B continue",
+            "[引用消息 foreign]\n@B continue",
+        ] {
+            assert_eq!(linked(text), text);
+        }
+        let text = "[引用消息 reply]\n@B continue";
+        conn.execute(
+            "UPDATE messages SET status='streaming' WHERE id='reply'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(linked(text), text);
+        conn.execute(
+            "UPDATE messages SET status='completed' WHERE id='reply'",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE members SET roster_hidden=1 WHERE id='a'", [])
+            .unwrap();
+        assert_eq!(linked(text), text);
+        conn.execute("UPDATE members SET roster_hidden=0 WHERE id='a'", [])
+            .unwrap();
+        conn.execute("UPDATE members SET is_active=0 WHERE id='u'", [])
+            .unwrap();
+        assert_eq!(linked(text), text);
+        conn.execute("UPDATE members SET is_active=1 WHERE id='u'", [])
+            .unwrap();
+        let thinking = r#"{"v":1,"parts":[{"channel":"thinking","text":"private"}]}"#;
+        conn.execute(
+            "UPDATE messages SET content=?1 WHERE id='reply'",
+            [thinking],
+        )
+        .unwrap();
+        assert_eq!(linked(text), text);
+        conn.execute(
+            "UPDATE task_runs SET parent_run_id='same' WHERE id='delegated'",
+            [],
+        )
+        .unwrap();
+        assert!(get_execution_context(&state, "delegated").is_err());
+    }
+
+    #[tokio::test]
+    async fn chatbot_summary_excludes_legacy_and_other_recipients() {
+        use crate::groups::conversation;
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        let bot = get_execution_context(&state, "bot").unwrap();
+        let window = super::build_chatbot_rolling_window(
+            &state,
+            &bot.run,
+            5,
+            "unused",
+            None,
+            "",
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        assert!(window.contains("second request"));
+        for text in [
+            "old-unsanitized-summary",
+            "A-private-result",
+            "future-request",
+        ] {
+            assert!(!window.contains(text));
+        }
+        let (_, msgs) = conversation::chatbot_window(&conn, &bot.run, 5).unwrap();
+        conversation::save_summary(&conn, &bot.run, &msgs[0], "safe summary").unwrap();
+        let (summary, tail) = conversation::chatbot_window(&conn, &bot.run, 5).unwrap();
+        assert_eq!(summary, "safe summary");
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].id, "m2");
+        let other = get_execution_context(&state, "independent").unwrap();
+        assert!(conversation::chatbot_window(&conn, &other.run, 5)
+            .unwrap()
+            .0
+            .is_empty());
+        conn.execute(
+            "UPDATE task_runs SET root_message_id='m1' WHERE id='bot'",
+            [],
+        )
+        .unwrap();
+        let retry = get_execution_context(&state, "bot").unwrap();
+        assert!(conversation::chatbot_window(&conn, &retry.run, 5)
+            .unwrap()
+            .0
+            .is_empty());
+    }
+
+    #[test]
+    fn cli_sessions_are_scoped_to_independent_work_after_upgrade() {
+        use crate::groups::conversation;
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute(
+            "INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at,cli_session_id)
+             VALUES('b','cursor','unknown',1,'mixed-session')",
+            [],
+        )
+        .unwrap();
+        let ordinary = get_execution_context(&state, "independent").unwrap();
+        assert!(conversation::can_resume(&ordinary.run, &ordinary.root_task));
+        assert!(conversation::session(&conn, &ordinary.run)
+            .unwrap()
+            .is_none());
+        conversation::save_session(&conn, &ordinary.run, Some("new-session")).unwrap();
+        assert_eq!(
+            conversation::session(&conn, &ordinary.run)
+                .unwrap()
+                .as_deref(),
+            Some("new-session")
+        );
+        conn.execute(
+            "UPDATE messages SET content=?1 WHERE id='m2'",
+            ["[引用消息 reply]\n@B continue"],
+        )
+        .unwrap();
+        for id in ["independent", "delegated"] {
+            let linked = get_execution_context(&state, id).unwrap();
+            assert!(!conversation::can_resume(&linked.run, &linked.root_task));
+        }
+        conversation::save_session(&conn, &ordinary.run, None).unwrap();
+        assert!(conversation::session(&conn, &ordinary.run)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn independent_task_can_read_its_own_experience_and_group_rules() {
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO experiences(id,group_id,source_member_id,title,content,created_at,updated_at) VALUES
+              ('ea','g','a','@B second request','private experience',1,1),
+              ('eb','g','b','@B second request','own experience',1,1);
+             UPDATE groups SET announcement='shared rules' WHERE id='g';"
+        ).unwrap();
+        let context = get_execution_context(&state, "independent").unwrap();
+        assert!(context.prompt.contains("shared rules"));
+        assert!(context.prompt.contains("own experience"));
+        assert!(!context.prompt.contains("private experience"));
+    }
+}
+
 fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<ExecutionContext> {
     let conn = open_db(&state.db_path)?;
     let run: TaskRun = conn
@@ -274,8 +540,8 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     let group = get_group(&conn, &run.group_id)?;
     let agent = conn
         .query_row(
-            "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1",
-            params![run.agent_member_id],
+            "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1 AND m.group_id=?2 AND m.roster_hidden=0",
+            params![run.agent_member_id,run.group_id],
             member_from_row,
         )
         .map_err(|e| e.to_string())?;
@@ -291,17 +557,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     );
     let max_history_chars =
         crate::context_policy::effective_history_char_budget(&group.group_kind, &agent.kind);
-    let mut stmt = conn
-        .prepare(
-            "SELECT m.id,m.group_id,m.sender_member_id,m.parent_run_id,m.content,m.status,m.created_at FROM messages m WHERE m.group_id=?1 ORDER BY m.created_at DESC LIMIT ?2",
-        )
-        .map_err(|e| e.to_string())?;
-    let mut history = stmt
-        .query_map(params![group.id, history_limit], message_from_row)
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    history.reverse();
+    let history = conversation::user_history(&conn, &run, None, history_limit)?;
     let members = get_members(&conn, &group.id)?;
     let display: HashMap<_, _> = members
         .iter()
@@ -332,34 +588,23 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             truncate_chars_end(&lines, max_history_chars)
         );
     }
-    let root_raw = history
-        .iter()
-        .find(|m| m.id == run.root_message_id)
-        .map(|m| parts_to_plain_text(&m.content))
-        .or_else(|| {
-            conn.query_row(
-                "SELECT content FROM messages WHERE id=?1",
-                params![run.root_message_id],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-            .map(|content| parts_to_plain_text(&content))
-        })
-        .unwrap_or_default();
+    let root_raw = conversation::input(&conn, &run)?;
     // Self-Marketing keeps the visible root message compact and expands its frozen,
     // evidence-bounded prompt only inside the scheduler.
-    let root = crate::marketing::expand_internal_prompt(&conn, &root_raw)
+    let root = crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
         .unwrap_or_else(|| truncate_chars(&root_raw, 8_000));
 
-    // G3: Inject relevant past experiences from shared memory
+    // Only the recipient and users can contribute experience to an independent task.
     let experiences = (|| -> AppResult<Vec<Experience>> {
         let query_text = root.split_whitespace().take(10).collect::<Vec<_>>().join(" ");
         if query_text.is_empty() { return Ok(vec![]); }
         let mut stmt = conn.prepare(
-            "SELECT id,group_id,source_member_id,title,content,tags,created_at,updated_at FROM experiences WHERE group_id=?1 AND (content LIKE ?2 OR title LIKE ?2 OR tags LIKE ?2) ORDER BY created_at DESC LIMIT 5"
+            "SELECT id,group_id,source_member_id,title,content,tags,created_at,updated_at FROM experiences WHERE group_id=?1
+             AND (source_member_id=?3 OR source_member_id IN (SELECT id FROM members WHERE group_id=?1 AND kind='user'))
+             AND (content LIKE ?2 OR title LIKE ?2 OR tags LIKE ?2) ORDER BY created_at DESC LIMIT 5"
         ).map_err(|e| e.to_string())?;
         let pattern = format!("%{}%", query_text);
-        let rows = stmt.query_map(params![group.id, pattern], |r| {
+        let rows = stmt.query_map(params![group.id, pattern, agent.id], |r| {
             Ok(Experience {
                 id: r.get(0)?,
                 group_id: r.get(1)?,
@@ -386,54 +631,26 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
                     "- ({}) {}: {}",
                     e.title,
                     e.tags,
-                    &e.content[..e.content.len().min(200)]
+                    truncate_chars(&e.content, 200)
                 )
             })
             .collect();
         format!("\n相关经验记忆：\n{}", entries.join("\n"))
     };
 
-    // G2: Inject review context if this is a review task
-    let review_block = if let Some(ref parent_id) = run.parent_run_id {
-        (|| -> Option<String> {
-            let conn = open_db(&state.db_path).ok()?;
-            let parent: TaskRun = conn.query_row(
-                "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM task_runs WHERE id=?1",
-                params![parent_id],
-                run_from_row,
-            ).ok()?;
-            if parent.review_status.as_deref() == Some("pending")
-                && parent.reviewer_member_id.as_deref() == Some(&agent.id)
-            {
-                let parent_output = parent
-                    .output_message_id
-                    .as_ref()
-                    .and_then(|mid| {
-                        conn.query_row(
-                            "SELECT content FROM messages WHERE id=?1",
-                            params![mid],
-                            |r| r.get::<_, String>(0),
-                        )
-                        .ok()
-                    })
-                    .unwrap_or_default();
-                let parent_output = parts_to_plain_text(&parent_output);
-                // Get the original agent's display name
-                let orig_agent_name: String = conn
-                    .query_row(
-                        "SELECT display_name FROM members WHERE id=?1",
-                        params![parent.agent_member_id],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .unwrap_or_else(|_| parent.agent_member_id.clone());
-                Some(format!(
-                    "\n\n❗ 当前任务是审查 @{} 的工作成果。请仔细审查以下内容，判断是否通过。\n- 如果通过，在回复中包含「**APPROVED**」\n- 如果需要修改，在回复中包含「CHANGES_REQUESTED: <修改建议>」\n\n待审查内容：\n{}",
-                    orig_agent_name, parent_output
-                ))
-            } else {
-                None
-            }
-        })()
+    // Review the same validated result as the task root; never reload an
+    // arbitrary output id or the parent's private reasoning channels.
+    let review_block = if let Some(parent_id) = &run.parent_run_id {
+        conn.query_row(
+            "SELECT s.display_name FROM task_runs p JOIN members s
+             ON s.id=p.agent_member_id AND s.group_id=p.group_id
+             WHERE p.id=?1 AND p.group_id=?2 AND p.output_message_id=?3
+               AND p.review_status='pending' AND p.reviewer_member_id=?4",
+            params![parent_id,group.id,run.root_message_id,agent.id],
+            |r|r.get::<_,String>(0)
+        ).optional().map_err(|e|e.to_string())?.map(|name|format!(
+            "\n\n❗ 当前任务是审查 @{name} 的工作成果。请仔细审查任务根消息，判断是否通过。\n- 如果通过，在回复中包含「**APPROVED**」\n- 如果需要修改，在回复中包含「CHANGES_REQUESTED: <修改建议>」"
+        ))
     } else {
         None
     };
@@ -448,7 +665,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             let workspace = Path::new(&group.workspace_path);
             (
                 crate::context_seams::epitaph_handoff_block(workspace, 1200),
-                memory::read_memory_excerpt(workspace, Some(&agent.id), 1600),
+                memory::read_agent_memory_excerpt(workspace, &agent.id, 800),
             )
         };
     let live_block = crate::live_prompt::live_prompt_suffix(
@@ -578,8 +795,9 @@ impl CliDirectory {
     }
 }
 
-async fn execute_run(state: SchedulerState, run_id: String) {
+async fn execute_run(state: SchedulerState, run_id: String, token: Arc<AtomicBool>) {
     let context = match get_execution_context(&state, &run_id) {
+        Ok(v) if v.run.status != "running" || token.load(Ordering::SeqCst) => return,
         Ok(v) => {
             emit_phase(&state, &v.group.id, &run_id, "preparing");
             if !v.context_ledger.is_empty() {
@@ -595,13 +813,11 @@ async fn execute_run(state: SchedulerState, run_id: String) {
             return;
         }
     };
-    let token = Arc::new(AtomicBool::new(false));
-    if let Ok(mut tokens) = state.cancellations.lock() {
-        tokens.insert(run_id.clone(), token.clone());
-    }
     let outcome = run_agent(&state, &context, &token).await;
     if token.load(Ordering::SeqCst) {
-    } else if let Err(error) = outcome {
+        return;
+    }
+    if let Err(error) = outcome {
         emit_phase(&state, &context.group.id, &run_id, "failed");
         finish_failed(&state, &run_id, &error).await;
     } else {
@@ -609,10 +825,6 @@ async fn execute_run(state: SchedulerState, run_id: String) {
         finish_completed(&state, &context).await;
         emit_phase(&state, &context.group.id, &run_id, "completed");
     }
-    if let Ok(mut tokens) = state.cancellations.lock() {
-        tokens.remove(&run_id);
-    }
-    schedule_group(state, context.group.id);
 }
 
 async fn run_agent(
@@ -726,7 +938,7 @@ async fn run_agent(
         let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
         let window = build_chatbot_rolling_window(
             state,
-            &context.group.id,
+            &context.run,
             keep,
             adapter_name,
             api_url.as_deref(),
@@ -858,10 +1070,12 @@ async fn run_agent(
             context.agent.workspace_path.as_deref(),
         )?
     };
-    let persists_session = directory.can_resume() && spec.persists_session();
+    let persists_session = directory.can_resume()
+        && spec.persists_session()
+        && conversation::can_resume(&context.run, &context.root_task);
     let mut session_id = if persists_session {
         let conn = open_db(&state.db_path)?;
-        get_cli_session_id(&conn, &context.agent.id)?
+        conversation::session(&conn, &context.run)?
     } else {
         None
     };
@@ -910,7 +1124,7 @@ async fn run_agent(
         {
             // Invalid session → clear and retry once without resume.
             let conn = open_db(&state.db_path)?;
-            set_cli_session_id(&conn, &context.agent.id, None)?;
+            conversation::save_session(&conn, &context.run, None)?;
             session_id = None;
             adapters::run_streaming(
                 spec.clone(),
@@ -937,7 +1151,7 @@ async fn run_agent(
     if persists_session {
         if let Some(id) = captured.or(session_id) {
             let conn = open_db(&state.db_path)?;
-            set_cli_session_id(&conn, &context.agent.id, Some(&id))?;
+            conversation::save_session(&conn, &context.run, Some(&id))?;
         }
     }
     Ok(())
@@ -995,7 +1209,7 @@ fn format_announcement_block(announcement: &str, max_chars: usize) -> String {
 }
 
 fn short_resume_prompt(context: &ExecutionContext) -> String {
-    let task = extract_root_from_prompt(&context.prompt);
+    let task = &context.root_task;
     let announcement_block = format_announcement_block(&context.group.announcement, 2048);
     let epitaph_block = crate::context_seams::epitaph_handoff_block(
         std::path::Path::new(&context.group.workspace_path),
@@ -1038,15 +1252,14 @@ fn extract_root_from_prompt(prompt: &str) -> String {
     "请继续处理群聊中刚 @ 你的最新任务。".into()
 }
 
-/// Rolling summary for chatbot: when unsummarized messages exceed `keep_limit`, fold the
-/// overflow into `chat_context_summaries` (LLM, extractive fallback), then accumulate recent lines.
+/// Fold only user messages. Quoted replies belong to the root, outside this window.
 #[expect(
     clippy::too_many_arguments,
     reason = "chatbot context inputs will become a use-case request"
 )]
 async fn build_chatbot_rolling_window(
     state: &SchedulerState,
-    group_id: &str,
+    run: &TaskRun,
     keep_limit: usize,
     provider: &str,
     api_url: Option<&str>,
@@ -1060,16 +1273,10 @@ async fn build_chatbot_rolling_window(
     };
 
     let conn = open_db(&state.db_path)?;
-    let existing = get_chat_context_summary(&conn, group_id)?;
-    let after = existing.as_ref().map(|s| s.through_created_at).unwrap_or(0);
-    let mut summary_text = existing
-        .as_ref()
-        .map(|s| s.summary_text.clone())
-        .unwrap_or_default();
     let load_n = (keep_limit.saturating_add(CHAT_FOLD_BATCH)) as i64;
-    let mut msgs = get_messages_after_created_at(&conn, group_id, after, load_n)?;
-    msgs.retain(|m| m.status != "streaming" && !parts_to_plain_text(&m.content).trim().is_empty());
-    let members = get_members(&conn, group_id)?;
+    let (mut summary_text, mut msgs) = conversation::chatbot_window(&conn, run, load_n)?;
+    msgs.retain(|m| !parts_to_plain_text(&m.content).trim().is_empty());
+    let members = get_members(&conn, &run.group_id)?;
     let display: HashMap<_, _> = members
         .iter()
         .map(|m| (m.id.clone(), m.display_name.clone()))
@@ -1086,7 +1293,7 @@ async fn build_chatbot_rolling_window(
     };
 
     let (to_fold, keep) = split_rolling_window(&msgs, keep_limit);
-    if !to_fold.is_empty() {
+    if let Some(through) = to_fold.last() {
         let folded = to_fold.iter().map(line_of).collect::<Vec<_>>().join("\n");
         let prompt = build_fold_summary_prompt(&summary_text, &folded);
         let summary_messages: Vec<serde_json::Value> = vec![
@@ -1107,9 +1314,7 @@ async fn build_chatbot_rolling_window(
             Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
             _ => extractive_fold_summary(&summary_text, &folded, 600),
         };
-        let through = to_fold.last().map(|m| m.created_at).unwrap_or(after);
-        let conn = open_db(&state.db_path)?;
-        upsert_chat_context_summary(&conn, group_id, &new_summary, through)?;
+        conversation::save_summary(&conn, run, through, &new_summary)?;
         summary_text = new_summary;
     }
 
@@ -1569,7 +1774,7 @@ mod tests {
             [],
         )
         .unwrap();
-        // A already running; A queued; B queued — only B should start.
+        // A is running. Both A and B must wait.
         conn.execute(
             "INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at) VALUES('r-run','g','m','a',0,'running',1)",
             [],
@@ -1652,12 +1857,167 @@ mod tests {
     }
 
     #[test]
-    fn same_agent_stays_serial_other_agent_can_start() {
+    fn group_fifo_blocks_overtaking_but_not_a_group_sharing_the_directory() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at)
+                 VALUES('other','other','.','owner',1);
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,tags)
+                 VALUES('owner','other','user','Owner','#000','',1,1,''),
+                       ('c','other','agent','C','#000','',1,1,'');
+             INSERT INTO messages VALUES('m2','other','owner',NULL,'x','completed',1);",
+        ).unwrap();
+        let next = crate::db::create_task_run(&conn, "other", "m2", "c", None, 0).unwrap();
+        assert_eq!(
+            plan_queued_starts(&conn, "other", 3).unwrap(),
+            Some((next, "c".into()))
+        );
+        assert!(plan_queued_starts(&conn, "g", 3).unwrap().is_none());
+    }
+
+    #[test]
+    fn group_fifo_preserves_insert_order_for_equal_timestamps_and_reverse_ids() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "UPDATE task_runs SET status='completed' WHERE id='r-run';
+             UPDATE task_runs SET id='z-first', created_at=3 WHERE id='r-a';",
+        )
+        .unwrap();
+        assert_eq!(
+            plan_queued_starts(&conn, "g", 3).unwrap(),
+            Some(("z-first".into(), "a".into()))
+        );
+        assert_eq!(
+            crate::db::get_runs_recent(&conn, "g", 1).unwrap()[0].id,
+            "r-b"
+        );
+        let ids: Vec<_> = crate::db::get_runs(&conn, "g")
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, ["r-run", "z-first", "r-b"]);
+        crate::db::cancel_run(&conn, "z-first").unwrap().unwrap();
+        assert_eq!(
+            plan_queued_starts(&conn, "g", 3).unwrap(),
+            Some(("r-b".into(), "b".into()))
+        );
+    }
+
+    #[test]
+    fn group_fifo_parallel_claims_commit_a_single_start_and_output() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let conn = open_db(file.path()).unwrap();
+        conn.execute(
+            "UPDATE task_runs SET status='completed' WHERE id='r-run'",
+            [],
+        )
+        .unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let claimed: Vec<_> = std::thread::scope(|scope| {
+            let threads = [0, 1].map(|_| {
+                scope.spawn(|| {
+                    let mut conn = open_db(file.path()).unwrap();
+                    barrier.wait();
+                    super::claim_next_run(&mut conn, "g").unwrap()
+                })
+            });
+            threads
+                .into_iter()
+                .filter_map(|t| t.join().unwrap())
+                .collect()
+        });
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].0, "r-a");
+        let counts: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM task_runs WHERE status='running'),
+                    (SELECT COUNT(*) FROM messages WHERE status='streaming'),
+                    (SELECT COUNT(*) FROM run_events WHERE kind='started')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(counts, (1, 1, 1));
+    }
+
+    #[test]
+    fn group_fifo_drain_and_failed_claim_leave_the_head_queued() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let mut conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "UPDATE task_runs SET status='completed' WHERE id='r-run';
+             CREATE TRIGGER reject_start BEFORE INSERT ON run_events WHEN NEW.kind='started'
+             BEGIN SELECT RAISE(ABORT, 'no event'); END;",
+        )
+        .unwrap();
+        crate::release_drain::set_enabled(&conn, true).unwrap();
+        assert_eq!(super::claim_next_run(&mut conn, "g").unwrap(), None);
+        crate::release_drain::set_enabled(&conn, false).unwrap();
+        assert!(super::claim_next_run(&mut conn, "g")
+            .unwrap_err()
+            .contains("no event"));
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE status='streaming'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        conn.execute("DROP TRIGGER reject_start", []).unwrap();
+        assert_eq!(
+            super::claim_next_run(&mut conn, "g").unwrap().unwrap().0,
+            "r-a"
+        );
+    }
+
+    #[test]
+    fn group_fifo_blocks_both_busy_and_idle_agents() {
         let file = tempfile::NamedTempFile::new().unwrap();
         seed_group(file.path());
         let conn = open_db(file.path()).unwrap();
         let starts = plan_queued_starts(&conn, "g", 3).unwrap();
-        assert_eq!(starts, vec![("r-b".into(), "b".into())]);
+        assert!(starts.is_none());
+    }
+
+    #[test]
+    fn cancelled_worker_must_exit_before_a_new_wakeup_can_start_the_next_run() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let mut conn = open_db(file.path()).unwrap();
+        crate::db::cancel_run(&conn, "r-run").unwrap().unwrap();
+        let state = super::SchedulerState {
+            db_path: file.path().to_owned(),
+            event_sender: super::EventSender::Web(tokio::sync::broadcast::channel(1).0),
+            cancellations: Default::default(),
+            scheduling_groups: Default::default(),
+            live_sessions: Default::default(),
+        };
+        state.scheduling_groups.lock().unwrap().insert("g".into());
+        super::schedule_group(state.clone(), "g".into());
+        assert!(crate::db::get_runs(&conn, "g")
+            .unwrap()
+            .iter()
+            .all(|r| r.status != "running"));
+        state.scheduling_groups.lock().unwrap().remove("g");
+        let (run, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(run, "r-a");
+        let info = crate::db::cancel_run(&conn, &run).unwrap().unwrap();
+        assert_eq!(info.output_message_id.as_deref(), Some(output.as_str()));
+        let status: String = conn
+            .query_row("SELECT status FROM messages WHERE id=?1", [output], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(status, "cancelled");
+        assert!(crate::db::cancel_run(&conn, &run).unwrap().is_none());
     }
 
     #[test]
@@ -1686,7 +2046,7 @@ mod tests {
         seed_group(file.path());
         let conn = open_db(file.path()).unwrap();
         let starts = plan_queued_starts(&conn, "g", 0).unwrap();
-        assert!(starts.is_empty());
+        assert!(starts.is_none());
     }
 
     #[test]

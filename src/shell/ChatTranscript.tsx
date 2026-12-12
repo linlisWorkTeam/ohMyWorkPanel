@@ -2,6 +2,7 @@ import { Fragment, memo, useState, type JSX } from "react";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { MessagePartsBody, TypingIndicator } from "../components/furniture";
 import { PHASE_LABEL, dayLabel, time } from "../components/uiShared";
+import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { hasRenderableContent } from "../chat/messageContent";
 import { MarketingMessage } from "../marketing/MarketingMessage";
 import { parseMarketingMarker } from "../marketing/markers";
@@ -16,7 +17,7 @@ export type ChatTranscriptProps = {
   voiceUxEnabled?: boolean;
   playingMessageId?: string | null;
   onPlayVoice?: (messageId: string, content: string) => void;
-  onQuote?: (message: GroupState["messages"][number], senderName: string) => void;
+  onQuote?: (quote: ReplyQuote) => void;
   onMarketingError?: (message: string) => void;
   /** 打开右栏 run 详情。 */
   onOpenRun?: (run: TaskRun) => void;
@@ -120,10 +121,11 @@ const TranscriptRow = memo(function TranscriptRow({
   const hold = useLongPress(openMenu);
 
   const copySource = message.content || run?.errorMessage || "";
+  const quote = !responding && !marketingMarker && onQuote ? quoteForMessage(message, sender) : null;
   const items: ActionItem[] = [
     { id: "copy", label: "复制", onSelect: () => void copyText(copySource) },
-    { id: "quote", label: "引用", onSelect: () => onQuote?.(message, senderName) },
   ];
+  if (quote) items.push({ id: "quote", label: "引用回复", onSelect: () => onQuote?.(quote) });
   if (showSpeak) {
     items.push({
       id: "speak",
@@ -240,7 +242,10 @@ const TranscriptRow = memo(function TranscriptRow({
             </button>
           )}
         </div>
-        <div className="wp-time">{time(message.createdAt)}</div>
+        <div className="wp-time">
+          {time(message.createdAt)}
+          {quote && <button type="button" className="chat-reply" onClick={() => onQuote?.(quote)}>引用回复</button>}
+        </div>
         {run && (
           <div className="wp-run">
             <span className="wp-run-status" data-status={run.reviewStatus === "pending" ? "review" : run.status}>

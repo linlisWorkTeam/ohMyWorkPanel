@@ -75,16 +75,29 @@ pub fn read_memory_excerpt(
         }
     }
     if let Some(aid) = agent_member_id {
-        let agent_path = default_agent_workspace(group_ws, aid).join("memory.md");
-        if let Ok(a) = std::fs::read_to_string(&agent_path) {
-            let t = truncate(a.trim(), max_chars / 2);
-            if !t.is_empty() {
-                out.push_str("Agent 记忆摘要：\n");
-                out.push_str(&t);
-            }
-        }
+        out.push_str(&read_agent_memory_excerpt(group_ws, aid, max_chars / 2));
     }
     out
+}
+
+/// Group memory can contain other agents' saved outputs. Independent tasks
+/// may read this agent's notes only.
+pub(crate) fn read_agent_memory_excerpt(
+    group_ws: &Path,
+    agent_member_id: &str,
+    max_chars: usize,
+) -> String {
+    if group_ws.as_os_str().is_empty() {
+        return String::new();
+    }
+    let path = default_agent_workspace(group_ws, agent_member_id).join("memory.md");
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let note = truncate(text.trim(), max_chars);
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!("Agent 记忆摘要：\n{note}")
+    }
 }
 
 pub(crate) fn experience_snippet(title: &str, content: &str) -> String {
@@ -187,6 +200,18 @@ mod tests {
         assert!(read_memory_excerpt(unbound, Some("agent"), 100).is_empty());
         assert!(append_group_memory(unbound, "example", "text").is_err());
         assert!(append_agent_memory(unbound, "agent", "example", "text").is_err());
+    }
+
+    #[test]
+    fn independent_agent_excerpt_excludes_shared_group_results() {
+        let group = tempfile::tempdir().unwrap();
+        append_group_memory(group.path(), "A", "shared result").unwrap();
+        append_agent_memory(group.path(), "b", "B", "personal note").unwrap();
+        let note = read_agent_memory_excerpt(group.path(), "b", 800);
+        assert!(note.contains("personal note"));
+        assert!(!note.contains("shared result"));
+        assert!(read_memory_excerpt(group.path(), Some("b"), 1600).contains("shared result"));
+        assert!(read_agent_memory_excerpt(Path::new(""), "b", 800).is_empty());
     }
 
     #[test]

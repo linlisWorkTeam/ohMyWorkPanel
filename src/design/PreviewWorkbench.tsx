@@ -10,6 +10,8 @@ import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsP
 import { DesktopGuide } from "../accounts/desktopSetup";
 import { GuideNextStep } from "../accounts/AgentSetup";
 import { api } from "../api";
+import { findMentions } from "../chat/mentions";
+import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
 import { parseMarketingMarker } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
@@ -42,6 +44,8 @@ export type PreviewWorkbenchProps = {
   onSelectGroup: (group: Group) => void;
   onCreateGroup: () => void;
   onView: (view: string) => void;
+  quote: ReplyQuote | null;
+  onQuote: (quote: ReplyQuote | null) => void;
   onSend: (text: string) => Promise<void> | void;
   onMember: (member: Member) => void;
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
@@ -66,27 +70,17 @@ function roleLabel(member: Member | undefined): string {
 }
 
 function renderContent(content: string, members: Member[]) {
-  const names = members.map((m) => m.displayName).filter(Boolean);
-  if (names.length === 0) return content;
-  const pattern = new RegExp(`@(${names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "g");
-  const parts = content.split(pattern);
+  const matches = findMentions(content, members);
+  if (!matches.length) return content;
   const out: React.ReactNode[] = [];
-  let buffer = "";
-  for (let i = 0; i < parts.length; i += 1) {
-    if (i % 2 === 0) {
-      buffer += parts[i];
-    } else {
-      if (buffer) out.push(buffer);
-      buffer = "";
-      out.push(
-        <span className="mention" key={`m-${i}`}>
-          @{parts[i]}
-        </span>,
-      );
-    }
+  let cursor = 0;
+  for (const { start, end } of matches) {
+    out.push(content.slice(cursor, start));
+    out.push(<span className="mention" key={start}>{content.slice(start, end)}</span>);
+    cursor = end;
   }
-  if (buffer) out.push(buffer);
-  return out.length ? out : content;
+  out.push(content.slice(cursor));
+  return out;
 }
 
 function PreviewDialog({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
@@ -120,6 +114,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     onSelectGroup,
     onCreateGroup,
     onView,
+    quote,
+    onQuote,
     onSend,
     onMember,
     onReview,
@@ -134,6 +130,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [rightTab, setRightTab] = useState<"members" | "queue" | "details">("members");
   const [search, setSearch] = useState("");
   const [showGuide, setShowGuide] = useState(false);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [memberOpen, setMemberOpen] = useState(false);
@@ -158,6 +155,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const group = current?.group ?? null;
+  useEffect(() => {
+    setDraft("");
+    setSelectedMessage(null);
+  }, [group?.id]);
   const members = current?.members ?? [];
   const messages = current?.messages ?? [];
   const runs = current?.runs ?? [];
@@ -220,11 +221,13 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
 
   const send = async () => {
     const text = draft.trim();
-    if (!text || sending) return;
+    if (!group || !text || sending) return;
     setSending(true);
     try {
       await onSend(text);
-      setDraft("");
+      setDraft((value) => value === draft ? "" : value);
+    } catch (reason) {
+      showToast(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setSending(false);
     }
@@ -366,6 +369,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     const own = message.senderMemberId === senderMemberId;
                     const streaming = message.status === "streaming" || run?.status === "running" || run?.status === "queued";
                     const avatarTone = own ? "you" : AVATAR_TONES[(members.findIndex((m) => m.id === message.senderMemberId) % 3) + 1] || "a";
+                    const reply = !streaming ? quoteForMessage(message, sender) : null;
                     const projected = projectContentForList(message.content);
                     const displayText = partsToPlainText(projected.content);
                     return (
@@ -423,7 +427,12 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                             <div className="messageTools">
                               <button type="button" onClick={() => { if (run) onReview(run, "approved"); }}>✓ 通过审阅</button>
                               <button type="button" onClick={() => { if (run) onReview(run, "rejected"); }}>↺ 要求修改</button>
-                              <button type="button">↩ 引用</button>
+                              {reply && (
+                                <button type="button" className="chat-reply" onClick={() => {
+                                  onQuote(reply);
+                                  composerRef.current?.focus();
+                                }}>引用回复</button>
+                              )}
                               <button type="button" onClick={() => { void navigator.clipboard?.writeText(displayText); showToast("已复制消息内容"); }}>▢ 复制</button>
                             </div>
                           )}
@@ -439,8 +448,16 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   )}
                 </div>
                 <div className="composerWrap">
+                  {quote && (
+                    <div className="chat-reply-preview">
+                      <span>引用 {quote.author}：{quote.excerpt}</span>
+                      <button type="button" aria-label="取消引用" onClick={() => onQuote(null)}>×</button>
+                    </div>
+                  )}
                   <div className="composer">
                     <textarea
+                      ref={composerRef}
+                      disabled={!group}
                       placeholder="发布一个任务，@ 你的 Agent 同事…"
                       aria-label="消息内容"
                       value={draft}
@@ -458,7 +475,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       <button type="button" title="OCR" onClick={() => showToast("OCR 入口示意：提取图片文字后填入草稿")}>▧</button>
                       <span style={{ height: 12, width: 1, background: "var(--border)" }} />
                       <small>默认响应：{agents.find((a) => a.id === group?.adminMemberId)?.displayName ?? "未设置"}</small>
-                      <button type="button" className="send" onClick={() => void send()}>发送 ↑</button>
+                      <button type="button" className="send" disabled={!group || sending} onClick={() => void send()}>发送 ↑</button>
                     </div>
                   </div>
                   <div className="composerFoot">
@@ -630,7 +647,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <p>选择一位 Agent 加入当前任务。</p>
           <div className="buttonRow">
             {agents.map((agent) => (
-              <button type="button" key={agent.id} className="secondary" onClick={() => { setDraft((prev) => `${prev}@${agent.displayName} `.trimStart()); setMentionOpen(false); }}>@{agent.displayName}</button>
+              <button type="button" key={agent.id} className="secondary" onClick={() => { setDraft((prev) => `${prev}${/\S$/.test(prev) ? " " : ""}@${agent.displayName} `); setMentionOpen(false); }}>@{agent.displayName}</button>
             ))}
           </div>
         </PreviewDialog>

@@ -1,0 +1,40 @@
+.wp-time .chat-reply,
+.pv-root .messageTools .chat-reply {
+  border: 0;
+  background: none;
+  color: var(--lp-accent);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px;
+}
+
+.wp-time .chat-reply { margin-inline-start: 8px; }
+.pv-root .messageTools { flex-wrap: wrap; align-items: center; }
+
+.chat-reply-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  border-inline-start: 3px solid var(--lp-accent);
+  background: var(--lp-bg-hover);
+  color: var(--lp-text-secondary);
+  font-size: 12px;
+}
+
+.chat-reply-preview span,
+.wp-quote-bar span { min-width: 0; overflow-wrap: anywhere; }
+.pv-root .chat-reply-preview button { font-size: 18px; }
+
+@media (max-width: 720px), (pointer: coarse) {
+  .wp-time .chat-reply,
+  .pv-root .messageTools .chat-reply,
+  .wp-quote-bar button,
+  .pv-root .chat-reply-preview button {
+    min-width: 44px;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+}

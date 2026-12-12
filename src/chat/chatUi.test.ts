@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   agentReplyDefaultOpen,
   firstUnreadIndex,
+  displayReply,
   formatQuotePrefix,
   isNearBottom,
   previewAgentReply,
+  quoteForMessage,
 } from "./chatUi";
 
 describe("chatUi scroll helpers", () => {
@@ -28,10 +30,32 @@ describe("chatUi agent fold defaults", () => {
 });
 
 describe("quote prefix and unread jump", () => {
-  it("formats a WeChat-style quote line without extra schema", () => {
-    expect(formatQuotePrefix("Cursor Agent", "把设置放进右栏")).toBe("「引用 Cursor Agent：把设置放进右栏」\n");
-    expect(formatQuotePrefix("root", "a".repeat(90)).startsWith("「引用 root：")).toBe(true);
-    expect(formatQuotePrefix("root", "a".repeat(90)).includes("…")).toBe(true);
+  it("sends only the source ID and displays a readable reply label", () => {
+    const content = formatQuotePrefix("msg-42") + "@Claude Code 接着看";
+    expect(content).toBe("[引用消息 msg-42]\n@Claude Code 接着看");
+    expect(displayReply(content, id => id === "msg-42" ? "Codex" : undefined))
+      .toBe("引用 Codex 的消息\n@Claude Code 接着看");
+    expect(displayReply(content, () => undefined)).toBe("引用了较早的消息\n@Claude Code 接着看");
+  });
+
+  it("leaves old quotes, inline examples and unrelated messages intact", () => {
+    for (const content of ["「引用小王：旧消息」\n好", "请看 [引用消息 m1]\n示例", "[引用消息 m1] 不是独立行", "@Codex 开始"]) {
+      expect(displayReply(content, () => "小王")).toBe(content);
+    }
+  });
+
+  it("only quotes visible results from completed Agent or ChatBot replies", () => {
+    const source = { id: "m1", status: "completed", content: "结果" };
+    const agent = { kind: "agent", displayName: "A" } as const;
+    const parts = [{ channel: "thinking", text: "隐藏" }];
+    const hidden = { ...source, content: JSON.stringify({ v: 1, parts }) };
+    expect(quoteForMessage(hidden, agent)).toBeNull();
+    expect(quoteForMessage(source, { ...agent, kind: "user" })).toBeNull();
+    expect(quoteForMessage({ ...source, status: "failed" }, agent)).toBeNull();
+    parts.push({ channel: "final", text: "结果" });
+    expect(quoteForMessage({ ...source, content: JSON.stringify({ v: 1, parts }) }, agent))
+      .toEqual({ id: "m1", author: "A", excerpt: "结果" });
+    expect(quoteForMessage(source, { ...agent, kind: "chatbot" })?.excerpt).toBe("结果");
   });
 
   it("maps unreadCount onto the visible message list", () => {

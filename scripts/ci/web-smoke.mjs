@@ -78,28 +78,46 @@ async function login() {
 }
 
 async function mockRoundTrip(token) {
-  const member = await api(group + "/members", {
-    token, body: { groupId, kind: "agent", adapter: "mock", displayName: "CI Mock", roleDescription: "CI" },
-  });
-  assert.ok(member.id);
+  const members = [];
+  for (const displayName of ["CI Mock", "CI Mock Two"]) {
+    const member = await api(group + "/members", {
+      token, body: { groupId, kind: "agent", adapter: "mock", displayName, roleDescription: "CI" },
+    });
+    assert.ok(member.id);
+    members.push(member);
+  }
+  const [second, first] = members;
   const { runIds, message } = await api("/api/messages", {
-    token, body: { groupId, senderMemberId: "seed-member-owner-root", content: "@CI Mock hello", mentionMemberIds: [member.id] },
+    token, body: {
+      groupId, senderMemberId: "seed-member-owner-root",
+      content: "@CI Mock Two @CI Mock @CI Mock Two hello",
+      mentionMemberIds: [first.id, second.id, first.id],
+    },
   });
-  assert.equal(runIds.length, 1);
+  assert.equal(runIds.length, 2);
   const deadline = performance.now() + 30000;
   while (performance.now() < deadline) {
     const { runs, messages } = await api(group, { token });
-    const run = runs.find((r) => r.id === runIds[0]);
-    assert.equal(run?.rootMessageId, message.id);
-    assert.equal(run.agentMemberId, member.id);
-    if (run.status === "completed") {
-      const reply = messages.find((m) => m.id === run.outputMessageId);
-      assert.equal(reply?.status, "completed");
-      assert.equal(reply.senderMemberId, member.id);
-      assert.match(reply.content, /本地模拟 Agent/);
-      return reply.id;
+    const ordered = runs.filter((r) => r.rootMessageId === message.id);
+    assert.deepEqual(ordered.map((r) => r.id), runIds);
+    assert.deepEqual(ordered.map((r) => r.agentMemberId), [first.id, second.id]);
+    for (const run of ordered) {
+      assert.ok(["queued", "running", "completed"].includes(run.status), "Mock run ended in " + run.status);
     }
-    assert.ok(["queued", "running"].includes(run.status), "Mock run ended in " + run.status);
+    const [a, b] = ordered;
+    if (a.status !== "completed") assert.equal(b.status, "queued");
+    if (b.status === "completed") {
+      // Check committed times even if both runs completed between two polls.
+      assert.ok(Number.isInteger(a.completedAt) && Number.isInteger(b.startedAt));
+      assert.ok(a.completedAt <= b.startedAt, "same-group runs overlapped");
+      for (const run of ordered) {
+        const reply = messages.find((m) => m.id === run.outputMessageId);
+        assert.equal(reply?.status, "completed");
+        assert.equal(reply.senderMemberId, run.agentMemberId);
+        assert.match(reply.content, /本地模拟 Agent/);
+      }
+      return { runIds, replies: ordered.map((r) => r.outputMessageId) };
+    }
     await delay(100);
   }
   throw Error("Mock run timed out");
@@ -108,12 +126,15 @@ async function mockRoundTrip(token) {
 try {
   await writeFile(passwordFile, password, { mode: 0o600 });
   origin = await start(true);
-  const reply = await mockRoundTrip(await login());
+  const { runIds, replies } = await mockRoundTrip(await login());
   await stop();
   await rm(passwordFile);
   origin = await start(false);
   const saved = await api(group, { token: await login() });
-  assert.ok(saved.messages.some((m) => m.id === reply && m.status === "completed"));
+  assert.deepEqual(saved.runs.filter((r) => runIds.includes(r.id)).map((r) => r.id), runIds);
+  for (const reply of replies) {
+    assert.ok(saved.messages.some((m) => m.id === reply && m.status === "completed"));
+  }
 
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -145,7 +166,7 @@ try {
   await page.getByText(/本地模拟 Agent/).first().waitFor();
   assert.deepEqual(errors, []);
   assert.ok(assets.has("script") && assets.has("stylesheet"));
-  console.log("Web smoke OK: auth, mock run, persisted reply, browser login and chat");
+  console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {
     await browser?.close();

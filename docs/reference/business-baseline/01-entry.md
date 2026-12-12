@@ -92,7 +92,7 @@
 | <a id="br-042"></a>BR-042 | 不同项目群可并行执行。 | 已实现 | 调度入口以群 ID 区分占用。 [scheduler.rs L166](../../../src-tauri/src/scheduler.rs#L166) |
 | <a id="br-043"></a>BR-043 | 共享工作目录的不同群可并行执行。 | 已实现 | 调度不按目录互斥。服务器目录授权另行生效。 [scheduler.rs L166](../../../src-tauri/src/scheduler.rs#L166) · [mod.rs L166](../../../src-tauri/src/commands/mod.rs#L166) |
 | <a id="br-044"></a>BR-044 | 当前普通任务失败后暂停整个队列等待用户决策。 | 实现冲突 | 失败可自动重试或升级，并继续调度。 [scheduler.rs L567](../../../src-tauri/src/scheduler.rs#L567) · [mod.rs L234](../../../src-tauri/src/routing/mod.rs#L234) |
-| <a id="br-045"></a>BR-045 | 〔待定〕同一对话按顺序执行时，后一个 Agent 可看到前一个的执行结果。 | 部分实现 | 按群读取近期消息，未按引用与委派划定对话边界。 [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) · [scheduler.rs L406](../../../src-tauri/src/scheduler.rs#L406) |
+| <a id="br-045"></a>BR-045 | 引用回复、主动委派自动关联上游结果，独立派发只共享用户原文。 | 部分实现 | 按群读取近期消息，未按引用与委派划定对话边界。 [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) · [scheduler.rs L406](../../../src-tauri/src/scheduler.rs#L406) |
 | <a id="br-046"></a>BR-046 | 独立对话默认隔离其他 Agent 的执行结果。 | 实现冲突 | 群历史进入提示词，范围宽于对话。 [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) |
 | <a id="br-047"></a>BR-047 | 跨对话必须显式交接才能传递结果。 | 实现冲突 | 缺少交接授权条件，群历史已可带入结果。 [a2a.rs L111](../../../src-tauri/src/a2a.rs#L111) · [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) |
 
@@ -104,8 +104,8 @@
 
 | 规则 | 业务要求 | 核对结果 | 现状与源码位置 |
 | --- | --- | --- | --- |
-| <a id="br-048"></a>BR-048 | 〔待定〕同一条用户消息中的多个 @ 不自动共享 Agent 执行上下文。 | 实现冲突 | 独立任务仍从群近期历史构造输入。 [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) · [db.rs L1955](../../../src-tauri/src/db.rs#L1955) |
-| <a id="br-049"></a>BR-049 | 〔待定〕连续独立消息产生的任务默认隔离上下文。 | 实现冲突 | 读取历史时没有对话过滤。 [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) |
+| <a id="br-048"></a>BR-048 | 同条多 @ 只共享用户原文，传递执行结果须经 A2A 交接。 | 实现冲突 | 独立任务仍从群近期历史构造输入。 [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) · [db.rs L1955](../../../src-tauri/src/db.rs#L1955) |
+| <a id="br-049"></a>BR-049 | 连续独立消息只共享用户原文，传递执行结果须经 A2A 交接。 | 实现冲突 | 读取历史时没有对话过滤。 [scheduler.rs L296](../../../src-tauri/src/scheduler.rs#L296) |
 | <a id="br-050"></a>BR-050 | 引用 Agent 回复建立上下文关联。 | 部分实现 | 旧输入框拼接引用文本，缺少稳定的引用关系和默认界面对等验证。 [App.tsx L957](../../../src/App.tsx#L957) · [App.tsx L1304](../../../src/App.tsx#L1304) |
 | <a id="br-051"></a>BR-051 | Agent 主动委派时关联上游结果。 | 已实现 | 子任务使用上游输出作为根消息并记录父任务。 [scheduler.rs L1477](../../../src-tauri/src/scheduler.rs#L1477) · [scheduler.rs L1482](../../../src-tauri/src/scheduler.rs#L1482) |
 | <a id="br-052"></a>BR-052 | 跨对话交接必须发送结构化交接消息。 | 未实现 | 有通用信封，未见业务交接对象。 [a2a.rs L16](../../../src-tauri/src/a2a.rs#L16) · [scheduler.rs L1435](../../../src-tauri/src/scheduler.rs#L1435) |
@@ -119,10 +119,10 @@ Agent 判断依赖 → 系统执行交接 → 接收方带结果或提示继续
 
 | 规则 | 业务要求 | 核对结果 | 现状与源码位置 |
 | --- | --- | --- | --- |
-| <a id="br-054"></a>BR-054 | 〔待定〕Agent 决定是否交接，系统自动执行已决定的交接。 | 部分实现 | 有提及驱动委派，决策字段和自动交接通道缺失。 [a2a.rs L111](../../../src-tauri/src/a2a.rs#L111) · [scheduler.rs L1435](../../../src-tauri/src/scheduler.rs#L1435) |
+| <a id="br-054"></a>BR-054 | Agent 决定是否交接，系统自动执行已决定的交接。 | 部分实现 | 有提及驱动委派，决策字段和自动交接通道缺失。 [a2a.rs L111](../../../src-tauri/src/a2a.rs#L111) · [scheduler.rs L1435](../../../src-tauri/src/scheduler.rs#L1435) |
 | <a id="br-055"></a>BR-055 | 发送方 Agent 生成结构化交接。 | 未实现 | 未见发送方交接产出流程。 [a2a.rs L16](../../../src-tauri/src/a2a.rs#L16) |
-| <a id="br-056"></a>BR-056 | 〔推导〕交接包含目标、完成工作、修改路径、技术决策、验证结果、遗留问题和下一步注意事项。 | 未实现 | 通用 payload 没有七项校验。 [a2a.rs L16](../../../src-tauri/src/a2a.rs#L16) |
+| <a id="br-056"></a>BR-056 | 交接必填目标、完成工作、修改路径、技术决策、验证结果、遗留问题和下一步注意事项，不适用填“无”。 | 未实现 | 通用 payload 没有七项校验。 [a2a.rs L16](../../../src-tauri/src/a2a.rs#L16) |
 | <a id="br-057"></a>BR-057 | 接收方执行前获得交接内容。 | 未实现 | 没有交接读取和注入步骤。 [scheduler.rs L265](../../../src-tauri/src/scheduler.rs#L265) |
-| <a id="br-058"></a>BR-058 | 缺少交接时向接收 Agent 提示。 | 未实现 | 未见缺失提示分支。 [scheduler.rs L265](../../../src-tauri/src/scheduler.rs#L265) |
+| <a id="br-058"></a>BR-058 | 缺少交接或校验失败时提示“未交接”。发送方判断无需交接也要提示并说明原因。 | 未实现 | 未见缺失提示分支。 [scheduler.rs L265](../../../src-tauri/src/scheduler.rs#L265) |
 | <a id="br-059"></a>BR-059 | 未完成交接不阻止后续任务。 | 未实现 | 缺少交接结果分支，不能以当前可执行代替降级验证。 [scheduler.rs L265](../../../src-tauri/src/scheduler.rs#L265) |
 | <a id="br-060"></a>BR-060 | 群聊展示可查看的交接卡片。 | 未实现 | 消息投影未见交接类型卡片。 [PreviewWorkbench.tsx L400](../../../src/design/PreviewWorkbench.tsx#L400) |
