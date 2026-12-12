@@ -32,6 +32,10 @@ try {
   const createdStates = new Map();
   let reopenedProject;
   const projectRequests = [];
+  const queueActions = [];
+  const queueItem = (runId, instruction, error = null) => ({
+    runId, instruction, agentMemberId: "Codex", requesterMemberId: "owner", error, priority: false,
+  });
   let failProbe = false;
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => {
@@ -136,9 +140,29 @@ try {
           messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" }],
         };
       }
+      case "queue_action": {
+        const input = args.input;
+        const queue = createdStates.get(input.groupId).queue;
+        queueActions.push(input);
+        if (["retry", "skip", "terminate"].includes(input.action)) {
+          queue.pending = queue.pending.filter(item => item.runId !== input.runId);
+        } else if (input.action === "reorder") {
+          queue.waiting = input.order.map(id => queue.waiting.find(item => item.runId === id));
+        } else if (input.action === "edit") {
+          queue.waiting.find(item => item.runId === input.runId).instruction = input.instruction;
+        } else if (input.action === "clear") {
+          queue.waiting = [];
+        } else {
+          const item = queue.waiting.find(item => item.runId === input.runId);
+          queue.waiting = queue.waiting.filter(row => row !== item);
+          if (input.action === "jump") queue.pending.push({ ...item, priority: true, error: "插队任务失败" });
+        }
+        return input.action === "retry" ? "retried" : null;
+      }
       case "send_message":
         if (reopenedProject) {
           projectRequests.push(args);
+          createdStates.get(args.groupId).queue?.waiting.push(queueItem("w4", args.content));
           createdStates.get(args.groupId).messages.push({
             id: "request-" + projectRequests.length, senderMemberId: args.senderMemberId,
             groupId: args.groupId, content: args.content, createdAt: projectRequests.length + 1, status: "completed",
@@ -608,6 +632,82 @@ try {
     await sendProject("继续处理", "继续处理");
     assert.equal(projectRequests.length, start + 8);
     delete reopenedProject.handoffs;
+
+    // BR-061–078: pending decisions must not block sending or management of waiting requests.
+    reopenedProject.queue = {
+      pending: ["直接处理", "需要补充", "换人处理", "可以略过", "停止本次"].map((title, i) =>
+        queueItem("p" + (i + 1), title, "执行失败")),
+      waiting: [queueItem("w1", "等待甲"), queueItem("w2", "等待乙"), queueItem("w3", `[引用消息 ${sourceId}]\n等待丙`)],
+    };
+    const queueStart = queueActions.length;
+    await page.reload();
+    await bubbles.filter({ hasText: "交接场景 1" }).waitFor();
+    const manage = button("管理队列");
+    assert.ok(await manage.isVisible(), "BR-061: a paused queue must be visible in chat");
+    await page.getByText("队列已暂停", { exact: true }).first().waitFor();
+    await sendProject("暂停期间追加需求", "暂停期间追加需求");
+    await manage.click();
+    const queue = page.getByRole("dialog", { name: "任务队列" });
+    const row = text => queue.getByRole("article").filter({ hasText: text });
+    const act = (text, name) => row(text).getByRole("button", { name, exact: true }).click();
+    await row("暂停期间追加需求").waitFor();
+    if (!legacy) {
+      assert.ok(await queue.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await row("等待甲").getByRole("button", { name: "插队" }).evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    }
+    await act("直接处理", "直接重试");
+    await row("直接处理").waitFor({ state: "hidden" });
+    await act("需要补充", "补充指令后重试");
+    await queue.getByLabel("补充指令", { exact: true }).fill("保留日志");
+    await act("需要补充", "确认重试");
+    await row("需要补充").waitFor({ state: "hidden" });
+    await act("换人处理", "更换 Agent");
+    await queue.getByLabel("改用 Agent").selectOption("Claude Code");
+    await act("换人处理", "确认重试");
+    await row("换人处理").waitFor({ state: "hidden" });
+    await act("可以略过", "跳过");
+    await row("可以略过").waitFor({ state: "hidden" });
+    assert.ok(!(await queue.innerText()).includes(sourceId), "Queue must not display raw reply IDs");
+    await act("等待丙", "修改指令");
+    assert.equal(await queue.getByLabel("等待指令").inputValue(), "等待丙");
+    await queue.getByLabel("等待指令").fill("修改后的任务");
+    await act("等待丙", "保存指令");
+    await row("修改后的任务").waitFor();
+    const waiting = queue.getByRole("region", { name: "等待执行" }).getByRole("article");
+    await act("等待乙", "上移");
+    await waiting.first().filter({ hasText: "等待乙" }).waitFor();
+    if (legacy) await row("等待乙").getByText("拖动排序").dragTo(row("等待甲"));
+    else await act("等待乙", "下移");
+    await waiting.first().filter({ hasText: "等待甲" }).waitFor();
+    await act("等待甲", "取消任务");
+    await row("等待甲").waitFor({ state: "hidden" });
+    await act("等待乙", "插队");
+    await row("插队任务失败").waitFor();
+    await act("停止本次", "终止本次需求");
+    await act("停止本次", "确认终止");
+    await row("停止本次").waitFor({ state: "hidden" });
+    await row("插队任务失败").waitFor();
+    await row("暂停期间追加需求").waitFor();
+    await button("清空等待队列").click();
+    await button("确认清空").click();
+    await row("暂停期间追加需求").waitFor({ state: "hidden" });
+    await act("插队任务失败", "跳过");
+    await queue.waitFor({ state: "hidden" });
+    assert.deepEqual(queueActions.slice(queueStart), [
+      { action: "retry", runId: "p1" },
+      { action: "retry", runId: "p2", instruction: "保留日志" },
+      { action: "retry", runId: "p3", agentMemberId: "Claude Code" },
+      { action: "skip", runId: "p4" },
+      { action: "edit", runId: "w3", instruction: `[引用消息 ${sourceId}]\n修改后的任务` },
+      { action: "reorder", order: ["w2", "w1", "w3", "w4"] },
+      { action: "reorder", order: ["w1", "w2", "w3", "w4"] },
+      { action: "cancel", runId: "w1" },
+      { action: "jump", runId: "w2" },
+      { action: "terminate", runId: "p5" },
+      { action: "clear" },
+      { action: "skip", runId: "w2" },
+    ].map(action => ({ groupId: reopenedProject.group.id, ...action })));
+    delete reopenedProject.queue;
   }
   reopenedProject = undefined;
 
@@ -616,7 +716,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes and handoff cards in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoff cards, queue decisions and reordering in both layouts");
 } finally {
   await browser.close();
 }

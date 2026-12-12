@@ -1,0 +1,31 @@
+import type { GroupState, QueueItem, TaskRun } from "../types";
+
+export function mayManageQueue(ownerId: string, viewerId: string | null, isAdmin: boolean) {
+  return isAdmin || Boolean(viewerId && viewerId === ownerId);
+}
+
+export function canDecide(item: QueueItem, viewerId: string | null, manager: boolean) {
+  return manager || Boolean(viewerId && item.requesterMemberId === viewerId);
+}
+
+export function moveWaiting(waiting: QueueItem[], sourceId: string, targetId: string) {
+  const from = waiting.findIndex(item => item.runId === sourceId);
+  const to = waiting.findIndex(item => item.runId === targetId);
+  if (from < 0 || to < 0 || from === to || waiting[from].priority !== waiting[to].priority) return null;
+  const order = waiting.map(item => item.runId);
+  order.splice(from, 1);
+  order.splice(to, 0, sourceId);
+  return order;
+}
+
+/** The details pane may still refer to a run that has finished or changed groups. */
+export function runRoute(state: GroupState, run: TaskRun, viewerId: string | null, manager: boolean) {
+  if (state.group.id !== run.groupId || !state.runs.some(r => r.id === run.id && r.status === run.status)) return null;
+  const item = (run.status === "queued" ? state.queue?.waiting : state.queue?.pending)?.find(q => q.runId === run.id);
+  if (item) return canDecide(item, viewerId, manager) ? "queue" : null;
+  const source = state.messages.find(m => m.id === run.rootMessageId);
+  const fromUser = source && state.members.some(m => m.id === source.senderMemberId && m.kind === "user");
+  if (state.queue && fromUser && ["failed", "cancelled", "interrupted"].includes(run.status)) return null;
+  if (manager || (viewerId && source?.senderMemberId === viewerId)) return "legacy";
+  return null;
+}

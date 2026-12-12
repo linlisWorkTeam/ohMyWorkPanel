@@ -26,6 +26,7 @@ use crate::db::{
     update_group_workspace, update_roadmap_item_db,
 };
 use crate::fs_browse::{self, DirListing};
+use crate::groups::{queue::QueueAction, queue_access};
 use crate::logger::{self, LogEntry, LogQuery};
 use crate::models::{
     CreateFeatureInput, CreateFeatureTaskInput, CreateRoadmapItemInput, Experience, Feature,
@@ -1146,11 +1147,41 @@ async fn get_message_channel_part_web(
 
 // === Runs ===
 
+fn queue_error(error: queue_access::Error) -> (StatusCode, String) {
+    use queue_access::Error;
+    match error {
+        Error::Forbidden(e) => (StatusCode::FORBIDDEN, e),
+        Error::Invalid(e) => (StatusCode::BAD_REQUEST, e),
+        Error::Missing(e) => (StatusCode::NOT_FOUND, e),
+        Error::Storage(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn queue_action_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(group_id): Path<String>,
+    Json(input): Json<QueueAction>,
+) -> Result<Json<Option<String>>, (StatusCode, String)> {
+    if group_id != input.group_id {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "队列请求的群组与路径不一致。".into(),
+        ));
+    }
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let result = queue_access::act(&mut conn, Some(&claims.sub), &input).map_err(queue_error)?;
+    queue_access::refresh(state.sched.clone(), group_id);
+    Ok(Json(result))
+}
+
 async fn list_runs_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(group_id): Path<String>,
 ) -> Result<Json<Vec<TaskRun>>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
     get_runs(&conn, &group_id)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -1176,10 +1207,9 @@ async fn cancel_run_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(run_id): Path<String>,
 ) -> Result<Json<()>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_run_access(&conn, &claims.sub, &run_id)?;
-    let Some(info) = crate::db::cancel_run(&conn, &run_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let Some(info) =
+        queue_access::cancel(&mut conn, Some(&claims.sub), &run_id).map_err(queue_error)?
     else {
         return Ok(Json(()));
     };
@@ -1216,6 +1246,7 @@ async fn cancel_run_web(
         Some("cancelled"),
         None,
     );
+    scheduler::schedule_group(state.sched.clone(), info.group_id);
     Ok(Json(()))
 }
 
@@ -1224,10 +1255,9 @@ async fn retry_run_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Path(run_id): Path<String>,
 ) -> Result<Json<String>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_run_access(&conn, &claims.sub, &run_id)?;
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let Some((new_id, group_id)) =
-        crate::db::retry_run(&conn, &run_id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        queue_access::retry(&mut conn, Some(&claims.sub), &run_id).map_err(queue_error)?
     else {
         return Err((StatusCode::NOT_FOUND, "run not found".into()));
     };
@@ -1237,7 +1267,7 @@ async fn retry_run_web(
         &format!("run {} retried as {}", run_id, new_id),
         None,
     );
-    scheduler::schedule_group(state.sched.clone(), group_id);
+    queue_access::refresh(state.sched.clone(), group_id);
     Ok(Json(new_id))
 }
 
@@ -1266,7 +1296,7 @@ async fn set_run_review_web(
     } else {
         "changes_requested"
     };
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let (group_id, current_status): (String, String) = conn
         .query_row(
             "SELECT group_id,status FROM task_runs WHERE id=?1",
@@ -1281,17 +1311,13 @@ async fn set_run_review_web(
             format!("run {} 不在待审批状态", run_id),
         ));
     }
-    if !crate::groups::completion::human_review(&conn, &run_id, &review)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-    {
+    if !queue_access::human_review(&mut conn, &claims.sub, &run_id, &review).map_err(queue_error)? {
         return Err((
             StatusCode::CONFLICT,
             "该任务不在待审批状态（可能已被处理）".into(),
         ));
     }
-    if review == "approved" {
-        scheduler::schedule_group(state.sched.clone(), group_id.clone());
-    }
+    scheduler::schedule_group(state.sched.clone(), group_id.clone());
     web_emit(
         &state.tx,
         &group_id,
@@ -3010,6 +3036,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(get_message_feedback_web),
         )
         // Runs
+        .route("/api/groups/{group_id}/queue", post(queue_action_web))
         .route("/api/groups/{group_id}/runs", get(list_runs_web))
         .route(
             "/api/groups/{group_id}/runs/active",
@@ -3450,6 +3477,302 @@ mod acl_tests {
             presence: Arc::new(PresenceRegistry::default()),
         });
         (file, state)
+    }
+
+    async fn queue_fixture() -> (NamedTempFile, Arc<AppState>, rusqlite::Connection) {
+        let (file, state) = test_state().await;
+        // Leave the scheduler occupied so the real handlers can be inspected
+        // immediately after commit without starting any external adapters.
+        state
+            .sched
+            .scheduling_groups
+            .lock()
+            .unwrap()
+            .insert("g".into());
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users(id,username,password_hash,created_at,is_admin)
+             VALUES('u-owner','owner','x',1,0);
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id) VALUES
+             ('om','g','user','Creator','','',1,'u-owner'),
+             ('a','g','agent','A','','',1,NULL),('b','g','agent','B','','',1,NULL);
+             UPDATE groups SET owner_member_id='om',admin_member_id='a' WHERE id='g';
+             INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES
+              ('owned','g','om',NULL,'creator task','completed',1),
+              ('mine','g','sm',NULL,'my task','completed',1),
+              ('out','g','a','parent','!delegate @B','completed',1);
+             INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,created_at) VALUES
+              ('other-wait','g','owned','a',NULL,0,'queued',NULL,1),
+              ('other-fail','g','owned','b',NULL,0,'failed',NULL,1),
+              ('parent','g','mine','a',NULL,0,'completed','out',1),
+              ('my-child','g','out','b','parent',1,'queued',NULL,1);"
+        ).unwrap();
+        for id in ["other-wait", "other-fail", "parent"] {
+            crate::db::insert_run_event(&conn, id, "user_dispatch", "{}").unwrap();
+        }
+        crate::db::insert_run_event(&conn, "my-child", "delegated", r#"{"userRunId":"parent"}"#)
+            .unwrap();
+        crate::db::insert_run_event(&conn, "other-fail", "queue_pending", "{}").unwrap();
+        (file, state, conn)
+    }
+
+    #[tokio::test]
+    async fn queue_member_cannot_release_another_requesters_review() {
+        let (_file, state, conn) = queue_fixture().await;
+        conn.execute("UPDATE task_runs SET status='awaiting_review',review_status='pending' WHERE id='other-wait'", []).unwrap();
+        let review = |user| {
+            set_run_review_web(
+                State(state.clone()),
+                claims(user, "user"),
+                Path("other-wait".into()),
+                Json(SetRunReviewBody {
+                    decision: "rejected".into(),
+                }),
+            )
+        };
+        assert!(matches!(
+            review("u-scoped").await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        assert!(review("u-owner").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn queue_legacy_cancel_cannot_touch_another_requester() {
+        let (_file, state, conn) = queue_fixture().await;
+        let res = cancel_run_web(
+            State(state.clone()),
+            claims("u-scoped", "bob"),
+            Path("other-wait".into()),
+        )
+        .await;
+        assert!(matches!(res, Err((StatusCode::FORBIDDEN, _))));
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM task_runs WHERE id='other-wait'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "queued");
+    }
+
+    #[tokio::test]
+    async fn queue_legacy_retry_cannot_bypass_a_pending_decision() {
+        let (_file, state, conn) = queue_fixture().await;
+        let res = retry_run_web(
+            State(state.clone()),
+            claims("u-scoped", "bob"),
+            Path("other-fail".into()),
+        )
+        .await;
+        assert!(matches!(res, Err((StatusCode::FORBIDDEN, _))));
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM task_runs WHERE group_id='g'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 4);
+    }
+
+    async fn queue_request(
+        state: &Arc<AppState>,
+        user: &str,
+        body: serde_json::Value,
+    ) -> Result<Option<String>, (StatusCode, String)> {
+        queue_action_web(
+            State(state.clone()),
+            claims(user, user),
+            Path("g".into()),
+            Json(serde_json::from_value(body).unwrap()),
+        )
+        .await
+        .map(|v| v.0)
+    }
+
+    #[tokio::test]
+    async fn queue_web_validates_path_membership_and_scope_before_writing() {
+        let (_file, state, conn) = queue_fixture().await;
+        let mut events = state.tx.subscribe();
+        let scoped = "u-scoped";
+        for (action, task) in [
+            ("jump", "my-child"),
+            ("reorder", "my-child"),
+            ("clear", "my-child"),
+            ("retry", "other-fail"),
+            ("skip", "other-fail"),
+            ("terminate", "other-fail"),
+            ("edit", "other-wait"),
+            ("cancel", "other-wait"),
+        ] {
+            let body = json!({"groupId":"g","action":action,"runId":task});
+            assert_eq!(
+                queue_request(&state, scoped, body).await.unwrap_err().0,
+                StatusCode::FORBIDDEN,
+                "{action}"
+            );
+        }
+        let mismatch = json!({"groupId":"elsewhere","action":"clear"});
+        assert_eq!(
+            queue_request(&state, "u-admin", mismatch)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        let clear = json!({"groupId":"g","action":"clear"});
+        assert_eq!(
+            queue_request(&state, "u-alone", clear).await.unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        let runs = list_runs_web(
+            State(state.clone()),
+            claims("u-alone", "eve"),
+            Path("g".into()),
+        )
+        .await;
+        assert_eq!(runs.unwrap_err().0, StatusCode::FORBIDDEN);
+        let mut foreign: QueueAction = serde_json::from_value(json!({
+            "groupId":"g","action":"cancel","runId":"other-wait"
+        }))
+        .unwrap();
+        foreign.group_id = crate::groups::guide::GROUP.into();
+        let res = queue_action_web(
+            State(state.clone()),
+            claims("u-admin", "admin"),
+            Path(foreign.group_id.clone()),
+            Json(foreign),
+        )
+        .await;
+        assert_eq!(res.unwrap_err().0, StatusCode::NOT_FOUND);
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        assert_eq!(crate::db::get_runs(&conn, "g").unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn queue_creator_and_platform_admin_control_other_members_work() {
+        let (_file, state, conn) = queue_fixture().await;
+        let mut events = state.tx.subscribe();
+        let jump = json!({"groupId":"g","action":"jump","runId":"my-child"});
+        assert_eq!(queue_request(&state, "u-owner", jump).await.unwrap(), None);
+        let event: serde_json::Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+        assert_eq!(event["kind"], "refresh");
+        assert_eq!(event["groupId"], "g");
+        let snapshot = crate::groups::queue::snapshot(&conn, "g").unwrap();
+        assert!(snapshot
+            .waiting
+            .iter()
+            .any(|t| t.run_id == "my-child" && t.priority));
+        conn.execute("UPDATE members SET auth_user_id=NULL WHERE id='am'", [])
+            .unwrap();
+        let clear = json!({"groupId":"g","action":"clear"});
+        assert_eq!(queue_request(&state, "u-admin", clear).await.unwrap(), None);
+        let snapshot = crate::groups::queue::snapshot(&conn, "g").unwrap();
+        assert!(snapshot.waiting.is_empty());
+        assert_eq!(snapshot.pending.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn queue_member_can_stop_their_own_delegated_task_and_retry_once() {
+        let (_file, state, conn) = queue_fixture().await;
+        let actor = || claims("u-scoped", "bob");
+        let child = || Path("my-child".to_string());
+        conn.execute(
+            "UPDATE task_runs SET status='running' WHERE id='my-child'",
+            [],
+        )
+        .unwrap();
+        let token = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        state
+            .sched
+            .cancellations
+            .lock()
+            .unwrap()
+            .insert("my-child".into(), token.clone());
+        let Json(()) = cancel_run_web(State(state.clone()), actor(), child())
+            .await
+            .unwrap();
+        assert!(token.load(std::sync::atomic::Ordering::SeqCst));
+        let pending = crate::groups::queue::snapshot(&conn, "g").unwrap().pending;
+        assert!(pending
+            .iter()
+            .any(|t| t.run_id == "my-child" && t.requester_member_id == "sm"));
+        let Json(retry) = retry_run_web(State(state.clone()), actor(), child())
+            .await
+            .unwrap();
+        assert_ne!(retry, "my-child");
+        assert!(retry_run_web(State(state.clone()), actor(), child())
+            .await
+            .is_err());
+        let queue = crate::groups::queue::snapshot(&conn, "g").unwrap();
+        assert_eq!(queue.pending.len(), 1);
+        assert_eq!(queue.pending[0].run_id, "other-fail");
+        assert!(queue
+            .waiting
+            .iter()
+            .any(|t| t.run_id == retry && t.requester_member_id == "sm"));
+        let cancel = json!({"groupId":"g","action":"cancel","runId":retry});
+        assert_eq!(
+            queue_request(&state, "u-scoped", cancel).await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn queue_web_retry_returns_the_persisted_replacement_and_denies_stale_members() {
+        let (_file, state, conn) = queue_fixture().await;
+        let action = json!({"groupId":"g","action":"retry","runId":"other-fail","instruction":"check again"});
+        let retry = queue_request(&state, "u-owner", action)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(conn);
+        let conn = open_db(&state.db_path).unwrap();
+        let queue = crate::groups::queue::snapshot(&conn, "g").unwrap();
+        assert!(queue.pending.is_empty());
+        let item = queue
+            .waiting
+            .iter()
+            .find(|item| item.run_id == retry)
+            .unwrap();
+        assert!(item.instruction.contains("check again"));
+        conn.execute("UPDATE members SET roster_hidden=1 WHERE id='sm'", [])
+            .unwrap();
+        let cancel = json!({"groupId":"g","action":"cancel","runId":"my-child"});
+        assert_eq!(
+            queue_request(&state, "u-scoped", cancel)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn queue_background_runs_keep_legacy_controls() {
+        let (_file, state, conn) = queue_fixture().await;
+        let run = crate::db::create_task_run(&conn, "g", "owned", "a", None, 0).unwrap();
+        let cancel = json!({"groupId":"g","action":"cancel","runId":run});
+        assert_eq!(
+            queue_request(&state, "u-owner", cancel)
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let actor = || claims("u-owner", "creator");
+        let Json(()) = cancel_run_web(State(state.clone()), actor(), Path(run.clone()))
+            .await
+            .unwrap();
+        let Json(retry) = retry_run_web(State(state), actor(), Path(run))
+            .await
+            .unwrap();
+        assert!(!crate::db::is_ordinary_run(&conn, &retry).unwrap());
     }
 
     #[tokio::test]

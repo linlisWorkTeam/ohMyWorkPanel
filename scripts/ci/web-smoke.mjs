@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -22,6 +23,7 @@ async function start(bootstrap) {
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !key.startsWith("OHMYWORKPANEL_"))),
+    NO_PROXY: "*", no_proxy:"*", CURL_HOME: tmp,
     OHMYWORKPANEL_LOOPBACK_ONLY: "1",
     OHMYWORKPANEL_PORT: "0",
     OHMYWORKPANEL_CODEX_PROXY_PORT: "0",
@@ -116,21 +118,93 @@ async function mockRoundTrip(token) {
         assert.equal(reply.senderMemberId, run.agentMemberId);
         assert.match(reply.content, /本地模拟 Agent/);
       }
-      return { runIds, replies: ordered.map((r) => r.outputMessageId) };
+      return { runIds, mockId: second.id, replies: ordered.map((r) => r.outputMessageId) };
     }
     await delay(100);
   }
   throw Error("Mock run timed out");
 }
 
+// Fail through the real HTTP adapter on loopback. No API key or provider is needed.
+const requests = [];
+const provider = createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  requests.push({ path: req.url, body: JSON.parse(body) });
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(requests.length === 1
+    ? { error: { message: "ci-failed-once" } }
+    : { choices: [{ message: { content: "CI retry succeeded" } }] }));
+});
+
+async function waitForQueue(token, ready) {
+  const deadline = performance.now() + 30000;
+  while (performance.now() < deadline) {
+    const state = await api(group, { token });
+    if (ready(state)) return state;
+    await delay(100);
+  }
+  throw Error("Timed out waiting for queue state");
+}
+
+async function pauseAndPost(token, mockId) {
+  provider.listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  const bot = await api(group + "/members", {
+    token, body: {
+      groupId, kind: "chatbot", chatbotProvider: "custom", displayName: "CI Offline", roleDescription: "CI",
+      apiUrl: "http://127.0.0.1:" + provider.address().port + "/v1",
+      apiKey: randomBytes(24).toString("hex"), model: "deepseek-v4.1-flash",
+    },
+  });
+  const post = (content, mentionMemberIds) => api("/api/messages", {
+    token, body: { groupId, senderMemberId: "seed-member-owner-root", content, mentionMemberIds },
+  });
+  const { runIds: [failure, waiting] } = await post("@CI Offline @CI Mock fail once", [bot.id, mockId]);
+  const state = await waitForQueue(token, ({ runs }) => runs.find((run) => run.id === failure)?.status === "failed");
+  assert.equal(requests.length, 1);
+  assert.equal(state.queue.pending[0]?.runId, failure);
+  assert.deepEqual(state.queue.waiting.map((item) => item.runId), [waiting]);
+  const { runIds: [jump] } = await post("@CI Mock urgent", [mockId]);
+  return { failure, waiting, jump };
+}
+
+async function resumeQueue(token, { failure, waiting, jump }) {
+  const change = (action, runId, extra = {}) => api(group + "/queue", {
+    token, body: { groupId, action, runId, ...extra },
+  });
+  const initial = await api(group, { token });
+  assert.deepEqual(initial.queue.pending.map((i) => i.runId), [failure]);
+  assert.deepEqual(initial.queue.waiting.map((i) => i.runId), [waiting, jump]);
+  await change("jump", jump);
+  const done = await waitForQueue(token, ({ runs }) => runs.find((run) => run.id === jump)?.status === "completed");
+  assert.deepEqual(done.queue.pending.map((i) => i.runId), [failure]);
+  assert.equal(done.runs.find((r) => r.id === waiting).status, "queued");
+  assert.equal(requests.length, 1);
+  const retry = await change("retry", failure, { instruction: "verify-ci-retry" });
+  const released = await waitForQueue(token, ({ runs }) => runs.find((r) => r.id === waiting)?.status === "completed");
+  assert.deepEqual(released.queue.pending, []);
+  const attempt = released.runs.find((r) => r.id === retry);
+  assert.equal(attempt?.status, "completed");
+  assert.ok(attempt.completedAt <= released.runs.find((r) => r.id === waiting).startedAt);
+  assert.equal(released.runs.find((r) => r.id === failure).status, "failed");
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every((r) => r.path === "/v1/chat/completions" && r.body.model === "deepseek-v4.1-flash"));
+  assert.match(requests[1].body.messages.at(-1).content, /verify-ci-retry/);
+  console.log("Queue OK: pause, restart, manual jump, retain failure, retry with instructions, continue");
+}
+
 try {
   await writeFile(passwordFile, password, { mode: 0o600 });
   origin = await start(true);
-  const { runIds, replies } = await mockRoundTrip(await login());
+  const token = await login();
+  const { runIds, mockId, replies } = await mockRoundTrip(token);
+  const held = await pauseAndPost(token, mockId);
   await stop();
   await rm(passwordFile);
   origin = await start(false);
-  const saved = await api(group, { token: await login() });
+  const restarted = await login();
+  const saved = await api(group, { token: restarted });
   assert.deepEqual(saved.runs.filter((r) => runIds.includes(r.id)).map((r) => r.id), runIds);
   const missing = saved.handoffs?.find((card) => card.sourceMessageId === replies[0]);
   assert.equal(missing?.status, "missing", "mock provides no explicit A2A handoff");
@@ -169,11 +243,13 @@ try {
   await page.locator(".pv-root #app #content").first().waitFor();
   await page.getByText(/本地模拟 Agent/).first().waitFor();
   await page.getByRole("group", { name: "交接卡片" }).filter({ hasText: "未交接" }).first().waitFor();
+  await resumeQueue(restarted, held);
   assert.deepEqual(errors, []);
   assert.ok(assets.has("script") && assets.has("stylesheet"));
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {
+    provider.close();
     await browser?.close();
   } finally {
     await stop();

@@ -4,8 +4,8 @@ use crate::db::{
     create_task_run, delete_experience as delete_experience_db, delete_feature_db,
     delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks, get_features, get_group,
     get_groups, get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id,
-    insert_run_event, member_from_row, now, open_db, query_experiences as query_experiences_db,
-    run_from_row, save_experience as save_experience_db, update_feature_db, update_feature_task_db,
+    member_from_row, now, open_db, query_experiences as query_experiences_db, run_from_row,
+    save_experience as save_experience_db, update_feature_db, update_feature_task_db,
     update_roadmap_item_db, AppResult,
 };
 use crate::event_sender::EventSender;

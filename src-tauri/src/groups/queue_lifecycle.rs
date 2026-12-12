@@ -1,0 +1,117 @@
+//! Ordinary user tasks need a decision before the scheduler can keep going.
+//! The terminal state and the reason for the pause share a commit point.
+use crate::db::{self, insert_run_event, is_ordinary_run, now, AppResult};
+use crate::models::TaskRun;
+use rusqlite::{params, Connection, TransactionBehavior};
+
+pub(crate) fn fail(
+    conn: &mut Connection,
+    run_id: &str,
+    error: &str,
+) -> AppResult<Option<(TaskRun, bool)>> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let run = tx
+        .query_row(
+            &format!("{} WHERE id=?1", db::RUN_SELECT),
+            [run_id],
+            db::run_from_row,
+        )
+        .map_err(|e| e.to_string())?;
+    if run.status != "running" {
+        return Ok(None);
+    }
+    let ordinary = is_ordinary_run(&tx, run_id)?;
+    tx.execute(
+        "UPDATE task_runs SET status='failed',phase='failed',error_message=?1,completed_at=?2,phase_updated_at=?2
+         WHERE id=?3 AND status='running'",
+        params![error,now(),run_id],
+    ).map_err(|e|e.to_string())?;
+    if let Some(message) = &run.output_message_id {
+        tx.execute(
+            "UPDATE messages SET status='failed' WHERE id=?1 AND parent_run_id=?2",
+            params![message, run_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    insert_run_event(&tx, run_id, "failed", error)?;
+    if ordinary {
+        insert_run_event(&tx, run_id, "queue_pending", "{}")?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(Some((run, ordinary)))
+}
+
+pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE messages SET status='interrupted' WHERE status='streaming'",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    let interrupted = {
+        let mut stmt = tx
+            .prepare("SELECT id FROM task_runs WHERE status='running'")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+    let ts = now();
+    for id in interrupted {
+        if !is_ordinary_run(&tx, &id)? {
+            continue;
+        }
+        tx.execute(
+            "UPDATE task_runs SET status='interrupted',phase='interrupted',phase_updated_at=?1,completed_at=?1,
+             error_message='上次执行意外中断，请确认是否重试。' WHERE id=?2",
+            params![ts,id],
+        ).map_err(|e|e.to_string())?;
+        insert_run_event(&tx, &id, "interrupted", "{}")?;
+        insert_run_event(&tx, &id, "queue_pending", "{}")?;
+    }
+    // Keep the existing restart contract for background workflows and legacy runs.
+    // An unstarted ordinary task must retain its initial queue position and phase.
+    tx.execute(
+        "UPDATE task_runs SET status='queued', started_at=NULL, completed_at=NULL,
+         output_message_id=NULL, phase='recovering', phase_updated_at=?1,
+         error_message='recovered_after_restart'
+         WHERE status IN ('queued','running') AND NOT EXISTS (
+           SELECT 1 FROM run_events WHERE run_id=task_runs.id
+           AND kind IN ('user_dispatch','delegated','delegation_summary','review_request'))",
+        [ts],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// Desktop has no Web scheduler poll. Recover the gap between a committed
+/// decision and its wakeup, without starting unrelated legacy work.
+#[cfg(any(feature = "gui", test))]
+pub(crate) fn desktop_wakeups(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT t.group_id FROM task_runs t JOIN groups g ON g.id=t.group_id
+         WHERE t.status='queued' AND g.archived=0",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut groups = Vec::new();
+    for group in stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+    {
+        let group = group.map_err(|e| e.to_string())?;
+        if super::guide_access::require_visible(conn, &group).is_err() {
+            continue;
+        }
+        if let Some((id, _)) = super::queue::next(conn, &group)? {
+            if is_ordinary_run(conn, &id)? {
+                groups.push(group);
+            }
+        }
+    }
+    Ok(groups)
+}

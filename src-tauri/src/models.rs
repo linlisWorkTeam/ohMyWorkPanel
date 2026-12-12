@@ -133,6 +133,8 @@ pub struct GroupState {
     pub runs: Vec<TaskRun>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoffs: Vec<crate::groups::handoff::Card>,
+    #[serde(default)]
+    pub queue: crate::groups::queue::QueueState,
     /// True when older messages exist beyond the hot window (default 100).
     #[serde(default)]
     pub messages_has_more: bool,

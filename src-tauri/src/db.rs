@@ -423,24 +423,7 @@ pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) ->
             params![default_roles.to_string()],
         )
         .map_err(|e| e.to_string())?;
-    connection
-        .execute(
-            "UPDATE messages SET status='interrupted' WHERE status='streaming'",
-            [],
-        )
-        .map_err(|e| e.to_string())?;
-    // Smooth restart (方案 A): re-queue incomplete runs instead of leaving them dead.
-    // Streaming bubbles are already interrupted above; scheduler will open a new output message.
-    let ts = now();
-    connection
-        .execute(
-            "UPDATE task_runs SET status='queued', started_at=NULL, completed_at=NULL,
-             output_message_id=NULL, phase='recovering', phase_updated_at=?1,
-             error_message='recovered_after_restart'
-             WHERE status IN ('queued','running')",
-            params![ts],
-        )
-        .map_err(|e| e.to_string())?;
+    crate::groups::queue_lifecycle::recover(&connection)?;
     let _ = crate::release_drain::clear_on_startup(&connection);
     crate::auth::ensure_seed_admin(&connection, admin_password)?;
     ensure_default_seed(&connection)?;
@@ -1789,6 +1772,7 @@ pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupSt
         messages: project_messages_for_client(messages),
         runs: get_runs_recent(connection, group_id, HOT_RUN_LIMIT)?,
         handoffs: crate::groups::handoff::cards(connection, group_id)?,
+        queue: crate::groups::queue::snapshot(connection, group_id)?,
     })
 }
 
@@ -1932,7 +1916,33 @@ pub struct CancelRunInfo {
 /// 返回 None 表示任务不存在或不在可取消状态；Some 供 transport 发事件。
 pub fn cancel_run(conn: &Connection, run_id: &str) -> AppResult<Option<CancelRunInfo>> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let info = tx
+    let info = cancel_run_in_tx(&tx, run_id)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(info)
+}
+
+pub(crate) fn is_ordinary_run(conn: &Connection, run_id: &str) -> AppResult<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM run_events WHERE run_id=?1
+         AND kind IN ('user_dispatch','delegated','delegation_summary','review_request'))",
+        [run_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn cancel_run_in_tx(
+    conn: &Connection,
+    run_id: &str,
+) -> AppResult<Option<CancelRunInfo>> {
+    let running: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND status='running')",
+            [run_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let info = conn
         .query_row(
             "UPDATE task_runs SET status='cancelled',completed_at=?1
              WHERE id=?2 AND status IN ('queued','running')
@@ -1948,18 +1958,33 @@ pub fn cancel_run(conn: &Connection, run_id: &str) -> AppResult<Option<CancelRun
         .optional()
         .map_err(|e| e.to_string())?;
     if let Some(message_id) = info.as_ref().and_then(|r| r.output_message_id.as_ref()) {
-        tx.execute(
+        conn.execute(
             "UPDATE messages SET status='cancelled' WHERE id=?1 AND status='streaming'",
             params![message_id],
         )
         .map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())?;
+    if info.is_some() {
+        insert_run_event(conn, run_id, "cancelled", "{}")?;
+        if running && is_ordinary_run(conn, run_id)? {
+            insert_run_event(conn, run_id, "queue_pending", "{}")?;
+        }
+    }
     Ok(info)
 }
 
 /// 重试任务：以原 root/agent 建新 run。返回 (new_id, group_id)；None 表示原任务不存在。
 pub fn retry_run(conn: &Connection, run_id: &str) -> AppResult<Option<(String, String)>> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let result = retry_run_in_tx(&tx, run_id)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+pub(crate) fn retry_run_in_tx(
+    conn: &Connection,
+    run_id: &str,
+) -> AppResult<Option<(String, String)>> {
     let run: Option<TaskRun> = conn
         .query_row(
             &format!("{} WHERE id=?1", RUN_SELECT),
@@ -1971,9 +1996,9 @@ pub fn retry_run(conn: &Connection, run_id: &str) -> AppResult<Option<(String, S
     let Some(run) = run else {
         return Ok(None);
     };
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
     let new_id = create_task_run(
-        &tx,
+        conn,
         &run.group_id,
         &run.root_message_id,
         &run.agent_member_id,
@@ -1981,8 +2006,13 @@ pub fn retry_run(conn: &Connection, run_id: &str) -> AppResult<Option<(String, S
         run.depth,
     )?;
     // Carry the dispatch type, never lifecycle events or an unrelated handoff.
-    for kind in ["user_dispatch", "delegated", "delegation_summary"] {
-        let payload: Option<String> = tx
+    for kind in [
+        "user_dispatch",
+        "delegated",
+        "delegation_summary",
+        "review_request",
+    ] {
+        let payload: Option<String> = conn
             .query_row(
                 "SELECT payload FROM run_events WHERE run_id=?1 AND kind=?2 ORDER BY rowid LIMIT 1",
                 params![run.id, kind],
@@ -1991,16 +2021,16 @@ pub fn retry_run(conn: &Connection, run_id: &str) -> AppResult<Option<(String, S
             .optional()
             .map_err(|e| e.to_string())?;
         if let Some(data) = payload {
-            insert_run_event(&tx, &new_id, kind, &data)?;
+            insert_run_event(conn, &new_id, kind, &data)?;
         }
     }
     insert_run_event(
-        &tx,
+        conn,
         &new_id,
         "retry_of",
         &serde_json::json!({"runId":run.id}).to_string(),
     )?;
-    tx.commit().map_err(|e| e.to_string())?;
+
     Ok(Some((new_id, run.group_id)))
 }
 

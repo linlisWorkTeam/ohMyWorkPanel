@@ -1,0 +1,54 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { QueueItem } from "../types";
+import { QueueBoard } from "./QueuePanel";
+
+const item = (id: string, requesterMemberId: string): QueueItem => ({
+  runId: id, requesterMemberId, agentMemberId: "bot", instruction: id, error: null, priority: false,
+});
+
+describe("queue controls", () => {
+  const view = (viewerId: string | null, manager: boolean) => renderToStaticMarkup(
+    <QueueBoard
+      queue={{ pending: [item("failed", "alice")], waiting: [item("first", "bob"), item("second", "bob")] }}
+      members={[]} manager={manager} viewerId={viewerId} onAction={async () => {}}
+    />,
+  );
+
+  it("only exposes the current requester's decisions", () => {
+    const alice = view("alice", false);
+    expect(alice).toContain("直接重试");
+    expect(alice).toContain("终止本次需求");
+    expect(alice).not.toContain("修改指令");
+    const bob = view("bob", false);
+    expect(bob).not.toContain("直接重试");
+    expect(bob).toContain("取消任务");
+    expect(bob).not.toContain("插队");
+    expect(bob).not.toContain("拖动排序");
+    expect(bob).not.toContain("清空等待队列");
+    expect(view(null, false)).not.toContain("<button");
+  });
+
+  it("gives managers the whole queue and sort controls", () => {
+    const manager = view("owner", true);
+    for (const label of ["直接重试", "修改指令", "插队", "拖动排序", "上移", "下移", "清空等待队列"]) {
+      expect(manager).toContain(label);
+    }
+  });
+});
+
+describe("Web queue endpoint", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("posts the action directly with an encoded group id", async () => {
+    vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
+    const request = vi.fn(async () => Response.json("retry-id"));
+    vi.stubGlobal("fetch", request);
+    const { api } = await import("../api-web");
+    const action = { action: "retry", groupId: "g/1", runId: "r", instruction: "check" } as const;
+    expect(await api.queueAction(action)).toBe("retry-id");
+    expect(request).toHaveBeenCalledWith("/api/groups/g%2F1/queue", expect.objectContaining({
+      method: "POST", body: JSON.stringify(action),
+    }));
+  });
+});
