@@ -17,6 +17,9 @@ pub fn resolve_server_dir(raw: &str) -> Result<PathBuf, String> {
     let canon = path
         .canonicalize()
         .map_err(|e| format!("工作目录不存在或不可访问：{e}"))?;
+    if canon.parent().is_none() {
+        return Err("请选择具体的项目目录，不能使用磁盘根目录。".into());
+    }
     if !canon.is_dir() {
         return Err("路径不是目录。".into());
     }
@@ -74,8 +77,18 @@ pub fn create_server_dir(parent_raw: &str, name: &str) -> Result<PathBuf, String
 /// List one level of a server directory. Empty/`/` starts at filesystem root.
 pub fn list_server_dir(raw: &str) -> Result<DirListing, String> {
     let trimmed = raw.trim();
+    // A bare slash on Windows has no drive prefix, so its child paths cannot
+    // be submitted to resolve_server_dir. Keep drive roots browsable only.
+    let path = Path::new(trimmed);
     let target = if trimmed.is_empty() || trimmed == "/" {
-        PathBuf::from("/")
+        std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .ancestors()
+            .last()
+            .ok_or("找不到文件系统根目录。")?
+            .to_path_buf()
+    } else if path.is_absolute() && path.parent().is_none() {
+        path.to_path_buf()
     } else {
         resolve_server_dir(trimmed)?
     };
@@ -144,6 +157,21 @@ pub(crate) fn announcement_rule(announcement: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn browse_root_returns_absolute_paths_and_can_be_reopened() {
+        let root = list_server_dir("/").unwrap();
+        assert!(
+            Path::new(&root.path).is_absolute(),
+            "root not usable by picker"
+        );
+        assert!(root
+            .entries
+            .iter()
+            .all(|e| Path::new(&e.path).is_absolute()));
+        assert_eq!(list_server_dir(&root.path).unwrap().path, root.path);
+        assert!(resolve_server_dir(&root.path).is_err());
+    }
 
     #[test]
     fn rejects_relative_path() {

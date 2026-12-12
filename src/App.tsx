@@ -60,7 +60,7 @@ import { Brand, ThemeSwitcher, HeaderThemePop } from "./theme";
 import { PHASE_LABEL, readError } from "./components/uiShared";
 import { ExperiencePanel } from "./observability/ExperiencePanel";
 import { LogsPanel } from "./observability/LogsPanel";
-import { ServerPathPicker } from "./groups/ServerPathPicker";
+import { CreateGroupForm } from "./groups/CreateGroupForm";
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { DeliveryPage } from "./workflow/DeliveryPage";
 import { resolveSceneView, openSceneGroupScope } from "./scene/host";
@@ -219,8 +219,6 @@ export function App() {
   const [adminInAsk, setAdminInAsk] = useState(false);
   const [extensions, setExtensions] = useState<ExtensionStatus[]>([]);
   const [extTogglingId, setExtTogglingId] = useState<string | null>(null);
-  const [workspacePath, setWorkspacePath] = useState("/AI/ohMyWorkPanel");
-  const [createGroupKind, setCreateGroupKind] = useState<"project" | "chat">(canCreateProject ? "project" : "chat");
   const [showArchived, setShowArchived] = useState(false);
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => loadAuthUser());
@@ -231,7 +229,6 @@ export function App() {
   const [ocrPasting, setOcrPasting] = useState(false);
   const [presetRoles, setPresetRoles] = useState<PresetRole[]>([]);
   const [cliAdapters, setCliAdapters] = useState<CliAdapterOption[]>(FALLBACK_CLI_ADAPTERS);
-  const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
   const [manifestUrl, setManifestUrl] = useState(() => localStorage.getItem("updateManifestUrl") ?? "");
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
@@ -605,10 +602,13 @@ export function App() {
 
   // Must stay above any conditional return — hooks order cannot change across login/ready.
   useEffect(() => {
-    if (showCreate) {
-      void api.getPresetRoles().then(setPresetRoles).catch(() => {});
-      setSelectedRoles([]);
-    }
+    if (!showCreate) return;
+    let active = true;
+    void api.getPresetRoles().then(
+      roles => { if (active) setPresetRoles(roles); },
+      () => { if (active) setPresetRoles([]); },
+    );
+    return () => { active = false; };
   }, [showCreate]);
 
   // Reset mention highlight whenever the suggestion set changes.
@@ -861,21 +861,6 @@ export function App() {
   const visibleMessages = sliceVisibleMessages(allMessages, visibleCount);
   const totalHint = current?.messagesTotal ?? allMessages.length;
 
-  const createGroup = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    try {
-      const created = await api.createGroup({
-        name: String(data.get("name") ?? ""),
-        workspacePath: createGroupKind === "chat" ? "" : workspacePath.trim(),
-        ownerName: String(data.get("ownerName") ?? ""),
-        presetRoles: createGroupKind === "project" && selectedRoles.length > 0 ? selectedRoles : undefined,
-        groupKind: createGroupKind,
-      });
-      setCurrent(created); setGroups((previous) => [created.group, ...previous]); setShowCreate(false); setError(null); setMainView("chat");
-      setCreateGroupKind(canCreateProject ? "project" : "chat");
-    } catch (reason) { setError(readError(reason)); }
-  };
   const archiveGroup = async (group: Group, archived: boolean, event?: MouseEvent) => {
     event?.stopPropagation();
     try {
@@ -1270,7 +1255,6 @@ export function App() {
     try { setSettings(await api.updateSettings(settings)); } catch (reason) { setError(readError(reason)); }
   };
 
-  const toggleRole = (name: string) => setSelectedRoles((prev) => prev.includes(name) ? prev.filter((r) => r !== name) : [...prev, name]);
 
   const toggleMembers = () => {
     setShowMembers((open) => !open);
@@ -1293,8 +1277,25 @@ export function App() {
         ? "chat"
         : null;
 
+  const createGroupDialog = showCreate && isAdmin && (
+    <Modal title="新建群组" onClose={() => setShowCreate(false)}>
+      <CreateGroupForm
+        ownerName={desktopUsername ?? authUser?.username ?? "我"}
+        canCreateProject={canCreateProject}
+        roles={presetRoles}
+        onCreated={(state) => {
+          setShowCreate(false);
+          setError(null);
+          setCurrent(state);
+          setGroups((prev) => sortGroupsForSidebar([...prev, state.group]));
+          selectGroup(state.group);
+        }}
+      />
+    </Modal>
+  );
+
   if (previewDesign) {
-    return (
+    const workbench = (
       <PreviewWorkbench
         groups={groups}
         archived={archivedGroups}
@@ -1304,13 +1305,9 @@ export function App() {
         view={mainView}
         goalBar={goalBar}
         senderMemberId={senderMemberId}
-        userName={desktopUsername ?? authUser?.username ?? "root"}
         isAdmin={isAdmin}
         onSelectGroup={selectGroup}
-        onGroupCreated={(group) => {
-          setGroups((prev) => sortGroupsForSidebar([...prev, group]));
-          void selectGroup(group);
-        }}
+        onCreateGroup={() => setShowCreate(true)}
         onView={(next) => setMainView(next)}
         onSend={async (text) => {
           if (!current || !senderMemberId) return;
@@ -1329,6 +1326,7 @@ export function App() {
         onRefresh={async () => { if (current) await refresh(current.group.id); }}
       />
     );
+    return <>{workbench}{createGroupDialog}</>;
   }
 
   return <main className="app-shell" ref={frame.rootRef} style={{ ...frame.rootStyle, display: "flex", flexDirection: "column" }} data-left={frame.leftMode} data-right={frame.rightOpen ? "open" : "closed"}>
@@ -1434,7 +1432,7 @@ export function App() {
         <GroupNavigation items={groupNavItems} active={activeGroupNav} onSelect={(id) => setMainView(id)} />
       ) : null}
       wave={isGuideGroup && mainView === "chat" ? (
-        <GuideNextStep onCreate={() => { setCreateGroupKind("project"); setShowCreate(true); }} />
+        <GuideNextStep onCreate={() => setShowCreate(true)} />
       ) : !isChatGroup && current && mainView === "chat" ? (
         <div className={`wp-summary${summaryOpen ? "" : " is-collapsed"}`}>
           <button
@@ -2083,47 +2081,7 @@ export function App() {
     />
     </div>
 
-    {showCreate && (
-      <Modal title="新建群组" onClose={() => groups.length > 0 && setShowCreate(false)}>
-        <form className="modal-form" onSubmit={createGroup}>
-          <label>群类型
-            <select value={createGroupKind} onChange={(e) => setCreateGroupKind(e.target.value as "project" | "chat")}>
-              <option value="chat">聊天群（多机器人，无项目功能）</option>
-              {canCreateProject && <option value="project">项目群（工作区 + 路线图/编排）</option>}
-            </select>
-          </label>
-          <label>群名称<input name="name" required placeholder={createGroupKind === "chat" ? "例如：日常闲聊" : "例如：官网改版"} /></label>
-          <label>群主名称<input name="ownerName" required defaultValue={desktopUsername ?? "我"} /></label>
-          {createGroupKind === "project" && (
-            <label>服务器工作目录
-              <ServerPathPicker value={workspacePath} onChange={setWorkspacePath} onError={setError} />
-            </label>
-          )}
-          {createGroupKind === "project" && presetRoles.length > 0 && (
-            <div className="preset-roles">
-              <span className="preset-roles-label">预置 Agent 角色</span>
-              <div className="preset-roles-grid">
-                {presetRoles.map((role) => {
-                  const selected = selectedRoles.includes(role.name);
-                  return (
-                    <button key={role.name} type="button" className={`preset-role ${selected ? "selected" : ""}`} onClick={() => toggleRole(role.name)}>
-                      <span className="preset-role-dot" style={{ background: role.avatarColor }} />
-                      <span className="preset-role-body">
-                        <strong>{role.name}</strong>
-                        <small>{role.adapter}{role.roleDescription ? ` · ${role.roleDescription}` : ""}</small>
-                      </span>
-                      <span className="preset-role-check">{selected ? "✓" : "+"}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-          <p className="form-hint">{createGroupKind === "chat" ? "聊天群无需工作区，创建后可添加多个聊天机器人。" : "必须选择服务器上已存在的绝对路径；所有 Agent 任务均在该目录执行。"}</p>
-          <button className="primary-wide" type="submit">创建{createGroupKind === "chat" ? "聊天群" : "项目群"}</button>
-        </form>
-      </Modal>
-    )}
+    {createGroupDialog}
     {releasingBannerText(wsLink.state, wsLink.elapsedMs) && (
       <Toast tone="warning" stacked={Boolean(error)}>{releasingBannerText(wsLink.state, wsLink.elapsedMs)}</Toast>
     )}

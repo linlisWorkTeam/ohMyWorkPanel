@@ -1,0 +1,64 @@
+.group-create {
+  container-type: inline-size;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.group-create fieldset, .group-create section {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.group-create section {
+  padding-top: 12px;
+  border-top: 1px solid var(--lp-border-l1);
+}
+.group-create p, .group-create small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 400;
+  color: var(--lp-text-secondary);
+  margin: 0;
+}
+.group-create [role="alert"] { color: var(--lp-error); }
+.group-create .path-input, .group-create .path-confirm,
+.group-create-team, .group-create-role {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.group-create .group-create-role {
+  text-align: start;
+  white-space: normal;
+}
+.group-create-role[aria-pressed="true"] {
+  border-color: var(--lp-accent);
+  background: var(--lp-bg-hover);
+}
+.group-create .ui-badge, .group-create .path-confirm button { flex: none; }
+.group-create :is(input, select) {
+  min-inline-size: 0;
+  min-height: 40px;
+  padding: 8px;
+  color: var(--lp-text-primary);
+  background: var(--lp-bg-panel);
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-sm);
+}
+.group-create .path-input input { flex: 1; }
+.group-create .path-input button, .group-create .path-mkdir button {
+  flex: none;
+  white-space: nowrap;
+}
+@container (max-width: 370px) {
+  .group-create .path-input { flex-wrap: wrap; }
+  .group-create .path-input input { flex: 1 0 100%; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .group-create :is(input, select, button) { min-height: 44px; min-width: 44px; }
+}

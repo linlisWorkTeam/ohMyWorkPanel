@@ -78,7 +78,7 @@ pub fn ocr_image_base64(base64_data: String) -> AppResult<String> {
 
 #[tauri::command]
 pub fn get_preset_roles_command(state: State<'_, AppState>) -> AppResult<Vec<PresetRole>> {
-    get_preset_roles(&open_db(&state.db_path)?)
+    crate::groups::team::available(&open_db(&state.db_path)?, false)
 }
 
 // === PM: Roadmap Items ===

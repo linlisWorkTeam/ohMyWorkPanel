@@ -143,7 +143,7 @@ pub(crate) fn populate(conn: &rusqlite::Transaction<'_>, detected: &[String]) ->
         "chat"
     };
     db::set_setting_str(conn, ACCESS, level)?;
-    let first = active.first().map(|(id, _)| *id);
+    let first = active.first().filter(|_| has_cli).map(|(id, _)| *id);
     if conn.execute("UPDATE groups SET name='新手引导群',group_kind='chat',workspace_path='',admin_member_id=?1,archived=0
         WHERE id=?2 AND is_system=1",params![first,GROUP]).map_err(|e|e.to_string())?!=1 {
         return Err("无法初始化引导群。".into());
@@ -318,6 +318,14 @@ mod tests {
         assert_eq!(state.members.len(), 2);
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].sender_member_id, "seed-chatbot-deepseek");
+        assert!(
+            state.group.admin_member_id.is_none(),
+            "BR-296: ChatBot is a responder, not an administrator"
+        );
+        assert_eq!(
+            db::resolve_target_agent_ids(&conn, GROUP, None, &[]).unwrap(),
+            ["seed-chatbot-deepseek"]
+        );
         desktop::resume(&conn).unwrap();
         desktop::finish_with(&conn, &["codex".into()]).unwrap();
         assert_eq!(access(&conn).unwrap(), Some(Access::Project));

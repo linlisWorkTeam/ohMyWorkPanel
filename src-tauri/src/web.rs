@@ -20,8 +20,8 @@ use crate::db::{
     create_feature_db, create_feature_task_db, create_roadmap_item_db, create_task_run,
     delete_feature_db, delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks,
     get_features, get_group as db_get_group, get_groups_for_user, get_members, get_messages_before,
-    get_preset_roles, get_roadmap_items, get_roadmap_state_db, get_runs, get_settings_from,
-    group_state, id, is_admin_user, mark_group_read, member_from_row, now, open_db, require_admin,
+    get_roadmap_items, get_roadmap_state_db, get_runs, get_settings_from, group_state, id,
+    is_admin_user, mark_group_read, member_from_row, now, open_db, require_admin,
     require_group_access, resolve_target_agent_ids, set_group_announcement, update_feature_db,
     update_feature_task_db, update_group_workspace, update_roadmap_item_db,
 };
@@ -393,105 +393,28 @@ async fn heartbeat_presence_web(
     })))
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateGroupInputWeb {
-    name: String,
-    workspace_path: String,
-    owner_name: String,
-    preset_roles: Option<Vec<String>>,
-    group_kind: Option<String>,
-}
-
-fn normalize_group_kind(raw: Option<&str>) -> String {
-    match raw.map(str::trim).unwrap_or("project") {
-        "chat" => "chat".into(),
-        _ => "project".into(),
-    }
-}
-
 async fn create_group_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
-    Json(input): Json<CreateGroupInputWeb>,
+    Json(input): Json<crate::models::CreateGroupInput>,
 ) -> Result<Json<GroupState>, (StatusCode, String)> {
-    let conn_acl = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_admin(&conn_acl, &claims.sub).map_err(map_acl_err)?;
-    let group_kind = normalize_group_kind(input.group_kind.as_deref());
-    let workspace_path = if group_kind == "chat" {
-        String::new()
-    } else {
-        fs_browse::resolve_server_dir(&input.workspace_path)
-            .map_err(|e| (StatusCode::BAD_REQUEST, e))?
-            .to_string_lossy()
-            .into_owned()
-    };
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let group_id = id();
-    let owner_member_id = id();
-    let created_at = now();
-
-    conn.execute(
-        "INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind,archived) VALUES(?1,?2,?3,?4,NULL,?5,?6,0)",
-        params![group_id, input.name, workspace_path, owner_member_id, created_at, group_kind],
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    conn.execute(
-        "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at) VALUES(?1,?2,'user',?3,'#5167f6','owner',1,?4)",
-        params![owner_member_id, group_id, input.owner_name, created_at],
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    // Auto-create agent members from selected preset roles
-    if let Some(role_names) = &input.preset_roles {
-        let json_val: String = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key='preset_roles'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or_else(|_| "[]".into());
-        if let Ok(all_roles) = serde_json::from_str::<Vec<serde_json::Value>>(&json_val) {
-            for role in all_roles {
-                let rname = role["name"].as_str().unwrap_or("");
-                if !role_names.iter().any(|n| n == rname) {
-                    continue;
-                }
-                let mid = id();
-                let adapter = role["adapter"].as_str().unwrap_or("mock");
-                let avatar = role["avatarColor"].as_str().unwrap_or("#17a673");
-                let desc = role["roleDescription"].as_str().unwrap_or("");
-                conn.execute(
-                     "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at) VALUES(?1,?2,'agent',?3,?4,?5,1,?6)",
-                     params![mid, group_id, rname, avatar, desc, created_at],
-                 ).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-                conn.execute(
-                     "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,updated_at) VALUES(?1,?2,NULL,'unknown',?3)",
-                     params![mid, adapter, created_at],
-                 ).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            }
-        }
-    }
-    // 普通项目群预制极简 bootstrap-dsh（不可修改；chat 群不建）
-    crate::db::ensure_minimal_bootstrap_dsh(&conn, &group_id, &group_kind)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-
+    use crate::groups::project::{create, CreateError};
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let created = create(&mut conn, input, Some(&claims.sub)).map_err(|err| match err {
+        CreateError::Denied(e) => map_acl_err(e),
+        CreateError::Invalid(e) => (StatusCode::BAD_REQUEST, e),
+        CreateError::Storage(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+    })?;
     logger::info(
         &conn,
         "group",
-        &format!("group created: {} (id: {})", input.name, group_id),
+        &format!(
+            "group created: {} (id: {})",
+            created.group.name, created.group.id
+        ),
         None,
     );
-    group_state(&conn, &group_id).map(Json).map_err(|e| {
-        logger::error(
-            &conn,
-            "group",
-            &format!("failed to get group state after creation: {e}"),
-            None,
-        );
-        (StatusCode::INTERNAL_SERVER_ERROR, e)
-    })
+    Ok(Json(created))
 }
 
 // === Message Routes ===
@@ -1088,23 +1011,33 @@ async fn add_member_web(
     }))
 }
 
+fn member_change_error(e: String) -> (StatusCode, String) {
+    let status = if e.contains("群主") || e.contains("平台锁定") || e.contains("系统维护")
+    {
+        StatusCode::FORBIDDEN
+    } else if e.contains("找不到") {
+        StatusCode::NOT_FOUND
+    } else if e.contains("项目群") || e.contains("默认响应者") {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    (status, e)
+}
+
 async fn remove_member_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
     Path((group_id, member_id)): Path<(String, String)>,
 ) -> Result<Json<()>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    crate::db::assert_member_mutable(&conn, &member_id).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    if group.owner_member_id == member_id {
-        return Err((StatusCode::FORBIDDEN, "cannot remove owner".into()));
-    }
-    conn.execute(
-        "UPDATE members SET is_active=0 WHERE id=?1",
-        params![member_id],
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    crate::groups::admin::deactivate(&tx, &group_id, &member_id).map_err(member_change_error)?;
+    tx.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     logger::warn(
         &conn,
         "member",
@@ -1129,18 +1062,8 @@ async fn purge_member_web(
     Path((group_id, member_id)): Path<(String, String)>,
 ) -> Result<Json<()>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    crate::db::assert_member_mutable(&conn, &member_id).map_err(map_acl_err)?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    crate::db::hard_delete_member(&conn, &group_id, &member_id).map_err(|e| {
-        let status = if e.contains("群主") {
-            StatusCode::FORBIDDEN
-        } else if e.contains("找不到") {
-            StatusCode::NOT_FOUND
-        } else {
-            StatusCode::BAD_REQUEST
-        };
-        (status, e)
-    })?;
+    crate::db::hard_delete_member(&conn, &group_id, &member_id).map_err(member_change_error)?;
     logger::warn(
         &conn,
         "member",
@@ -1213,45 +1136,7 @@ async fn set_admin_web(
         .and_then(|v| v.as_str());
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    let _ = db_get_group(&conn, &group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    if let Some(id) = member_id {
-        crate::db::assert_member_mutable(&conn, id).map_err(map_acl_err)?;
-    }
-    if let Some(id) = member_id {
-        let ok = crate::db::member_is_default_responder_candidate(&conn, &group_id, id)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        if !ok {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "默认响应者必须是本群活跃的 Agent 或聊天机器人".into(),
-            ));
-        }
-    }
-    conn.execute(
-        "UPDATE groups SET admin_member_id=?1 WHERE id=?2",
-        params![member_id, group_id],
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    // Only admin *agent* gets keep-alive; chatbots stay cold / fast HTTP.
-    conn.execute(
-         "UPDATE agent_profiles SET keep_alive=0, updated_at=?1 WHERE member_id IN (SELECT id FROM members WHERE group_id=?2 AND kind='agent')",
-         params![now(), group_id],
-     )
-     .ok();
-    if let Some(id) = member_id {
-        let kind: String = conn
-            .query_row("SELECT kind FROM members WHERE id=?1", params![id], |r| {
-                r.get(0)
-            })
-            .unwrap_or_default();
-        if kind == "agent" {
-            conn.execute(
-                 "UPDATE agent_profiles SET keep_alive=1, warm_status='warming', updated_at=?1 WHERE member_id=?2",
-                 params![now(), id],
-             )
-             .ok();
-        }
-    }
+    crate::groups::admin::set(&conn, &group_id, member_id).map_err(member_change_error)?;
     group_state(&conn, &group_id)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -1826,7 +1711,7 @@ async fn get_preset_roles_web(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<PresetRole>>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    get_preset_roles(&conn)
+    crate::groups::team::available(&conn, true)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
@@ -3681,6 +3566,92 @@ mod acl_tests {
             presence: Arc::new(PresenceRegistry::default()),
         });
         (file, state)
+    }
+
+    #[tokio::test]
+    async fn project_administrator_is_required_and_cannot_be_removed_from_another_group() {
+        let (_file, state) = test_state().await;
+        let admin = || claims("u-admin", "admin_u");
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
+             VALUES('lead','g','agent','Lead','','',1,1);
+             INSERT INTO agent_profiles(member_id,adapter,updated_at) VALUES('lead','codex',1);
+             UPDATE groups SET admin_member_id='lead' WHERE id='g';",
+        )
+        .unwrap();
+        let cleared = set_admin_web(
+            State(state.clone()),
+            admin(),
+            Path("g".into()),
+            Json(serde_json::json!({"memberId":null})),
+        )
+        .await;
+        assert!(matches!(cleared, Err((StatusCode::BAD_REQUEST, _))));
+        let member = || Path(("g".to_string(), "lead".to_string()));
+        assert!(matches!(
+            remove_member_web(State(state.clone()), admin(), member()).await,
+            Err((StatusCode::BAD_REQUEST, _))
+        ));
+        assert!(matches!(
+            purge_member_web(State(state.clone()), admin(), member()).await,
+            Err((StatusCode::BAD_REQUEST, _))
+        ));
+        let wrong = Path(("seed-group-ohmyworkpanel".to_string(), "lead".to_string()));
+        assert!(matches!(
+            remove_member_web(State(state.clone()), admin(), wrong).await,
+            Err((StatusCode::NOT_FOUND, _))
+        ));
+        assert!(matches!(
+            remove_member_web(State(state), claims("u-scoped", "scoped_u"), member()).await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        assert!(crate::db::get_member(&conn, "lead").unwrap().is_active);
+        assert_eq!(
+            db_get_group(&conn, "g").unwrap().admin_member_id.as_deref(),
+            Some("lead")
+        );
+    }
+
+    #[tokio::test]
+    async fn create_group_web_requires_admin_and_a_project_team() {
+        let (_file, state) = test_state().await;
+        let dir = tempfile::tempdir().unwrap();
+        let input = |kind: &str| {
+            Json(crate::models::CreateGroupInput {
+                name: "New group".into(),
+                owner_name: "Owner".into(),
+                workspace_path: dir.path().to_string_lossy().into_owned(),
+                group_kind: Some(kind.into()),
+                preset_roles: None,
+            })
+        };
+        let denied = create_group_web(
+            State(state.clone()),
+            claims("u-scoped", "scoped_u"),
+            input("project"),
+        )
+        .await;
+        assert!(matches!(denied, Err((StatusCode::FORBIDDEN, _))));
+        let no_team = create_group_web(
+            State(state.clone()),
+            claims("u-admin", "admin_u"),
+            input("project"),
+        )
+        .await;
+        assert!(
+            matches!(no_team, Err((StatusCode::BAD_REQUEST, _))),
+            "BR-030: the server allowed a project with no administrator agent"
+        );
+        let Json(chat) =
+            create_group_web(State(state), claims("u-admin", "admin_u"), input("chat"))
+                .await
+                .unwrap();
+        assert!(chat.group.workspace_path.is_empty());
+        assert!(chat.group.admin_member_id.is_none());
+        assert_eq!(chat.members.len(), 1);
+        assert_eq!(chat.members[0].auth_user_id.as_deref(), Some("u-admin"));
+        assert!(!chat.members[0].invite_pending);
     }
 
     #[cfg(target_os = "linux")]

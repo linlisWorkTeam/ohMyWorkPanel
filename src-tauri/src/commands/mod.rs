@@ -3,11 +3,10 @@ use crate::db::{
     assert_member_mutable, create_feature_db, create_feature_task_db, create_roadmap_item_db,
     create_task_run, delete_experience as delete_experience_db, delete_feature_db,
     delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks, get_features, get_group,
-    get_groups, get_preset_roles, get_roadmap_items, get_roadmap_state_db, get_settings_from,
-    group_state, id, insert_run_event, member_from_row, now, open_db,
-    query_experiences as query_experiences_db, resolve_target_agent_ids, run_from_row,
-    save_experience as save_experience_db, update_feature_db, update_feature_task_db,
-    update_roadmap_item_db, AppResult,
+    get_groups, get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id,
+    insert_run_event, member_from_row, now, open_db, query_experiences as query_experiences_db,
+    resolve_target_agent_ids, run_from_row, save_experience as save_experience_db,
+    update_feature_db, update_feature_task_db, update_roadmap_item_db, AppResult,
 };
 use crate::event_sender::EventSender;
 use crate::groups::guide_access;
@@ -41,13 +40,6 @@ pub mod update;
 pub use update::*;
 pub mod agents;
 pub use agents::*;
-
-fn normalize_group_kind(raw: Option<&str>) -> String {
-    match raw.map(str::trim).unwrap_or("project") {
-        "chat" => "chat".into(),
-        _ => "project".into(),
-    }
-}
 
 use rusqlite::{params, OptionalExtension};
 use std::{sync::atomic::Ordering, time::Duration};
@@ -138,55 +130,10 @@ pub fn update_runtime_settings(
 
 #[tauri::command]
 pub fn create_group(input: CreateGroupInput, state: State<'_, AppState>) -> AppResult<GroupState> {
-    let name = input.name.trim();
-    let owner_name = input.owner_name.trim();
-    if name.is_empty() || owner_name.is_empty() {
-        return Err("群名称和群主名称不能为空。".into());
-    }
-    let group_kind = normalize_group_kind(input.group_kind.as_deref());
-    let conn = open_db(&state.db_path)?;
-    guide_access::require_create(&conn, &group_kind)?;
-    let workspace_path = if group_kind == "chat" {
-        String::new()
-    } else {
-        crate::fs_browse::resolve_server_dir(&input.workspace_path)?
-            .to_string_lossy()
-            .into_owned()
-    };
-    let group_id = id();
-    let owner_id = id();
-    let created_at = now();
-    conn.execute(
-        "INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind,archived) VALUES(?1,?2,?3,?4,NULL,?5,?6,0)",
-        params![group_id, name, workspace_path, owner_id, created_at, group_kind],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at) VALUES(?1,?2,'user',?3,'#5167f6','群主',1,?4)",
-        params![owner_id, group_id, owner_name, created_at],
-    )
-    .map_err(|e| e.to_string())?;
-    // Auto-create agent members from selected preset roles
-    if let Some(role_names) = &input.preset_roles {
-        let all_roles = get_preset_roles(&conn)?;
-        for role in all_roles {
-            if !role_names.contains(&role.name) {
-                continue;
-            }
-            let mid = id();
-            conn.execute(
-                "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at) VALUES(?1,?2,'agent',?3,?4,?5,1,?6)",
-                params![mid, group_id, role.name, role.avatar_color, role.role_description, created_at],
-            ).map_err(|e| e.to_string())?;
-            conn.execute(
-                "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,updated_at) VALUES(?1,?2,NULL,'unknown',?3)",
-                params![mid, role.adapter, created_at],
-            ).map_err(|e| e.to_string())?;
-        }
-    }
-    // 普通项目群预制极简 bootstrap-dsh（不可修改；chat 群不建）
-    crate::db::ensure_minimal_bootstrap_dsh(&conn, &group_id, &group_kind)?;
-    group_state(&conn, &group_id)
+    use crate::groups::project::{create, CreateError};
+    create(&mut open_db(&state.db_path)?, input, None).map_err(|err| match err {
+        CreateError::Denied(e) | CreateError::Invalid(e) | CreateError::Storage(e) => e,
+    })
 }
 
 #[tauri::command]

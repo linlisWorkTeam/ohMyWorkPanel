@@ -38,10 +38,9 @@ export type PreviewWorkbenchProps = {
   view: string;
   goalBar: GoalBarState | null;
   senderMemberId: string | null;
-  userName: string;
   isAdmin: boolean;
   onSelectGroup: (group: Group) => void;
-  onGroupCreated: (group: Group) => void;
+  onCreateGroup: () => void;
   onView: (view: string) => void;
   onSend: (text: string) => Promise<void> | void;
   onMember: (member: Member) => void;
@@ -117,9 +116,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     view,
     goalBar,
     senderMemberId,
-    userName,
+    isAdmin,
     onSelectGroup,
-    onGroupCreated,
+    onCreateGroup,
     onView,
     onSend,
     onMember,
@@ -130,7 +129,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   } = props;
 
   const guide = useContext(DesktopGuide);
-  const canCreateProject = guide?.access !== "chat";
   const [light, setLight] = useState(false);
   const [phone, setPhone] = useState(false);
   const [rightTab, setRightTab] = useState<"members" | "queue" | "details">("members");
@@ -141,12 +139,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [memberOpen, setMemberOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [noRight, setNoRight] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newKind, setNewKind] = useState<"project" | "chat">(canCreateProject ? "project" : "chat");
-  const [newPath, setNewPath] = useState("");
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
   const [memberView, setMemberView] = useState<Member | null>(null);
   const [inspectorGoal, setInspectorGoal] = useState<Goal | null>(null);
   const [summaryBoard, setSummaryBoard] = useState<VersionBoard | null>(null);
@@ -292,7 +284,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <aside className={`sidebar${sidebarOpen ? " open" : ""}`}>
           <div className="brand">ohMyWorkPanel<span>LOCAL WORKSPACE</span></div>
           <div className="sideHeading">
-            工作空间 <button type="button" title="创建群" onClick={() => setCreateOpen(true)}>＋</button>
+            工作空间 {isAdmin && <button type="button" title="创建群" onClick={onCreateGroup}>＋</button>}
           </div>
           <label className="search">
             ⌕ <input ref={searchRef} placeholder="查找群组" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -356,7 +348,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div id="content">
             {view === "chat" ? (
               <>
-                {isGuideGroup && <GuideNextStep onCreate={() => { setNewKind("project"); setCreateOpen(true); }} />}
+                {isGuideGroup && isAdmin && <GuideNextStep onCreate={onCreateGroup} />}
                 {!isChatGroup && (
                   <div className="summary">
                     <span style={{ color: "var(--accent)" }}>◉</span>
@@ -546,7 +538,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     </button>
                   );
                 })}
-                {!isGuideGroup && <button type="button" className="addMember" onClick={() => setCreateOpen(true)}>＋ 添加 Agent 或成员</button>}
+                {!isGuideGroup && isAdmin && <button type="button" className="addMember" onClick={onCreateGroup}>＋ 新建群组</button>}
                 <div className="eyebrow">PEOPLE <span>{people.length} 位</span></div>
                 {people.map((person, index) => {
                   const online = Boolean(person.authUserId && onlineUserIds?.has(person.authUserId));
@@ -672,38 +664,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <PreviewDialog onClose={() => setNoticeOpen(false)}>
           <div className="modalTop"><h2>群公告</h2><button type="button" onClick={() => setNoticeOpen(false)}>×</button></div>
           <p>{group?.announcement?.trim() || "群公告尚未设置。"}</p>
-        </PreviewDialog>
-      )}
-      {createOpen && (
-        <PreviewDialog onClose={() => setCreateOpen(false)}>
-          <div className="modalTop"><h2>创建群</h2><button type="button" onClick={() => setCreateOpen(false)}>×</button></div>
-          <label className="formLabel">群名称<input value={newName} placeholder="项目或协作空间的名称" onChange={(e) => setNewName(e.target.value)} /></label>
-          <label className="formLabel">群类型
-            <select value={newKind} onChange={(e) => setNewKind(e.target.value as "project" | "chat")}>
-              {canCreateProject && <option value="project">项目群</option>}
-              <option value="chat">聊天群</option>
-            </select>
-          </label>
-          {(!guide || newKind === "project") && <>
-            <label className="formLabel">{guide ? "本地工作目录" : "服务器工作区"}<input value={newPath} placeholder="/workspace/my-project" onChange={(e) => setNewPath(e.target.value)} /></label>
-            <p>{guide ? "请输入已存在的本地目录绝对路径。" : "工作区使用服务器上的目录。"}</p>
-          </>}
-          {createError && <p style={{ color: "var(--red)" }}>{createError}</p>}
-          <button type="button" className="primary" disabled={creating} onClick={() => {
-            if (!newName.trim()) { setCreateError("请填写群名称"); return; }
-            if (guide && newKind === "project" && !newPath.trim()) { setCreateError("请填写本地工作目录"); return; }
-            setCreating(true);
-            setCreateError(null);
-            void api.createGroup({ name: newName.trim(), workspacePath: guide ? (newKind === "chat" ? "" : newPath.trim()) : newPath.trim() || ".", ownerName: userName, groupKind: newKind })
-              .then((state) => {
-                onGroupCreated(state.group);
-                setCreateOpen(false);
-                setNewName("");
-                setNewPath("");
-              })
-              .catch((reason) => setCreateError(reason instanceof Error ? reason.message : String(reason)))
-              .finally(() => setCreating(false));
-          }}>{creating ? "创建中…" : "创建群"}</button>
         </PreviewDialog>
       )}
       {memberView && (
