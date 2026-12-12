@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { api } from "../api";
 import { FormField, UiButton } from "../components/ui";
-import type { Acceptance, Clarification, Member, ProjectVersion, Wave, WaveProgress } from "../types";
+import type { Acceptance, Clarification, Inheritance, Member, ProjectVersion, Wave, WaveProgress } from "../types";
 import { chooseDraft, fieldsFrom, reviewState, type RoadmapEdit } from "./roadmapReview";
 import { useRoadmapSession } from "./VersionScope";
 import { VersionAcceptance } from "./VersionAcceptance";
+import { VersionInheritance } from "./VersionInheritance";
 import { WaveExecution } from "./WaveExecution";
 
 type Props = {
   version: ProjectVersion;
   clarification?: Clarification | null;
   acceptance?: Acceptance;
+  inheritance?: Inheritance;
   waves: Wave[];
   progress?: WaveProgress[];
   members: Member[];
@@ -25,7 +27,7 @@ const textFields = [
   ["oneLiner", "一句话"], ["what", "What"], ["who", "Who"], ["how", "How"],
 ] as const;
 
-export default function RoadmapEditor({ version, acceptance, clarification, canManage, waves, progress, members, busy, senderMemberId, run, onGotoChat }: Props) {
+export default function RoadmapEditor({ version, acceptance, inheritance, clarification, canManage, waves, progress, members, busy, senderMemberId, run, onGotoChat }: Props) {
   const { edits } = useRoadmapSession();
   const key = JSON.stringify([version.groupId, version.id]);
   const [local, setLocal] = useState(() => canManage ? edits.get(key) : undefined);
@@ -66,6 +68,7 @@ export default function RoadmapEditor({ version, acceptance, clarification, canM
   };
 
   return <>
+    <VersionInheritance entry={inheritance} members={members} />
     {(clarification || asking) && (
       <section className="roadmap-clarification" aria-label="需求澄清">
         <h3>需求澄清</h3>

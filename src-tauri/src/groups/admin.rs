@@ -111,6 +111,9 @@ pub(crate) fn prepare_removal(
         )
         .map_err(|e| e.to_string())?;
     }
+    if kind == "user" {
+        super::waiting::forget(tx, member_id)?;
+    }
     Ok(kind)
 }
 

@@ -344,6 +344,42 @@ mod conversation_context_tests {
     }
 
     #[test]
+    fn successor_planning_uses_the_release_snapshot_without_workspace_or_prior_chat() {
+        use crate::{groups::dispatch, workflow};
+        let (_file, state) = fixture();
+        let mut c = open_db(&state.db_path).unwrap();
+        c.execute_batch(
+            "UPDATE groups SET admin_member_id='a',workspace_path='unused' WHERE id='g';
+             UPDATE members SET auth_user_id='seed-user-root' WHERE id='u';
+             INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+                VALUES('a','mock','ready',1),('b','mock','ready',1);
+             INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at,released_at)
+                VALUES('last','g','signed-release','draft','released',1,1,1);
+             INSERT INTO experiences(id,group_id,source_member_id,title,content,tags,created_at,updated_at)
+                VALUES('exp','g','a','new-plan','private-old-experience','',1,1);"
+        ).unwrap();
+        let input =
+            serde_json::from_value(serde_json::json!({"groupId":"g","name":"next"})).unwrap();
+        workflow::create_version(&c, &db::get_group(&c, "g").unwrap(), &input).unwrap();
+        let sent =
+            dispatch::send(&mut c, "g", "u", "new-plan".into(), &["a".into()], None).unwrap();
+        let context = get_execution_context(&state, &sent.result.run_ids[0]).unwrap();
+        assert!(context.continued && context.prompt.contains("signed-release"));
+        for private in [
+            "private-old-experience",
+            "first request",
+            "A-private-result",
+        ] {
+            assert!(!context.prompt.contains(private), "{private}");
+        }
+        let sent =
+            dispatch::send(&mut c, "g", "u", "also-new".into(), &["b".into()], None).unwrap();
+        let context = get_execution_context(&state, &sent.result.run_ids[0]).unwrap();
+        assert!(!context.prompt.contains("signed-release"));
+        assert!(context.recent_chat.contains("new-plan"));
+    }
+
+    #[test]
     fn isolated_tasks_only_see_user_history_through_their_root() {
         let (_file, state) = fixture();
         for id in ["same", "independent", "bot"] {
@@ -689,11 +725,15 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
             .unwrap_or_else(|| truncate_chars(&root_raw, 8_000))
     };
-    let collaboration_instructions = if group.group_kind == "project" {
+    let mut collaboration_instructions = if group.group_kind == "project" {
         conversation::instructions(&conn, &run, &members)?
     } else {
         String::new()
     };
+    let inheritance = crate::workflow::inheritance::context(&conn, &run)?;
+    if let Some(summary) = &inheritance {
+        collaboration_instructions.push_str(summary);
+    }
     let handoff = if original.is_none() && decision.is_none() && !isolated {
         crate::groups::handoff::input(&conn, &run)?
     } else {
@@ -705,7 +745,11 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     }
 
     // Only the recipient and users can contribute experience to an independent task.
+    // Release summaries have a verified group and version. Workspace files
+    // and ambient memories do not, so never combine them with that snapshot.
+    let omit_ambient = isolated || inheritance.is_some();
     let experiences = (|| -> AppResult<Vec<Experience>> {
+        if omit_ambient {return Ok(vec![]);}
         let query_text = root.split_whitespace().take(10).collect::<Vec<_>>().join(" ");
         if query_text.is_empty() { return Ok(vec![]); }
         let mut stmt = conn.prepare(
@@ -731,7 +775,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         Ok(results)
     })().unwrap_or_default();
 
-    let experience_block = if isolated {
+    let experience_block = if omit_ambient {
         String::new()
     } else if let Some(frozen) = &original {
         frozen.experience.clone()
@@ -790,7 +834,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     // An empty path must never resolve repository files relative to the desktop process.
     let unbound = group.workspace_path.is_empty();
     let (epitaph_block, mem_excerpt) =
-        if isolated || unbound || matches!(&state.event_sender, EventSender::Web(_)) {
+        if omit_ambient || unbound || matches!(&state.event_sender, EventSender::Web(_)) {
             (String::new(), String::new())
         } else {
             let workspace = Path::new(&group.workspace_path);
@@ -811,7 +855,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         format!("\n{mem_excerpt}\n")
     };
     // Shared Wiki pack — same for Cursor/Codex/OpenClaw (fail-open).
-    let wiki_block = if unbound || isolated {
+    let wiki_block = if unbound || omit_ambient {
         String::new()
     } else {
         crate::wiki_context::wiki_context_block(&group.name, &root, &group.announcement)
@@ -898,7 +942,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         root_task: root,
         collaboration_instructions,
         has_handoff: handoff.is_some(),
-        continued: continuation.is_some() || original.is_some() || isolated,
+        continued: continuation.is_some() || original.is_some() || omit_ambient,
         context_ledger,
     })
 }

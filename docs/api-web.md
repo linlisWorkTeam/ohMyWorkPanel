@@ -121,6 +121,19 @@
 
 版本板的 `nextSuggestion` 是可采用的建议或当前版本的下一版提议，`gitBindings` 按版本 ID 返回已确认的本地引用。引用类型为 `tag`、`branch` 或 `commit`。确认时再次校验同一账号、版本、工作区、引用和提交号。Web 只在授权 Runner 内读取 Git。没有 Runner 时可以手动建版或解除关联。
 
+## 版本切换与待发送需求
+
+发布后到下一版本建立前，执行请求仍会被 `POST /api/messages` 拒绝。本人可以显式暂存。列表和操作只允许本人以该群活跃成员身份访问，平台管理员没有代发权限。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/groups/{group_id}/waiting-requests` | 本人在该群的待发送列表，含原文、提及与目标成员 ID |
+| POST | `/api/groups/{group_id}/waiting-requests` | 传 `senderMemberId`、`content`、`mentionMemberIds`。内容保留原有引用前缀 |
+| DELETE | `/api/groups/{group_id}/waiting-requests/{id}` | 撤销尚未发送的请求 |
+| POST | `/api/groups/{group_id}/waiting-requests/{id}/send` | 本人核对新版本后传 `versionId`。成功后移除待发内容，返回正式消息和运行 ID |
+
+暂存不生成聊天消息或任务。若目标成员或版本发生变化，确认发送会失败并保留待发记录。版本看板的 `inheritances` 返回按版本冻结的移交摘要。只记录同群上一个已发布版本的来源、结构化决策、遗留事项、待办和有效交接。缺项返回空列表。
+
 ## 路线图 / 特性 / 编排
 
 | 方法 | 路径 |

@@ -3,7 +3,11 @@
 //! 从 commands.rs 拆出；对外路径仍为 commands::<name>（由 mod.rs 重导出）。
 
 use super::*;
-use crate::groups::{queue::QueueAction, queue_access};
+use crate::groups::{
+    dispatch::{Dispatch, SendError},
+    queue::QueueAction,
+    queue_access, waiting,
+};
 
 #[tauri::command]
 pub fn list_messages_before(
@@ -40,6 +44,60 @@ pub fn get_message_channel_part(
     })
 }
 
+fn dispatch_error(err: SendError) -> String {
+    match err {
+        SendError::Invalid(e)
+        | SendError::Denied(e)
+        | SendError::Missing(e)
+        | SendError::Storage(e) => e,
+    }
+}
+
+#[tauri::command]
+pub async fn list_waiting_requests(
+    group_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<waiting::Waiting>> {
+    waiting::list(&open_db(&state.db_path)?, &group_id, None).map_err(dispatch_error)
+}
+
+#[tauri::command]
+pub async fn save_waiting_request(
+    group_id: String,
+    input: waiting::Input,
+    state: State<'_, AppState>,
+) -> AppResult<waiting::Waiting> {
+    waiting::save(&mut open_db(&state.db_path)?, &group_id, None, input).map_err(dispatch_error)
+}
+
+#[tauri::command]
+pub async fn remove_waiting_request(
+    group_id: String,
+    id: String,
+    state: State<'_, AppState>,
+) -> AppResult<()> {
+    waiting::remove(&mut open_db(&state.db_path)?, &group_id, None, &id).map_err(dispatch_error)
+}
+
+#[tauri::command]
+pub async fn send_waiting_request(
+    group_id: String,
+    id: String,
+    version_id: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<SendResult> {
+    let sent = waiting::send(
+        &mut open_db(&state.db_path)?,
+        &group_id,
+        None,
+        &id,
+        &version_id,
+    )
+    .map_err(dispatch_error)?;
+    Ok(emit_dispatch(state.inner(), &app, sent))
+}
+
 #[tauri::command]
 pub async fn send_message(
     group_id: String,
@@ -49,9 +107,7 @@ pub async fn send_message(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> AppResult<SendResult> {
-    use crate::groups::dispatch::{send, SendError};
-    let state = state.inner().clone();
-    let sent = send(
+    let sent = crate::groups::dispatch::send(
         &mut open_db(&state.db_path)?,
         &group_id,
         &sender_member_id,
@@ -59,12 +115,12 @@ pub async fn send_message(
         &mention_member_ids,
         None,
     )
-    .map_err(|err| match err {
-        SendError::Invalid(e)
-        | SendError::Denied(e)
-        | SendError::Missing(e)
-        | SendError::Storage(e) => e,
-    })?;
+    .map_err(dispatch_error)?;
+    Ok(emit_dispatch(state.inner(), &app, sent))
+}
+
+fn emit_dispatch(state: &AppState, app: &AppHandle, sent: Dispatch) -> SendResult {
+    let group_id = sent.result.message.group_id.clone();
     for message_id in std::iter::once(sent.result.message.id.clone()).chain(sent.slash_reply_id) {
         let _ = app.emit(
             "chat-event",
@@ -88,9 +144,9 @@ pub async fn send_message(
         );
     }
     if !sent.result.run_ids.is_empty() {
-        schedule_group(to_scheduler(&state, &app), group_id);
+        schedule_group(to_scheduler(state, app), group_id);
     }
-    Ok(sent.result)
+    sent.result
 }
 
 #[tauri::command]

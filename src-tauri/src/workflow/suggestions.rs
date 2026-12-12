@@ -1,6 +1,6 @@
 //! Optional next-version advice. Only the host can mark a delivery as a
 //! candidate. Approval, release and explicit user adoption are separate gates.
-use super::{create_version, versions, CreateVersionInput, ProjectVersion};
+use super::{versions, CreateVersionInput, ProjectVersion};
 use crate::{
     db::{self, AppResult},
     groups::handoff,
@@ -122,16 +122,7 @@ fn source_version(conn: &Connection, group_id: &str) -> AppResult<Option<String>
     let candidates = versions::candidates(conn, group_id)?;
     match candidates.as_slice() {
         [id] => Ok(Some(id.clone())),
-        [] => conn
-            .query_row(
-                "SELECT id FROM project_versions
-             WHERE group_id=?1 AND status='released' AND released_at IS NOT NULL
-             ORDER BY released_at DESC,rowid DESC LIMIT 1",
-                [group_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string()),
+        [] => super::inheritance::latest(conn, group_id),
         _ => Ok(None),
     }
 }
@@ -201,19 +192,21 @@ pub(crate) fn accept(
             .filter(|hint| hint.run_id == run_id)
             .ok_or("版本建议已失效，请刷新版本页。")?;
         let group = db::get_group(conn, group_id)?;
-        let new = create_version(
+        let new = super::create_from(
             conn,
             &group,
             &CreateVersionInput {
                 group_id: group_id.into(),
-                name: Some(advice.name),
+                name: Some(advice.name.clone()),
                 mode: Some("create".into()),
-                one_liner: Some(advice.reason),
+                one_liner: Some(advice.reason.clone()),
                 requester_member_id: requester.map(str::to_owned),
                 what: None,
                 who: None,
                 how: None,
             },
+            None,
+            Some(&advice),
         )?;
         let accepted = json!({
             "sourceVersionId": advice.version_id,
@@ -318,6 +311,9 @@ mod tests {
         let new = accept(&conn, "g", &run, Some("u")).unwrap();
         assert_eq!(new.name, "v0.2.0");
         assert_eq!(new.one_liner, "补齐离线配置");
+        let snapshots =
+            crate::workflow::inheritance::board(&conn, std::slice::from_ref(&new)).unwrap();
+        assert_eq!(snapshots[0].next_steps, vec!["补齐离线配置"]);
         assert_eq!(new.requester_member_id.as_deref(), Some("u"));
         // Two original tasks plus the explicit version precheck.
         assert_eq!(db::get_runs(&conn, "g").unwrap().len(), 3);

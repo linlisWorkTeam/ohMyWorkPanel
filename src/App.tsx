@@ -60,7 +60,7 @@ import { ChatTranscript } from "./shell/ChatTranscript";
 import { Composer } from "./shell/Composer";
 import { Roster } from "./shell/Roster";
 import { useGoalBar } from "./hooks/useGoalBar";
-import { useComposerDraft } from "./hooks/useComposerDraft";
+import { clearComposerDraft, composerDraftKey, useComposerDraft } from "./hooks/useComposerDraft";
 import { Brand, ThemeSwitcher, HeaderThemePop } from "./theme";
 import { PHASE_LABEL, readError } from "./components/uiShared";
 import { ExperiencePanel } from "./observability/ExperiencePanel";
@@ -68,7 +68,8 @@ import { LogsPanel } from "./observability/LogsPanel";
 import { CreateGroupForm } from "./groups/CreateGroupForm";
 import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { DeliveryPage } from "./workflow/DeliveryPage";
-import { VersionScope, VersionSendNotice } from "./workflow/VersionScope";
+import { VersionScope } from "./workflow/VersionScope";
+import WaitingRequests, { type VersionBlock } from "./workflow/WaitingRequests";
 import { versionActor, versionSendError } from "./workflow/versionOwnership";
 import { resolveSceneView, openSceneGroupScope } from "./scene/host";
 import type { SceneViewProps } from "./scene/SceneView";
@@ -228,7 +229,7 @@ export function App() {
     if (design === "legacy" || params.get("legacy") === "1") return false;
     return window.localStorage.getItem("omwp.design") !== "legacy";
   })();
-  const [versionBlock, setVersionBlock] = useState<string | null>(null);
+  const [versionBlock, setVersionBlock] = useState<VersionBlock | null>(null);
   const [extensions, setExtensions] = useState<ExtensionStatus[]>([]);
   const [extTogglingId, setExtTogglingId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -341,10 +342,11 @@ export function App() {
   const selectionVersion = useRef(0);
 
   // P1: composer 草稿按群持久化（localStorage；草稿/几何不进 DB）
-  useComposerDraft(current?.group.id, composer, setComposer);
+  const draftKey = previewDesign ? undefined : composerDraftKey(current?.group.id, requiresAuth, authUser?.userId);
+  useComposerDraft(draftKey, composer, setComposer);
 
   // P2: goal bar——把当前版本/Wave 上移成 chat 视图常驻条（仅项目群）
-  const goalBar = useGoalBar(current?.group, mainView, current?.versionBindings);
+  const [goalBar, acceptBoard] = useGoalBar(current?.group, mainView, current?.versionBindings);
   const adminInAsk = !!goalBar?.adminInAsk;
 
   const scrollMessagesToBottom = (force = false) => {
@@ -434,6 +436,9 @@ export function App() {
     setAuthToken(null);
     saveAuthUser(null);
     setAuthUser(null);
+    setVersionBlock(null);
+    setComposer("");
+    setQuote(null);
     selectionVersion.current++;
     currentGroupIdRef.current = undefined;
     setCurrent(null);
@@ -864,11 +869,28 @@ export function App() {
     ? resolveSenderMemberId(members, current.group.ownerMemberId, authUser?.userId, isAdmin)
     : null;
   const versionMemberId = versionActor(members, requiresAuth ? authUser?.userId : "seed-user-root");
-  const versionNotice = !isChatGroup && versionBlock && (
-    <VersionSendNotice message={versionBlock}
-      onOpen={() => { setVersionBlock(null); setMainView("versions"); }}
-      onDismiss={() => setVersionBlock(null)} />
-  );
+  const versionNotice = (text: string, clear: () => void) => {
+    if (!current || isChatGroup || current.group.isSystem) return null;
+    const groupId = current.group.id;
+    const content = quote ? formatQuotePrefix(quote.id) + text : text;
+    const notice = versionBlock?.groupId === groupId && (!versionBlock.input || versionBlock.input.content === content)
+      ? versionBlock : null;
+    if (!versionMemberId && !notice) return null;
+    const dismiss = () => setVersionBlock(value => value === versionBlock ? null : value);
+    return (
+      <WaitingRequests key={JSON.stringify([groupId, versionMemberId])} actor={versionMemberId}
+        state={current} notice={notice} onDismiss={dismiss} onBoard={acceptBoard}
+        onVersions={() => { dismiss(); setMainView("versions"); }}
+        onStored={() => {
+          dismiss();
+          clearComposerDraft(draftKey);
+          clear();
+          setQuote(selected => selected === quote ? null : selected);
+        }}
+        onSent={() => refresh(groupId)}
+      />
+    );
+  };
   const activeMembers = members.filter((member) => member.isActive);
   const rosterHint = activeMembers
     .filter((m) => m.kind === "agent" || m.kind === "chatbot")
@@ -970,12 +992,19 @@ export function App() {
   const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers)) => {
     if (!current || !senderMemberId) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
     if (currentGroupIdRef.current !== current.group.id) throw new Error("正在切换群，请稍后再发送");
+    const attempt = selectionVersion.current;
+    const groupId = current.group.id;
     const body = quote ? formatQuotePrefix(quote.id) + text : text;
     try {
-      await api.sendMessage(current.group.id, senderMemberId, body, mentions);
-      if (currentGroupIdRef.current === current.group.id) setVersionBlock(null);
+      await api.sendMessage(groupId, senderMemberId, body, mentions);
+      if (attempt === selectionVersion.current) setVersionBlock(null);
     } catch (reason) {
-      if (currentGroupIdRef.current === current.group.id) setVersionBlock(versionSendError(reason));
+      const message = versionSendError(reason);
+      if (attempt === selectionVersion.current) setVersionBlock(message ? {
+        groupId, message,
+        input: message.includes("没有活动版本") && senderMemberId === versionMemberId
+          ? { senderMemberId, content: body, mentionMemberIds: mentions } : undefined,
+      } : null);
       throw reason;
     }
     setQuote((selected) => selected === quote ? null : selected);
@@ -1683,7 +1712,7 @@ export function App() {
               ))}
             </div>
           )}
-          {versionNotice}
+          {versionNotice(composer, () => setComposer(value => value === composer ? "" : value))}
           <Composer
             quote={quote}
             onClearQuote={() => setQuote(null)}

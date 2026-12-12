@@ -27,10 +27,12 @@ use crate::db::{
 };
 use crate::fs_browse::{self, DirListing};
 use crate::groups::{
+    dispatch::{Dispatch, SendError},
     queue::QueueAction,
     queue_access,
     rule_access::{self, Change, RuleView},
     rules::{self, RuleConfig},
+    waiting,
 };
 use crate::logger::{self, LogEntry, LogQuery};
 use crate::models::{
@@ -435,14 +437,85 @@ struct SendMessageInput {
     mention_member_ids: Vec<String>,
 }
 
+fn dispatch_error(err: SendError) -> (StatusCode, String) {
+    match err {
+        SendError::Invalid(e) => (StatusCode::BAD_REQUEST, e),
+        SendError::Denied(e) => (StatusCode::FORBIDDEN, e),
+        SendError::Missing(e) => (StatusCode::NOT_FOUND, e),
+        SendError::Storage(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+fn message_connection(state: &AppState) -> Result<rusqlite::Connection, (StatusCode, String)> {
+    open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn list_waiting_requests_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(group): Path<String>,
+) -> Result<Json<Vec<waiting::Waiting>>, (StatusCode, String)> {
+    waiting::list(&message_connection(&state)?, &group, Some(&claims.sub))
+        .map(Json)
+        .map_err(dispatch_error)
+}
+
+async fn save_waiting_request_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(group): Path<String>,
+    Json(input): Json<waiting::Input>,
+) -> Result<Json<waiting::Waiting>, (StatusCode, String)> {
+    waiting::save(
+        &mut message_connection(&state)?,
+        &group,
+        Some(&claims.sub),
+        input,
+    )
+    .map(Json)
+    .map_err(dispatch_error)
+}
+
+async fn remove_waiting_request_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path((group, id)): Path<(String, String)>,
+) -> Result<Json<()>, (StatusCode, String)> {
+    waiting::remove(
+        &mut message_connection(&state)?,
+        &group,
+        Some(&claims.sub),
+        &id,
+    )
+    .map(Json)
+    .map_err(dispatch_error)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SendWaitingInput {
+    version_id: String,
+}
+
+async fn send_waiting_request_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path((group, id)): Path<(String, String)>,
+    Json(input): Json<SendWaitingInput>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let mut conn = message_connection(&state)?;
+    let sent = waiting::send(&mut conn, &group, Some(&claims.sub), &id, &input.version_id)
+        .map_err(dispatch_error)?;
+    Ok(emit_dispatch_web(&state, &conn, sent))
+}
+
 async fn send_message_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
     Json(input): Json<SendMessageInput>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    use crate::groups::dispatch::{send, SendError};
-    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let sent = send(
+    let mut conn = message_connection(&state)?;
+    let sent = crate::groups::dispatch::send(
         &mut conn,
         &input.group_id,
         &input.sender_member_id,
@@ -450,23 +523,26 @@ async fn send_message_web(
         &input.mention_member_ids,
         Some(&claims.sub),
     )
-    .map_err(|err| match err {
-        SendError::Invalid(e) => (StatusCode::BAD_REQUEST, e),
-        SendError::Denied(e) => (StatusCode::FORBIDDEN, e),
-        SendError::Missing(e) => (StatusCode::NOT_FOUND, e),
-        SendError::Storage(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
-    })?;
+    .map_err(dispatch_error)?;
+    Ok(emit_dispatch_web(&state, &conn, sent))
+}
+
+fn emit_dispatch_web(
+    state: &AppState,
+    conn: &rusqlite::Connection,
+    sent: Dispatch,
+) -> Json<serde_json::Value> {
     let msg = sent.result.message;
     let run_ids = sent.result.run_ids;
     if sent.slash_reply_id.is_some() {
-        logger::info(&conn, "slash", "slash command handled", None);
+        logger::info(conn, "slash", "slash command handled", None);
     }
     logger::info(
-        &conn,
+        conn,
         "message",
         &format!(
             "message sent to group {}: {} chars, {} agents triggered",
-            input.group_id,
+            msg.group_id,
             msg.content.len(),
             run_ids.len()
         ),
@@ -476,7 +552,7 @@ async fn send_message_web(
     for message_id in std::iter::once(&msg.id).chain(sent.slash_reply_id.as_ref()) {
         web_emit(
             &state.tx,
-            &input.group_id,
+            &msg.group_id,
             "message_created",
             Some(message_id),
             None,
@@ -485,14 +561,14 @@ async fn send_message_web(
         );
     }
     if !run_ids.is_empty() {
-        scheduler::schedule_group(state.sched.clone(), input.group_id);
+        scheduler::schedule_group(state.sched.clone(), msg.group_id.clone());
     }
 
-    Ok(Json(json!({
+    Json(json!({
         "message": msg,
         "runIds": run_ids,
         "drainActive": sent.drain_active,
-    })))
+    }))
 }
 
 // === WebSocket ===
@@ -3005,6 +3081,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/groups/{group_id}/admin", put(set_admin_web))
         // Messages
         .route("/api/messages", post(send_message_web))
+        .route(
+            "/api/groups/{group_id}/waiting-requests",
+            get(list_waiting_requests_web).post(save_waiting_request_web),
+        )
+        .route(
+            "/api/groups/{group_id}/waiting-requests/{id}",
+            delete(remove_waiting_request_web),
+        )
+        .route(
+            "/api/groups/{group_id}/waiting-requests/{id}/send",
+            post(send_waiting_request_web),
+        )
         .route("/api/groups/{group_id}/messages", get(list_messages_web))
         .route(
             "/api/groups/{group_id}/messages/{message_id}/parts/{channel}",
@@ -3562,6 +3650,104 @@ mod acl_tests {
         )
         .unwrap();
         folder
+    }
+
+    #[tokio::test]
+    async fn waiting_requests_are_private_even_from_platform_admins_and_emit_once() {
+        let (_file, state, conn) = version_fixture().await;
+        conn.execute_batch("DELETE FROM task_runs; UPDATE project_versions SET status='released',released_at=2 WHERE id='v';").unwrap();
+        let mut events = state.tx.subscribe();
+        let group = || Path("g".to_string());
+        let input = || {
+            Json(waiting::Input {
+                sender_member_id: "sm".into(),
+                content: "private pending fix".into(),
+                mention_member_ids: vec!["b".into(), "a".into()],
+            })
+        };
+        let save = |who: &'static str| {
+            save_waiting_request_web(State(state.clone()), claims(who, who), group(), input())
+        };
+        let list = |who: &'static str| {
+            list_waiting_requests_web(State(state.clone()), claims(who, who), group())
+        };
+        assert_eq!(save("u-admin").await.unwrap_err().0, StatusCode::FORBIDDEN);
+        let stored = save("u-scoped").await.unwrap().0;
+        assert_eq!(stored.target_member_ids, ["b", "a"]);
+        assert_eq!(list("u-scoped").await.unwrap().0[0].id, stored.id);
+        assert!(list("u-admin").await.unwrap().0.is_empty());
+        assert!(list("u-owner").await.unwrap().0.is_empty());
+        assert_eq!(list("u-alone").await.unwrap_err().0, StatusCode::FORBIDDEN);
+        let entry = || Path(("g".to_string(), stored.id.clone()));
+        let admin = || claims("u-admin", "admin");
+        assert_eq!(
+            remove_waiting_request_web(State(state.clone()), admin(), entry())
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let send = |who: &'static str, version_id: &str| {
+            send_waiting_request_web(
+                State(state.clone()),
+                claims(who, who),
+                entry(),
+                Json(SendWaitingInput {
+                    version_id: version_id.to_owned(),
+                }),
+            )
+        };
+        assert_eq!(
+            send("u-scoped", "v").await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        conn.execute(
+            "INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+                    VALUES('next','g','v2','draft','planning',3,3)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            send("u-admin", "next").await.unwrap_err().0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send("u-scoped", "v").await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(events.try_recv().is_err());
+        let sent = send("u-scoped", "next").await.unwrap().0;
+        let run_ids = sent["runIds"].as_array().unwrap();
+        assert_eq!(run_ids.len(), 2);
+        assert!(events.try_recv().unwrap().contains("message_created"));
+        assert_eq!(
+            send("u-scoped", "next").await.unwrap_err().0,
+            StatusCode::NOT_FOUND
+        );
+        assert!(events.try_recv().is_err());
+        assert!(list("u-scoped").await.unwrap().0.is_empty());
+        let group = group_state(&conn, "g").unwrap();
+        for (id, target) in run_ids.iter().zip(["b", "a"]) {
+            let run = id.as_str().unwrap();
+            assert_eq!(group.version_bindings[run], "next");
+            assert_eq!(
+                group
+                    .runs
+                    .iter()
+                    .find(|r| r.id == run)
+                    .unwrap()
+                    .agent_member_id,
+                target
+            );
+        }
+        assert_eq!(
+            group
+                .messages
+                .iter()
+                .filter(|m| m.content == "private pending fix")
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]

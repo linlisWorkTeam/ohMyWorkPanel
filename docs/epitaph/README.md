@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [发布后待发送需求与版本移交](./2026-12-13-version-transition.md)
+
 - 2026-12-13 · [逐轮执行与版本验收](./2026-12-13-wave-acceptance.md)
 
 - 2026-12-13 · [需求澄清和路线图审批](./2026-12-13-roadmap-clarification.md)

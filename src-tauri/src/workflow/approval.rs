@@ -79,6 +79,6 @@ pub(super) fn require_planning(conn: &Connection, v: &ProjectVersion) -> AppResu
 pub(crate) fn manager_changed(conn: &Connection, group: &str) -> AppResult<()> {
     db::set_setting_str(conn, &format!("version.manager.{group}"), &db::id())
 }
-pub(super) fn generation(conn: &Connection, group: &str) -> AppResult<String> {
+pub(crate) fn generation(conn: &Connection, group: &str) -> AppResult<String> {
     Ok(db::get_setting_str(conn, &format!("version.manager.{group}"))?.unwrap_or_default())
 }
