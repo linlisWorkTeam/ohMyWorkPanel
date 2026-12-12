@@ -45,6 +45,7 @@ reject() {
 cat > "$fixture/test-bin" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$*" == *--list* ]]; then echo 'fixture: test'; exit; fi
+if [[ "${FAIL:-}" == 1 ]]; then echo "fixture panic"; exit 101; fi
 echo 'test fixture ... ok'
 echo "test result: ok. ${COUNT:-1} passed; 0 failed; 0 ignored; 0 measured"
 EOF
@@ -53,4 +54,8 @@ exact=(bash scripts/ci/exact-test.sh "$fixture/test-bin")
 "${exact[@]}" fixture
 reject "${exact[@]}" renamed
 reject env COUNT=0 "${exact[@]}" fixture
+status=0
+FAIL=1 "${exact[@]}" fixture > "$fixture/result.log" || status=$?
+test "$status" = 101
+grep -Fx "fixture panic" "$fixture/result.log"
 echo "CI negative controls: OK"

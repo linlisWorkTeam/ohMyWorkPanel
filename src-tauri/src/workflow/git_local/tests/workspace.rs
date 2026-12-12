@@ -239,3 +239,24 @@ async fn worktree_and_exclude_symlinks_never_follow_host_files() {
     fs::write(dir.join("ordinary"), "keep").unwrap();
     assert!(inspect(&g, &db, false).await.is_err());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn snapshot_rejects_linked_release_refs_and_reflogs() {
+    use std::os::unix::fs::symlink;
+    let (root, g, db) = setup();
+    let dir = Path::new(&g.workspace_path);
+    fs::write(dir.join("change"), "v1").unwrap();
+    let stage = inspect(&g, &db, false).await.unwrap();
+    let outside = root.path().join("unrelated");
+    fs::create_dir(&outside).unwrap();
+    for path in ["refs", "logs/refs"] {
+        let parent = dir.join(".git").join(path);
+        fs::create_dir_all(&parent).unwrap();
+        let link = parent.join("ohmyworkpanel");
+        symlink(&outside, &link).unwrap();
+        assert!(head(&g, &db, false, &stage, &reference('b')).await.is_err());
+        fs::remove_file(link).unwrap();
+    }
+    assert!(fs::read_dir(outside).unwrap().next().is_none());
+}

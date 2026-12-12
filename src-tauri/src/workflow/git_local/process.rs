@@ -253,8 +253,13 @@ impl<'a> Repo<'a> {
         {
             return Err(INVALID.into());
         }
+        // Web pins .git with O_DIRECTORY | O_NOFOLLOW. Its /proc/self/fd
+        // handle is itself a link, unlike every entry below that handle.
+        if matches!(self.backend, Backend::Desktop(_)) {
+            local_entry(&self.common)?;
+        }
+        local_entry(&self.common.join("logs"))?;
         for mut path in [self.common.clone(), self.common.join("logs")] {
-            local_entry(&path)?;
             for part in name.split('/') {
                 path.push(part);
                 local_entry(&path)?;
