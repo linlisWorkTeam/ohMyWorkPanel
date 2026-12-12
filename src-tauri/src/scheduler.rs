@@ -58,30 +58,53 @@ impl SchedulerState {
 
 static EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
 
+fn web_sender(state: &SchedulerState) -> Option<&tokio::sync::broadcast::Sender<String>> {
+    match &state.event_sender {
+        #[cfg(feature = "gui")]
+        EventSender::Tauri(_) => None,
+        EventSender::Web(tx) => Some(tx),
+    }
+}
+
 pub fn emit(state: &SchedulerState, mut event: ChatEvent) {
     event.seq = Some(EVENT_SEQ.fetch_add(1, Ordering::Relaxed));
-    // Tauri mode
-    #[cfg(feature = "gui")]
-    if let EventSender::Tauri(app) = &state.event_sender {
-        let _ = app.emit("chat-event", &event);
-        return;
-    }
-    // Web mode: serialize full ChatEvent (camelCase + delta) for the browser WS client
-    let EventSender::Web(tx) = &state.event_sender else {
-        return;
-    };
-    if let Ok(payload) = serde_json::to_string(&event) {
-        let _ = tx.send(payload);
+    match &state.event_sender {
+        #[cfg(feature = "gui")]
+        EventSender::Tauri(app) => {
+            let _ = app.emit("chat-event", &event);
+        }
+        EventSender::Web(tx) => {
+            if let Ok(payload) = serde_json::to_string(&event) {
+                let _ = tx.send(payload);
+            }
+        }
     }
 }
 
 fn emit_phase(state: &SchedulerState, group_id: &str, run_id: &str, phase: &str) {
-    let Ok(conn) = open_db(&state.db_path) else {
+    let Ok(mut conn) = open_db(&state.db_path) else {
         return;
     };
-    let Ok((elapsed, total)) = set_run_phase(&conn, run_id, phase) else {
+    let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) else {
         return;
     };
+    let active: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND group_id=?2
+        AND (status='running' OR (status=?3 AND status IN ('completed','awaiting_review'))))",
+            params![run_id, group_id, phase],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if !active {
+        return;
+    }
+    let Ok((elapsed, total)) = set_run_phase(&tx, run_id, phase) else {
+        return;
+    };
+    if tx.commit().is_err() {
+        return;
+    }
     logger::info(
         &conn,
         "run_phase",
@@ -593,8 +616,17 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     let root_raw = conversation::input(&conn, &run)?;
     // Self-Marketing keeps the visible root message compact and expands its frozen,
     // evidence-bounded prompt only inside the scheduler.
-    let mut root = crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
-        .unwrap_or_else(|| truncate_chars(&root_raw, 8_000));
+    let continuation = crate::groups::continuation::context(&conn, &run)?;
+    let mut root = if let Some(extra) = &continuation {
+        format!(
+            "{}{}",
+            truncate_chars(&root_raw, 8_000_usize.saturating_sub(extra.chars().count())),
+            extra
+        )
+    } else {
+        crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
+            .unwrap_or_else(|| truncate_chars(&root_raw, 8_000))
+    };
     let collaboration_instructions = if group.group_kind == "project" {
         conversation::instructions(&conn, &run, &members)?
     } else {
@@ -760,6 +792,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         ledger_suffix
     );
     Ok(ExecutionContext {
+        ordinary: crate::db::is_ordinary_run(&conn, &run.id)?,
         run,
         group,
         agent,
@@ -769,6 +802,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         root_task: root,
         collaboration_instructions,
         has_handoff: handoff.is_some(),
+        continued: continuation.is_some(),
         context_ledger,
     })
 }
@@ -832,7 +866,33 @@ async fn execute_run(state: SchedulerState, run_id: String, token: Arc<AtomicBoo
             return;
         }
     };
-    let outcome = run_agent(&state, &context, &token).await;
+    let outcome = {
+        let work = run_agent(&state, &context, &token);
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut warned = false;
+        // Keep polling the same adapter future. A reminder is informational
+        // and must neither drop the worker nor release its group slot.
+        loop {
+            tokio::select! {
+                result = &mut work => break result,
+                _ = tick.tick(), if context.ordinary => {
+                    use crate::groups::run_control;
+                    let Ok(mut conn) = open_db(&state.db_path) else { continue };
+                    let changed = if warned {
+                        matches!(run_control::warning_id(&conn, &run_id), Ok(None))
+                    } else {
+                        matches!(run_control::check_silence(&mut conn, &run_id, now()), Ok(true))
+                    };
+                    if changed {
+                        warned = !warned;
+                        emit(&state, ChatEvent::bare("refresh",&context.group.id));
+                    }
+                }
+            }
+        }
+    };
     if token.load(Ordering::SeqCst) {
         return;
     }
@@ -967,12 +1027,15 @@ async fn run_agent(
         )
         .await
         .unwrap_or_else(|_| context.recent_chat.clone());
+        if token.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let messages =
             chatbot::build_chat_messages(&system, &window, &context.agent.display_name, &root);
         // Live short replies: tighter completion budget (TTS < 50 汉字).
         // Non-live: allow longer narrative (e.g. TRPG scene openers).
         let max_tokens = if live_block.is_empty() { 1024 } else { 128 };
-        let text = chatbot::run_chatbot_completion(
+        let text = chatbot::run_chatbot_controlled(
             adapter_name,
             api_url.as_deref(),
             &api_key,
@@ -980,6 +1043,7 @@ async fn run_agent(
             max_tokens,
             token,
             model,
+            context.ordinary,
         )
         .await
         .map_err(|e| {
@@ -1090,6 +1154,7 @@ async fn run_agent(
         )?
     };
     let persists_session = !context.has_handoff
+        && !context.continued
         && directory.can_resume()
         && spec.persists_session()
         && conversation::can_resume(&context.run, &context.root_task);
@@ -1113,7 +1178,8 @@ async fn run_agent(
     } else {
         adapters::codex::Auth::Legacy(None)
     };
-    let timeout = spec.timeout_secs(context.settings.run_timeout_seconds as u64);
+    let timeout =
+        (!context.ordinary).then(|| spec.timeout_secs(context.settings.run_timeout_seconds as u64));
     emit_phase(
         state,
         &context.group.id,
@@ -1140,6 +1206,7 @@ async fn run_agent(
         Err(error)
             if spec.builtin_kind() == Some(AdapterKind::Cursor)
                 && session_id.is_some()
+                && !token.load(Ordering::SeqCst)
                 && is_resume_failure(&error) =>
         {
             // Invalid session → clear and retry once without resume.
@@ -1168,7 +1235,7 @@ async fn run_agent(
     };
     hb_stop.store(true, Ordering::Relaxed);
 
-    if persists_session {
+    if persists_session && !token.load(Ordering::SeqCst) {
         if let Some(id) = captured.or(session_id) {
             let conn = open_db(&state.db_path)?;
             conversation::save_session(&conn, &context.run, Some(&id))?;
@@ -1321,7 +1388,7 @@ async fn build_chatbot_rolling_window(
             serde_json::json!({"role":"system","content":"你是会话摘要助手，只输出压缩后的中文摘要正文。"}),
             serde_json::json!({"role":"user","content":prompt}),
         ];
-        let new_summary = match chatbot::run_chatbot_completion(
+        let new_summary = match chatbot::run_chatbot_controlled(
             provider,
             api_url,
             api_key,
@@ -1329,12 +1396,16 @@ async fn build_chatbot_rolling_window(
             256,
             token,
             model,
+            crate::db::is_ordinary_run(&conn, &run.id)?,
         )
         .await
         {
             Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
             _ => extractive_fold_summary(&summary_text, &folded, 600),
         };
+        if token.load(Ordering::SeqCst) {
+            return Err("任务已中断。".into());
+        }
         conversation::save_summary(&conn, run, through, &new_summary)?;
         summary_text = new_summary;
     }
@@ -1384,15 +1455,20 @@ fn append_delta(
     if delta.is_empty() {
         return Ok(());
     }
-    let conn = open_db(&state.db_path)?;
+    let mut db = open_db(&state.db_path)?;
+    let conn = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     let output_id = run
         .output_message_id
         .as_ref()
         .ok_or_else(|| "任务缺少输出消息。".to_string())?;
     let current: String = match conn
         .query_row(
-            "SELECT content FROM messages WHERE id=?1 AND status='streaming'",
-            params![output_id],
+            "SELECT m.content FROM messages m JOIN task_runs t ON t.id=m.parent_run_id
+             AND t.output_message_id=m.id AND t.group_id=m.group_id
+             WHERE m.id=?1 AND t.id=?2 AND m.status='streaming' AND t.status='running'",
+            params![output_id, run.id],
             |r| r.get(0),
         )
         .optional()
@@ -1410,6 +1486,7 @@ fn append_delta(
     let payload =
         serde_json::json!({ "channel": channel, "delta": delta, "replace": replace }).to_string();
     insert_run_event(&conn, &run.id, "delta", &payload)?;
+    conn.commit().map_err(|e| e.to_string())?;
     // Lazy channels stay in DB only; UI fetches on expand (keeps WS/list payloads small).
     let lazy = crate::message_content::is_lazy_channel(channel);
     emit(
@@ -1461,7 +1538,7 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
                 rss_mib: None,
             },
         );
-        if let EventSender::Web(tx) = &state.event_sender {
+        if let Some(tx) = web_sender(state) {
             orchestrator::on_run_terminal(
                 &state.db_path,
                 run_id,
@@ -1528,7 +1605,7 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
             },
         );
         if !is_review {
-            if let EventSender::Web(tx) = &state.event_sender {
+            if let Some(tx) = web_sender(state) {
                 orchestrator::on_run_terminal(
                     &state.db_path,
                     &context.run.id,
@@ -2017,6 +2094,130 @@ mod tests {
         assert!(admin.root_task.contains("second result"));
         assert!(admin.root_task.contains("AgentC"));
         assert!(!admin.root_task.contains("AgentB"));
+    }
+
+    #[test]
+    fn controls_resume_keeps_original_and_partial_output_in_a_new_attempt() {
+        let raw = super::apply_channel_delta("", "thinking", "not-user-output", false);
+        let result = super::apply_channel_delta(&raw, "final", "first-half", false);
+        let (file, state, conn, ctx) = prepared_reply(&result, true);
+        drop(conn);
+        init_db(file.path()).unwrap();
+        let mut conn = open_db(file.path()).unwrap();
+        assert!(crate::groups::queue::snapshot(&conn, "g").unwrap().pending[0].resumable);
+        let next = decide(&mut conn, &ctx.run.id, "resume").unwrap();
+        assert_ne!(next, ctx.run.id);
+        let (id, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(id, next);
+        let resumed = super::get_execution_context(&state, &id).unwrap();
+        assert_eq!(resumed.agent.id, ctx.agent.id);
+        assert!(resumed.root_task.contains("check release"));
+        assert!(resumed.root_task.contains("first-half"));
+        assert!(!resumed.root_task.contains("not-user-output"));
+        assert_eq!(
+            crate::db::get_runs(&conn, "g").unwrap()[0].status,
+            "interrupted"
+        );
+    }
+
+    #[tokio::test]
+    async fn controls_append_runs_before_siblings_and_does_not_publish_partial_work() {
+        let (_file, state, mut conn, ctx) = prepared_reply("first-half\n!review @AgentB", true);
+        for instruction in ["second-half", "last-step"] {
+            crate::db::insert_run_event(
+                &conn,
+                &ctx.run.id,
+                "run_append",
+                &serde_json::json!({"instruction":instruction}).to_string(),
+            )
+            .unwrap();
+        }
+        super::finish_completed(&state, &ctx).await;
+        let runs = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0].status, "completed");
+        let (id, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let follow = super::get_execution_context(&state, &id).unwrap();
+        assert_eq!(follow.agent.id, ctx.agent.id);
+        let root = &follow.root_task;
+        assert!(root.contains("first-half") && root.contains("check release"));
+        assert!(root.find("second-half").unwrap() < root.find("last-step").unwrap());
+        conn.execute(
+            "UPDATE messages SET content='new final' WHERE id=?1",
+            [output],
+        )
+        .unwrap();
+        super::finish_completed(&state, &follow).await;
+        let (id, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let sibling = super::get_execution_context(&state, &id).unwrap();
+        assert_eq!(sibling.agent.id, "b");
+        for text in ["first-half", "second-half", "last-step", "new final"] {
+            assert!(!sibling.prompt.contains(text));
+        }
+    }
+
+    #[tokio::test]
+    async fn controls_continuation_respects_jumps_and_replacement_never_inherits_agent_output() {
+        let (_file, state, mut conn, ctx) = prepared_reply("agent-only-answer", true);
+        let sibling = crate::db::get_runs(&conn, "g").unwrap()[1].id.clone();
+        decide(&mut conn, &sibling, "jump");
+        crate::db::insert_run_event(
+            &conn,
+            &ctx.run.id,
+            "run_append",
+            r#"{"instruction":"user-follow-up"}"#,
+        )
+        .unwrap();
+        super::finish_completed(&state, &ctx).await;
+        let (id, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(sibling, id);
+        let urgent = super::get_execution_context(&state, &id).unwrap();
+        super::finish_completed(&state, &urgent).await;
+        let (follow, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        super::finish_failed(&state, &follow, "error").await;
+        let new = crate::groups::queue_access::act(
+            &mut conn,
+            None,
+            &crate::groups::queue::QueueAction {
+                group_id: "g".into(),
+                action: "retry".into(),
+                run_id: Some(follow),
+                agent_member_id: Some("b".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let (id, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(id, new);
+        let switched = super::get_execution_context(&state, &id).unwrap();
+        assert!(switched.root_task.contains("user-follow-up"));
+        assert!(!switched.prompt.contains("agent-only-answer"));
+    }
+
+    #[test]
+    fn controls_late_output_cannot_change_an_interrupted_task() {
+        let (_file, state, conn, ctx) = prepared_reply("initial", false);
+        conn.execute(
+            "UPDATE task_runs SET status='interrupted',phase='interrupted' WHERE id=?1",
+            [&ctx.run.id],
+        )
+        .unwrap();
+        super::append_delta(&state, &ctx.run, "final", "late", false).unwrap();
+        super::emit_phase(&state, "g", &ctx.run.id, "streaming");
+        assert_eq!(
+            conn.query_row(
+                "SELECT content FROM messages WHERE id=?1",
+                [&ctx.run.output_message_id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "initial"
+        );
+        assert_eq!(
+            crate::db::get_runs(&conn, "g").unwrap()[0].phase.as_deref(),
+            Some("interrupted")
+        );
     }
 
     #[test]

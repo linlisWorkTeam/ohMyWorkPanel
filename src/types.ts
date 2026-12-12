@@ -183,19 +183,38 @@ export interface QueueItem {
   instruction: string;
   error: string | null;
   priority: boolean;
+  resumable?: boolean;
+  appended?: string[];
+}
+
+export interface RunningTask {
+  runId: string;
+  agentMemberId: string;
+  requesterMemberId: string;
+  appended: string[];
+  warningId: string | null;
 }
 
 export interface QueueAction {
   groupId: string;
-  action: "retry" | "skip" | "terminate" | "jump" | "edit" | "cancel" | "reorder" | "clear";
+  action: "retry" | "skip" | "terminate" | "jump" | "edit" | "cancel" | "reorder" | "clear"
+    | "pause" | "resume" | "append" | "continue_waiting";
+  warningId?: string;
   runId?: string;
   instruction?: string;
   agentMemberId?: string;
   order?: string[];
 }
 
+export interface QueueState {
+  pending: QueueItem[];
+  waiting: QueueItem[];
+  running?: RunningTask | null;
+  appendHistory?: Record<string, string[]>;
+}
+
 export interface GroupState {
-  queue?: { pending: QueueItem[]; waiting: QueueItem[] };
+  queue?: QueueState;
   group: Group;
   members: Member[];
   messages: Message[];

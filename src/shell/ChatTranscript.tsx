@@ -2,6 +2,7 @@ import { Fragment, memo, useState, type JSX } from "react";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { MessagePartsBody, TypingIndicator } from "../components/furniture";
 import { PHASE_LABEL, dayLabel, time } from "../components/uiShared";
+import { AppendedInstructions } from "../chat/RunControls";
 import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { hasRenderableContent } from "../chat/messageContent";
@@ -10,6 +11,7 @@ import { parseMarketingMarker } from "../marketing/markers";
 import type { GroupState, Member, TaskRun } from "../types";
 
 export type ChatTranscriptProps = {
+  appendHistory?: Record<string, string[]>;
   handoffs?: GroupState["handoffs"];
   messages: GroupState["messages"];
   members: Member[];
@@ -91,6 +93,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
 }
 
 const TranscriptRow = memo(function TranscriptRow({
+  appendHistory,
   handoffs,
   message,
   members,
@@ -247,6 +250,7 @@ const TranscriptRow = memo(function TranscriptRow({
             </button>
           )}
         </div>
+        {!responding && message.parentRunId && <AppendedInstructions entries={appendHistory?.[message.parentRunId]} />}
         <MessageHandoffs message={message} members={members} handoffs={handoffs} />
         <div className="wp-time">
           {time(message.createdAt)}

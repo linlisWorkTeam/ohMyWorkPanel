@@ -127,10 +127,22 @@ async function mockRoundTrip(token) {
 
 // Fail through the real HTTP adapter on loopback. No API key or provider is needed.
 const requests = [];
+let blocked;
+const seen = new Set();
 const provider = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   requests.push({ path: req.url, body: JSON.parse(body) });
+  const latest = requests.at(-1).body.messages.at(-1).content;
+  const name = ["ci-wait-append", "ci-wait-pause", "ci-wait-stop"].find((key) => latest.includes(key) && !seen.has(key));
+  if (name) {
+    seen.add(name);
+    blocked = { name, response: res, reply: (content) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    } };
+    return;
+  }
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify(requests.length === 1
     ? { error: { message: "ci-failed-once" } }
@@ -166,7 +178,54 @@ async function pauseAndPost(token, mockId) {
   assert.equal(state.queue.pending[0]?.runId, failure);
   assert.deepEqual(state.queue.waiting.map((item) => item.runId), [waiting]);
   const { runIds: [jump] } = await post("@CI Mock urgent", [mockId]);
-  return { failure, waiting, jump };
+  return { failure, waiting, jump, botId: bot.id };
+}
+
+async function runControls(token, botId) {
+  const send = async (name) => {
+    const { runIds: [id], message } = await api("/api/messages", {
+      token, body: { groupId, senderMemberId: "seed-member-owner-root", content: name, mentionMemberIds: [botId] },
+    });
+    await waitForQueue(token, ({ queue }) => queue.running?.runId === id && blocked?.name === name);
+    return { id, message };
+  };
+  const act = (action, runId, extra = {}) => api(group + "/queue", {
+    token, body: { groupId, action, runId, ...extra },
+  });
+  // Hold the HTTP reply until the operation has committed, with no timing race.
+  const first = await send("ci-wait-append");
+  await act("append", first.id, { instruction: "ci-next-input" });
+  assert.deepEqual((await api(group, { token })).queue.running.appended, ["ci-next-input"]);
+  blocked.reply("ci-first-output");
+  const after = await waitForQueue(token, ({ runs }) =>
+    runs.filter((r) => r.rootMessageId === first.message.id && r.status === "completed").length === 2);
+  assert.equal(after.runs.filter((r) => r.rootMessageId === first.message.id).length, 2);
+  assert.deepEqual(after.queue.appendHistory[first.id], ["ci-next-input"]);
+  const prompt = requests.at(-1).body.messages.at(-1).content;
+  for (const part of ["ci-wait-append", "ci-next-input", "ci-first-output"]) assert.ok(prompt.includes(part));
+
+  for (const action of ["pause", "stop"]) {
+    const current = await send("ci-wait-" + action);
+    const closed = once(blocked.response, "close", { signal: AbortSignal.timeout(10000) });
+    if (action === "pause") await act(action, current.id);
+    else await api("/api/runs/" + current.id + "/cancel", { token, body: {} });
+    await closed;
+    const state = await api(group, { token });
+    assert.equal(state.queue.pending[0]?.runId, current.id);
+    const status = state.runs.find((r) => r.id === current.id)?.status;
+    assert.equal(status, action === "pause" ? "interrupted" : "cancelled");
+    if (action === "pause") {
+      assert.ok(state.queue.pending[0].resumable);
+      const next = await act("resume", current.id);
+      assert.notEqual(next, current.id);
+      const result = await waitForQueue(token, ({ runs }) => runs.some((r) => r.id === next && r.status === "completed"));
+      assert.equal(result.runs.find((r) => r.id === current.id).status, "interrupted");
+      assert.match(requests.at(-1).body.messages.at(-1).content, /ci-wait-pause/);
+    } else await act("skip", current.id);
+  }
+  assert.equal(requests.length, 7);
+  assert.ok(requests.every((r) => r.body.model === "deepseek-v4.1-flash"));
+  console.log("Run controls OK: append, follow-up, pause and resume, stop, HTTP disconnect");
 }
 
 async function resumeQueue(token, { failure, waiting, jump }) {
@@ -244,12 +303,14 @@ try {
   await page.getByText(/本地模拟 Agent/).first().waitFor();
   await page.getByRole("group", { name: "交接卡片" }).filter({ hasText: "未交接" }).first().waitFor();
   await resumeQueue(restarted, held);
+  await runControls(restarted, held.botId);
   assert.deepEqual(errors, []);
   assert.ok(assets.has("script") && assets.has("stylesheet"));
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {
     provider.close();
+    provider.closeAllConnections();
     await browser?.close();
   } finally {
     await stop();

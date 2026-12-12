@@ -29,6 +29,36 @@ describe("queue controls", () => {
     expect(view(null, false)).not.toContain("<button");
   });
 
+  it("shows silent-run warnings to the group but restricts controls to the requester and managers", () => {
+    const render = (viewerId: string, manager: boolean) => renderToStaticMarkup(
+      <QueueBoard manager={manager} viewerId={viewerId} members={[]} onAction={async () => {}}
+        queue={{ pending: [], waiting: [], running: {
+          runId: "active", agentMemberId: "bot", requesterMemberId: "alice", appended: ["检查日志"], warningId: "warning",
+        } }}
+      />,
+    );
+    const observer = render("bob", false);
+    expect(observer).toContain("5 分钟");
+    expect(observer).toContain("检查日志");
+    for (const label of ["继续等待", "立即停止", "暂停任务", "追加指令"]) {
+      const action = `>${label}</button>`;
+      expect(observer).not.toContain(action);
+      expect(render("alice", false)).toContain(action);
+      expect(render("owner", true)).toContain(action);
+    }
+  });
+
+  it("requires an explicit choice for resumable interruptions", () => {
+    const html = renderToStaticMarkup(
+      <QueueBoard manager={false} viewerId="alice" members={[]} onAction={async () => {}}
+        queue={{ pending: [{ ...item("paused", "alice"), resumable: true, appended: ["检查日志"] }], waiting: [] }}
+      />,
+    );
+    expect(html).toContain("恢复执行");
+    expect(html).toContain("检查日志");
+    expect(html).not.toContain("直接重试");
+  });
+
   it("gives managers the whole queue and sort controls", () => {
     const manager = view("owner", true);
     for (const label of ["直接重试", "修改指令", "插队", "拖动排序", "上移", "下移", "清空等待队列"]) {

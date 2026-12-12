@@ -4,26 +4,36 @@ import { Badge, ButtonGroup, FormField, Modal, UiButton } from "../components/ui
 import type { GroupState, Member, QueueAction, QueueItem } from "../types";
 import { displayReply, splitReply } from "./chatUi";
 import { canDecide, moveWaiting } from "./queueAccess";
+import { AppendedInstructions, RunControls, runPhase } from "./RunControls";
 import "./queuePanel.css";
 
+export type QueueCommand = Omit<QueueAction, "groupId"> | { action: "stop"; runId: string };
+
 type Props = {
+  state?: GroupState;
   queue: NonNullable<GroupState["queue"]>;
   members: Member[];
   manager: boolean;
   viewerId: string | null;
-  onAction: (action: Omit<QueueAction, "groupId">) => Promise<void>;
+  onAction: (action: QueueCommand) => Promise<void>;
 };
 
 export function QueuePanel(props: Props) {
   const [open, setOpen] = useState(false);
-  const { pending, waiting } = props.queue;
+  const { pending, waiting, running } = props.queue;
+  const agent = props.members.find(member => member.id === running?.agentMemberId);
   return (
     <section className="queue-bar" aria-label="群任务队列">
       <div role="status">
+        {running && <span>{agent?.displayName ?? "Agent"} · {runPhase(running, props.state)} · </span>}
         {pending.length > 0 && <><strong>队列已暂停</strong> · {pending.length} 项待处理 · </>}
         {waiting.length} 项等待执行
       </div>
       <UiButton onClick={() => setOpen(true)}>管理队列</UiButton>
+      {!open && running?.warningId && (
+        <RunControls key={running.runId} task={running} state={props.state} warningOnly
+          allowed={canDecide(running, props.viewerId, props.manager)} onAction={props.onAction} />
+      )}
       {open && createPortal(
         <Modal title="任务队列" onClose={() => setOpen(false)}>
           <QueueBoard {...props} />
@@ -35,7 +45,7 @@ export function QueuePanel(props: Props) {
 
 type Editor = { mode: "append" | "agent" | "edit" | "terminate" | "clear"; runId?: string; value: string };
 
-export function QueueBoard({ queue: { pending, waiting }, members, manager, viewerId, onAction }: Props) {
+export function QueueBoard({ state, queue: { pending, waiting, running }, members, manager, viewerId, onAction }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -73,9 +83,13 @@ export function QueueBoard({ queue: { pending, waiting }, members, manager, view
     if (editor?.runId !== runId) return (
       <ButtonGroup align="start">
         {failed ? <>
-          <UiButton variant="primary" onClick={() => submit({ action: "retry", runId })}>直接重试</UiButton>
-          <UiButton onClick={() => begin("append")}>补充指令后重试</UiButton>
-          <UiButton disabled={!alternatives.length} onClick={() => begin("agent")}>更换 Agent</UiButton>
+          {item.resumable ? (
+            <UiButton variant="primary" onClick={() => submit({ action: "resume", runId })}>恢复执行</UiButton>
+          ) : <>
+            <UiButton variant="primary" onClick={() => submit({ action: "retry", runId })}>直接重试</UiButton>
+            <UiButton onClick={() => begin("append")}>补充指令后重试</UiButton>
+            <UiButton disabled={!alternatives.length} onClick={() => begin("agent")}>更换 Agent</UiButton>
+          </>}
           <UiButton onClick={() => submit({ action: "skip", runId })}>跳过</UiButton>
           <UiButton onClick={() => begin("terminate")}>终止本次需求</UiButton>
         </> : <>
@@ -148,6 +162,8 @@ export function QueueBoard({ queue: { pending, waiting }, members, manager, view
         </div>
         <p>{displayReply(item.instruction, () => undefined)}</p>
         {item.error && <p className="queue-error">{item.error}</p>}
+        {item.resumable && <p>任务已中断。恢复时会保留原记录，新建关联运行并带上原指令和已产生的输出。已写入的文件不会回滚。</p>}
+        <AppendedInstructions entries={item.appended} />
         {controls(item, failed)}
         {manager && !failed && (
           <ButtonGroup align="start">
@@ -163,10 +179,12 @@ export function QueueBoard({ queue: { pending, waiting }, members, manager, view
   return (
     <fieldset disabled={busy} aria-busy={busy} className="queue-board">
       {error && <p className="queue-error" role="alert">{error}</p>}
+      {running && <RunControls key={running.runId} state={state} task={running}
+        allowed={canDecide(running, viewerId, manager)} onAction={onAction} />}
       {!!pending.length && (
         <section aria-label="待处理">
           <h3>待处理 · {pending.length}</h3>
-          <p>处理完所有失败项后恢复普通队列。仍可发送新需求，默认加入等待队列。</p>
+          <p>处理完所有待处理项后恢复普通队列。仍可发送新需求，默认加入等待队列。</p>
           {pending.map((item, i) => row(item, i, true))}
         </section>
       )}

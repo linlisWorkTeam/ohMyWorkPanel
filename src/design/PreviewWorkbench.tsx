@@ -10,6 +10,9 @@ import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsP
 import { DesktopGuide } from "../accounts/desktopSetup";
 import { GuideNextStep } from "../accounts/AgentSetup";
 import { api } from "../api";
+import { LazyChannelPart } from "../components/furniture";
+import { PHASE_LABEL } from "../components/uiShared";
+import { AppendedInstructions } from "../chat/RunControls";
 import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { findMentions } from "../chat/mentions";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
@@ -173,15 +176,19 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const agents = members.filter((m) => m.kind === "agent" || (isGuideGroup && m.kind === "chatbot"));
   const people = members.filter((m) => m.kind === "user" || (!isGuideGroup && m.kind === "chatbot"));
 
+  const executing = current?.queue?.running;
+  const liveOutputId = executing && runs.find(run =>
+    run.id === executing.runId && run.agentMemberId === executing.agentMemberId,
+  )?.outputMessageId;
   const myMessages = useMemo(
     () =>
       messages.filter((message) => {
         const marker = parseMarketingMarker(message.content);
         // 内容管道的内部标记不进入协作流；活动本身在「内容」页查看。
         if (marker) return false;
-        return message.status !== "streaming" || message.senderMemberId === senderMemberId;
+        return message.status !== "streaming" || message.senderMemberId === senderMemberId || message.id === liveOutputId;
       }),
-    [messages, senderMemberId],
+    [messages, senderMemberId, liveOutputId],
   );
 
   useEffect(() => {
@@ -355,6 +362,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </div>
 
           <div id="content">
+            {view !== "chat" && executing?.warningId && queuePanel}
             {view === "chat" ? (
               <>
                 {isGuideGroup && isAdmin && <GuideNextStep onCreate={onCreateGroup} />}
@@ -406,13 +414,16 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                                 </span>
                               </button>
                             )}
+                            {message.hasArtifact && group && (
+                              <LazyChannelPart groupId={group.id} messageId={message.id}
+                                channel="artifact" label="工具日志" streaming={streaming} />
+                            )}
                             <p>{renderContent(displayText || (streaming ? "…" : ""), members)}</p>
                             {streaming && (
                               <div className="runLine">
                                 <span className="dot" />
                                 {run?.status === "queued" ? "排队中" : "运行中"}
-                                {run?.phase && <span>· {run.phase}</span>}
-                                <div className="track"><i /></div>
+                                {run?.phase && <span>· {PHASE_LABEL[run.phase] ?? run.phase}</span>}
                                 {run && (
                                   <button type="button" style={{ color: "var(--dim)", fontSize: 9, marginLeft: "auto" }} onClick={() => setRunView(run)}>
                                     查看详情 ↗
@@ -422,14 +433,22 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                             )}
                             {!streaming && run && (
                               <div className="runLine">
-                                <span className="dot" /> 执行完成
+                                <span className="dot" />
+                                <span>{run.status === "interrupted" ? "已中断" : run.status === "cancelled" ? "已停止" :
+                                  run.status === "failed" ? "失败" : run.status === "changes_requested" ? "需修改" :
+                                  run.status === "awaiting_review" ? "待审阅" : "执行完成"}</span>
                                 <span>·</span> {timeLabel(run.completedAt ?? message.createdAt)}
-                                <span style={{ marginLeft: "auto" }}>
-                                  {run.reviewStatus === "approved" ? "✓ 已审阅" : run.reviewStatus === "pending" ? "等待审阅" : (run.status === "failed" ? "失败" : "已完成")}
-                                </span>
+                                {run.reviewStatus && (
+                                  <span style={{ marginLeft: "auto" }}>
+                                    {run.reviewStatus === "approved" ? "✓ 已审阅" : run.reviewStatus === "pending" ? "等待审阅" : "需修改"}
+                                  </span>
+                                )}
                               </div>
                             )}
                           </div>
+                          {!streaming && message.parentRunId && (
+                            <AppendedInstructions entries={current?.queue?.appendHistory?.[message.parentRunId]} />
+                          )}
                           <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />
                           {!own && !streaming && (
                             <div className="messageTools">

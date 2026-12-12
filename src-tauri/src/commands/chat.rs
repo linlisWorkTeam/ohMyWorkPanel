@@ -100,7 +100,7 @@ pub async fn queue_action(
     app: AppHandle,
 ) -> AppResult<Option<String>> {
     let result = queue_access::act(&mut open_db(&state.db_path)?, None, &input)?;
-    queue_access::refresh(to_scheduler(state.inner(), &app), input.group_id);
+    queue_access::after_action(to_scheduler(state.inner(), &app), input);
     Ok(result)
 }
 

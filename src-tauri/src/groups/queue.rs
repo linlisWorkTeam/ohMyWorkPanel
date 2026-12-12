@@ -10,6 +10,9 @@ use std::collections::HashMap;
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueState {
+    pub running: Option<super::run_control::Running>,
+    #[serde(default)]
+    pub append_history: HashMap<String, Vec<String>>,
     pub pending: Vec<QueueItem>,
     pub waiting: Vec<QueueItem>,
 }
@@ -23,6 +26,8 @@ pub struct QueueItem {
     pub instruction: String,
     pub error: Option<String>,
     pub priority: bool,
+    pub resumable: bool,
+    pub appended: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -34,6 +39,7 @@ pub struct QueueAction {
     pub instruction: Option<String>,
     pub agent_member_id: Option<String>,
     pub order: Option<Vec<String>>,
+    pub warning_id: Option<String>,
 }
 
 // An output is a valid parent link only if its author, message and run
@@ -106,7 +112,28 @@ fn save_order(conn: &Connection, group: &str, items: &[QueueItem]) -> AppResult<
 }
 
 pub(crate) fn snapshot(conn: &Connection, group_id: &str) -> AppResult<QueueState> {
-    load(conn, group_id, true)
+    let mut state = load(conn, group_id, true)?;
+    state.running = super::run_control::running(conn, group_id)?;
+    // Match the task window used in group_state, including retries whose
+    // user message is older than the visible message window.
+    let mut stmt = conn
+        .prepare(
+            "SELECT run_id,json_extract(payload,'$.instruction') FROM run_events
+         WHERE kind='run_append' AND run_id IN (
+           SELECT id FROM task_runs WHERE group_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT ?2
+         ) ORDER BY rowid",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![group_id, db::HOT_RUN_LIMIT], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let (id, note) = row.map_err(|e| e.to_string())?;
+        state.append_history.entry(id).or_default().push(note);
+    }
+    Ok(state)
 }
 
 // Claims run under a write lock. Avoid materializing potentially large replies
@@ -137,7 +164,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
         )
         SELECT t.id,t.agent_member_id,r.sender,t.error_message,t.status='queued',
                CASE WHEN ?2 THEN m.content ELSE '' END,m.parent_run_id IS NOT NULL,
-               CASE WHEN ?2 THEN json_extract(e.payload,'$.instruction') END
+               CASE WHEN ?2 THEN json_extract(e.payload,'$.instruction') END,t.status='interrupted'
         FROM requests r JOIN task_runs t ON t.id=r.id
         JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
         LEFT JOIN marks ON marks.run_id=t.id LEFT JOIN run_events e ON marks.edit=e.rowid
@@ -169,6 +196,8 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                     agent_member_id: r.get(1)?,
                     requester_member_id: r.get(2)?,
                     error: r.get(3)?,
+                    resumable: r.get(8)?,
+                    appended: vec![],
                     instruction,
                 },
             ))
@@ -176,7 +205,10 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
         .map_err(|e| e.to_string())?;
     let mut state = QueueState::default();
     for row in rows {
-        let (queued, item) = row.map_err(|e| e.to_string())?;
+        let (queued, mut item) = row.map_err(|e| e.to_string())?;
+        if with_text && !queued {
+            item.appended = super::run_control::appended(conn, &item.run_id)?;
+        }
         if queued {
             state.waiting.push(item);
         } else {
@@ -346,8 +378,34 @@ fn retry(conn: &Connection, action: &QueueAction, item: &QueueItem) -> AppResult
     } else if let Some(text) = instruction(conn, &item.run_id)? {
         write_instruction(conn, &new_id, &text)?;
     }
-    resolve(conn, &item.run_id, "retry", Some(&new_id))?;
+    if action.action == "resume" {
+        super::continuation::link(conn, &new_id, "resume")?;
+    }
+    resolve(conn, &item.run_id, &action.action, Some(&new_id))?;
     Ok(new_id)
+}
+
+// The continuation follows manual jumps and precedes ordinary work.
+// Preserve any per-run edit without changing the original shared message.
+pub(super) fn place_followup(
+    conn: &Connection,
+    group: &str,
+    old: &str,
+    new: String,
+) -> AppResult<()> {
+    if let Some(text) = instruction(conn, old)? {
+        write_instruction(conn, &new, &text)?;
+    }
+    let mut state = load(conn, group, false)?;
+    let index = state
+        .waiting
+        .iter()
+        .position(|item| item.run_id == new)
+        .ok_or("找不到接续任务。")?;
+    let item = state.waiting.remove(index);
+    let pos = state.waiting.iter().take_while(|i| i.priority).count();
+    state.waiting.insert(pos, item);
+    save_order(conn, group, &state.waiting)
 }
 
 fn reorder(waiting: &mut [QueueItem], order: &[String]) -> AppResult<()> {
@@ -378,17 +436,28 @@ fn reorder(waiting: &mut [QueueItem], order: &[String]) -> AppResult<()> {
 /// Validate state again here, before allowing a stale request to change a run.
 pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option<String>> {
     let group = &action.group_id;
-    let mut state = load(conn, group, action.action == "retry")?;
+    let mut state = load(
+        conn,
+        group,
+        matches!(action.action.as_str(), "retry" | "resume"),
+    )?;
     let id = action.run_id.as_deref().unwrap_or_default();
     let mut created = None;
     match action.action.as_str() {
-        "retry" | "skip" | "terminate" => {
+        "retry" | "resume" | "skip" | "terminate" => {
             let item = state
                 .pending
                 .iter()
                 .find(|r| r.run_id == id)
                 .ok_or("该任务不在本群待决队列中。")?;
             match action.action.as_str() {
+                "resume"
+                    if !item.resumable
+                        || action.agent_member_id.is_some()
+                        || action.instruction.is_some() =>
+                {
+                    return Err("仅能由原 Agent 恢复中断任务。".into());
+                }
                 "skip" => resolve(conn, id, "skip", None)?,
                 "terminate" => terminate(conn, group, id, &state)?,
                 _ => {
