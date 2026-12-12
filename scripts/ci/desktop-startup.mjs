@@ -30,6 +30,8 @@ try {
   let availableRoles = roles;
   const createdGroups = [];
   const createdStates = new Map();
+  let reopenedProject;
+  const projectRequests = [];
   let failProbe = false;
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => {
@@ -102,6 +104,7 @@ try {
           guideAccess: codexKeySet || confirmedClis.length ? "project" : botConfigured ? "chat" : "empty",
         };
       case "bootstrap":
+        if (reopenedProject) return { groups: [reopenedProject.group, createdStates.get("group-1").group] };
         // Resuming setup after creating a chat must still open the tutorial first.
         if (codexKeySet && state.guideAccess) {
           return { groups: [{ ...group, id: "other", name: "已有聊天群", isSystem: false }, group] };
@@ -134,6 +137,14 @@ try {
         };
       }
       case "send_message":
+        if (reopenedProject) {
+          projectRequests.push(args);
+          createdStates.get(args.groupId).messages.push({
+            id: "request-" + projectRequests.length, senderMemberId: args.senderMemberId,
+            groupId: args.groupId, content: args.content, createdAt: projectRequests.length + 1, status: "completed",
+          });
+          return;
+        }
         assert.deepEqual(args.mentionMemberIds, ["responder"]);
         assert.equal(args.senderMemberId, "owner");
         assert.equal(args.groupId, group.id);
@@ -439,12 +450,123 @@ try {
   assert.equal(createdGroups[2].presetRoles, undefined);
   assert.equal(calls.filter(name => name === "send_message").length, sent);
 
+  // BR-034–BR-050: use a completed reply fixture without running any Agent.
+  state = { step: "ready", username: null };
+  reopenedProject = createdStates.get("group-2");
+  const sourceId = "source-reply-42";
+  const destination = createdStates.get("group-1");
+  // Hold the next real IPC response in the renderer. Release explicitly instead of timing the network.
+  const holdNextGroupState = (id) => page.evaluate(groupId => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    tauri.invoke = async (name, args) => {
+      if (name !== "get_group_state" || args.groupId !== groupId) return invoke(name, args);
+      tauri.invoke = invoke;
+      const response = await invoke(name, args);
+      return new Promise(resolve => {
+        window.releaseGroupState = () => {
+          delete window.releaseGroupState;
+          resolve(response);
+        };
+      });
+    };
+  }, id);
+  const waitForHeldState = () => page.waitForFunction(() => typeof window.releaseGroupState === "function");
+  const releaseGroupState = () => page.evaluate(async () => {
+    window.releaseGroupState();
+    // Allow the resumed invoke and React commit to run before inspecting the selected group.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  for (const legacy of [false, true]) {
+    reopenedProject.messages = [{
+      id: sourceId, groupId: reopenedProject.group.id, senderMemberId: "Codex",
+      content: "已核对 @Codex 的结果", createdAt: 1, status: "completed",
+    }];
+    const start = projectRequests.length;
+    await page.setViewportSize(legacy ? { width: 1800, height: 980 } : { width: 390, height: 740 });
+    await page.goto("http://desktop.test/" + (legacy ? "?design=legacy" : ""));
+    const composer = legacy ? page.locator(".wp-composer textarea") : draft;
+    const bubbles = page.locator(legacy ? ".wp-bub" : ".bubble");
+    await bubbles.filter({ hasText: "已核对" }).waitFor();
+    const sendProject = async (text, expected) => {
+      await composer.fill(text);
+      await composer.press("Enter");
+      await bubbles.filter({ hasText: expected }).waitFor();
+      await page.waitForFunction(() => document.querySelector(".wp-composer textarea, .composer textarea")?.value === "");
+    };
+    await sendProject("@Codex @Claude Code @Codex 请检查", "请检查");
+    assert.deepEqual(projectRequests[start].mentionMemberIds, ["Codex", "Claude Code"]);
+    assert.equal(projectRequests[start].content, "@Codex @Claude Code @Codex 请检查");
+    const reply = button("引用回复");
+    await reply.click();
+    if (!legacy) {
+      for (const action of [reply, button("取消引用")]) {
+        const bounds = await action.boundingBox();
+        assert.ok(bounds && bounds.height >= 44 && bounds.width >= 44 && bounds.x >= 0 && bounds.x + bounds.width <= 390,
+          `Reply controls must fit a phone and provide 44px touch targets, got ${JSON.stringify(bounds)}`);
+      }
+    }
+    await button("取消引用").click();
+    await sendProject("单独提问", "单独提问");
+    assert.deepEqual(projectRequests[start + 1].mentionMemberIds, []);
+    assert.equal(projectRequests[start + 1].content, "单独提问");
+    await reply.click();
+    await button("取消引用").waitFor();
+    await sendProject("@Claude Code 继续", "引用 Codex 的消息");
+    assert.deepEqual(projectRequests[start + 2].mentionMemberIds, ["Claude Code"]);
+    assert.equal(projectRequests[start + 2].content, `[引用消息 ${sourceId}]\n@Claude Code 继续`);
+    assert.ok(!(await page.locator("body").innerText()).includes(sourceId));
+    await button("取消引用").waitFor({ state: "hidden" });
+    await sendProject("@Claude Code 新任务", "新任务");
+    assert.equal(projectRequests[start + 3].content, "@Claude Code 新任务");
+    assert.equal(projectRequests.length, start + 4);
+
+    // A click changes the intended destination immediately, before B has loaded.
+    await page.setViewportSize({ width: 1800, height: 980 });
+    destination.messages = [{
+      id: "destination-source", groupId: destination.group.id, senderMemberId: "Codex",
+      content: "目标群已加载", createdAt: 1, status: "completed",
+    }];
+    const groupButton = (name) => page.locator(legacy ? ".group-item" : "button.group").filter({ hasText: name });
+    const inDestination = bubbles.filter({ hasText: "目标群已加载" });
+    const sendButton = page.locator(legacy ? ".send-btn" : ".composer .send");
+    await holdNextGroupState(destination.group.id);
+    await groupButton(destination.group.name).click();
+    await waitForHeldState();
+    assert.ok(await composer.isHidden() || await composer.isDisabled(),
+      "Group switch: the previous group's editor still accepts input while B is loading");
+    assert.ok(await sendButton.isHidden() || await sendButton.isDisabled(),
+      "Group switch: sending to the previous group is still enabled while B is loading");
+    assert.equal(projectRequests.length, start + 4);
+    await releaseGroupState();
+    await inDestination.waitFor();
+    await sendProject("只发给目标群", "只发给目标群");
+    assert.equal(projectRequests[start + 4].groupId, destination.group.id);
+
+    // A refresh after a legitimate send in A can finish after the user has already opened B.
+    await groupButton(reopenedProject.group.name).click();
+    await bubbles.filter({ hasText: "已核对" }).waitFor();
+    await holdNextGroupState(reopenedProject.group.id);
+    await composer.fill("源群刷新中");
+    await composer.press("Enter");
+    await waitForHeldState();
+    assert.equal(projectRequests[start + 5].groupId, reopenedProject.group.id);
+    await groupButton(destination.group.name).click();
+    await inDestination.waitFor();
+    await releaseGroupState();
+    assert.ok(await inDestination.isVisible(), "Group switch: late response from A replaced B");
+    await sendProject("目标群后续消息", "目标群后续消息");
+    assert.equal(projectRequests[start + 6].groupId, destination.group.id);
+    assert.equal(projectRequests.length, start + 7);
+  }
+  reopenedProject = undefined;
+
   // Legacy installations return no guideAccess and must bypass the new empty state.
   state = { step: "ready", username: null };
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes in both layouts");
 } finally {
   await browser.close();
 }

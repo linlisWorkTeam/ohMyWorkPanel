@@ -121,7 +121,10 @@ fn create_with(
             team::copy_desktop_config(&tx, &role.adapter, &member_id).map_err(Storage)?;
         }
     }
-    db::ensure_minimal_bootstrap_dsh(&tx, &group_id, kind).map_err(Storage)?;
+    // Guided desktop teams show only the user's selections. The locked
+    // governance account remains in the database, outside the chat roster.
+    let guided = web_user.is_none() && super::guide::access(&tx).map_err(Storage)?.is_some();
+    db::ensure_minimal_bootstrap_dsh(&tx, &group_id, kind, guided).map_err(Storage)?;
     let state = db::group_state(&tx, &group_id).map_err(Storage)?;
     tx.commit()?;
     Ok(state)
@@ -156,9 +159,69 @@ mod tests {
     }
 
     #[test]
+    fn guided_desktop_restart_keeps_only_selected_agents_in_the_roster() {
+        use crate::accounts::desktop;
+        use crate::groups::guide;
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        desktop::initialize(file.path()).unwrap();
+        let mut conn = db::open_db(file.path()).unwrap();
+        desktop::create_admin(&mut conn, "alice", "test-local-passphrase").unwrap();
+        let installed = ["codex".to_string(), "dsh".to_string()];
+        for cli in &installed {
+            guide::set_confirmed(&mut conn, cli, true, &installed).unwrap();
+        }
+        desktop::finish_with(&conn, &installed).unwrap();
+        let created =
+            create_with(&mut conn, project(dir.path(), &["Codex"]), None, catalog).unwrap();
+        drop(conn);
+
+        desktop::initialize(file.path()).unwrap();
+        let conn = db::open_db(file.path()).unwrap();
+        let group_id = &created.group.id;
+        let reopened = db::group_state(&conn, group_id).unwrap();
+        for state in [&reopened, &created] {
+            let team: Vec<_> = state.members.iter().filter(|m| m.kind == "agent").collect();
+            assert_eq!(
+                team.iter()
+                    .map(|m| m.display_name.as_str())
+                    .collect::<Vec<_>>(),
+                ["Codex"]
+            );
+            assert_eq!(state.group.admin_member_id.as_ref(), Some(&team[0].id));
+        }
+        let bootstrap: String = conn
+            .query_row(
+                "SELECT m.id FROM members m JOIN agent_profiles p ON p.member_id=m.id
+                 WHERE m.group_id=?1 AND m.roster_hidden=1 AND m.is_active=1
+                   AND p.system_locked=1 AND p.adapter='dsh'",
+                [group_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!db::member_is_default_responder_candidate(&conn, group_id, &bootstrap).unwrap());
+        assert!(db::resolve_target_agent_ids(
+            &conn,
+            group_id,
+            created.group.admin_member_id.as_deref(),
+            &[bootstrap],
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    #[test]
     fn projects_share_a_directory_but_keep_separate_teams_and_order_after_reopen() {
         let (file, mut conn) = setup();
         let dir = tempfile::tempdir().unwrap();
+        let legacy = create_with(
+            &mut conn,
+            project(dir.path(), &["OpenCode", "Codex"]),
+            None,
+            catalog,
+        )
+        .unwrap();
         db::set_setting_str(&conn, "desktop_guide_access", "project").unwrap();
         db::set_member_model(&conn, "seed-member-codex", Some("test-model")).unwrap();
         let first = create_with(
@@ -178,9 +241,10 @@ mod tests {
         assert_ne!(first.group.id, second.group.id);
         drop(conn);
         let conn = db::open_db(file.path()).unwrap();
-        for (id, expected, model) in [
-            (first.group.id, ["OpenCode", "Codex"], Some("test-model")),
-            (second.group.id, ["Codex", "Claude Code"], None),
+        for (id, expected, model, visible_bootstrap) in [
+            (legacy.group.id, ["OpenCode", "Codex"], None, 1),
+            (first.group.id, ["OpenCode", "Codex"], Some("test-model"), 0),
+            (second.group.id, ["Codex", "Claude Code"], None, 1),
         ] {
             let state = db::group_state(&conn, &id).unwrap();
             assert_eq!(state.group.group_kind, "project");
@@ -207,7 +271,10 @@ mod tests {
             );
             let codex = team.iter().find(|m| m.display_name == "Codex").unwrap();
             assert_eq!(codex.model.as_deref(), model);
-            assert_eq!(state.members.iter().filter(|m| m.system_locked).count(), 1);
+            assert_eq!(
+                state.members.iter().filter(|m| m.system_locked).count(),
+                visible_bootstrap
+            );
         }
     }
 

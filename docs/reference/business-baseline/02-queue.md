@@ -31,10 +31,10 @@
 
 | 规则 | 业务要求 | 核对结果 | 现状与源码位置 |
 | --- | --- | --- | --- |
-| <a id="br-071"></a>BR-071 | 〔推导〕插队不打断当前执行。 | 部分实现 | 普通入队不抢占，缺插队操作。 [scheduler.rs L115](../../../src-tauri/src/scheduler.rs#L115) |
+| <a id="br-071"></a>BR-071 | 手动插队优先于自动返工，二者均不打断当前执行。 | 部分实现 | 普通入队不抢占，缺插队操作。 [scheduler.rs L115](../../../src-tauri/src/scheduler.rs#L115) |
 | <a id="br-072"></a>BR-072 | 插队项成为下一项。 | 未实现 | 无手动优先序。 [scheduler.rs L142](../../../src-tauri/src/scheduler.rs#L142) |
 | <a id="br-073"></a>BR-073 | 暂停时插队项立即执行。 | 未实现 | 无暂停期间的单项放行。 [scheduler.rs L166](../../../src-tauri/src/scheduler.rs#L166) |
-| <a id="br-074"></a>BR-074 | 〔待定〕插队成功后恢复整个队列。 | 未实现 | 未区分插队任务。原失败项如何处理仍待确定。 [scheduler.rs L567](../../../src-tauri/src/scheduler.rs#L567) |
+| <a id="br-074"></a>BR-074 | 暂停中插队成功后保留原失败记录，继续等待决策，不自动重试或放行后续项。 | 未实现 | 未区分插队任务。 [scheduler.rs L567](../../../src-tauri/src/scheduler.rs#L567) |
 | <a id="br-075"></a>BR-075 | 支持拖动重排等待项。 | 未实现 | 按创建时间选取。 [scheduler.rs L142](../../../src-tauri/src/scheduler.rs#L142) |
 | <a id="br-076"></a>BR-076 | 可以取消单个等待任务。 | 已实现 | 取消覆盖 queued。 [db.rs L1898](../../../src-tauri/src/db.rs#L1898) · [chat.rs L209](../../../src-tauri/src/commands/chat.rs#L209) |
 | <a id="br-077"></a>BR-077 | 支持修改等待任务指令。 | 未实现 | 缺少排队指令更新路径。 [db.rs L1863](../../../src-tauri/src/db.rs#L1863) |

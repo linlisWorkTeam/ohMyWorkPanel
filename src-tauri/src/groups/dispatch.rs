@@ -1,0 +1,313 @@
+//! A user message and all of its queue entries have one commit point.
+//! Only after commit may a transport notify clients or wake the scheduler.
+use crate::db;
+use crate::models::{Message, SendResult};
+use crate::{release_drain, workflow};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+
+#[derive(Debug)]
+pub(crate) enum SendError {
+    Invalid(String),
+    Denied(String),
+    Missing(String),
+    Storage(String),
+}
+
+impl From<rusqlite::Error> for SendError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Dispatch {
+    pub result: SendResult,
+    pub slash_reply_id: Option<String>,
+    pub drain_active: bool,
+}
+
+fn insert_message(
+    tx: &Transaction<'_>,
+    group_id: &str,
+    sender: &str,
+    content: String,
+) -> Result<Message, SendError> {
+    let message = Message {
+        id: db::id(),
+        group_id: group_id.to_string(),
+        sender_member_id: sender.to_string(),
+        parent_run_id: None,
+        content,
+        status: "completed".into(),
+        created_at: db::now(),
+        has_thinking: false,
+        has_artifact: false,
+    };
+    tx.execute(
+        "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
+         VALUES(?1,?2,?3,NULL,?4,?5,?6)",
+        params![
+            message.id,
+            group_id,
+            sender,
+            message.content,
+            message.status,
+            message.created_at
+        ],
+    )?;
+    Ok(message)
+}
+
+pub(crate) fn send(
+    conn: &mut Connection,
+    group_id: &str,
+    sender: &str,
+    content: String,
+    mentions: &[String],
+    web_user: Option<&str>,
+) -> Result<Dispatch, SendError> {
+    use SendError::{Denied, Invalid, Missing, Storage};
+    if content.trim().is_empty() {
+        return Err(Invalid("消息不能为空。".into()));
+    }
+    // Serialize writers before reading membership, the default responder or
+    // queue state. Concurrent messages can never interleave their run rows.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if let Some(user) = web_user {
+        db::require_group_access(&tx, user, group_id).map_err(Denied)?;
+    }
+    let (sender_kind, auth_user): (String, Option<String>) = tx
+        .query_row(
+            "SELECT kind,auth_user_id FROM members WHERE id=?1 AND group_id=?2 AND is_active=1",
+            params![sender, group_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| Denied("发送者不属于该群或已被移除。".into()))?;
+    if let Some(user) = web_user {
+        if auth_user.as_deref() != Some(user) && !db::is_admin_user(&tx, user).map_err(Storage)? {
+            return Err(Denied("只能以本人成员身份发言".into()));
+        }
+    }
+    let group = db::get_group(&tx, group_id).map_err(Missing)?;
+    let message = insert_message(&tx, group_id, sender, content)?;
+    for mentioned in mentions {
+        tx.execute(
+            "INSERT INTO mentions(message_id,member_id)
+             SELECT ?1,id FROM members WHERE id=?2 AND group_id=?3
+             ON CONFLICT(message_id,member_id) DO NOTHING",
+            params![message.id, mentioned, group_id],
+        )?;
+    }
+
+    let drain_active = release_drain::is_enabled(&tx).map_err(Storage)?;
+    let mut slash_reply_id = None;
+    let mut run_ids = Vec::new();
+    let admin = group.admin_member_id.as_deref();
+    if let Some(text) = workflow::try_slash_command(
+        &tx,
+        group_id,
+        &group.group_kind,
+        &sender_kind,
+        &message.content,
+    )
+    .map_err(Storage)?
+    {
+        slash_reply_id = Some(insert_message(&tx, group_id, admin.unwrap_or(sender), text)?.id);
+    } else if !drain_active {
+        // Keep the original mentions. Explicit mentions of only humans (or
+        // inactive members) must not fall back to the administrator.
+        let targets =
+            db::resolve_target_agent_ids(&tx, group_id, admin, mentions).map_err(Storage)?;
+        for agent_id in targets {
+            if workflow::ask_allows_agent_run(&tx, group_id, sender, &agent_id, mentions, false)
+                .map_err(Storage)?
+            {
+                run_ids.push(
+                    db::create_task_run(&tx, group_id, &message.id, &agent_id, None, 0)
+                        .map_err(Storage)?,
+                );
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(Dispatch {
+        result: SendResult { message, run_ids },
+        slash_reply_id,
+        drain_active,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> (tempfile::NamedTempFile, Connection) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        db::init_db(file.path()).unwrap();
+        let conn = db::open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at)
+             VALUES ('g','Group','','owner','codex',1);
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
+             VALUES ('owner','g','user','Owner','#000','',1,1),
+                    ('guest','g','user','Guest','#000','',1,2),
+                    ('codex','g','agent','Codex','#000','',1,3),
+                    ('claude','g','agent','Claude Code','#000','',1,4),
+                    ('removed','g','agent','Removed','#000','',0,5);
+             INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+             VALUES ('codex','codex','ready',1), ('claude','claude-code','ready',1);",
+        ).unwrap();
+        (file, conn)
+    }
+
+    fn post(conn: &mut Connection, sender: &str, text: &str, mentions: &[&str]) -> Dispatch {
+        let ids: Vec<_> = mentions.iter().map(|id| id.to_string()).collect();
+        send(conn, "g", sender, text.into(), &ids, None).unwrap()
+    }
+
+    fn queued(conn: &Connection, message: &Message) -> Vec<String> {
+        conn.prepare(
+            "SELECT agent_member_id FROM task_runs
+             WHERE root_message_id=?1 AND status='queued' AND parent_run_id IS NULL ORDER BY rowid",
+        )
+        .unwrap()
+        .query_map([&message.id], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    }
+
+    #[test]
+    fn explicit_targets_preserve_first_mention_order_and_never_fall_back() {
+        let (_file, mut conn) = setup();
+        for (ids, expected, mention_count) in [
+            (&[][..], &["codex"][..], 0),
+            (&["claude"], &["claude"], 1),
+            (&["guest"], &[], 1),
+            (&["removed", "seed-member-codex"], &[], 1),
+            (
+                &["claude", "guest", "codex", "claude"],
+                &["claude", "codex"],
+                3,
+            ),
+        ] {
+            let sent = post(&mut conn, "owner", "request", ids);
+            assert_eq!(queued(&conn, &sent.result.message), expected);
+            assert_eq!(sent.result.run_ids.len(), expected.len());
+            let mentions: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM mentions WHERE message_id=?1",
+                    [&sent.result.message.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(mentions, mention_count);
+        }
+    }
+
+    #[test]
+    fn simultaneous_senders_commit_whole_batches_in_message_order() {
+        let (file, conn) = setup();
+        let barrier = std::sync::Barrier::new(2);
+        let mut writers = [
+            db::open_db(file.path()).unwrap(),
+            db::open_db(file.path()).unwrap(),
+        ];
+        std::thread::scope(|scope| {
+            for (writer, sender) in writers.iter_mut().zip(["owner", "guest"]) {
+                let start = &barrier;
+                scope.spawn(move || {
+                    start.wait();
+                    let sent = post(writer, sender, "work", &["claude", "codex"]);
+                    assert_eq!(sent.result.run_ids.len(), 2);
+                });
+            }
+        });
+        let rows: Vec<(String, String)> = conn.prepare(
+            "SELECT m.sender_member_id,r.agent_member_id FROM task_runs r JOIN messages m ON m.id=r.root_message_id ORDER BY r.rowid",
+        ).unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+            .collect::<rusqlite::Result<_>>().unwrap();
+        let senders: Vec<String> = conn
+            .prepare("SELECT sender_member_id FROM messages WHERE group_id='g' ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(senders.len(), 2);
+        assert_ne!(senders[0], senders[1]);
+        assert_eq!(
+            rows,
+            vec![
+                (senders[0].clone(), "claude".into()),
+                (senders[0].clone(), "codex".into()),
+                (senders[1].clone(), "claude".into()),
+                (senders[1].clone(), "codex".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn mention_failure_rolls_back_the_message_without_poisoning_next_send() {
+        let (_file, mut conn) = setup();
+        conn.execute_batch(
+            "CREATE TRIGGER broken_mention BEFORE INSERT ON mentions WHEN NEW.member_id='claude'
+             BEGIN SELECT RAISE(ABORT,'test mention failed'); END;",
+        )
+        .unwrap();
+        let failed = send(
+            &mut conn,
+            "g",
+            "owner",
+            "fail".into(),
+            &["codex".into(), "claude".into()],
+            None,
+        );
+        assert!(matches!(failed,Err(SendError::Storage(e)) if e.contains("test mention failed")));
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+        let sent = post(&mut conn, "owner", "next", &["codex"]);
+        assert_eq!(queued(&conn, &sent.result.message), ["codex"]);
+    }
+
+    #[test]
+    fn ask_drain_and_slash_keep_messages_but_gate_dispatch() {
+        let (_file, mut conn) = setup();
+        workflow::ensure_workflow_tables(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO project_versions(id,group_id,name,kind,status,requester_member_id,created_at,updated_at)
+             VALUES('v','g','Version','virtual','asking','owner',1,1)",
+        ).unwrap();
+        assert!(post(&mut conn, "guest", "chatter", &[])
+            .result
+            .run_ids
+            .is_empty());
+        assert_eq!(
+            post(&mut conn, "guest", "@Codex", &["codex"])
+                .result
+                .run_ids
+                .len(),
+            1
+        );
+        assert_eq!(
+            post(&mut conn, "owner", "answer", &[]).result.run_ids.len(),
+            1
+        );
+        let slash = post(&mut conn, "owner", "/board", &["claude"]);
+        assert!(slash.slash_reply_id.is_some() && slash.result.run_ids.is_empty());
+        release_drain::set_enabled(&conn, true).unwrap();
+        let paused = post(&mut conn, "owner", "during release", &["claude"]);
+        assert!(paused.drain_active && paused.result.run_ids.is_empty());
+        let stored: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE group_id='g'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, 6);
+    }
+}

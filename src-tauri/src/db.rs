@@ -578,6 +578,7 @@ pub fn ensure_minimal_bootstrap_dsh(
     connection: &Connection,
     group_id: &str,
     group_kind: &str,
+    roster_hidden: bool,
 ) -> AppResult<()> {
     if group_kind == "chat" {
         return Ok(());
@@ -587,9 +588,9 @@ pub fn ensure_minimal_bootstrap_dsh(
     let ts = now();
     connection
         .execute(
-            "INSERT OR IGNORE INTO members(id, group_id, kind, display_name, avatar_color, role_description, is_active, created_at)
-             VALUES(?1, ?2, 'agent', ?3, '#6d28d9', '极简 DSH 自举引导器（不可修改；仅组内 dsh 执行，无面板写回权）', 1, ?4)",
-            params![&member_id, group_id, display, ts],
+            "INSERT OR IGNORE INTO members(id, group_id, kind, display_name, avatar_color, role_description, is_active, created_at, roster_hidden)
+             VALUES(?1, ?2, 'agent', ?3, '#6d28d9', '极简 DSH 自举引导器（不可修改；仅组内 dsh 执行，无面板写回权）', 1, ?4, ?5)",
+            params![&member_id, group_id, display, ts, roster_hidden],
         )
         .map_err(|e| e.to_string())?;
     connection
@@ -1749,10 +1750,10 @@ pub fn get_runs_recent(
     let mut stmt = connection
         .prepare(
             "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM (
-               SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at
+               SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at,rowid AS queued_order
                FROM task_runs WHERE group_id=?1
-               ORDER BY created_at DESC, id DESC LIMIT ?2
-             ) ORDER BY created_at ASC, id ASC",
+               ORDER BY created_at DESC, queued_order DESC LIMIT ?2
+             ) ORDER BY created_at ASC, queued_order ASC",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -1915,36 +1916,31 @@ pub struct CancelRunInfo {
 /// 取消任务（仅 queued/running 生效）：标 cancelled + 流式输出消息标 cancelled。
 /// 返回 None 表示任务不存在或不在可取消状态；Some 供 transport 发事件。
 pub fn cancel_run(conn: &Connection, run_id: &str) -> AppResult<Option<CancelRunInfo>> {
-    let run: Option<TaskRun> = conn
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let info = tx
         .query_row(
-            &format!("{} WHERE id=?1", RUN_SELECT),
-            params![run_id],
-            run_from_row,
+            "UPDATE task_runs SET status='cancelled',completed_at=?1
+             WHERE id=?2 AND status IN ('queued','running')
+             RETURNING group_id,output_message_id",
+            params![now(), run_id],
+            |row| {
+                Ok(CancelRunInfo {
+                    group_id: row.get(0)?,
+                    output_message_id: row.get(1)?,
+                })
+            },
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    let Some(run) = run else {
-        return Ok(None);
-    };
-    if !matches!(run.status.as_str(), "queued" | "running") {
-        return Ok(None);
-    }
-    conn.execute(
-        "UPDATE task_runs SET status='cancelled',completed_at=?1 WHERE id=?2",
-        params![now(), run_id],
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(message_id) = &run.output_message_id {
-        conn.execute(
+    if let Some(message_id) = info.as_ref().and_then(|r| r.output_message_id.as_ref()) {
+        tx.execute(
             "UPDATE messages SET status='cancelled' WHERE id=?1 AND status='streaming'",
             params![message_id],
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(Some(CancelRunInfo {
-        group_id: run.group_id,
-        output_message_id: run.output_message_id,
-    }))
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(info)
 }
 
 /// 重试任务：以原 root/agent 建新 run。返回 (new_id, group_id)；None 表示原任务不存在。
@@ -1983,22 +1979,15 @@ pub fn active_agent_ids(
         if !unique.insert(member_id.clone()) {
             continue;
         }
-        let kind = conn
-            .query_row(
-                "SELECT kind || ':' || is_active FROM members WHERE id=?1 AND group_id=?2",
-                params![member_id, group_id],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if matches!(kind.as_deref(), Some("agent:1") | Some("chatbot:1")) {
+        if member_is_default_responder_candidate(conn, group_id, member_id)? {
             agents.push(member_id.clone());
         }
     }
     Ok(agents)
 }
 
-/// Default responder (group admin) may be an active agent or chatbot.
+/// Only visible, active agents and chatbots can receive ordinary messages,
+/// whether addressed explicitly or through the group administrator.
 pub fn member_is_default_responder_candidate(
     conn: &Connection,
     group_id: &str,
@@ -2006,7 +1995,8 @@ pub fn member_is_default_responder_candidate(
 ) -> AppResult<bool> {
     let kind: Option<String> = conn
         .query_row(
-            "SELECT kind FROM members WHERE id=?1 AND group_id=?2 AND is_active=1",
+            "SELECT kind FROM members WHERE id=?1 AND group_id=?2 AND is_active=1
+               AND COALESCE(roster_hidden,0)=0",
             params![member_id, group_id],
             |r| r.get(0),
         )

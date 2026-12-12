@@ -283,12 +283,27 @@ Brand / Channel config：
     ))
 }
 
-pub fn expand_internal_prompt(conn: &Connection, root_message: &str) -> Option<String> {
+pub fn expand_internal_prompt(
+    conn: &Connection,
+    run: &crate::models::TaskRun,
+    root_message: &str,
+) -> Option<String> {
     let (campaign_id, stage) = parse_internal_marker(root_message)?;
-    let campaign = get_campaign(conn, campaign_id).ok()?;
-    match stage {
-        "planning" => Some(planner_prompt(&campaign)),
-        "writing" | "revising" => writer_prompt(&campaign).ok(),
+    // Anyone can type a marker. Only the registered run receives the snapshot.
+    let (campaign, registered) = find_by_run(conn, &run.id).ok()??;
+    if campaign.id != campaign_id
+        || campaign.group_id != run.group_id
+        || campaign.status != registered
+    {
+        return None;
+    }
+    match (registered.as_str(), stage) {
+        ("planning", "planning") if campaign.planner_agent_id == run.agent_member_id => {
+            Some(planner_prompt(&campaign))
+        }
+        ("writing", "writing" | "revising") if campaign.writer_agent_id == run.agent_member_id => {
+            writer_prompt(&campaign).ok()
+        }
         _ => None,
     }
 }

@@ -1,14 +1,16 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api, getAuthToken, onUnauthorized, requiresAuth, setAuthToken } from "./api";
 import {
   BOTTOM_THRESHOLD_PX,
-  extractReplyPreview,
   firstUnreadIndex,
   formatQuotePrefix,
   isNearBottom,
+  messagesForDisplay,
+  type ReplyQuote,
 } from "./chat/chatUi";
+import "./chat/replies.css";
 import { DesktopGuide, DesktopUsername } from "./accounts/desktopSetup";
 import { GuideNextStep } from "./accounts/AgentSetup";
 import { bootSession } from "./shell/bootSession";
@@ -204,7 +206,12 @@ export function App() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [detailInner, setDetailInner] = useState<"home" | "experiences" | "logs">("home");
-  const [quote, setQuote] = useState<{ author: string; excerpt: string } | null>(null);
+  const [quote, setQuote] = useState<ReplyQuote | null>(null);
+  useEffect(() => setQuote(null), [current?.group.id]);
+  const allMessages = useMemo(
+    () => messagesForDisplay(current?.messages ?? [], current?.members ?? []),
+    [current?.messages, current?.members],
+  );
   const [dock, setDock] = useState<DockGeom>(() => readDockGeom());
   const unreadJumpRef = useRef(0);
   const [mainView, setMainView] = useState<string>("chat");
@@ -324,7 +331,9 @@ export function App() {
   const loadingOlderRef = useRef(false);
   const closeMembers = useCallback(() => setShowMembers(false), []);
   const frame = useAppFrame({ rightOpen: showMembers, onRightClose: closeMembers });
-  currentGroupIdRef.current = current?.group.id;
+  // The selection changes before markGroupRead/getGroupState resolve. A late
+  // response must not switch the composer back, even after A → B → A.
+  const selectionVersion = useRef(0);
 
   // P1: composer 草稿按群持久化（localStorage；草稿/几何不进 DB）
   useComposerDraft(current?.group.id, composer, setComposer);
@@ -346,8 +355,10 @@ export function App() {
   };
 
   const refresh = async (groupId: string | null | undefined = current?.group.id) => {
-    if (!groupId) return;
+    if (!groupId || groupId !== currentGroupIdRef.current) return;
+    const version = selectionVersion.current;
     const state = await api.getGroupState(groupId);
+    if (version !== selectionVersion.current || groupId !== state.group.id) return;
     setCurrent((prev) => {
       if (!prev || prev.group.id !== state.group.id) {
         setVisibleCount(INITIAL_VISIBLE_MESSAGES);
@@ -417,6 +428,8 @@ export function App() {
     setAuthToken(null);
     saveAuthUser(null);
     setAuthUser(null);
+    selectionVersion.current++;
+    currentGroupIdRef.current = undefined;
     setCurrent(null);
     setGroups([]);
     setSession("login");
@@ -490,6 +503,8 @@ export function App() {
             },
             onOnline: (ids: string[]) => setOnlineUserIds(new Set(ids)),
             onFirstGroup: (groupId: string) => {
+              if (disposed) return;
+              currentGroupIdRef.current ??= groupId;
               forceScrollGroupId.current = groupId;
             },
             onFirstGroupLoaded: (groupId: string) => setGroups((prev) => clearUnread(prev, groupId)),
@@ -519,6 +534,7 @@ export function App() {
     setGroups(sortGroupsForSidebar(boot.groups));
     const gid = currentGroupIdRef.current ?? boot.groups[0]?.id;
     if (!gid) return;
+    currentGroupIdRef.current ??= gid;
     await refresh(gid);
     try {
       const active = await api.listActiveRuns?.(gid);
@@ -579,6 +595,8 @@ export function App() {
             },
             onOnline: () => undefined,
             onFirstGroup: (groupId: string) => {
+              if (disposed) return;
+              currentGroupIdRef.current ??= groupId;
               forceScrollGroupId.current = groupId;
             },
             onFirstGroupLoaded: () => undefined,
@@ -785,7 +803,15 @@ export function App() {
     }
   };
 
-  const selectGroup = (group: Group) => {
+  const selectGroup = (group: Group, initial?: GroupState) => {
+    const version = ++selectionVersion.current;
+    currentGroupIdRef.current = group.id;
+    if (group.id !== current?.group.id) {
+      setCurrent(initial ?? null);
+      setQuote(null);
+      setSelectedRunId(null);
+      setSelectedMemberId(null);
+    }
     const unread = group.unreadCount ?? 0;
     unreadJumpRef.current = unread;
     forceScrollGroupId.current = unread > 0 ? null : group.id;
@@ -803,9 +829,9 @@ export function App() {
         await api.markGroupRead?.(group.id);
       } catch { /* getGroupState also marks read */ }
       try {
-        await refresh(group.id);
+        if (version === selectionVersion.current) await refresh(group.id);
       } catch (reason) {
-        setError(readError(reason));
+        if (version === selectionVersion.current) setError(readError(reason));
       }
     })();
   };
@@ -857,7 +883,6 @@ export function App() {
   const activeGroups = sortGroupsForSidebar(groups.filter((g) => !g.archived));
   const archivedGroups = groups.filter((g) => g.archived);
   const mentionSuggestions = mentionQuery === null ? [] : activeMembers.filter((member) => member.displayName.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 8);
-  const allMessages = current?.messages ?? [];
   const visibleMessages = sliceVisibleMessages(allMessages, visibleCount);
   const totalHint = current?.messagesTotal ?? allMessages.length;
 
@@ -867,7 +892,7 @@ export function App() {
       const updated = await api.setGroupArchived(group.id, archived);
       setGroups((prev) => prev.map((g) => (g.id === updated.id ? { ...g, ...updated } : g)));
       if (current?.group.id === updated.id) {
-        setCurrent((prev) => prev && ({ ...prev, group: { ...prev.group, ...updated } }));
+        setCurrent((prev) => prev?.group.id === updated.id ? { ...prev, group: { ...prev.group, ...updated } } : prev);
       }
     } catch (reason) { setError(readError(reason)); }
   };
@@ -945,16 +970,20 @@ export function App() {
     }
   };
 
+  const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers)) => {
+    if (!current || !senderMemberId) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
+    if (currentGroupIdRef.current !== current.group.id) throw new Error("正在切换群，请稍后再发送");
+    const body = quote ? formatQuotePrefix(quote.id) + text : text;
+    await api.sendMessage(current.group.id, senderMemberId, body, mentions);
+    setQuote((selected) => selected === quote ? null : selected);
+    if (currentGroupIdRef.current === current.group.id) {
+      await refresh(current.group.id).catch((reason) => setError(readError(reason)));
+    }
+  };
+
   const send = async () => {
     if (!current || !composer.trim() || sending) return;
-    if (!senderMemberId) {
-      setError(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
-      return;
-    }
-    const body = quote
-      ? `${formatQuotePrefix(quote.author, quote.excerpt)}${composer}`
-      : composer;
-    if (body.trim() === "/market") {
+    if (!quote && composer.trim() === "/market") {
       if (current.group.groupKind === "chat") {
         setError("Self-Marketing 需要绑定 Git 工作区的项目群");
         return;
@@ -966,12 +995,13 @@ export function App() {
       return;
     }
     setComposer("");
-    setQuote(null);
     setSending(true);
     try {
-      await api.sendMessage(current.group.id, senderMemberId, body, findMentionedMemberIds(body, activeMembers));
-      await refresh(current.group.id);
-    } catch (reason) { setComposer(composer); setError(readError(reason)); }
+      await sendRequest(composer);
+    } catch (reason) {
+      if (currentGroupIdRef.current === current.group.id) setComposer(composer);
+      setError(readError(reason));
+    }
     finally { setSending(false); composerRef.current?.focus(); }
   };
 
@@ -989,8 +1019,7 @@ export function App() {
     setComposer("");
     setSending(true);
     try {
-      await api.sendMessage(current.group.id, senderMemberId, content, [...mentionSet]);
-      await refresh(current.group.id);
+      await sendRequest(content, [...mentionSet]);
     } catch (reason) {
       setComposer(combined);
       setError(readError(reason));
@@ -1096,7 +1125,7 @@ export function App() {
   const selectMention = (member: Member) => { setComposer((value) => value.replace(/@([^\s@]*)$/u, `@${member.displayName} `)); setSlashOpen(false); };
   const insertAt = () => {
     composerRef.current?.focus();
-    setComposer((value) => value + "@");
+    setComposer((value) => value + (/\S$/.test(value) ? " @" : "@"));
     requestAnimationFrame(() => {
       const ta = composerRef.current;
       if (ta) ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -1151,7 +1180,7 @@ export function App() {
       tab={view.tab}
       group={current?.group ?? null}
       members={members}
-      messages={current?.messages ?? []}
+      messages={allMessages}
       senderMemberId={senderMemberId}
       onOpenSettings={() => setRightPanelTab("core.settings")}
       onError={(msg) => setError(msg)}
@@ -1236,7 +1265,10 @@ export function App() {
   };
   const setAdmin = async (memberId: string | null) => {
     if (!current) return;
-    try { setCurrent(await api.setAdmin(current.group.id, memberId)); } catch (reason) { setError(readError(reason)); }
+    try {
+      const state = await api.setAdmin(current.group.id, memberId);
+      if (currentGroupIdRef.current === state.group.id) setCurrent(state);
+    } catch (reason) { setError(readError(reason)); }
   };
   const detect = async (member: Member) => {
     if (detecting) return;
@@ -1286,9 +1318,8 @@ export function App() {
         onCreated={(state) => {
           setShowCreate(false);
           setError(null);
-          setCurrent(state);
           setGroups((prev) => sortGroupsForSidebar([...prev, state.group]));
-          selectGroup(state.group);
+          selectGroup(state.group, state);
         }}
       />
     </Modal>
@@ -1299,7 +1330,7 @@ export function App() {
       <PreviewWorkbench
         groups={groups}
         archived={archivedGroups}
-        current={current}
+        current={current && { ...current, messages: allMessages }}
         onlineUserIds={onlineUserIds}
         connected={wsLink.state === "connected"}
         view={mainView}
@@ -1309,11 +1340,9 @@ export function App() {
         onSelectGroup={selectGroup}
         onCreateGroup={() => setShowCreate(true)}
         onView={(next) => setMainView(next)}
-        onSend={async (text) => {
-          if (!current || !senderMemberId) return;
-          await api.sendMessage(current.group.id, senderMemberId, text, findMentionedMemberIds(text, activeMembers));
-          await refresh(current.group.id);
-        }}
+        quote={quote}
+        onQuote={setQuote}
+        onSend={sendRequest}
         onMember={(member) => {
           setSelectedMemberId(member.id);
           setSelectedRunId(null);
@@ -1470,7 +1499,7 @@ export function App() {
           <ExtensionsPage
             group={current.group}
             members={members}
-            messages={current.messages}
+            messages={allMessages}
             senderMemberId={senderMemberId}
             views={extTabViews}
             onOpenSettings={() => setRightPanelTab("core.settings")}
@@ -1549,7 +1578,7 @@ export function App() {
               voiceUxEnabled={liveReady}
               playingMessageId={playingMessageId}
               onPlayVoice={playMessageVoice}
-              onQuote={(msg, senderName) => setQuote({ author: senderName, excerpt: extractReplyPreview(msg.content, 80) })}
+              onQuote={(reply) => { setQuote(reply); composerRef.current?.focus(); }}
               onMarketingError={(message) => setError(message)}
               onOpenRun={(run) => { setSelectedRunId(run.id); setSelectedMemberId(null); setShowMembers(true); setRightPanelTab("core.details"); }}
               onReview={(run, decision) => void changeRunReview(run, decision)}
@@ -2047,7 +2076,7 @@ export function App() {
             members={members}
             canManage={isAdmin || Boolean(senderMemberId && current.group.ownerMemberId === senderMemberId)}
             onGroupPatch={(g) => {
-              setCurrent((prev) => (prev ? { ...prev, group: { ...prev.group, ...g } } : prev));
+              setCurrent((prev) => prev?.group.id === g.id ? { ...prev, group: { ...prev.group, ...g } } : prev);
               setGroups((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...g } : x)));
             }}
             onMemberPatch={(m) => {

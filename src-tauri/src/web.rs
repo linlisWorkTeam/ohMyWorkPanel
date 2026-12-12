@@ -22,8 +22,8 @@ use crate::db::{
     get_features, get_group as db_get_group, get_groups_for_user, get_members, get_messages_before,
     get_roadmap_items, get_roadmap_state_db, get_runs, get_settings_from, group_state, id,
     is_admin_user, mark_group_read, member_from_row, now, open_db, require_admin,
-    require_group_access, resolve_target_agent_ids, set_group_announcement, update_feature_db,
-    update_feature_task_db, update_group_workspace, update_roadmap_item_db,
+    require_group_access, set_group_announcement, update_feature_db, update_feature_task_db,
+    update_group_workspace, update_roadmap_item_db,
 };
 use crate::fs_browse::{self, DirListing};
 use crate::logger::{self, LogEntry, LogQuery};
@@ -433,199 +433,58 @@ async fn send_message_web(
     ClaimsExtractor(claims): ClaimsExtractor,
     Json(input): Json<SendMessageInput>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if input.content.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "empty message".into()));
-    }
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_group_access(&conn, &claims.sub, &input.group_id).map_err(map_acl_err)?;
-
-    // Validate sender is active member in this group
-    let sender_count = conn
-        .query_row(
-            "SELECT COUNT(*) FROM members WHERE id=?1 AND group_id=?2 AND is_active=1",
-            params![input.sender_member_id, input.group_id],
-            |r| r.get::<_, i64>(0),
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if sender_count != 1 {
-        return Err((StatusCode::FORBIDDEN, "sender not in group".into()));
-    }
-    // Scoped users may only send as their linked member.
-    if !is_admin_user(&conn, &claims.sub).unwrap_or(false) {
-        let owned: i64 = conn
-             .query_row(
-                 "SELECT COUNT(*) FROM members WHERE id=?1 AND group_id=?2 AND auth_user_id=?3 AND is_active=1",
-                 params![input.sender_member_id, input.group_id, claims.sub],
-                 |r| r.get(0),
-             )
-             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        if owned != 1 {
-            return Err((StatusCode::FORBIDDEN, "只能以本人成员身份发言".into()));
-        }
-    }
-
-    // Validate group exists
-    let group = db_get_group(&conn, &input.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-
-    let msg = Message {
-        id: id(),
-        group_id: input.group_id.clone(),
-        sender_member_id: input.sender_member_id,
-        parent_run_id: None,
-        content: input.content.clone(),
-        status: "completed".into(),
-        created_at: now(),
-        has_thinking: false,
-        has_artifact: false,
-    };
-    conn.execute(
-        "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES(?1,?2,?3,NULL,?4,?5,?6)",
-        params![msg.id, msg.group_id, msg.sender_member_id, msg.content, msg.status, msg.created_at],
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    // Insert mentions
-    for mentioned in &input.mention_member_ids {
-        let _ = conn.execute(
-             "INSERT OR IGNORE INTO mentions(message_id,member_id) SELECT ?1,id FROM members WHERE id=?2 AND group_id=?3",
-             params![msg.id, mentioned, input.group_id],
-         );
-    }
-
-    // 斜杠命令（项目群 + 用户成员）：/board /approve /wave <标题> → 回显结果，不派发 Agent
-    let mut slash_reply: Option<(String, String)> = None; // (reply_id, 文本)
-    let group_kind: String = conn
-        .query_row(
-            "SELECT group_kind FROM groups WHERE id=?1",
-            params![&input.group_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let sender_kind: String = conn
-        .query_row(
-            "SELECT kind FROM members WHERE id=?1 AND group_id=?2",
-            params![&msg.sender_member_id, &input.group_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let reply_text = crate::workflow::try_slash_command(
-        &conn,
+    use crate::groups::dispatch::{send, SendError};
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let sent = send(
+        &mut conn,
         &input.group_id,
-        &group_kind,
-        &sender_kind,
-        &msg.content,
+        &input.sender_member_id,
+        input.content,
+        &input.mention_member_ids,
+        Some(&claims.sub),
     )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    if let Some(text) = reply_text {
-        let reply = Message {
-            id: id(),
-            group_id: input.group_id.clone(),
-            sender_member_id: group
-                .admin_member_id
-                .clone()
-                .unwrap_or_else(|| msg.sender_member_id.clone()),
-            parent_run_id: None,
-            content: text,
-            status: "completed".into(),
-            created_at: now(),
-            has_thinking: false,
-            has_artifact: false,
-        };
-        conn.execute(
-             "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES(?1,?2,?3,NULL,?4,'completed',?5)",
-             params![reply.id, reply.group_id, reply.sender_member_id, reply.content, reply.created_at],
-         )
-         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        slash_reply = Some((reply.id.clone(), reply.sender_member_id.clone()));
-        logger::info(
-            &conn,
-            "slash",
-            &format!("slash command handled: {}", msg.content),
-            None,
-        );
+    .map_err(|err| match err {
+        SendError::Invalid(e) => (StatusCode::BAD_REQUEST, e),
+        SendError::Denied(e) => (StatusCode::FORBIDDEN, e),
+        SendError::Missing(e) => (StatusCode::NOT_FOUND, e),
+        SendError::Storage(e) => (StatusCode::INTERNAL_SERVER_ERROR, e),
+    })?;
+    let msg = sent.result.message;
+    let run_ids = sent.result.run_ids;
+    if sent.slash_reply_id.is_some() {
+        logger::info(&conn, "slash", "slash command handled", None);
     }
-
-    // Find target agents: only @agent/@chatbot run.
-    // If the message @mentioned someone but no agent was tagged (e.g. only @user),
-    // do NOT fall back to the group admin agent.
-    let target_agents: Vec<String> = if slash_reply.is_none() {
-        resolve_target_agent_ids(
-            &conn,
-            &input.group_id,
-            group.admin_member_id.as_deref(),
-            &input.mention_member_ids,
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-    } else {
-        Vec::new()
-    };
-
-    // Create task runs for target agents (Ask-gate: ignore idle chatter toward admin)
-    let drain_active = crate::release_drain::is_enabled(&conn).unwrap_or(false);
-    let mut run_ids: Vec<String> = Vec::new();
-    if !drain_active {
-        for agent_id in target_agents {
-            let allowed = crate::workflow::ask_allows_agent_run(
-                &conn,
-                &input.group_id,
-                &msg.sender_member_id,
-                &agent_id,
-                &input.mention_member_ids,
-                false,
-            )
-            .unwrap_or(true);
-            if !allowed {
-                continue;
-            }
-            if let Ok(rid) = create_task_run(&conn, &input.group_id, &msg.id, &agent_id, None, 0) {
-                run_ids.push(rid);
-            }
-        }
-    }
-
     logger::info(
         &conn,
         "message",
         &format!(
             "message sent to group {}: {} chars, {} agents triggered",
             input.group_id,
-            input.content.len(),
+            msg.content.len(),
             run_ids.len()
         ),
         None,
     );
 
-    // Emit via WebSocket broadcast
-    web_emit(
-        &state.tx,
-        &input.group_id,
-        "message_created",
-        Some(&msg.id),
-        None,
-        Some("completed"),
-        None,
-    );
-
-    if let Some((reply_id, _sender)) = slash_reply {
+    for message_id in std::iter::once(&msg.id).chain(sent.slash_reply_id.as_ref()) {
         web_emit(
             &state.tx,
             &input.group_id,
             "message_created",
-            Some(&reply_id),
+            Some(message_id),
             None,
             Some("completed"),
             None,
         );
     }
-
     if !run_ids.is_empty() {
-        scheduler::schedule_group(state.sched.clone(), input.group_id.clone());
+        scheduler::schedule_group(state.sched.clone(), input.group_id);
     }
 
     Ok(Json(json!({
         "message": msg,
         "runIds": run_ids,
-        "drainActive": drain_active,
+        "drainActive": sent.drain_active,
     })))
 }
 
@@ -3750,6 +3609,39 @@ mod acl_tests {
             content: content.to_string(),
             mention_member_ids: Vec::new(),
         })
+    }
+
+    #[tokio::test]
+    async fn send_message_web_rolls_back_all_targets_and_emits_nothing_on_failure() {
+        let (_file, state) = test_state().await;
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
+             VALUES ('first','g','agent','First','#000','',1,2),('second','g','agent','Second','#000','',1,2);
+             INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+             VALUES ('first','mock','ready',2),('second','mock','ready',2);
+             CREATE TRIGGER fail_second BEFORE INSERT ON task_runs WHEN NEW.agent_member_id='second'
+             BEGIN SELECT RAISE(ABORT,'test second enqueue failed'); END;",
+        ).unwrap();
+        let mut events = state.tx.subscribe();
+        let mut request = msg("g", "sm", "@First @Second");
+        request.mention_member_ids = vec!["first".into(), "second".into()];
+        let result =
+            send_message_web(State(state.clone()), claims("u-scoped", "bob"), request).await;
+        assert!(
+            matches!(result, Err((StatusCode::INTERNAL_SERVER_ERROR, _))),
+            "BR-036: a partial batch was reported as a successful send"
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        for table in ["messages", "mentions", "task_runs", "run_events"] {
+            let count: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 0, "{table} escaped rollback");
+        }
     }
 
     #[tokio::test]
