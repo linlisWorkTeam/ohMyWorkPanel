@@ -6,7 +6,7 @@ status: active
 
 # ohMyWorkPanel 自动化测试策略
 
-业务场景从[业务验收基线](reference/business-baseline/README.md)按链路查找。制定断言前先看[一致性审查](reference/business-baseline/review.md)，区分产品目标、现有实现和待确认项。
+业务场景从[业务验收基线](reference/business-baseline/README.md)按链路查找。制定断言前先看[一致性审查](reference/business-baseline/review.md)和[后续业务决策](reference/business-baseline/decisions.md)，区分产品目标、现有实现和待确认项。
 
 ## 目标
 
@@ -16,7 +16,7 @@ status: active
 |---|---|
 | 金字塔 | 单测为主 → 少量集成 → 极少手工/冒烟 |
 | 门禁绑 canary | `deploy-canary.sh` **构建前**强制跑 `scripts/test-gate.sh` |
-| 内存受限 | `CARGO_BUILD_JOBS=1`、门禁内 `NODE_OPTIONS=--max-old-space-size=768`、cargo 子 shell `ulimit -v` ≈1.8GB |
+| 内存受限 | `CARGO_BUILD_JOBS=1`、门禁内 `NODE_OPTIONS=--max-old-space-size=768`、Rust 单测运行阶段子 shell `ulimit -v` ≈1.8GB |
 | 不测真 CLI | Codex/Claude/Cursor 真机调用走尽力 smoke，**不进门禁** |
 | 数据隔离 | 测试只用 tempfile / `data-canary`；永不写 `/AI/ohMyWorkPanel/data` |
 
@@ -42,6 +42,12 @@ status: active
 | 受邀访问 B29～B31 | 同一解包产物，另起服务和临时库 | [受邀入群、授权范围、撤销与会话](reference/business-baseline/invite-ci.md) |
 
 执行 `bash scripts/smoke-linux-server-package.sh <解包目录>` 时依次运行原有聊天冒烟、云端和邀请用例。任意脚本失败都会阻止打包检查通过。每条链路都列明尚未验证的目标，新增规则先记录失败，再在同一 PR 修复并保留断言。业务基线的核对结果保留为调研时点的快照。
+
+## B20 Agent 本地 Git 操作
+
+- 真实临时库与本地仓库验证发起人、执行者、工作区、版本和审查有效性。最终输出才可触发，普通文本、引用、代码示例、多个冲突动作、审查者或已拒绝的输出不得写入。
+- 状态、Diff、日志、创建分支和提交暂存内容均应受限于原群和已授权仓库。无操作时不额外访问 Git。ChatBot、Mock、引导群和无授权 Runner 不得取得仓库权限。
+- 用户决定如何处理失败。未经批准不得推送或合并，强推、重置和删除分支没有执行入口。重启、重复点击、权限或仓库变更不得引起二次提交。
 
 ## B20 本地 Git 发布
 
@@ -286,7 +292,7 @@ cd src-tauri && CARGO_BUILD_JOBS=1 cargo test --no-default-features --lib
 ## 内存与并发
 
 - canary 构建：`CARGO_BUILD_JOBS=1`、`NODE_OPTIONS=--max-old-space-size=1024`（deploy 脚本）
-- `test-gate.sh`：Vitest 用 `max-old-space-size=768`；仅对 **cargo** 子 shell `ulimit -v 1800000`
+- `test-gate.sh`：Vitest 用 `max-old-space-size=768`；Rust 先用同一组参数加 `--no-run` 编译，再在子 shell 下设置 `ulimit -v 1800000` 并运行全部单测。编译器沿用宿主资源限制。该虚拟地址空间上限曾在 [PR #47](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49016123662/job/150766541915) 导致 LLVM 编译测试时内存不足。
 - 禁止在门禁里拉起全量并行大型套件
 
 ## 目录与命名

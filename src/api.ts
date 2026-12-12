@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
 import type {
-  AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
+  AddMemberResult, AgentGitDecision, AgentGitView, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
@@ -93,6 +93,10 @@ export const api = {
   exportMarketingCampaign: (campaignId: string) =>
     invoke<CampaignExport>("export_marketing_campaign", { campaignId }),
   getRunDelivery: (runId: string) => invoke<import("./types").RunDelivery>("get_run_delivery", { runId }),
+  listAgentGitActions: (groupId: string) =>
+    invoke<AgentGitView>("list_agent_git_actions", { groupId }),
+  decideAgentGitAction: (groupId: string, id: string, decision: AgentGitDecision) =>
+    invoke<AgentGitView>("decide_agent_git_action", { groupId, id, decision }),
   queueAction: (input: QueueAction) => invoke<string | null>("queue_action", { input }),
   cancelRun: (runId: string) => invoke<void>("cancel_run", { runId }),
   retryRun: (runId: string) => invoke<string>("retry_run", { runId }),

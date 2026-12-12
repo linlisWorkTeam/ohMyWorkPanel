@@ -98,6 +98,9 @@ pub(super) fn workflow_review(text: &str) -> Option<String> {
 }
 
 pub(crate) fn visible_text(text: &str) -> String {
+    if let Some(summary) = super::git_actions::summary(text) {
+        return summary;
+    }
     let mut visible = String::new();
     let mut last_was_command = false;
     let planning = crate::workflow::ask::contains_control(text);
@@ -105,6 +108,7 @@ pub(crate) fn visible_text(text: &str) -> String {
     for (raw, command) in command_lines(text, "!") {
         last_was_command = command.is_some_and(|line| {
             line.starts_with("handoff ")
+                || line.starts_with("git ")
                 || line.starts_with("delivery ")
                 || line.starts_with("version ")
                 || line.starts_with("ask ")

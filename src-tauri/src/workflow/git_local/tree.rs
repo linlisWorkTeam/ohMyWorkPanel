@@ -31,12 +31,12 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     fn parse(branch: String, head: String, raw: String, identity: String) -> AppResult<Self> {
-        if raw.is_empty() {
-            return Err("没有已暂存的改动，请先在本地暂存需要发布的文件。".into());
+        if !raw.is_empty() && !raw.ends_with('\0') {
+            return Err(BAD.into());
         }
         let mut files = Vec::new();
         let mut changes = Vec::new();
-        let mut records = raw.strip_suffix('\0').ok_or(BAD)?.split('\0');
+        let mut records = raw.split_terminator('\0');
         while let Some(meta) = records.next() {
             let path = records.next().filter(|p| safe(p)).ok_or(BAD)?;
             let fields: Vec<_> = meta.split(' ').collect();

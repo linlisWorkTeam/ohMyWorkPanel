@@ -216,6 +216,10 @@ impl<'a> Reader<'a> {
                 "--git-dir=.git"
             },
         );
+        Self::output(cmd, args, limit).await
+    }
+
+    pub(super) async fn output(mut cmd: Command, args: &[&str], limit: usize) -> AppResult<String> {
         let mut child = cmd
             .args(args)
             .stdin(Stdio::null())

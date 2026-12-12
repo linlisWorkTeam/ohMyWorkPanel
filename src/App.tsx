@@ -1319,7 +1319,8 @@ export function App() {
     }
     await refresh(current.group.id);
   };
-  const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length) ? (
+  const hasGitActivity = !isChatGroup && !current?.group.isSystem && current?.queue?.gitActivity;
+  const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length || hasGitActivity) ? (
     <QueueBar key={current.group.id} state={{ ...current, messages: allMessages }} queue={current.queue} members={members} manager={managesQueue}
       viewerId={senderMemberId} onAction={queueAction} />
   ) : null;

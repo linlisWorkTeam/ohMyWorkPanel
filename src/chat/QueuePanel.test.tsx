@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { QueueItem } from "../types";
+import type { AgentGitItem, QueueItem } from "../types";
 import { QueueBoard } from "./QueuePanel";
 
 const item = (id: string, requesterMemberId: string): QueueItem => ({
@@ -14,6 +14,27 @@ describe("queue controls", () => {
       members={[]} manager={manager} viewerId={viewerId} onAction={async () => {}}
     />,
   );
+
+  it("limits Git controls to authorized failures and omits private outputs", () => {
+    const commit: AgentGitItem = {
+      id: "opaque", runId: "source", action: "commit", status: "failed", agentMemberId: "cli",
+      reason: "请核对<暂存区>", createdAt: 1, canRetry: true,
+    };
+    const render = (canManage: boolean, item: AgentGitItem) => renderToStaticMarkup(
+      <QueueBoard queue={{ pending: [], waiting: [] }} members={[]} manager viewerId="alice" onAction={async () => {}}
+        git={{ busy: false, view: { canManage, items: [item] }, update: async () => {} }} />,
+    );
+    expect(render(false, commit)).not.toContain("跳过操作");
+    expect(render(false, commit)).not.toContain("重试操作");
+    expect(render(false, { ...commit, canRetry: false })).not.toContain("不可重试");
+    expect(render(true, commit)).toContain("重试操作");
+    expect(render(true, commit)).toContain("请核对&lt;暂存区&gt;");
+    const uncertain = render(true, { ...commit, canRetry: false });
+    expect(uncertain).not.toContain("重试操作");
+    expect(uncertain).toContain("跳过操作");
+    const done = render(true, { ...commit, action: "diff", status: "completed", reason: "private output" });
+    expect(done).not.toMatch(/重试操作|跳过操作|private output|opaque/);
+  });
 
   it("only exposes the current requester's decisions", () => {
     const alice = view("alice", false);
@@ -102,6 +123,19 @@ describe("queue controls", () => {
 
 describe("Web queue endpoint", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("addresses Git actions independently of the task review and retry endpoints", async () => {
+    vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
+    const view = { canManage: false, items: [] };
+    const request = vi.fn(async () => Response.json(view));
+    vi.stubGlobal("fetch", request);
+    const { api } = await import("../api-web");
+    expect(await api.listAgentGitActions("g/1")).toEqual(view);
+    expect(await api.decideAgentGitAction("g/1", "op#2", "skip")).toEqual(view);
+    expect(request).toHaveBeenNthCalledWith(1, "/api/groups/g%2F1/git-actions", expect.objectContaining({ method: "GET" }));
+    expect(request).toHaveBeenNthCalledWith(2, "/api/groups/g%2F1/git-actions/op%232",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ decision: "skip" }) }));
+  });
 
   it("posts the action directly with an encoded group id", async () => {
     vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });

@@ -46,6 +46,7 @@ pub(crate) fn fail(
 
 pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    super::git_actions::recover(&tx)?;
     tx.execute(
         "UPDATE messages SET status='interrupted' WHERE status='streaming'",
         [],
@@ -115,6 +116,11 @@ pub(crate) fn desktop_wakeups(conn: &Connection) -> AppResult<Vec<String>> {
             if is_ordinary_run(conn, &id)? {
                 groups.push(group);
             }
+        }
+    }
+    for group in super::git_actions::wakeups(conn, false)? {
+        if !groups.contains(&group) {
+            groups.push(group)
         }
     }
     Ok(groups)

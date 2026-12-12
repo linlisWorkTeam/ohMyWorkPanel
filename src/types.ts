@@ -245,7 +245,26 @@ export interface QueueAction {
   order?: string[];
 }
 
+export interface AgentGitItem {
+  id: string;
+  runId: string;
+  agentMemberId: string;
+  action: "status" | "diff" | "log" | "branch" | "commit";
+  status: "queued" | "running" | "completed" | "failed" | "skipped";
+  reason: string;
+  canRetry: boolean;
+  createdAt: number;
+}
+
+export interface AgentGitView {
+  canManage: boolean;
+  items: AgentGitItem[];
+}
+
+export type AgentGitDecision = "retry" | "skip";
+
 export interface QueueState {
+  gitActivity?: string | null;
   pending: QueueItem[];
   waiting: QueueItem[];
   running?: RunningTask | null;

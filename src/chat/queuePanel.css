@@ -53,6 +53,8 @@
 .queue-task-title strong { color: var(--lp-text-primary); }
 .queue-handle { margin-inline-start: auto; cursor: grab; color: var(--lp-accent); }
 .queue-board .queue-error { color: var(--lp-error); }
+.queue-git-history summary { padding-block: 10px; line-height: 24px; cursor: pointer; color: var(--lp-accent); }
+.queue-git-history article + article { margin-top: 6px; }
 .queue-board [role="alert"] { position: sticky; top: 0; background: var(--lp-bg-panel); padding: 8px; }
 .queue-board :is(textarea, select) { min-width: 0; max-width: 100%; }
 .queue-board .ui-button { font-size: 12px; }

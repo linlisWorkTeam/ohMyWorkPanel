@@ -178,6 +178,9 @@ pub(super) fn send_in_tx(
                     if planning && version.is_some() {
                         workflow::ask::pin(tx, &run).map_err(Storage)?;
                     }
+                    if version.is_some() && auth_user.as_deref() == Some(actor) {
+                        super::git_actions::grant(tx, &run, web_user).map_err(Storage)?;
+                    }
                 }
                 run_ids.push(run);
             }

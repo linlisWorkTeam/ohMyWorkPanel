@@ -1,16 +1,18 @@
 import { RunVersion } from "../workflow/VersionScope";
 import { useRef, useState } from "react";
 import { Badge, ButtonGroup, FormField, UiButton } from "../components/ui";
-import type { GroupState, Member, QueueAction, QueueItem } from "../types";
+import type { AgentGitItem, GroupState, Member, QueueAction, QueueItem } from "../types";
 import { useGroupRules } from "../groups/groupRules";
 import { displayReply, splitReply } from "./chatUi";
 import { canDecide, moveWaiting, waitingPriority } from "./queueAccess";
 import { AppendedInstructions, RunControls } from "./RunControls";
+import type { GitActions } from "./useAgentGitActions";
 
 export type QueueCommand = Omit<QueueAction, "groupId"> | { action: "stop"; runId: string };
 
 export type QueueProps = {
   state?: GroupState;
+  git?: GitActions;
   queue: NonNullable<GroupState["queue"]>;
   members: Member[];
   manager: boolean;
@@ -30,9 +32,52 @@ export default function QueuePanel(props: QueueProps) {
   </>;
 }
 
+const gitNames = { status: "查看状态", diff: "查看差异", log: "查看提交历史", branch: "创建本地分支", commit: "提交暂存内容" };
+const gitStatuses = { queued: "等待执行", running: "执行中", completed: "已完成", failed: "操作失败", skipped: "已跳过" };
+
+function GitActionList({ git, name, manager }: { git: GitActions; name: (id: string) => string; manager: boolean }) {
+  const items = git.view?.items ?? [];
+  const history = (item: AgentGitItem) => item.status === "completed" || item.status === "skipped";
+  const past = items.filter(history);
+  const row = (item: AgentGitItem) => (
+    <article className="queue-task" key={item.id}>
+      <div className="queue-task-title">
+        <strong>{name(item.agentMemberId)} · {gitNames[item.action]}</strong>
+        <Badge>{gitStatuses[item.status]}</Badge>
+      </div>
+      {item.status === "failed" && <>
+        <p className="queue-error">{item.reason}</p>
+        {manager && git.view?.canManage === true && <>
+          {!item.canRetry && <p>此操作不可重试，请先核对仓库。跳过不会回滚已写入的修改。</p>}
+          <ButtonGroup>
+            {item.canRetry && <UiButton variant="primary" onClick={() => void git.update(item.id, "retry")}>重试操作</UiButton>}
+            <UiButton onClick={() => void git.update(item.id, "skip")}>跳过操作</UiButton>
+          </ButtonGroup>
+        </>}
+      </>}
+    </article>
+  );
+  return (
+    <section aria-label="Agent Git 操作" aria-busy={git.busy}>
+      <div className="queue-task-title">
+        <h3>Agent Git 操作</h3>
+        <UiButton disabled={git.busy} onClick={() => void git.update()}>刷新 Git 操作</UiButton>
+      </div>
+      {git.busy && <p role="status">正在更新 Git 操作…</p>}
+      {git.error && <p className="queue-error" role="alert">{git.error}</p>}
+      {items.some(item => item.status === "failed") && <p>队列已暂停，等待群创建者或平台管理员处理。</p>}
+      {items.filter(item => !history(item)).map(row)}
+      {!!past.length && <details className="queue-git-history">
+        <summary>操作历史 · {past.length}</summary>
+        {past.map(row)}
+      </details>}
+    </section>
+  );
+}
+
 type Editor = { mode: "append" | "agent" | "edit" | "terminate" | "clear"; runId?: string; value: string };
 
-export function QueueBoard({ state, queue: { pending, waiting, running }, members, manager, creator, viewerId, onAction }: QueueProps) {
+export function QueueBoard({ state, git, queue: { pending, waiting, running }, members, manager, creator, viewerId, onAction }: QueueProps) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -204,6 +249,7 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
       {error && <p className="queue-error" role="alert">{error}</p>}
       {running && <RunControls key={running.runId} state={state} task={running}
         allowed={canDecide(running, viewerId, manager)} onAction={onAction} />}
+      {git && <GitActionList git={git} name={name} manager={manager} />}
       {!!pending.length && (
         <section aria-label="待处理">
           <h3>待处理 · {pending.length}</h3>

@@ -4,6 +4,8 @@ use crate::db;
 use std::{fs, process::Command};
 use tempfile::TempDir;
 
+mod agent;
+
 fn fixture_git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)

@@ -28,6 +28,7 @@ use crate::db::{
 use crate::fs_browse::{self, DirListing};
 use crate::groups::{
     dispatch::{Dispatch, SendError},
+    git_actions,
     queue::QueueAction,
     queue_access,
     rule_access::{self, Change, RuleView},
@@ -448,6 +449,44 @@ fn dispatch_error(err: SendError) -> (StatusCode, String) {
 
 fn message_connection(state: &AppState) -> Result<rusqlite::Connection, (StatusCode, String)> {
     open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn list_agent_git_actions_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(group): Path<String>,
+) -> Result<Json<git_actions::View>, (StatusCode, String)> {
+    git_actions::list(&message_connection(&state)?, &group, Some(&claims.sub))
+        .map(Json)
+        .map_err(dispatch_error)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentGitDecision {
+    decision: String,
+}
+
+async fn decide_agent_git_action_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path((group, id)): Path<(String, String)>,
+    Json(input): Json<AgentGitDecision>,
+) -> Result<Json<git_actions::View>, (StatusCode, String)> {
+    let view = git_actions::decide(
+        &mut message_connection(&state)?,
+        &group,
+        Some(&claims.sub),
+        &id,
+        &input.decision,
+    )
+    .map_err(dispatch_error)?;
+    scheduler::emit(
+        &state.sched,
+        crate::models::ChatEvent::bare("refresh", &group),
+    );
+    scheduler::schedule_group(state.sched.clone(), group);
+    Ok(Json(view))
 }
 
 async fn list_waiting_requests_web(
@@ -2066,11 +2105,18 @@ pub fn start_scheduler_background(state: SchedulerState) {
                 let mut stmt = conn
                     .prepare("SELECT DISTINCT group_id FROM task_runs WHERE status='queued'")
                     .map_err(|e| e.to_string())?;
-                let ids = stmt
+                let mut ids: Vec<_> = stmt
                     .query_map([], |r| r.get::<_, String>(0))
                     .map_err(|e| e.to_string())?
                     .filter_map(|r| r.ok())
                     .collect();
+                // A completed source run may still have a Git operation to
+                // claim. A bad operation must not suppress ordinary wakeups.
+                if let Ok(actions) = git_actions::wakeups(&conn, true) {
+                    ids.extend(actions);
+                    ids.sort_unstable();
+                    ids.dedup();
+                }
                 Ok(ids)
             })() {
                 Ok(ids) => ids,
@@ -3132,6 +3178,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Messages
         .route("/api/messages", post(send_message_web))
         .route(
+            "/api/groups/{group_id}/git-actions",
+            get(list_agent_git_actions_web),
+        )
+        .route(
+            "/api/groups/{group_id}/git-actions/{id}",
+            post(decide_agent_git_action_web),
+        )
+        .route(
             "/api/groups/{group_id}/waiting-requests",
             get(list_waiting_requests_web).post(save_waiting_request_web),
         )
@@ -3725,6 +3779,134 @@ mod acl_tests {
         )
         .unwrap();
         folder
+    }
+
+    #[tokio::test]
+    async fn web_agent_git_waits_for_a_manager_when_the_runner_is_unavailable() {
+        // No CLI is started. The real dispatch, approval, operation and HTTP
+        // handlers share a temporary database. Only the final answer is supplied.
+        let (file, state, mut c) = version_fixture().await;
+        let repo = git_fixture(&c);
+        c.execute_batch(
+            "DELETE FROM task_runs;
+            INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+            VALUES('b','codex','ready',1);",
+        )
+        .unwrap();
+        let run = crate::groups::dispatch::send(
+            &mut c,
+            "g",
+            "om",
+            "create a local branch".into(),
+            &["b".into()],
+            Some("u-owner"),
+        )
+        .unwrap()
+        .result
+        .run_ids
+        .remove(0);
+        c.execute("INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
+            VALUES('cli-final','g','b',?1,?2,'streaming',2)",
+            rusqlite::params![run, r#"!git {"action":"branch","name":"manager-local"}"#]).unwrap();
+        c.execute(
+            "UPDATE task_runs SET status='running',output_message_id='cli-final' WHERE id=?1",
+            [&run],
+        )
+        .unwrap();
+        crate::groups::completion::finish(&mut c, &run)
+            .unwrap()
+            .unwrap();
+
+        let list = |user| {
+            list_agent_git_actions_web(State(state.clone()), claims(user, user), Path("g".into()))
+        };
+        let queued = list("u-owner").await.unwrap().0;
+        assert_eq!(queued.items.len(), 1);
+        let item = &queued.items[0];
+        assert_eq!(item.status, "queued");
+        assert_eq!(item.action, "branch");
+        assert_eq!(item.run_id, run);
+        assert!(git_actions::wakeups(&c, true)
+            .unwrap()
+            .contains(&"g".to_owned()));
+        assert!(git_actions::wakeups(&c, false).unwrap().is_empty());
+        assert!(git_actions::claim(&mut c, "g", false).unwrap().is_none());
+        let job = git_actions::claim(&mut c, "g", true)
+            .unwrap()
+            .expect("one authorized Git action");
+        assert!(git_actions::claim(&mut c, "g", true).unwrap().is_none());
+        git_actions::execute(file.path(), job).await.unwrap();
+        assert!(!repo.path().join(".git/refs/heads/manager-local").exists());
+
+        drop(c);
+        let c = open_db(file.path()).unwrap();
+        crate::groups::queue_lifecycle::recover(&c).unwrap();
+        let failed = list("u-scoped").await.unwrap().0;
+        assert!(!failed.can_manage);
+        // Every failure gets a new decision ticket. Requests built against
+        // the old queued view cannot skip a later failure.
+        assert_ne!(failed.items[0].id, item.id);
+        assert_eq!(failed.items[0].run_id, run);
+        assert_eq!(failed.items[0].status, "failed");
+        assert!(!failed.items[0].reason.is_empty());
+        let mut events = state.tx.subscribe();
+        let skip = |user, id: &str| {
+            decide_agent_git_action_web(
+                State(state.clone()),
+                claims(user, user),
+                Path(("g".into(), id.into())),
+                Json(AgentGitDecision {
+                    decision: "skip".into(),
+                }),
+            )
+        };
+        let ticket = &failed.items[0].id;
+        assert_eq!(
+            skip("u-owner", &item.id).await.unwrap_err().0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            skip("u-scoped", ticket).await.unwrap_err().0,
+            StatusCode::FORBIDDEN
+        );
+        assert!(events.try_recv().is_err());
+        let decided = skip("u-owner", ticket).await.unwrap().0;
+        assert_eq!(decided.items[0].status, "skipped");
+        assert!(events.try_recv().unwrap().contains("refresh"));
+        assert!(skip("u-admin", ticket).await.is_err());
+        assert!(events.try_recv().is_err());
+        assert!(!repo.path().join(".git/refs/heads/manager-local").exists());
+    }
+
+    #[tokio::test]
+    async fn agent_git_actions_require_membership_and_a_separate_management_decision() {
+        let (_file, state, _c) = version_fixture().await;
+        let list = |user| {
+            list_agent_git_actions_web(State(state.clone()), claims(user, user), Path("g".into()))
+        };
+        let decide = |user| {
+            decide_agent_git_action_web(
+                State(state.clone()),
+                claims(user, user),
+                Path(("g".into(), "not-an-operation".into())),
+                Json(AgentGitDecision {
+                    decision: "skip".into(),
+                }),
+            )
+        };
+        let mut events = state.tx.subscribe();
+        assert_eq!(list("u-alone").await.unwrap_err().0, StatusCode::FORBIDDEN);
+        let member = list("u-scoped").await.unwrap().0;
+        assert!(!member.can_manage);
+        assert!(member.items.is_empty());
+        for user in ["u-alone", "u-scoped"] {
+            assert_eq!(decide(user).await.unwrap_err().0, StatusCode::FORBIDDEN);
+        }
+        for user in ["u-owner", "u-admin"] {
+            assert!(list(user).await.unwrap().0.can_manage);
+            assert_eq!(decide(user).await.unwrap_err().0, StatusCode::NOT_FOUND);
+        }
+        assert!(events.try_recv().is_err());
     }
 
     #[tokio::test]
