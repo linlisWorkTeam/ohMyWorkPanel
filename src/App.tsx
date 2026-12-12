@@ -49,12 +49,12 @@ import {
 import { loadAuthUser, resolveSenderMemberId, saveAuthUser, type AuthUser } from "./accounts/authSession";
 import { ButtonGroup, FormField, Modal, Toast, UiButton, useAppFrame, CONCEDE_RIGHT } from "./components/ui";
 import { loadSendKeyMode, saveSendKeyMode, sendKeyHint, shouldSendOnKey, type SendKeyMode } from "./chat/sendKey";
-import type { ChatEvent, ExtensionStatus, Group, GroupState, Member, PresetRole, QueueAction, RuntimeSettings, TaskRun } from "./types";
+import type { ChatEvent, ExtensionStatus, Group, GroupState, Member, PresetRole, RuntimeSettings, TaskRun } from "./types";
 import { Avatar, Status, TypingIndicator, RunQueuePane, EmptyHome } from "./components/furniture";
 import { RightDockHost } from "./components/RightDockHost";
 import { Shell } from "./shell/Shell";
-import { QueuePanel } from "./chat/QueuePanel";
-import { mayManageQueue, runRoute } from "./chat/queueAccess";
+import { QueuePanel, type QueueCommand } from "./chat/QueuePanel";
+import { canDecide, mayManageQueue, runRoute } from "./chat/queueAccess";
 import { ChatTranscript } from "./shell/ChatTranscript";
 import { Composer } from "./shell/Composer";
 import { Roster } from "./shell/Roster";
@@ -1279,13 +1279,19 @@ export function App() {
     finally { setDetecting(null); }
   };
   const managesQueue = current ? mayManageQueue(current.group.ownerMemberId, senderMemberId, isAdmin) : false;
-  const queueAction = async (input: Omit<QueueAction, "groupId">) => {
+  const queueAction = async (input: QueueCommand) => {
     if (!current || currentGroupIdRef.current !== current.group.id) throw new Error("群已切换，未执行操作。");
-    await api.queueAction({ groupId: current.group.id, ...input });
+    if (input.action === "stop") {
+      const task = current.queue?.running;
+      if (!task || input.runId !== task.runId || !canDecide(task, senderMemberId, managesQueue)) return;
+      await api.cancelRun(task.runId);
+    } else {
+      await api.queueAction({ groupId: current.group.id, ...input });
+    }
     await refresh(current.group.id);
   };
-  const queuePanel = current?.queue && (current.queue.pending.length > 0 || current.queue.waiting.length > 0) ? (
-    <QueuePanel key={current.group.id} queue={current.queue} members={members} manager={managesQueue}
+  const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length) ? (
+    <QueuePanel key={current.group.id} state={current} queue={current.queue} members={members} manager={managesQueue}
       viewerId={senderMemberId} onAction={queueAction} />
   ) : null;
   const canChangeRun = (run: TaskRun) => Boolean(current && runRoute(current, run, senderMemberId, managesQueue));
@@ -1482,7 +1488,10 @@ export function App() {
           </div>
       </> : null}
       nav={current ? (
-        <GroupNavigation items={groupNavItems} active={activeGroupNav} onSelect={(id) => setMainView(id)} />
+        <>
+          <GroupNavigation items={groupNavItems} active={activeGroupNav} onSelect={(id) => setMainView(id)} />
+          {mainView !== "chat" && current.queue?.running?.warningId && queuePanel}
+        </>
       ) : null}
       wave={isGuideGroup && mainView === "chat" ? (
         <GuideNextStep onCreate={() => setShowCreate(true)} />
@@ -1595,6 +1604,7 @@ export function App() {
           )}
           {visibleMessages.length > 0 && (
             <ChatTranscript
+              appendHistory={current.queue?.appendHistory}
               handoffs={current.handoffs}
               messages={visibleMessages}
               members={members}

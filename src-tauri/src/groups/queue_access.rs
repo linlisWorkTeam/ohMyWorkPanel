@@ -115,7 +115,13 @@ pub(crate) fn act(
             require_requester(&tx, group, user, run)?;
         }
     }
-    let result = queue::apply(&tx, action).map_err(Error::Invalid)?;
+    let result = match action.action.as_str() {
+        "pause" | "append" | "continue_waiting" => {
+            super::run_control::apply(&tx, action).map_err(Error::Invalid)?;
+            None
+        }
+        _ => queue::apply(&tx, action).map_err(Error::Invalid)?,
+    };
     tx.commit()?;
     Ok(result)
 }
@@ -212,6 +218,23 @@ pub(crate) fn cancel(
             output_message_id: None,
         }))
     })
+}
+
+pub(crate) fn after_action(state: SchedulerState, action: QueueAction) {
+    // Signal the interrupted attempt only after SQLite commits. A rollback
+    // must not stop an executor, and a later attempt will have its own id.
+    if action.action == "pause" {
+        if let Some(id) = action.run_id {
+            let tokens = state
+                .cancellations
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(token) = tokens.get(&id) {
+                token.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+    refresh(state, action.group_id);
 }
 
 pub(crate) fn refresh(state: SchedulerState, group: String) {

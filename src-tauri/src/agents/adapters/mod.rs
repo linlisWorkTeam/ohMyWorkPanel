@@ -10,6 +10,9 @@ pub mod models;
 mod openclaw;
 mod opencode;
 pub mod parse;
+mod process;
+#[cfg(test)]
+mod process_tests;
 pub(crate) mod runner;
 
 use crate::db::AppResult;
@@ -22,10 +25,10 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    io::{AsyncBufReadExt, BufReader},
     process::Command,
     time::sleep,
 };
@@ -277,7 +280,11 @@ where
             return Ok(None);
         }
         on_delta((*channel).to_string(), (*chunk).to_string(), false).await?;
-        sleep(Duration::from_millis(280)).await;
+        tokio::select! {
+            biased;
+            _ = process::cancelled(token) => return Ok(None),
+            _ = sleep(Duration::from_millis(280)) => (),
+        }
     }
     Ok(None)
 }
@@ -296,7 +303,7 @@ pub async fn run_streaming<F, Fut>(
     prompt: &str,
     session_id: Option<&str>,
     model: Option<&str>,
-    timeout_secs: u64,
+    timeout_secs: Option<u64>,
     token: &Arc<AtomicBool>,
     auth: &codex::Auth,
     mut on_delta: F,
@@ -328,9 +335,7 @@ where
             auth.args(prompt, model)
                 .unwrap_or_else(|| spec.build_args(prompt, session_id, model)),
         )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdin(Stdio::null());
     match auth {
         codex::Auth::Native => {
             command.env_remove("OPENAI_API_KEY");
@@ -367,112 +372,78 @@ where
         _ => {}
     }
 
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("无法启动 {adapter}：{e}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "无法读取 Agent 输出。".to_string())?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "无法读取 Agent 诊断。".to_string())?;
-    let stderr_task = tokio::spawn(async move {
-        let mut result = String::new();
-        let _ = stderr.read_to_string(&mut result).await;
-        result
-    });
-    let mut lines = BufReader::new(stdout).lines();
-    let started = Instant::now();
-    let mut captured_session: Option<String> = None;
-    // OpenClaw `--json` often emits one pretty-printed object across many lines.
-    // Buffer until a full JSON value parses; never echo raw fragments into chat.
-    let mut openclaw_buf = String::new();
+    let mut captured_session = None;
     let mut openclaw_got_final = false;
-    let mut last_failure_hint: Option<String> = None;
-    loop {
-        tokio::select! {
-            result = lines.next_line() => match result {
-                Ok(Some(line)) => {
-                    if kind == Some(AdapterKind::OpenClaw) {
+    let mut last_failure_hint = None;
+    let output = process::run(
+        &mut command,
+        runner.is_none(),
+        timeout_secs,
+        token,
+        async |stdout| {
+            let mut lines = BufReader::new(stdout).lines();
+            let mut openclaw_buf = String::new();
+            loop {
+                let line = lines
+                    .next_line()
+                    .await
+                    .map_err(|e| format!("读取 Agent 输出失败：{e}"))?;
+                // Buffered output can remain immediately ready across many polls.
+                if token.load(Ordering::SeqCst) {
+                    break;
+                }
+                let eof = line.is_none();
+                let event = if kind == Some(AdapterKind::OpenClaw) {
+                    // OpenClaw emits pretty-printed objects across multiple lines.
+                    if let Some(line) = line {
                         if !openclaw_buf.is_empty() {
                             openclaw_buf.push('\n');
                         }
                         openclaw_buf.push_str(&line);
-                        let trimmed = openclaw_buf.trim();
-                        if trimmed.is_empty() {
+                        if serde_json::from_str::<serde_json::Value>(openclaw_buf.trim()).is_err() {
+                            tokio::task::yield_now().await;
                             continue;
                         }
-                        if serde_json::from_str::<serde_json::Value>(trimmed).is_err() {
-                            continue;
-                        }
-                        let event = spec.parse_event(trimmed);
-                        openclaw_buf.clear();
-                        if let Some(id) = event.session_id {
-                            captured_session = Some(id);
-                        }
-                        if !event.text.is_empty() {
-                            let replace = event.mode == DeltaMode::Replace;
-                            if event.channel == "final" {
-                                openclaw_got_final = true;
-                            }
-                            on_delta(event.channel, event.text, replace).await?;
-                        }
-                    } else {
-                        if kind == Some(AdapterKind::Codex) {
-                            if let Some(hint) = codex_failure_hint(&line) {
-                                last_failure_hint = Some(hint);
-                            }
-                        }
-                        let event = spec.parse_event(&line);
-                        if let Some(id) = event.session_id {
-                            captured_session = Some(id);
-                        }
-                        if !event.text.is_empty() {
-                            let replace = event.mode == DeltaMode::Replace;
-                            on_delta(event.channel, event.text, replace).await?;
+                    } else if openclaw_buf.trim().is_empty() {
+                        break;
+                    }
+                    let event = spec.parse_event(openclaw_buf.trim());
+                    openclaw_buf.clear();
+                    event
+                } else if let Some(line) = line {
+                    if kind == Some(AdapterKind::Codex) {
+                        if let Some(hint) = codex_failure_hint(&line) {
+                            last_failure_hint = Some(hint);
                         }
                     }
+                    spec.parse_event(&line)
+                } else {
+                    break;
+                };
+                if let Some(id) = event.session_id {
+                    captured_session = Some(id);
                 }
-                Ok(None) => {
-                    if kind == Some(AdapterKind::OpenClaw) {
-                        let trimmed = openclaw_buf.trim();
-                        if !trimmed.is_empty() {
-                            let event = spec.parse_event(trimmed);
-                            if let Some(id) = event.session_id {
-                                captured_session = Some(id);
-                            }
-                            if !event.text.is_empty() {
-                                let replace = event.mode == DeltaMode::Replace;
-                                if event.channel == "final" {
-                                    openclaw_got_final = true;
-                                }
-                                on_delta(event.channel, event.text, replace).await?;
-                            }
-                        }
+                if !event.text.is_empty() {
+                    let replace = event.mode == DeltaMode::Replace;
+                    if kind == Some(AdapterKind::OpenClaw) && event.channel == "final" {
+                        openclaw_got_final = true;
                     }
+                    on_delta(event.channel, event.text, replace).await?;
+                }
+                if eof {
                     break;
                 }
-                Err(error) => return Err(format!("读取 Agent 输出失败：{error}")),
-            },
-            _ = sleep(Duration::from_millis(200)) => {
-                if token.load(Ordering::SeqCst) {
-                    let _ = child.kill().await;
-                    return Ok(captured_session);
-                }
-                if started.elapsed() > Duration::from_secs(timeout_secs) {
-                    let _ = child.kill().await;
-                    return Err("Agent 任务超时，已停止。".into());
-                }
+                tokio::task::yield_now().await;
             }
-        }
-    }
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("等待 Agent 结束失败：{e}"))?;
-    let stderr = stderr_task.await.unwrap_or_default();
+            Ok(())
+        },
+    )
+    .await?;
+    let Some(output) = output else {
+        return Ok(None);
+    };
+    let status = output.status;
+    let stderr = String::from_utf8_lossy(&output.stderr);
     // OpenClaw 2026.3 often prints the JSON envelope on stderr (stdout empty),
     // especially after gateway→embedded fallback. Recover payloads[].text.
     if kind == Some(AdapterKind::OpenClaw) && !openclaw_got_final {

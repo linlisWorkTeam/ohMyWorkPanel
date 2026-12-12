@@ -1,3 +1,4 @@
+use super::process;
 use crate::db::AppResult;
 use serde_json::{json, Value};
 use std::sync::{
@@ -140,9 +141,33 @@ pub fn completion_urls(base: &str) -> Vec<String> {
     urls
 }
 
+fn curl_command(url: &str, api_key: &str, body: &str, ordinary: bool) -> Command {
+    let mut cmd = Command::new("curl");
+    cmd.arg("-sS").stdin(std::process::Stdio::null());
+    // Background workflows retain their per-request limit. Interactive work
+    // stays cancellable while the scheduler asks the user about silence.
+    if !ordinary {
+        cmd.args(["--max-time", "30"]);
+    }
+    cmd.args([
+        "-H",
+        &format!("Authorization: Bearer {}", api_key.trim()),
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        body,
+        url,
+    ]);
+    cmd
+}
+
 /// Non-streaming chat via system `curl` (avoids heavy HTTP crate compile/OOM on 2GB hosts).
 /// `messages` 为完整对话数组（含 system），实现真正的多轮对话。
-pub async fn run_chatbot_completion(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keep the per-request timeout policy explicit"
+)]
+pub async fn run_chatbot_controlled(
     provider: &str,
     api_url: Option<&str>,
     api_key: &str,
@@ -150,6 +175,7 @@ pub async fn run_chatbot_completion(
     max_tokens: u32,
     token: &Arc<AtomicBool>,
     model: Option<&str>,
+    ordinary: bool,
 ) -> AppResult<String> {
     if token.load(Ordering::SeqCst) {
         return Err("已取消".into());
@@ -171,22 +197,10 @@ pub async fn run_chatbot_completion(
         if token.load(Ordering::SeqCst) {
             return Err("已取消".into());
         }
-        let output = Command::new("curl")
-            .args([
-                "-sS",
-                "--max-time",
-                "30",
-                "-H",
-                &format!("Authorization: Bearer {}", api_key.trim()),
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &body_str,
-                url,
-            ])
-            .output()
-            .await
-            .map_err(|e| format!("chatbot curl 启动失败：{e}"))?;
+        let mut command = curl_command(url, api_key, &body_str, ordinary);
+        let output = process::run(&mut command, true, None, token, process::collect)
+            .await?
+            .ok_or("已取消")?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
@@ -253,6 +267,27 @@ fn truncate(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_curl_waits_for_user_control_background_retains_the_30_second_limit() {
+        for ordinary in [true, false] {
+            let command = curl_command("https://example.invalid", "fixture", "{}", ordinary);
+            let args: Vec<_> = command.as_std().get_args().collect();
+            assert_eq!(
+                args.windows(2).any(|w| w == ["--max-time", "30"]),
+                !ordinary
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_chatbot_never_starts_a_request() {
+        let token = Arc::new(AtomicBool::new(true));
+        let error = run_chatbot_controlled("custom", None, "", &[], 128, &token, None, true)
+            .await
+            .unwrap_err();
+        assert_eq!(error, "已取消");
+    }
 
     #[test]
     fn normalize_maps_providers() {

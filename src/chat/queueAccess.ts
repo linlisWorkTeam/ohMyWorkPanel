@@ -4,7 +4,7 @@ export function mayManageQueue(ownerId: string, viewerId: string | null, isAdmin
   return isAdmin || Boolean(viewerId && viewerId === ownerId);
 }
 
-export function canDecide(item: QueueItem, viewerId: string | null, manager: boolean) {
+export function canDecide(item: Pick<QueueItem, "requesterMemberId">, viewerId: string | null, manager: boolean) {
   return manager || Boolean(viewerId && item.requesterMemberId === viewerId);
 }
 
@@ -21,7 +21,12 @@ export function moveWaiting(waiting: QueueItem[], sourceId: string, targetId: st
 /** The details pane may still refer to a run that has finished or changed groups. */
 export function runRoute(state: GroupState, run: TaskRun, viewerId: string | null, manager: boolean) {
   if (state.group.id !== run.groupId || !state.runs.some(r => r.id === run.id && r.status === run.status)) return null;
+  const running = state.queue?.running;
+  if (run.status === "running" && running?.runId === run.id) {
+    return canDecide(running, viewerId, manager) ? "legacy" : null;
+  }
   const item = (run.status === "queued" ? state.queue?.waiting : state.queue?.pending)?.find(q => q.runId === run.id);
+  if (item?.resumable) return null; // Use the explicit resume decision, never legacy retry.
   if (item) return canDecide(item, viewerId, manager) ? "queue" : null;
   const source = state.messages.find(m => m.id === run.rootMessageId);
   const fromUser = source && state.members.some(m => m.id === source.senderMemberId && m.kind === "user");

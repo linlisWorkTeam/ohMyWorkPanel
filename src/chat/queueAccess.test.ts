@@ -43,6 +43,9 @@ describe("queue operations", () => {
     run.status = "running";
     expect(runRoute(state, run, "alice", false)).toBe("legacy");
     expect(runRoute(state, run, "bob", false)).toBeNull();
+    state.queue!.running = { runId: "r", requesterMemberId: "bob", agentMemberId: "bot", warningId: null, appended: [] };
+    expect(runRoute(state, run, "alice", false)).toBeNull();
+    expect(runRoute(state, run, "bob", false)).toBe("legacy");
     expect(runRoute(state, { ...run, groupId: "another" }, "alice", true)).toBeNull();
     expect(runRoute(state, { ...run, status: "queued" }, "alice", true)).toBeNull();
   });

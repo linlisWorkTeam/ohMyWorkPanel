@@ -36,6 +36,34 @@ try {
   const queueItem = (runId, instruction, error = null) => ({
     runId, instruction, agentMemberId: "Codex", requesterMemberId: "owner", error, priority: false,
   });
+  const stoppedRuns = [];
+  const projectRun = (runId, appended = []) => {
+    const groupId = reopenedProject.group.id;
+    const outputMessageId = "output-" + runId;
+    reopenedProject.queue.running = {
+      runId, agentMemberId: "Codex", requesterMemberId: "owner", appended, warningId: null,
+    };
+    reopenedProject.runs.push({
+      id: runId, groupId, agentMemberId: "Codex", rootMessageId: "request", outputMessageId,
+      status: "running", phase: "streaming", createdAt: 2, startedAt: 2, depth: 0,
+    });
+    reopenedProject.messages.push({
+      id: outputMessageId, groupId, senderMemberId: "Codex", parentRunId: runId, content: "当前进度 " + runId,
+      status: "streaming", hasArtifact: true, createdAt: 3,
+    });
+  };
+  const interrupt = (id, status) => {
+    const { queue, runs, messages } = reopenedProject;
+    assert.equal(queue.running.runId, id);
+    runs.find(run => run.id === id).status = status;
+    messages.find(message => message.parentRunId === id).status = status;
+    queue.pending.push({
+      ...queueItem(id, "检查源文件"), resumable: status === "interrupted", appended: queue.running.appended,
+    });
+    queue.appendHistory ??= {};
+    queue.appendHistory[id] = queue.running.appended;
+    queue.running = null;
+  };
   let failProbe = false;
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => {
@@ -140,11 +168,32 @@ try {
           messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" }],
         };
       }
+      case "cancel_run":
+        stoppedRuns.push(args.runId);
+        interrupt(args.runId, "cancelled");
+        return;
+      case "get_message_channel_part":
+        assert.equal(args.groupId, reopenedProject.group.id);
+        assert.equal(args.channel, "artifact");
+        return { ...args, text: "工具日志：已读取项目目录" };
+      case "get_run_phases":
+        return [{ phase: "streaming", note: "开始流式输出", createdAt: 2 }];
       case "queue_action": {
         const input = args.input;
         const queue = createdStates.get(input.groupId).queue;
         queueActions.push(input);
-        if (["retry", "skip", "terminate"].includes(input.action)) {
+        if (input.action === "continue_waiting") {
+          assert.equal(input.warningId, queue.running.warningId);
+          queue.running.warningId = null;
+        } else if (input.action === "append") {
+          queue.running.appended.push(input.instruction);
+        } else if (input.action === "pause") {
+          interrupt(input.runId, "interrupted");
+        } else if (input.action === "resume") {
+          projectRun("resumed");
+          queue.pending = queue.pending.filter(item => item.runId !== input.runId);
+          return "resumed";
+        } else if (["retry", "skip", "terminate"].includes(input.action)) {
           queue.pending = queue.pending.filter(item => item.runId !== input.runId);
         } else if (input.action === "reorder") {
           queue.waiting = input.order.map(id => queue.waiting.find(item => item.runId === id));
@@ -174,7 +223,10 @@ try {
         assert.equal(args.groupId, group.id);
         assert.equal(args.content, "@DeepSeek ChatBot 你好");
         return;
-      case "get_version_board": return { versions: [], waves: [] };
+      case "get_version_board": return {
+        versions: [], waves: [],
+        git: { isGitRepo: false, headMatchesLatestTag: false, finishLastRound: false, tags: [], recentCommits: [] },
+      };
       case "list_goals": return [];
       case "get_preset_roles_command": return state.guideAccess === "project" ? availableRoles : [];
       case "create_server_dir":
@@ -194,10 +246,21 @@ try {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } });
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    const callbacks = new Map();
+    let nextCallback = 1;
     window.__TAURI_INTERNALS__ = {
-      invoke: window.desktopInvoke,
-      transformCallback: () => 1,
-      unregisterCallback() {},
+      invoke(name, args) {
+        if (name === "plugin:event|listen" && args.event === "chat-event") {
+          window.emitChat = payload => callbacks.get(args.handler)({ payload });
+        }
+        return window.desktopInvoke(name, args);
+      },
+      transformCallback(callback) {
+        const id = nextCallback++;
+        callbacks.set(id, callback);
+        return id;
+      },
+      unregisterCallback(id) { callbacks.delete(id); },
     };
   });
   await page.goto("http://desktop.test/");
@@ -707,6 +770,98 @@ try {
       { action: "clear" },
       { action: "skip", runId: "w2" },
     ].map(action => ({ groupId: reopenedProject.group.id, ...action })));
+    // BR-079–088. The server owns the five-minute threshold. Advance its projection via refresh.
+    const groupId = reopenedProject.group.id;
+    const controlStart = queueActions.length;
+    const stopStart = stoppedRuns.length;
+    reopenedProject.messages = [{
+      id: "request", groupId, senderMemberId: "owner", content: "检查源文件", createdAt: 1, status: "completed",
+    }];
+    reopenedProject.queue = { pending: [], waiting: [] };
+    projectRun("active");
+    await page.reload();
+    await bubbles.filter({ hasText: "检查源文件" }).waitFor();
+    const bar = page.getByRole("region", { name: "群任务队列" });
+    assert.ok(await bar.isVisible(), "BR-082: a running task must expose progress without waiting items");
+    await bar.getByText(/流式输出/).waitFor();
+    assert.ok(await bubbles.filter({ hasText: "当前进度 active" }).isVisible(), "Show the running task in chat");
+    await page.evaluate(groupId => window.emitChat({
+      groupId, kind: "message_delta", runId: "active", messageId: "output-active", channel: "final", delta: "，已校验",
+    }), groupId);
+    await bubbles.filter({ hasText: "当前进度 active，已校验" }).waitFor();
+    reopenedProject.messages.at(-1).content += "，已校验";
+    assert.equal(await bar.getByRole("alert").count(), 0);
+    const warn = async id => {
+      reopenedProject.queue.running.warningId = id;
+      await page.evaluate(groupId => window.emitChat({ groupId, kind: "refresh" }), groupId);
+    };
+    await warn("warning-1");
+    await bar.getByRole("alert").filter({ hasText: "5 分钟" }).waitFor();
+    assert.equal(stoppedRuns.length, stopStart, "Silence must not stop a task");
+    const groupTabs = page.locator(legacy ? ".group-nav" : "#tabs");
+    await groupTabs.getByRole("button", { name: /交付/ }).click();
+    assert.ok(await bar.getByRole("alert").isVisible(), "Keep the active group's silence warning across tabs");
+    await groupTabs.getByRole("button", { name: /协作/ }).click();
+    if (!legacy) {
+      assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await button("立即停止").evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    }
+    await button("继续等待").click();
+    await bar.getByRole("alert").waitFor({ state: "hidden" });
+    await manage.click();
+    const active = queue.getByRole("region", { name: "正在执行" });
+    await active.getByText("当前进度 active，已校验", { exact: true }).waitFor();
+    await active.locator("summary").filter({ hasText: "工具日志" }).click();
+    await active.getByText("工具日志：已读取项目目录", { exact: true }).waitFor();
+    await active.getByRole("button", { name: /展开轨迹/ }).click();
+    await active.getByText("开始流式输出", { exact: true }).waitFor();
+    await button("追加指令").click();
+    await active.getByText(/本轮结束后.*原 Agent.*优先/).waitFor();
+    const extra = active.getByLabel("追加内容");
+    await extra.fill("测".repeat(2001));
+    assert.ok(await button("提交追加指令").isDisabled());
+    await extra.fill("请同时核对日志");
+    await button("提交追加指令").click();
+    await active.getByText("请同时核对日志", { exact: true }).waitFor();
+    await button("暂停任务").click();
+    const notice = await active.innerText();
+    for (const text of ["不支持原地挂起", "中断", "新建关联运行", "原指令", "已产生的输出", "保留", "不会回滚"]) {
+      assert.ok(notice.includes(text), `Pause dialog must explain ${text}`);
+    }
+    await active.getByRole("button", { name: "返回" }).click();
+    assert.equal(queueActions.length, controlStart + 2);
+    await button("暂停任务").click();
+    await button("确认中断").click();
+    await button("恢复执行").waitFor();
+    if (!legacy) await bubbles.filter({ hasText: "当前进度 active" }).getByText("已中断").waitFor();
+    await queue.getByText("请同时核对日志", { exact: true }).waitFor();
+    await page.reload();
+    await manage.click();
+    assert.equal(queueActions.length, controlStart + 3, "Reload must not automatically resume");
+    await button("恢复执行").click();
+    await active.getByText("当前进度 resumed", { exact: true }).waitFor();
+    await warn("warning-2");
+    await active.getByRole("alert").filter({ hasText: "5 分钟" }).waitFor();
+    assert.equal(stoppedRuns.length, stopStart);
+    await active.getByRole("button", { name: "立即停止", exact: true }).click();
+    await queue.getByRole("region", { name: "待处理" }).waitFor();
+    assert.deepEqual(stoppedRuns.slice(stopStart), ["resumed"]);
+    assert.deepEqual(queueActions.slice(controlStart), [
+      { action: "continue_waiting", groupId, runId: "active", warningId: "warning-1" },
+      { action: "append", groupId, runId: "active", instruction: "请同时核对日志" },
+      { action: "pause", groupId, runId: "active" },
+      { action: "resume", groupId, runId: "active" },
+    ]);
+    await page.keyboard.press("Escape");
+    await queue.waitFor({ state: "hidden" });
+    await page.reload();
+    const historical = page.locator(legacy ? ".wp-row" : "article.message");
+    const original = historical.filter({ hasText: "当前进度 active" });
+    await original.waitFor();
+    assert.ok(await original.getByText("请同时核对日志", { exact: true }).isVisible(),
+      "Show appended instructions on the original run after reload");
+    assert.equal(await historical.filter({ hasText: "当前进度 resumed" }).getByText("请同时核对日志").count(), 0);
+    reopenedProject.runs = [];
     delete reopenedProject.queue;
   }
   reopenedProject = undefined;
@@ -716,7 +871,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoff cards, queue decisions and reordering in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs and silence decisions in both layouts");
 } finally {
   await browser.close();
 }

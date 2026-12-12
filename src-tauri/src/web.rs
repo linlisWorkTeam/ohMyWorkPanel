@@ -1171,7 +1171,7 @@ async fn queue_action_web(
     }
     let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let result = queue_access::act(&mut conn, Some(&claims.sub), &input).map_err(queue_error)?;
-    queue_access::refresh(state.sched.clone(), group_id);
+    queue_access::after_action(state.sched.clone(), input);
     Ok(Json(result))
 }
 
@@ -3773,6 +3773,83 @@ mod acl_tests {
             .await
             .unwrap();
         assert!(!crate::db::is_ordinary_run(&conn, &retry).unwrap());
+    }
+
+    #[tokio::test]
+    async fn running_controls_authorize_before_notifying_and_signalling_worker() {
+        use crate::groups::run_control;
+        let (_file, state, mut conn) = queue_fixture().await;
+        conn.execute_batch(
+            "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
+             VALUES('work','g','b','my-child','started','streaming',1);
+             UPDATE task_runs SET status='running',output_message_id='work',started_at=1 WHERE id='my-child';
+             INSERT INTO users(id,username,password_hash,created_at,is_admin) VALUES('peer','peer','x',1,0);
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+             VALUES('other-member','g','user','Other','','',1,'peer');"
+        ).unwrap();
+        let token = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        state
+            .sched
+            .cancellations
+            .lock()
+            .unwrap()
+            .insert("my-child".into(), token.clone());
+        let mut events = state.tx.subscribe();
+        assert!(run_control::check_silence(&mut conn, "my-child", 300001).unwrap());
+        let warning = run_control::warning_id(&conn, "my-child").unwrap().unwrap();
+        let body = |action: &str| {
+            json!({"groupId":"g","action":action,"runId":"my-child",
+            "instruction":"next instruction","warningId":warning})
+        };
+        for op in ["pause", "append", "continue_waiting"] {
+            let result = queue_request(&state, "peer", body(op)).await;
+            assert_eq!(result.unwrap_err().0, StatusCode::FORBIDDEN);
+        }
+        assert!(!token.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        conn.execute_batch(
+            "CREATE TRIGGER reject_pause BEFORE INSERT ON run_events
+             WHEN NEW.kind='queue_pending' BEGIN SELECT RAISE(ABORT,'cannot save pause'); END;",
+        )
+        .unwrap();
+        assert!(queue_request(&state, "u-scoped", body("pause"))
+            .await
+            .is_err());
+        assert!(!token.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        let statuses:(String,String)=conn.query_row(
+            "SELECT t.status,m.status FROM task_runs t JOIN messages m ON m.id=t.output_message_id
+             WHERE t.id='my-child'",[],|r|Ok((r.get(0)?,r.get(1)?))
+        ).unwrap();
+        assert_eq!(statuses, ("running".into(), "streaming".into()));
+        conn.execute_batch("DROP TRIGGER reject_pause").unwrap();
+        queue_request(&state, "u-scoped", body("continue_waiting"))
+            .await
+            .unwrap();
+        queue_request(&state, "u-owner", body("append"))
+            .await
+            .unwrap();
+        assert_eq!(
+            run_control::appended(&conn, "my-child").unwrap(),
+            vec!["next instruction"]
+        );
+        assert!(!token.load(std::sync::atomic::Ordering::SeqCst));
+        queue_request(&state, "u-scoped", body("pause"))
+            .await
+            .unwrap();
+        assert!(token.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(run_control::running(&conn, "g").unwrap().is_none());
+        for _ in 0..3 {
+            let event: serde_json::Value =
+                serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+            assert_eq!(event["kind"], "refresh");
+        }
     }
 
     #[tokio::test]

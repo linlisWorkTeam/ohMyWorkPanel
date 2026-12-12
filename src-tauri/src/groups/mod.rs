@@ -1,5 +1,6 @@
 pub(crate) mod admin;
 pub(crate) mod completion;
+pub(crate) mod continuation;
 pub(crate) mod conversation;
 pub(crate) mod delegation;
 pub(crate) mod dispatch;
@@ -10,4 +11,5 @@ pub(crate) mod project;
 pub(crate) mod queue;
 pub(crate) mod queue_access;
 pub(crate) mod queue_lifecycle;
+pub(crate) mod run_control;
 pub(crate) mod team;

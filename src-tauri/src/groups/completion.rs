@@ -69,6 +69,7 @@ fn decide(conn: &Connection, id: &str, decision: &str, reviewer: &str) -> AppRes
     Ok(true)
 }
 
+#[cfg(any(feature = "gui", test))]
 pub(crate) fn human_review(conn: &Connection, id: &str, decision: &str) -> AppResult<bool> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let changed = human_review_in_tx(&tx, id, decision)?;
@@ -168,8 +169,10 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     }
     let output_id = run.output_message_id.clone().ok_or("任务缺少输出消息。")?;
     let output = final_output(&tx, &run)?;
-    let is_review = review_parent(&tx, &run, &output)?;
-    let reviewer = if is_review || terminated(&tx, &run)? {
+    let stopped = terminated(&tx, &run)?;
+    let continuing = !stopped && super::continuation::needs_next(&tx, id)?;
+    let is_review = !stopped && !continuing && review_parent(&tx, &run, &output)?;
+    let reviewer = if is_review || stopped || continuing {
         None
     } else {
         delegation::reviewer(&tx, &run, &output)?
@@ -206,7 +209,9 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
         insert_run_event(&tx, &review_run, "review_request", "{}")?;
     } else {
         insert_run_event(&tx, id, status, "{}")?;
-        if !is_review {
+        if continuing {
+            super::continuation::enqueue(&tx, &run)?;
+        } else if !is_review {
             run.status = status.into();
             let stored = if output.is_empty() {
                 final_output(&tx, &run)?

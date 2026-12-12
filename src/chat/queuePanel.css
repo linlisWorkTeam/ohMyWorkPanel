@@ -14,7 +14,7 @@
 }
 
 .queue-bar strong { color: var(--lp-warn); }
-.queue-bar .ui-button { flex: none; color: var(--lp-accent); }
+.queue-bar > .ui-button { flex: none; color: var(--lp-accent); }
 
 .queue-board,
 .queue-board section,
@@ -63,4 +63,28 @@
     min-height: 44px;
   }
   .queue-handle { display: none; }
+}
+
+.queue-bar:has(.run-silence) { flex-wrap: wrap; }
+.queue-bar > [role="status"] { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.run-silence { flex: 1 0 100%; display: grid; gap: 6px; }
+.run-warning { color: var(--lp-warn); }
+.run-progress, .run-appended {
+  background: var(--lp-bg-panel);
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  padding: 10px;
+  min-width: 0;
+}
+.run-progress summary { cursor: pointer; color: var(--lp-accent); padding: 8px; }
+.run-progress pre, .run-appended li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-progress pre { max-height: 18rem; overflow: auto; }
+.run-progress small { color: var(--lp-text-secondary); }
+.run-appended { color: var(--lp-text-primary); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.messageBody .run-appended, .wp-col .run-appended { margin-top: 8px; max-width: 660px; }
+.run-appended ol { margin: 4px 0 0; padding-inline-start: 18px; }
+.run-silence .queue-error { color: var(--lp-error); }
+.queue-board [aria-invalid="true"] { border-color: var(--lp-error); }
+@media (max-width: 720px), (pointer: coarse) {
+  .run-progress summary, .pv-root .bubble .part-artifact summary { min-height: 44px; }
 }

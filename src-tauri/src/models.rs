@@ -158,6 +158,7 @@ pub struct MessageChannelPart {
     pub text: String,
 }
 
+#[cfg(feature = "gui")]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
@@ -175,6 +176,7 @@ pub struct CreateGroupInput {
     pub group_kind: Option<String>,
 }
 
+#[cfg(feature = "gui")]
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddMemberInput {
@@ -327,6 +329,8 @@ pub struct ExecutionContext {
     pub context_ledger: String,
     pub collaboration_instructions: String,
     pub has_handoff: bool,
+    pub ordinary: bool,
+    pub continued: bool,
 }
 
 // === Project Management ===
@@ -660,6 +664,7 @@ mod contract_tests {
 }
 
 /// 解析 "x.y.z" / "v2.1.3" / "x.y.z-beta" / "x.y.z+build" → 数值三元组（忽略 v 前缀、预发布/构建后缀）。
+#[cfg(any(feature = "gui", test))]
 pub fn parse_version(v: &str) -> (u64, u64, u64) {
     let core = v.split(['-', '+']).next().unwrap_or(v);
     let core = core.strip_prefix(['v', 'V']).unwrap_or(core);
@@ -672,6 +677,7 @@ pub fn parse_version(v: &str) -> (u64, u64, u64) {
 }
 
 /// latest > current（数值比较；等号不算有更新）。供「检查更新」使用。
+#[cfg(any(feature = "gui", test))]
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
     parse_version(latest) > parse_version(current)
 }
