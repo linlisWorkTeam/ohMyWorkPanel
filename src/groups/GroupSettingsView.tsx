@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { GroupRulesView } from "./GroupRulesView";
 import { ServerPathPicker } from "./ServerPathPicker";
 import type { Group, Member } from "../types";
 
@@ -21,34 +22,16 @@ export function GroupSettingsView({
   onMemberPatch,
   onError,
 }: Props) {
-  const [announcement, setAnnouncement] = useState(group.announcement ?? "");
-  const [savingAnn, setSavingAnn] = useState(false);
   const [groupWs, setGroupWs] = useState(group.workspacePath);
   const [savingWs, setSavingWs] = useState(false);
   const [editingAgent, setEditingAgent] = useState<string | null>(null);
   const [agentWs, setAgentWs] = useState("");
 
   useEffect(() => {
-    setAnnouncement(group.announcement ?? "");
-  }, [group.id, group.announcement]);
-
-  useEffect(() => {
     setGroupWs(group.workspacePath);
   }, [group.id, group.workspacePath]);
 
   const agents = members.filter((m) => m.kind === "agent" && m.isActive);
-
-  const saveAnnouncement = async () => {
-    setSavingAnn(true);
-    try {
-      const g = await api.setGroupAnnouncement(group.id, announcement);
-      onGroupPatch({ ...group, ...g, announcement: g.announcement ?? announcement });
-    } catch (e: unknown) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSavingAnn(false);
-    }
-  };
 
   const saveGroupWorkspace = async () => {
     setSavingWs(true);
@@ -77,22 +60,9 @@ export function GroupSettingsView({
   return (
     <div className="project-workflow group-settings-view">
       <section className="wf-section">
-        <h2>群公告（项目级规则）</h2>
-        <p className="wf-hint">保存后注入所有 Agent 的 prompt，并同步到工作区 `.cursor/rules/group-announcement.mdc`。</p>
-        <textarea
-          className="wf-announce"
-          rows={5}
-          value={announcement}
-          disabled={!canManage}
-          onChange={(e) => setAnnouncement(e.target.value)}
-          placeholder="例如：commit 前必须跑 pnpm run test:gate；只部署灰度…"
-        />
-        {canManage && (
-          <button className="pm-btn primary sm" disabled={savingAnn} onClick={() => void saveAnnouncement()}>
-            {savingAnn ? "保存中…" : "保存公告"}
-          </button>
-        )}
-        {!canManage && <p className="wf-hint">仅群主 / 平台管理员可修改。</p>}
+        <h2>{group.groupKind === "chat" ? "群公告" : "项目群规则"}</h2>
+        <GroupRulesView key={group.id} group={group} members={members}
+          onSaved={(_, announcement) => onGroupPatch({ ...group, announcement })} />
       </section>
 
       {!isChat && (

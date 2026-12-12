@@ -37,6 +37,8 @@ try {
     runId, instruction, agentMemberId: "Codex", requesterMemberId: "owner", error, priority: false,
   });
   const deliveryCalls = [];
+  const ruleSaves = [];
+  let groupRules;
   const noEvidence = { files: [], diff: null, tokens: null, tests: [], artifacts: [] };
   const adapterEvidence = {
     files: ["src/adapter.ts"], diff: "+ <em>literal diff</em>\n- " + "text".repeat(40),
@@ -178,6 +180,15 @@ try {
           messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" }],
         };
       }
+      case "get_group_rules":
+        assert.equal(args.groupId, groupRules.groupId);
+        return groupRules;
+      case "set_group_rules":
+        assert.equal(args.input.groupId, groupRules.groupId);
+        assert.equal(groupRules.canEdit, true);
+        ruleSaves.push(args.input);
+        reopenedProject.group.announcement = args.input.announcement;
+        return groupRules = { ...args.input, canEdit: true, notice: "已保留自定义公告文件" };
       case "get_run_delivery":
         deliveryCalls.push(args.runId);
         if (args.runId === "delivery-a") return {
@@ -210,7 +221,7 @@ try {
           projectRun("resumed");
           queue.pending = queue.pending.filter(item => item.runId !== input.runId);
           return "resumed";
-        } else if (["retry", "skip", "terminate"].includes(input.action)) {
+        } else if (["retry", "skip", "terminate", "revise_conflict", "allow_conflict", "cancel_conflict"].includes(input.action)) {
           queue.pending = queue.pending.filter(item => item.runId !== input.runId);
         } else if (input.action === "reorder") {
           queue.waiting = input.order.map(id => queue.waiting.find(item => item.runId === id));
@@ -936,8 +947,139 @@ try {
     await releaseResponse();
     assert.equal(await delivery.count(), 0);
     assert.deepEqual(deliveryCalls.slice(beforeDelivery), ["delivery-a", "delivery-a", "delivery-b", "delivery-a"]);
+    // B12-B14: one project-only rule set at both entry points, scoped to the creator.
+    groupRules = { groupId, canEdit: true, announcement: "", reviewRules: [], conflictKeywords: [] };
+    const beforeRules = ruleSaves.length;
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    await page.reload();
+    await first.waitFor();
+    const openRules = async (announcement = false) => {
+      if (legacy) await page.getByRole("tab", { name: "设置", exact: true }).click();
+      else await page.getByTitle(announcement ? "群公告" : "群设置", { exact: true }).click();
+    };
+    const rulesView = page.getByRole("region", { name: "群规则", exact: true });
+    const field = name => rulesView.getByLabel(name, { exact: true });
+    const rulesButton = name => rulesView.getByRole("button", { name, exact: true });
+    if (!legacy) assert.ok(await button("群设置").evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+    await openRules();
+    await rulesView.waitFor();
+    await field("群公告").fill("交付时列出测试依据");
+    await field("冲突关键词").fill("  删除数据  \n\n直接发布");
+    await rulesButton("添加审查规则").click();
+    assert.ok(await rulesButton("保存群规则").isDisabled());
+    await field("审查人").selectOption("Claude Code");
+    await rulesButton("添加审查规则").click();
+    const secondRule = rulesView.getByRole("group", { name: "审查规则 2" });
+    await secondRule.getByLabel("触发条件").selectOption("agent");
+    await secondRule.getByLabel("执行者").selectOption("Codex");
+    await secondRule.getByLabel("审查人").selectOption("Claude Code");
+    await secondRule.getByRole("button", { name: "上移" }).click();
+    await rulesButton("添加审查规则").click();
+    const thirdRule = rulesView.getByRole("group", { name: "审查规则 3" });
+    await thirdRule.getByLabel("触发条件").selectOption("keyword");
+    await thirdRule.getByLabel("指令关键词").fill("  数据库  ");
+    await thirdRule.getByLabel("审查人").selectOption("Codex");
+    await thirdRule.getByRole("button", { name: "上移" }).click();
+    assert.ok(await rulesView.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (!legacy) assert.ok(await rulesButton("保存群规则").evaluate(el => el.offsetHeight >= 44));
+    await rulesButton("保存群规则").click();
+    await rulesView.getByText("已保留自定义公告文件", { exact: true }).waitFor();
+    assert.deepEqual(ruleSaves.slice(beforeRules), [{
+      groupId, announcement: "交付时列出测试依据", conflictKeywords: ["删除数据", "直接发布"],
+      reviewRules: [
+        { mode: "agent", agentMemberId: "Codex", reviewerMemberId: "Claude Code" },
+        { mode: "keyword", keyword: "数据库", reviewerMemberId: "Codex" },
+        { mode: "all", reviewerMemberId: "Claude Code" },
+      ],
+    }]);
+    groupRules.canEdit = false;
+    await page.reload();
+    await first.waitFor();
+    await openRules(true);
+    await rulesView.getByText("仅群创建者可修改规则。", { exact: true }).waitFor();
+    assert.equal(await field("群公告").inputValue(), "交付时列出测试依据");
+    assert.ok(await field("群公告").isDisabled());
+    assert.equal(await rulesView.locator("select:enabled, input:enabled, textarea:enabled, button").count(), 0);
+    assert.equal(await rulesView.getByRole("group").count(), 3);
+    assert.equal(calls.includes("set_group_announcement_cmd"), false);
+    if (!legacy) {
+      // An obsolete reviewer cannot block a text-only update or silently disappear on save.
+      const reviewer = reopenedProject.members.find(m => m.id === "Claude Code");
+      reviewer.isActive = false;
+      groupRules.canEdit = true;
+      await page.reload();
+      await first.waitFor();
+      await openRules(true);
+      await field("群公告").fill("只更新文字");
+      const inactive = rulesView.getByRole("group", { name: "审查规则 1" }).getByLabel("审查人");
+      assert.equal(await inactive.locator("option:checked").innerText(), "成员已不可用");
+      assert.ok(await inactive.locator("option:checked").isDisabled());
+      await field("冲突关键词").fill("新增限制");
+      assert.ok(await rulesButton("保存群规则").isDisabled());
+      await field("冲突关键词").fill("删除数据\n直接发布");
+      await rulesButton("保存群规则").click();
+      await rulesView.getByText("已保存群规则。", { exact: true }).waitFor();
+      assert.deepEqual(ruleSaves.at(-1), { ...ruleSaves[beforeRules], announcement: "只更新文字" });
+      reviewer.isActive = true;
+      groupRules.canEdit = false;
+    }
+    // Conflict decisions must never expose legacy retry or normal failure actions.
+    const beforeConflicts = queueActions.length;
+    reopenedProject.queue = {
+      pending: ["改写", "取消", "放行"].map((title, i) => ({
+        ...queueItem("conflict" + i, (i === 0 ? `[引用消息 ${sourceId}]\n` : "") + title + "直接发布"),
+        conflictKeywords: ["直接发布", "删除数据"],
+      })),
+      waiting: [],
+    };
+    reopenedProject.runs[0] = { ...reopenedProject.runs[0], id: "conflict0", status: "failed", startedAt: null };
+    reopenedProject.messages[0].parentRunId = "conflict0";
+    reopenedProject.runs[1] = {
+      ...reopenedProject.runs[1], status: "awaiting_review", reviewStatus: "pending", errorMessage: "审查人不可用，请人工审查",
+    };
+    await page.reload();
+    await second.getByText("审查人不可用，请人工审查", { exact: true }).waitFor();
+    assert.equal(await first.getByRole("button", { name: /重试/ }).count(), 0);
+    await manage.click();
+    await row("改写直接发布").getByText("命中冲突关键词 · 直接发布、删除数据", { exact: true }).waitFor();
+    assert.equal(await queue.getByRole("button", { name: /重试|跳过|更换 Agent|终止本次需求/ }).count(), 0);
+    await act("改写直接发布", "修改指令");
+    assert.equal(await queue.getByLabel("修改后的指令").inputValue(), "改写直接发布");
+    await queue.getByLabel("修改后的指令").fill("只准备构建");
+    await act("改写直接发布", "重新判断");
+    await row("改写直接发布").waitFor({ state: "hidden" });
+    await act("取消直接发布", "取消任务");
+    await row("取消直接发布").waitFor({ state: "hidden" });
+    assert.equal(await queue.getByRole("button", { name: "仅放行本次" }).count(), 0,
+      "BR-101: an admin whose chat identity falls back to owner cannot grant a waiver");
+    await queue.getByRole("button", { name: "关闭弹窗" }).click();
+    await queue.waitFor({ state: "hidden" });
+    groupRules.canEdit = true;
+    await manage.click();
+    await act("放行直接发布", "仅放行本次");
+    await queue.waitFor({ state: "hidden" });
+    assert.deepEqual(queueActions.slice(beforeConflicts), [
+      { groupId, runId: "conflict0", action: "revise_conflict", instruction: `[引用消息 ${sourceId}]\n只准备构建` },
+      { groupId, runId: "conflict1", action: "cancel_conflict" },
+      { groupId, runId: "conflict2", action: "allow_conflict" },
+    ]);
+    delete reopenedProject.queue;
     reopenedProject.runs = [];
   }
+  // Chat-only groups keep their announcement without project-only controls.
+  reopenedProject = createdStates.get("group-3");
+  groupRules = { groupId: reopenedProject.group.id, canEdit: true, announcement: "", reviewRules: [], conflictKeywords: [] };
+  await page.goto("http://desktop.test/");
+  await button("群公告").click();
+  const chatRules = page.getByRole("region", { name: "群规则", exact: true });
+  await chatRules.getByLabel("群公告", { exact: true }).fill("聊天群约定");
+  assert.equal(await chatRules.getByLabel("冲突关键词").count(), 0);
+  assert.equal(await button("添加审查规则").count(), 0);
+  await button("保存公告").click();
+  await chatRules.getByText("已保存群公告。", { exact: true }).waitFor();
+  assert.deepEqual(ruleSaves.at(-1), {
+    groupId: reopenedProject.group.id, announcement: "聊天群约定", reviewRules: [], conflictKeywords: [],
+  });
   reopenedProject = undefined;
 
   // Legacy installations return no guideAccess and must bypass the new empty state.
@@ -945,7 +1087,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions and lazy delivery evidence in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions and conflict decisions in both layouts");
 } finally {
   await browser.close();
 }

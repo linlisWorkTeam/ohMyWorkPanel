@@ -53,6 +53,11 @@ fn decide(conn: &Connection, id: &str, decision: &str, reviewer: &str) -> AppRes
     if !db::set_run_review(conn, id, decision, status)? {
         return Ok(false);
     }
+    conn.execute(
+        "UPDATE task_runs SET error_message=NULL WHERE id=?1 AND reviewer_member_id IS NULL",
+        [id],
+    )
+    .map_err(|e| e.to_string())?;
     insert_run_event(
         conn,
         id,
@@ -173,12 +178,20 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     let stopped = terminated(&tx, &run)?;
     let continuing = !stopped && super::continuation::needs_next(&tx, id)?;
     let is_review = !stopped && !continuing && review_parent(&tx, &run, &output)?;
+    let mut manual = None;
     let reviewer = if is_review || stopped || continuing {
         None
     } else {
-        delegation::reviewer(&tx, &run, &output)?
+        match super::rules::review(&tx, &run)? {
+            super::rules::Review::None => delegation::reviewer(&tx, &run, &output)?,
+            super::rules::Review::Agent(id) => Some(id),
+            super::rules::Review::Human(reason) => {
+                manual = Some(reason);
+                None
+            }
+        }
     };
-    let pending = reviewer.is_some();
+    let pending = reviewer.is_some() || manual.is_some();
     let status = if pending {
         "awaiting_review"
     } else {
@@ -189,10 +202,17 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
         [&output_id],
     ).map_err(|e|e.to_string())?;
     tx.execute(
-        "UPDATE task_runs SET status=?1,completed_at=?2,review_status=?3,reviewer_member_id=?4 WHERE id=?5",
-        params![status,now(),pending.then_some("pending"),reviewer,id],
+        "UPDATE task_runs SET status=?1,completed_at=?2,review_status=?3,reviewer_member_id=?4,error_message=?6 WHERE id=?5",
+        params![status,now(),pending.then_some("pending"),reviewer,id,manual],
     ).map_err(|e|e.to_string())?;
-    if let Some(member) = reviewer {
+    if let Some(reason) = manual {
+        insert_run_event(
+            &tx,
+            id,
+            status,
+            &serde_json::json!({"manual":true,"reason":reason}).to_string(),
+        )?;
+    } else if let Some(member) = reviewer {
         insert_run_event(
             &tx,
             id,

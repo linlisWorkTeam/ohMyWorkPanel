@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { PmPanel } from "./PmPanel";
+import { GroupRulesView } from "../groups/GroupRulesView";
 import { ServerPathPicker } from "../groups/ServerPathPicker";
 import { boundWorkForItem, orchCursorLabel, orchDisplayLabel, orchStartBlockers, activeOrchAlerts, roadmapProgress, agentOrchLane, checklistPct } from "./roadmapUi";
 import type {
@@ -38,8 +39,6 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
   const [tasks, setTasks] = useState<FeatureTask[]>([]);
   const [orchestrations, setOrchestrations] = useState<RoadmapOrchestration[]>([]);
   const [orchBusy, setOrchBusy] = useState<string | null>(null);
-  const [announcement, setAnnouncement] = useState(group.announcement ?? "");
-  const [savingAnn, setSavingAnn] = useState(false);
   const [checklist, setChecklist] = useState(() => loadChecklist(group.id));
   const [release, setRelease] = useState<ReleaseStatus | null>(null);
   const [job, setJob] = useState<OpsJobState | null>(null);
@@ -102,7 +101,6 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
       setOrchBusy(null);
     }
   };
-  useEffect(() => { setAnnouncement(group.announcement ?? ""); }, [group.id, group.announcement]);
 
   useEffect(() => {
     let alive = true;
@@ -169,18 +167,6 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
     }
   };
 
-  const saveAnnouncement = async () => {
-    setSavingAnn(true);
-    try {
-      const g = await api.setGroupAnnouncement(group.id, announcement);
-      onGroupPatch({ ...group, ...g, announcement: g.announcement ?? announcement });
-    } catch (e: unknown) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSavingAnn(false);
-    }
-  };
-
   const toggleCheck = (key: string) => {
     const next = { ...checklist, [key]: !checklist[key] };
     setChecklist(next);
@@ -210,21 +196,9 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
   return (
     <div className="project-workflow">
       <section className="wf-section">
-        <h2>群公告（项目级规则）</h2>
-        <p className="wf-hint">保存后注入所有 Agent 的 prompt，并同步到工作区 `.cursor/rules/group-announcement.mdc`。</p>
-        <textarea
-          className="wf-announce"
-          rows={4}
-          value={announcement}
-          disabled={!canManage}
-          onChange={(e) => setAnnouncement(e.target.value)}
-          placeholder="例如：commit 前必须跑 pnpm run test:gate；只部署灰度…"
-        />
-        {canManage && (
-          <button className="pm-btn primary sm" disabled={savingAnn} onClick={() => void saveAnnouncement()}>
-            {savingAnn ? "保存中…" : "保存公告"}
-          </button>
-        )}
+        <h2>{group.groupKind === "chat" ? "群公告" : "项目群规则"}</h2>
+        <GroupRulesView key={group.id} group={group} members={members}
+          onSaved={(_, announcement) => onGroupPatch({ ...group, announcement })} />
       </section>
 
       <section className="wf-section wf-roadmap">

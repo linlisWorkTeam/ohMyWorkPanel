@@ -1,7 +1,7 @@
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
 import type {
-  AddMemberResult, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
+  AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
   RoadmapItem, Feature, FeatureTask, RoadmapState, RoadmapOrchestration,
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
@@ -542,6 +542,12 @@ export const api = {
     apiFetch<Member>(`/api/members/${memberId}/workspace`, {
       method: "PUT",
       body: JSON.stringify({ workspacePath }),
+    }),
+  getGroupRules: (groupId: string) =>
+    apiFetch<GroupRules>(`/api/groups/${encodeURIComponent(groupId)}/rules`, { method: "GET" }),
+  setGroupRules: (input: GroupRulesInput) =>
+    apiFetch<GroupRules>(`/api/groups/${encodeURIComponent(input.groupId)}/rules`, {
+      method: "POST", body: JSON.stringify(input),
     }),
   getGroupAnnouncement: (groupId: string) =>
     apiFetch<Group>(`/api/groups/${groupId}/announcement`).then((r) => ({

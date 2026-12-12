@@ -156,20 +156,42 @@ fn plan_queued_starts(
     crate::groups::queue::next(conn, group_id)
 }
 
-/// Serialize only the claim, never the agent execution. A simultaneous wakeup
-/// must see the committed result of the previous claim, even across connections.
+#[cfg(test)]
 fn claim_next_run(
     conn: &mut rusqlite::Connection,
     group_id: &str,
+) -> AppResult<Option<(String, String)>> {
+    try_claim_next(conn, group_id, &mut false)
+}
+
+/// Serialize only the claim, never the agent execution. A simultaneous wakeup
+/// must see the committed result of the previous claim, even across connections.
+fn try_claim_next(
+    conn: &mut rusqlite::Connection,
+    group_id: &str,
+    blocked: &mut bool,
 ) -> AppResult<Option<(String, String)>> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let settings = get_settings_from(&tx)?;
-    let Some((run_id, agent_id)) = plan_queued_starts(&tx, group_id, settings.max_concurrent_runs)?
-    else {
-        return Ok(None);
+    let (run_id, agent_id) = loop {
+        let Some((run_id, agent_id)) =
+            plan_queued_starts(&tx, group_id, settings.max_concurrent_runs)?
+        else {
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(None);
+        };
+        if !crate::groups::rules::retire_unavailable_review(&tx, group_id, &run_id)? {
+            break (run_id, agent_id);
+        }
+        *blocked = true;
     };
+    if !crate::groups::rule_conflicts::prepare(&tx, group_id, &run_id)? {
+        tx.commit().map_err(|e| e.to_string())?;
+        *blocked = true;
+        return Ok(None);
+    }
     let message_id = id();
     let ts = now();
     tx.execute(
@@ -197,6 +219,7 @@ fn claim_next_run(
 pub fn schedule_group(state: SchedulerState, group_id: String) {
     // A cancel can commit while the old worker is still draining. Mark the
     // group occupied through the worker's return, then always wake it again.
+    let mut blocked = false;
     let claim = (|| {
         let mut occupied = state
             .scheduling_groups
@@ -205,13 +228,14 @@ pub fn schedule_group(state: SchedulerState, group_id: String) {
         if occupied.contains(&group_id) {
             return Ok(None);
         }
-        let next = claim_next_run(&mut open_db(&state.db_path)?, &group_id)?;
+        let next = try_claim_next(&mut open_db(&state.db_path)?, &group_id, &mut blocked)?;
         if next.is_some() {
             occupied.insert(group_id.clone());
         }
         Ok(next)
     })();
     match claim {
+        Ok(None) if blocked => emit(&state, ChatEvent::bare("refresh", &group_id)),
         Ok(None) => {}
         Ok(Some((run_id, message_id))) => {
             emit(
@@ -562,7 +586,8 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             run_from_row,
         )
         .map_err(|e| e.to_string())?;
-    let group = get_group(&conn, &run.group_id)?;
+    let mut group = get_group(&conn, &run.group_id)?;
+    group.announcement = crate::groups::rules::prompt(&conn, &run)?;
     let agent = conn
         .query_row(
             "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1 AND m.group_id=?2 AND m.roster_hidden=0",
@@ -703,7 +728,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         Some(review) if agent.kind == "chatbot" => review.to_string(),
         _ => collaboration_instructions,
     };
-    let announcement_block = format_announcement_block(&group.announcement, 4096);
+    let announcement_block = format_announcement_block(&group.announcement);
     // An empty path must never resolve repository files relative to the desktop process.
     let unbound = group.workspace_path.is_empty();
     let (epitaph_block, mem_excerpt) =
@@ -987,7 +1012,7 @@ async fn run_agent(
         } else {
             context.root_task.clone()
         };
-        let ann = truncate_chars(context.group.announcement.trim(), 800);
+        let ann = context.group.announcement.trim();
         let role = truncate_chars(context.agent.role_description.trim(), 4000);
         let live_block = crate::live_prompt::live_prompt_suffix(
             state.is_live_active(&context.group.id),
@@ -1298,18 +1323,18 @@ fn spawn_run_heartbeat(
     });
 }
 
-fn format_announcement_block(announcement: &str, max_chars: usize) -> String {
+fn format_announcement_block(announcement: &str) -> String {
     let trimmed = announcement.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    let body = truncate_chars(trimmed, max_chars);
+    let body = trimmed;
     format!("\n\n【群公告 / 项目级规则 — 所有 Agent 必须遵守】\n{body}\n")
 }
 
 fn short_resume_prompt(context: &ExecutionContext) -> String {
     let task = &context.root_task;
-    let announcement_block = format_announcement_block(&context.group.announcement, 2048);
+    let announcement_block = format_announcement_block(&context.group.announcement);
     let epitaph_block = crate::context_seams::epitaph_handoff_block(
         std::path::Path::new(&context.group.workspace_path),
         800,
@@ -2109,6 +2134,198 @@ mod tests {
         assert!(!admin.root_task.contains("AgentB"));
     }
 
+    fn setup_rules(conn: &rusqlite::Connection, conflicts: Vec<String>, reviewer: Option<&str>) {
+        use crate::groups::rules::{save, ReviewRule, RuleConfig};
+        conn.execute(
+            "UPDATE members SET auth_user_id='seed-user-root' WHERE id='u'",
+            [],
+        )
+        .unwrap();
+        let config = RuleConfig {
+            group_id: "g".into(),
+            announcement: "first rules".into(),
+            review_rules: reviewer
+                .map(|member| {
+                    vec![ReviewRule {
+                        mode: "all".into(),
+                        reviewer_member_id: member.into(),
+                        ..Default::default()
+                    }]
+                })
+                .unwrap_or_default(),
+            conflict_keywords: conflicts,
+        };
+        save(conn, None, &config).unwrap()
+    }
+
+    #[test]
+    fn rules_conflict_stops_before_claim_and_rechecks_after_edit() {
+        let (_file, _state, mut conn, ctx) = prepared_reply("first", true);
+        crate::groups::completion::finish(&mut conn, &ctx.run.id).unwrap();
+        setup_rules(&conn, vec!["release".into()], None);
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        let failed = crate::groups::queue::snapshot(&conn, "g")
+            .unwrap()
+            .pending
+            .remove(0);
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE parent_run_id=?1",
+                [&failed.run_id],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        assert!(crate::groups::queue_access::retry(&mut conn, None, &failed.run_id).is_err());
+        let revise = |conn: &mut rusqlite::Connection, id: &str, text: &str| {
+            crate::groups::queue_access::act(
+                conn,
+                None,
+                &crate::groups::queue::QueueAction {
+                    group_id: "g".into(),
+                    run_id: Some(id.into()),
+                    action: "revise_conflict".into(),
+                    instruction: Some(text.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let again = revise(&mut conn, &failed.run_id, "still release");
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        let final_id = revise(&mut conn, &again, "safe");
+        assert_eq!(
+            super::claim_next_run(&mut conn, "g").unwrap().unwrap().0,
+            final_id
+        );
+    }
+
+    #[test]
+    fn rules_pin_review_and_prompt_at_claim_including_cli_resume() {
+        use crate::groups::{completion::finish, conversation, rules};
+        let (_file, state, mut conn, ctx) = prepared_reply("done", true);
+        conversation::save_session(&conn, &ctx.run, Some("before")).unwrap();
+        setup_rules(&conn, vec![], Some("a"));
+        assert!(!super::get_execution_context(&state, &ctx.run.id)
+            .unwrap()
+            .prompt
+            .contains("first rules"));
+        assert!(!finish(&mut conn, &ctx.run.id).unwrap().unwrap().1);
+        let (id, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let mut new = rules::read(&conn, "g").unwrap();
+        new.announcement = "replacement".into();
+        new.review_rules.clear();
+        rules::save(&conn, None, &new).unwrap();
+        let second = super::get_execution_context(&state, &id).unwrap();
+        assert!(second.prompt.contains("first rules") && !second.prompt.contains("replacement"));
+        assert!(super::short_resume_prompt(&second).contains("first rules"));
+        conn.execute(
+            "UPDATE messages SET content='!review @AgentB' WHERE id=?1",
+            [output],
+        )
+        .unwrap();
+        assert!(finish(&mut conn, &id).unwrap().unwrap().1);
+        let (review, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let target = super::get_execution_context(&state, &review).unwrap();
+        assert_eq!(target.run.agent_member_id, "a");
+        assert!(target.prompt.contains("replacement"));
+        assert!(conversation::session(&conn, &target.run).unwrap().is_none());
+    }
+
+    #[test]
+    fn rules_manual_review_holds_delegation_until_one_human_decision() {
+        use crate::groups::completion::{finish, human_review};
+        for reviewer in ["a", "b"] {
+            let (_file, _state, mut conn, ctx) = prepared_reply("ok", true);
+            finish(&mut conn, &ctx.run.id).unwrap();
+            conn.execute_batch("INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+                VALUES('c','g','agent','AgentC','','',1);
+                INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES('c','mock','unknown',1)").unwrap();
+            setup_rules(&conn, vec![], Some(reviewer));
+            let (id, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+            if reviewer == "a" {
+                conn.execute("UPDATE members SET is_active=0 WHERE id='a'", [])
+                    .unwrap();
+            }
+            conn.execute(
+                "UPDATE messages SET content='!delegate @AgentC' WHERE id=?1",
+                [output],
+            )
+            .unwrap();
+            assert!(finish(&mut conn, &id).unwrap().unwrap().1);
+            let runs = crate::db::get_runs(&conn, "g").unwrap();
+            assert_eq!(runs.len(), 2);
+            assert_eq!(runs[1].status, "awaiting_review");
+            assert!(runs[1]
+                .error_message
+                .as_ref()
+                .unwrap()
+                .contains(if reviewer == "a" {
+                    "不可用"
+                } else {
+                    "相同"
+                }));
+            assert!(runs[1].reviewer_member_id.is_none());
+            conn.execute("UPDATE members SET is_active=1 WHERE id='a'", [])
+                .unwrap();
+            assert!(human_review(&conn, &id, "approved").unwrap());
+            assert!(!human_review(&conn, &id, "approved").unwrap());
+            let runs = crate::db::get_runs(&conn, "g").unwrap();
+            assert!(runs[1].error_message.is_none());
+            assert_eq!(runs.len(), 3);
+        }
+    }
+
+    #[test]
+    fn rules_queued_reviewer_becoming_unavailable_falls_back_without_an_output() {
+        let (_file, _state, mut conn, ctx) = prepared_reply("ok", true);
+        crate::groups::completion::finish(&mut conn, &ctx.run.id).unwrap();
+        setup_rules(&conn, vec![], Some("a"));
+        let (id, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        crate::groups::completion::finish(&mut conn, &id).unwrap();
+        conn.execute("UPDATE members SET is_active=0 WHERE id='a'", [])
+            .unwrap();
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        let runs = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(runs[2].status, "cancelled");
+        assert!(runs[2].output_message_id.is_none());
+        assert!(runs[1].reviewer_member_id.is_none());
+        assert!(runs[1].error_message.as_ref().unwrap().contains("不可用"));
+        assert!(crate::groups::completion::human_review(&conn, &id, "approved").unwrap());
+    }
+
+    #[test]
+    fn rules_exception_is_invalidated_by_changes_after_restart() {
+        use crate::groups::{completion::finish, queue, queue_access, rules};
+        let (file, _state, mut conn, ctx) = prepared_reply("ok", true);
+        finish(&mut conn, &ctx.run.id).unwrap();
+        setup_rules(&conn, vec!["release".into()], None);
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        drop(conn);
+        let mut conn = open_db(file.path()).unwrap();
+        crate::groups::queue_lifecycle::recover(&conn).unwrap();
+        let failed = queue::snapshot(&conn, "g").unwrap().pending.remove(0);
+        let next = queue_access::act(
+            &mut conn,
+            None,
+            &queue::QueueAction {
+                group_id: "g".into(),
+                action: "allow_conflict".into(),
+                run_id: Some(failed.run_id),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let mut config = rules::read(&conn, "g").unwrap();
+        config.announcement = "changed".into();
+        rules::save(&conn, None, &config).unwrap();
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        assert_eq!(queue::snapshot(&conn, "g").unwrap().pending[0].run_id, next);
+    }
+
     #[test]
     fn controls_resume_keeps_original_and_partial_output_in_a_new_attempt() {
         let raw = super::apply_channel_delta("", "thinking", "not-user-output", false);
@@ -2492,8 +2709,8 @@ mod tests {
 
     #[test]
     fn announcement_block_empty_and_present() {
-        assert!(super::format_announcement_block("", 100).is_empty());
-        let block = super::format_announcement_block("必须跑测试门禁", 100);
+        assert!(super::format_announcement_block("").is_empty());
+        let block = super::format_announcement_block("必须跑测试门禁");
         assert!(block.contains("群公告"));
         assert!(block.contains("必须跑测试门禁"));
     }

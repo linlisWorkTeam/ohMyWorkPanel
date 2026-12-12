@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -153,10 +154,10 @@ const provider = createServer(async (req, res) => {
         usage: { prompt_tokens: 31, completion_tokens: 9, total_tokens: 40 } }));
 });
 
-async function waitForQueue(token, ready) {
+async function waitForQueue(token, ready, path = group) {
   const deadline = performance.now() + 30000;
   while (performance.now() < deadline) {
-    const state = await api(group, { token });
+    const state = await api(path, { token });
     if (ready(state)) return state;
     await delay(100);
   }
@@ -276,6 +277,80 @@ async function checkDelivery(token, {failure, retry}) {
   console.log("Delivery OK: provider usage isolated by run and separate from the Agent report");
 }
 
+// No installed CLI or Runner is needed. Seed a separate project in our
+// stopped, temporary server. Never grant editing rights on the system group.
+function seedRuleProject() {
+  const db = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
+  try {
+    db.prepare(`INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,group_kind)
+      VALUES('ci-project','CI project',?,'ci-owner',1,'project')`).run(tmp);
+    db.prepare(`INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+      VALUES('ci-owner','ci-project','user','Owner','','',1,'seed-user-root')`).run();
+  } finally {
+    db.close();
+  }
+}
+
+async function checkRules(token) {
+  const groupId = "ci-project";
+  const group = "/api/groups/" + groupId;
+  const wait = (ready) => waitForQueue(token, ready, group);
+  const { id: botId } = await api(group + "/members", {
+    token, body: {
+      groupId, kind: "chatbot", chatbotProvider: "custom", displayName: "Rule Test", roleDescription: "CI",
+      apiUrl: "http://127.0.0.1:" + provider.address().port + "/v1",
+      apiKey: randomBytes(24).toString("hex"), model: "deepseek-v4.1-flash",
+    },
+  });
+  const rules = group + "/rules";
+  const before = await api(rules, { token });
+  assert.equal(before.canEdit, true, "workspace creator must be able to set project rules");
+  const config = {
+    groupId, announcement: "ci-pinned-rule", conflictKeywords: ["ci-restricted"],
+    reviewRules: [{ mode: "all", reviewerMemberId: botId }],
+  };
+  const saved = await api(rules, { token, body: config });
+  assert.deepEqual(saved.conflictKeywords, config.conflictKeywords);
+  assert.equal((await api(rules, { token })).reviewRules[0].reviewerMemberId, botId);
+  const post = () => api("/api/messages", {
+    token, body: {
+      groupId, senderMemberId: "ci-owner",
+      content: "CI-RESTRICTED", mentionMemberIds: [botId],
+    },
+  });
+  const count = requests.length;
+  const { runIds: [denied] } = await post();
+  const paused = await wait(({ queue }) => queue.pending[0]?.runId === denied);
+  assert.deepEqual(paused.queue.pending[0].conflictKeywords, ["ci-restricted"]);
+  assert.ok(!paused.runs.find((r) => r.id === denied).outputMessageId);
+  assert.equal(requests.length, count);
+  const change = (action, runId, extra = {}) => api(group + "/queue", {
+    token, body: { groupId, action, runId, ...extra },
+  });
+  const revised = await change("revise_conflict", denied, { instruction: "ci-safe" });
+  const review = async (id) => {
+    const waiting = await wait(({ runs }) => runs.find((r) => r.id === id)?.status === "awaiting_review");
+    const task = waiting.runs.find((r) => r.id === id);
+    assert.match(task.errorMessage, /相同.*人工/);
+    assert.ok(!task.reviewerMemberId && !waiting.runs.some((r) => r.parentRunId === id));
+    await api("/api/runs/" + id + "/review", { token, body: { decision: "approved" } });
+    const done = (await api(group, { token })).runs.find((r) => r.id === id);
+    assert.equal(done.reviewStatus, "approved");
+    assert.ok(!done.errorMessage);
+  };
+  await review(revised);
+  assert.match(requests.at(-1).body.messages.at(-1).content, /ci-safe/);
+  assert.match(requests.at(-1).body.messages[0].content, /ci-pinned-rule/);
+  const { runIds: [second] } = await post();
+  await wait(({ queue }) => queue.pending[0]?.runId === second);
+  await review(await change("allow_conflict", second));
+  const { runIds: [third] } = await post();
+  await wait(({ queue }) => queue.pending[0]?.runId === third);
+  await change("cancel_conflict", third);
+  assert.equal(requests.length, count + 2);
+  console.log("Rules OK: paused before execution, revision, once-only approval, manual review and cancellation");
+}
+
 try {
   await writeFile(passwordFile, password, { mode: 0o600 });
   origin = await start(true);
@@ -341,8 +416,11 @@ try {
   await browser.close();
   browser = null;
   await stop();
+  seedRuleProject();
   origin = await start(false);
-  await checkDelivery(await login(), result);
+  const afterRestart = await login();
+  await checkDelivery(afterRestart, result);
+  await checkRules(afterRestart);
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

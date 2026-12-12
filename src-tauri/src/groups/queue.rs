@@ -27,6 +27,8 @@ pub struct QueueItem {
     pub error: Option<String>,
     pub priority: bool,
     pub resumable: bool,
+    #[serde(default)]
+    pub conflict_keywords: Vec<String>,
     pub appended: Vec<String>,
 }
 
@@ -197,6 +199,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                     requester_member_id: r.get(2)?,
                     error: r.get(3)?,
                     resumable: r.get(8)?,
+                    conflict_keywords: Vec::new(),
                     appended: vec![],
                     instruction,
                 },
@@ -207,7 +210,12 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
     for row in rows {
         let (queued, mut item) = row.map_err(|e| e.to_string())?;
         if with_text && !queued {
-            item.appended = super::run_control::appended(conn, &item.run_id)?;
+            if let Some(issue) = super::rule_conflicts::pending(conn, &item.run_id)? {
+                item.instruction = issue.instruction;
+                item.conflict_keywords = issue.keywords;
+            } else {
+                item.appended = super::run_control::appended(conn, &item.run_id)?;
+            }
         }
         if queued {
             state.waiting.push(item);
@@ -251,7 +259,7 @@ pub(crate) fn next(conn: &Connection, group_id: &str) -> AppResult<Option<(Strin
     Ok(Some((id, agent)))
 }
 
-fn write_instruction(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
+pub(super) fn write_instruction(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
     if text.trim().is_empty() || text.contains('\0') {
         return Err("任务指令不能为空或包含空字符。".into());
     }
@@ -445,6 +453,9 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
     let mut created = None;
     match action.action.as_str() {
         "retry" | "resume" | "skip" | "terminate" => {
+            if super::rule_conflicts::pending(conn, id)?.is_some() {
+                return Err("请先处理群规则冲突。".into());
+            }
             let item = state
                 .pending
                 .iter()

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Badge, ButtonGroup, FormField, Modal, UiButton } from "../components/ui";
 import type { GroupState, Member, QueueAction, QueueItem } from "../types";
+import { useGroupRules } from "../groups/groupRules";
 import { displayReply, splitReply } from "./chatUi";
 import { canDecide, moveWaiting } from "./queueAccess";
 import { AppendedInstructions, RunControls, runPhase } from "./RunControls";
@@ -14,6 +15,7 @@ type Props = {
   queue: NonNullable<GroupState["queue"]>;
   members: Member[];
   manager: boolean;
+  creator?: boolean;
   viewerId: string | null;
   onAction: (action: QueueCommand) => Promise<void>;
 };
@@ -27,6 +29,7 @@ export function QueuePanel(props: Props) {
       <div role="status">
         {running && <span>{agent?.displayName ?? "Agent"} · {runPhase(running, props.state)} · </span>}
         {pending.length > 0 && <><strong>队列已暂停</strong> · {pending.length} 项待处理 · </>}
+        {pending.some(item => item.conflictKeywords?.length) && <strong>规则冲突 · </strong>}
         {waiting.length} 项等待执行
       </div>
       <UiButton onClick={() => setOpen(true)}>管理队列</UiButton>
@@ -36,16 +39,27 @@ export function QueuePanel(props: Props) {
       )}
       {open && createPortal(
         <Modal title="任务队列" onClose={() => setOpen(false)}>
-          <QueueBoard {...props} />
+          <QueueContents {...props} />
         </Modal>, document.body,
       )}
     </section>
   );
 }
 
+function QueueContents(props: Props) {
+  // For unlinked platform admins the chat sender falls back to the owner.
+  // Only the authenticated rules response can grant a one-time override.
+  const checkOwner = props.manager && props.queue.pending.some(item => item.conflictKeywords?.length);
+  const { rules, error, retry } = useGroupRules(checkOwner ? props.state?.group.id : undefined);
+  return <>
+    {error && <div role="alert">{error} <UiButton onClick={retry}>重新加载</UiButton></div>}
+    <QueueBoard {...props} creator={rules?.canEdit} />
+  </>;
+}
+
 type Editor = { mode: "append" | "agent" | "edit" | "terminate" | "clear"; runId?: string; value: string };
 
-export function QueueBoard({ state, queue: { pending, waiting, running }, members, manager, viewerId, onAction }: Props) {
+export function QueueBoard({ state, queue: { pending, waiting, running }, members, manager, creator, viewerId, onAction }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -79,6 +93,26 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
     const { runId } = item;
     const { prefix, body } = splitReply(item.instruction);
     const begin = (mode: Editor["mode"]) => setEditor({ mode, runId, value: mode === "edit" ? body : "" });
+    if (item.conflictKeywords?.length) {
+      if (editor?.runId === runId && editor.mode === "edit") return <>
+        <FormField label="修改后的指令">
+          <textarea rows={3} value={editor.value} onChange={event => setEditor({ ...editor, value: event.target.value })} />
+        </FormField>
+        <ButtonGroup>
+          <UiButton onClick={() => setEditor(null)}>返回</UiButton>
+          <UiButton variant="primary" disabled={!editor.value.trim()} onClick={() => submit({
+            runId, action: "revise_conflict", instruction: prefix + editor.value.trim(),
+          })}>重新判断</UiButton>
+        </ButtonGroup>
+      </>;
+      return (
+        <ButtonGroup align="start">
+          <UiButton variant="primary" onClick={() => begin("edit")}>修改指令</UiButton>
+          <UiButton onClick={() => submit({ action: "cancel_conflict", runId })}>取消任务</UiButton>
+          {creator && <UiButton onClick={() => submit({ action: "allow_conflict", runId })}>仅放行本次</UiButton>}
+        </ButtonGroup>
+      );
+    }
     const alternatives = agents.filter(agent => agent.id !== item.agentMemberId);
     if (editor?.runId !== runId) return (
       <ButtonGroup align="start">
@@ -161,7 +195,11 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
           )}
         </div>
         <p>{displayReply(item.instruction, () => undefined)}</p>
-        {item.error && <p className="queue-error">{item.error}</p>}
+        {!!item.conflictKeywords?.length && <>
+          <p className="queue-error">命中冲突关键词 · {item.conflictKeywords.join("、")}</p>
+          <p>修改后将按当前群规则重新判断。仅群创建者可放行本次任务。</p>
+        </>}
+        {!!item.error && !item.conflictKeywords?.length && <p className="queue-error">{item.error}</p>}
         {item.resumable && <p>任务已中断。恢复时会保留原记录，新建关联运行并带上原指令和已产生的输出。已写入的文件不会回滚。</p>}
         <AppendedInstructions entries={item.appended} />
         {controls(item, failed)}

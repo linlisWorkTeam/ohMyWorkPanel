@@ -43,8 +43,8 @@ struct RunnerConfig {
 #[derive(serde::Serialize)]
 #[serde(tag = "operation", rename_all = "lowercase")]
 pub(crate) enum WorkspaceUpdate<'a> {
-    Announcement {
-        text: String,
+    Migrate {
+        legacy: Vec<String>,
     },
     Experience {
         member: Option<&'a str>,
@@ -66,18 +66,29 @@ impl WorkspaceUpdate<'_> {
         }
     }
 
-    async fn write(&self, group: &crate::models::Group, db_path: &Path) -> AppResult<()> {
+    pub(crate) async fn write(
+        &self,
+        group: &crate::models::Group,
+        db_path: &Path,
+    ) -> AppResult<String> {
         use std::process::Stdio;
         use tokio::io::AsyncWriteExt;
 
         let runner =
             RunnerWorkspace::open(&group.id, Path::new(&group.workspace_path), None, db_path)?;
+        #[cfg(target_os = "linux")]
+        if matches!(self, Self::Migrate { .. })
+            && fs::read_link(fd_path(&runner.directory)).map_err(|e| e.to_string())?
+                != Path::new(&group.workspace_path)
+        {
+            return Err("旧公告检查不能跟随工作区链接。".into());
+        }
         let payload = serde_json::to_vec(self).map_err(|e| e.to_string())?;
         let mut child = runner
             .command(Path::new("/usr/bin/python3"))?
             .args(["-I", "-S", "-c", include_str!("workspace_files.py")])
             .stdin(Stdio::piped())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
@@ -85,11 +96,11 @@ impl WorkspaceUpdate<'_> {
             let mut stdin = child.stdin.take().ok_or("missing workspace writer stdin")?;
             stdin.write_all(&payload).await.map_err(|e| e.to_string())?;
             drop(stdin);
-            let status = child.wait().await.map_err(|e| e.to_string())?;
-            if !status.success() {
-                return Err(format!("workspace writer exited with {status}"));
+            let output = child.wait_with_output().await.map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err(format!("workspace writer exited with {}", output.status));
             }
-            Ok(())
+            String::from_utf8(output.stdout).map_err(|e| e.to_string())
         })
         .await
         .map_err(|_| "workspace sync timed out".to_owned())?

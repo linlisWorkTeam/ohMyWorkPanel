@@ -28,7 +28,8 @@
 | PUT | `/api/groups/{id}/read`（进群清未读） |
 | GET | `/api/presence`（`onlineUserIds`） |
 | GET | `/api/groups/{id}` |
-| GET/PUT | `/api/groups/{id}/announcement` |
+| GET/PUT | `/api/groups/{id}/announcement`（群成员可读，仅创建者可写） |
+| GET/POST | `/api/groups/{group_id}/rules`（[项目群规则与冲突处理](reference/project-rules.md)） |
 | PUT | `/api/groups/{id}/workspace` |
 | PUT | `/api/groups/{id}/archive` |
 | GET/POST | `/api/groups/{group_id}/members`（GET 只读成员列表且不改变未读；POST `invite:true` → 待接受用户 + `inviteUrl`） |
@@ -61,7 +62,7 @@
 | GET | `/api/groups/{group_id}/messages/{message_id}/parts/{channel}` |
 | GET | `/api/groups/{group_id}/runs` |
 | GET | `/api/groups/{group_id}/runs/active`（queued/running，重连 resync） |
-| POST | `/api/groups/{group_id}/queue`（失败决策、等待队列及运行控制） |
+| POST | `/api/groups/{group_id}/queue`（规则冲突、失败决策、等待队列及运行控制） |
 | GET | `/api/runs/{run_id}/delivery`（[单次运行的交付结果](reference/run-delivery.md)） |
 | GET | `/api/runs/{run_id}/phases`（执行阶段） |
 | POST | `/api/runs/{run_id}/review`（人工审查） |

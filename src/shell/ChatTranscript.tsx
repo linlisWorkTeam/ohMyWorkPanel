@@ -236,7 +236,7 @@ const TranscriptRow = memo(function TranscriptRow({
               )}
             </>
           )}
-          {failed && run?.errorMessage && <p className="run-error">{run.errorMessage}</p>}
+          {(failed || run?.status === "awaiting_review") && run?.errorMessage && <p className="run-error">{run.errorMessage}</p>}
           {canStop && run && (
             <button
               type="button"

@@ -378,6 +378,7 @@ export function RunQueuePane({ runs, members, canChangeRun, onCancel, onReview }
                 <span className="st review">待审批</span>
               </div>
               <div className="qc-sub">交由 {run.reviewerMemberId ? nameOf(run.reviewerMemberId) : "审批人"} · 批准后由调度自动继续</div>
+              {run.errorMessage && <p className="run-error">{run.errorMessage}</p>}
               {canChangeRun(run) && run.reviewStatus === "pending" && (
                 <div className="qc-actions">
                   <button type="button" className="mini-btn qc-approve" onClick={() => onReview(run, "approved")}>✓ 批准</button>

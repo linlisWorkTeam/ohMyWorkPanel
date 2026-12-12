@@ -73,6 +73,11 @@ pub fn run() {
             fs::create_dir_all(&dir)?;
             let db_path = dir.join("ohmyworkpanel.sqlite3");
             init_desktop_db(&db_path).map_err(std::io::Error::other)?;
+            if let Ok(groups) = groups::rule_access::groups(&db_path) {
+                for id in groups {
+                    let _ = groups::rule_access::desktop_check(&db_path, &id);
+                }
+            }
             let state = AppState {
                 db_path,
                 cancellations: Arc::new(Mutex::new(HashMap::new())),
@@ -190,6 +195,8 @@ pub fn run() {
             commands::create_server_dir,
             commands::update_group_workspace_cmd,
             commands::update_member_workspace_cmd,
+            commands::get_group_rules,
+            commands::set_group_rules,
             commands::get_group_announcement,
             commands::set_group_announcement_cmd,
             commands::ops_release_status,

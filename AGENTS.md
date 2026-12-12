@@ -88,7 +88,7 @@ scripts/
 - **工作区路径**：建群/改工作区选**服务器绝对路径**（`ServerPathPicker` / `GET /api/fs/list`），不是浏览器本机路径；可在当前目录下 `POST /api/fs/mkdir` 新建文件夹后再选用（不可在 `/` 下直接建）。路由索引见 `docs/api-web.md`。
 - **Extend 页签入口**：PanelLive 等扩展 UI 必须走平台同源代理（如 `/api/extensions/panellive/...`），**禁止** iframe 直连 `http://127.0.0.1:端口`（浏览器会打到用户本机，且 HTTPS 会混合内容拦截）。
 - **Live / Host 仓边界**：STT/TTS/`live.html` **只改** `/AI/WorkPanelLive`（独立 git）；代理/`LivePanel`/短回复/A2A **只改**本仓。正式 Live 群 workspace=`/AI/WorkPanelLive`；错名群 `WorPanelLive（废弃·错名）` 已归档勿解档。见 `docs/superpowers/specs/2026-08-05-workspace-boundary-live-host.md`。
-- **群公告**：等同全员项目级 rule，写入后注入 Agent prompt，并尝试同步工作区 `.cursor/rules/group-announcement.mdc`。
+- **群公告**：等同全员项目级 rule，按群保存，在领取任务时固定并注入 Agent prompt。禁止向共享工作区写入通用公告规则。旧版面板公告文件仅在内容与旧公告完全一致时备份后停用，自定义内容保留并提示。
 - **Live 豆包语音 UX**：主聊天「按住说话 / 气泡播放」在 Host（`src/extensions/liveVoice.ts`）；媒体走 `/api/extensions/panellive`；契约见 `docs/superpowers/specs/2026-08-05-doubao-voice-ux-host.md`。
 - 本机需 Node 20+、Rust stable、WebView2（Windows）。
 - Agent 运行依赖本机已登录的 CLI（codex/claude/opencode/agent）。

@@ -22,11 +22,16 @@ use crate::db::{
     get_features, get_group as db_get_group, get_groups_for_user, get_members, get_messages_before,
     get_roadmap_items, get_roadmap_state_db, get_runs, get_settings_from, group_state, id,
     is_admin_user, mark_group_read, member_from_row, now, open_db, require_admin,
-    require_group_access, set_group_announcement, update_feature_db, update_feature_task_db,
-    update_group_workspace, update_roadmap_item_db,
+    require_group_access, update_feature_db, update_feature_task_db, update_group_workspace,
+    update_roadmap_item_db,
 };
 use crate::fs_browse::{self, DirListing};
-use crate::groups::{queue::QueueAction, queue_access};
+use crate::groups::{
+    queue::QueueAction,
+    queue_access,
+    rule_access::{self, Change, RuleView},
+    rules::{self, RuleConfig},
+};
 use crate::logger::{self, LogEntry, LogQuery};
 use crate::models::{
     CreateFeatureInput, CreateFeatureTaskInput, CreateRoadmapItemInput, Experience, Feature,
@@ -1951,6 +1956,11 @@ pub fn start_scheduler_background(state: SchedulerState) {
     tokio::spawn(async move {
         // Give server time to start
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        if let Ok(groups) = rule_access::groups(&state.db_path) {
+            for id in groups {
+                let _ = rule_access::web_check(&state.db_path, &id).await;
+            }
+        }
         // Get all group IDs
         let groups: Vec<String> = match (|| -> Result<Vec<String>, String> {
             let conn = crate::db::open_db(&state.db_path)?;
@@ -2027,11 +2037,62 @@ struct AnnouncementBody {
     announcement: String,
 }
 
+async fn get_rules_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(group): Path<String>,
+) -> Result<Json<RuleView>, (StatusCode, String)> {
+    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_group_access(&conn, &claims.sub, &group).map_err(map_acl_err)?;
+    rule_access::view(&conn, &group, Some(&claims.sub))
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn change_rules(
+    state: &AppState,
+    user: &str,
+    group: &str,
+    change: Change,
+) -> Result<RuleView, (StatusCode, String)> {
+    {
+        let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        require_group_access(&conn, user, group).map_err(map_acl_err)?;
+        if !rules::creator(&conn, group, Some(user))
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        {
+            return Err((StatusCode::FORBIDDEN, "仅群创建者可以修改群规则。".into()));
+        }
+    }
+    rule_access::web_check(&state.db_path, group)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    rule_access::write(&mut conn, group, Some(user), change)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+async fn set_rules_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(group): Path<String>,
+    Json(config): Json<RuleConfig>,
+) -> Result<Json<RuleView>, (StatusCode, String)> {
+    if config.group_id != group {
+        return Err((StatusCode::BAD_REQUEST, "规则所属群不匹配。".into()));
+    }
+    change_rules(&state, &claims.sub, &group, Change::Full(config))
+        .await
+        .map(Json)
+}
+
 async fn get_announcement_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(group_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
     let g = db_get_group(&conn, &group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     Ok(Json(json!({
         "groupId": g.id,
@@ -2046,16 +2107,17 @@ async fn put_announcement_web(
     Path(group_id): Path<String>,
     Json(body): Json<AnnouncementBody>,
 ) -> Result<Json<Group>, (StatusCode, String)> {
+    change_rules(
+        &state,
+        &claims.sub,
+        &group_id,
+        Change::Text(body.announcement),
+    )
+    .await?;
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
-    let g = set_group_announcement(&conn, &group_id, body.announcement.trim())
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    WorkspaceUpdate::Announcement {
-        text: fs_browse::announcement_rule(&g.announcement),
-    }
-    .sync(&g, &state.db_path)
-    .await;
-    Ok(Json(g))
+    db_get_group(&conn, &group_id)
+        .map(Json)
+        .map_err(|e| (StatusCode::NOT_FOUND, e))
 }
 
 #[derive(Debug, Deserialize)]
@@ -2066,12 +2128,19 @@ struct WorkspaceBody {
 
 async fn put_workspace_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(group_id): Path<String>,
     Json(body): Json<WorkspaceBody>,
 ) -> Result<Json<Group>, (StatusCode, String)> {
+    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
+    if !rules::creator(&conn, &group_id, Some(&claims.sub))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    {
+        require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
+    }
     let workspace = fs_browse::resolve_server_dir(&body.workspace_path)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let g = update_group_workspace(&conn, &group_id, workspace.to_string_lossy().as_ref())
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(g))
@@ -3061,6 +3130,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/runs/{run_id}/cancel", post(cancel_run_web))
         .route("/api/runs/{run_id}/retry", post(retry_run_web))
         .route("/api/runs/{run_id}/review", post(set_run_review_web))
+        .route(
+            "/api/groups/{id}/rules",
+            get(get_rules_web).post(set_rules_web),
+        )
         .route("/api/runs/{run_id}/delivery", get(get_run_delivery_web))
         .route("/api/runs/{run_id}/phases", get(get_run_phases_web))
         // Settings / metrics
@@ -3555,6 +3628,176 @@ mod acl_tests {
     }
 
     #[tokio::test]
+    async fn rules_legacy_announcement_only_creator_writes() {
+        let (_file, state, conn) = queue_fixture().await;
+        let set = |user| {
+            put_announcement_web(
+                State(state.clone()),
+                claims(user, "user"),
+                Path("g".into()),
+                Json(AnnouncementBody {
+                    announcement: "private rules".into(),
+                }),
+            )
+        };
+        for user in ["u-scoped", "u-admin", "u-alone"] {
+            assert!(
+                matches!(set(user).await, Err((StatusCode::FORBIDDEN, _))),
+                "unexpected announcement access: {user}"
+            );
+        }
+        let Json(group) = set("u-owner").await.unwrap();
+        assert_eq!(group.announcement, "private rules");
+        assert_eq!(
+            db_get_group(&conn, "g").unwrap().announcement,
+            "private rules"
+        );
+    }
+
+    #[tokio::test]
+    async fn rules_workspace_cannot_be_redirected_by_an_unrelated_user() {
+        let (_file, state, conn) = queue_fixture().await;
+        let path = tempfile::tempdir().unwrap();
+        for user in ["u-scoped", "u-alone"] {
+            let response = put_workspace_web(
+                State(state.clone()),
+                claims(user, "user"),
+                Path("g".into()),
+                Json(WorkspaceBody {
+                    workspace_path: path.path().to_string_lossy().into_owned(),
+                }),
+            )
+            .await;
+            assert!(matches!(response, Err((StatusCode::FORBIDDEN, _))));
+        }
+        assert_eq!(db_get_group(&conn, "g").unwrap().workspace_path, ".");
+    }
+
+    #[tokio::test]
+    async fn rules_web_scopes_legacy_and_structured_endpoints() {
+        let (_file, state, conn) = queue_fixture().await;
+        let read =
+            |user| get_rules_web(State(state.clone()), claims(user, "user"), Path("g".into()));
+        assert!(matches!(
+            read("u-alone").await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        assert!(matches!(
+            get_announcement_web(
+                State(state.clone()),
+                claims("u-alone", "user"),
+                Path("g".into())
+            )
+            .await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        let set = |user, id: &str| {
+            set_rules_web(
+                State(state.clone()),
+                claims(user, "user"),
+                Path("g".into()),
+                Json(RuleConfig {
+                    group_id: id.to_string(),
+                    conflict_keywords: vec!["task".into()],
+                    ..Default::default()
+                }),
+            )
+        };
+        for user in ["u-scoped", "u-admin"] {
+            assert!(!read(user).await.unwrap().0.can_edit);
+            assert!(matches!(
+                set(user, "g").await,
+                Err((StatusCode::FORBIDDEN, _))
+            ));
+        }
+        assert!(matches!(
+            set("u-owner", "another").await,
+            Err((StatusCode::BAD_REQUEST, _))
+        ));
+        assert!(set("u-owner", "g").await.unwrap().0.can_edit);
+        let _ = put_announcement_web(
+            State(state.clone()),
+            claims("u-owner", "user"),
+            Path("g".into()),
+            Json(AnnouncementBody {
+                announcement: "new".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let fields = read("u-scoped").await.unwrap().0.config;
+        assert_eq!(fields.announcement, "new");
+        assert_eq!(fields.conflict_keywords, ["task"]);
+        assert!(!crate::groups::rule_conflicts::prepare(&conn, "g", "other-wait").unwrap());
+        let allow = json!({"groupId":"g","runId":"other-wait","action":"allow_conflict"});
+        for user in ["u-scoped", "u-admin"] {
+            assert_eq!(
+                queue_request(&state, user, allow.clone())
+                    .await
+                    .unwrap_err()
+                    .0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        let new = queue_request(&state, "u-owner", allow.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(queue_request(&state, "u-owner", allow).await.is_err());
+        assert!(crate::groups::rule_conflicts::prepare(&conn, "g", &new).unwrap());
+        assert_eq!(conn.query_row("SELECT json_extract(payload,'$.userId') FROM run_events WHERE run_id='other-wait' AND kind='queue_resolved'",[],|r|r.get::<_,String>(0)).unwrap(),"u-owner");
+    }
+
+    #[tokio::test]
+    async fn rules_requester_can_revise_or_cancel_but_cannot_grant_an_exception() {
+        let (_file, state, conn) = queue_fixture().await;
+        rules::save(
+            &conn,
+            Some("u-owner"),
+            &RuleConfig {
+                group_id: "g".into(),
+                conflict_keywords: vec!["task".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE task_runs SET root_message_id='mine' WHERE id='other-wait'",
+            [],
+        )
+        .unwrap();
+        assert!(!crate::groups::rule_conflicts::prepare(&conn, "g", "other-wait").unwrap());
+        let act = |id: &str, action: &str| json!({"groupId":"g","runId":id,"action":action});
+        assert_eq!(
+            queue_request(&state, "u-scoped", act("other-wait", "allow_conflict"))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        let mut revise = act("other-wait", "revise_conflict");
+        revise["instruction"] = json!("still a task");
+        let new = queue_request(&state, "u-scoped", revise)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!crate::groups::rule_conflicts::prepare(&conn, "g", &new).unwrap());
+        assert!(
+            queue_request(&state, "u-scoped", act(&new, "cancel_conflict"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            conn.query_row("SELECT status FROM task_runs WHERE id=?1", [new], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+            "cancelled"
+        );
+    }
+
+    #[tokio::test]
     async fn delivery_uses_the_runs_owning_group_and_follows_removal() {
         let (_file, state, conn) = queue_fixture().await;
         let get = |user, run: &str| {
@@ -3987,6 +4230,7 @@ mod acl_tests {
     #[tokio::test]
     #[ignore = "run alone with Bubblewrap and user namespaces"]
     async fn web_workspace_file_boundaries() {
+        use crate::groups::rule_files;
         use std::fs;
         use std::os::unix::fs::symlink;
 
@@ -4042,17 +4286,84 @@ mod acl_tests {
         let rules = project.join(".cursor/rules");
         let announcement = rules.join("group-announcement.mdc");
         assert!(fs::read_to_string(&memory).unwrap().contains("first"));
-        assert!(fs::read_to_string(&announcement).unwrap().contains("first"));
+        let backup = rules.join("group-announcement.mdc.ohmyworkpanel.bak");
+        assert!(!project.join(".cursor").exists());
+
+        let legacy = fs_browse::announcement_rule("first");
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(&announcement, &legacy).unwrap();
+        let denied = put_announcement_web(
+            State(state.clone()),
+            claims("u-scoped", "scoped_u"),
+            Path("g".into()),
+            Json(AnnouncementBody {
+                announcement: "unauthorized".into(),
+            }),
+        )
+        .await;
+        assert!(matches!(denied, Err((StatusCode::FORBIDDEN, _))));
+        assert_eq!(fs::read_to_string(&announcement).unwrap(), legacy);
+        assert!(!backup.exists());
+
+        // The authorized update must compare against the previous DB value.
+        save(&state, "edited").await;
+        assert!(!announcement.exists());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), legacy);
+        assert!(rule_files::web(&state.db_path, "g")
+            .await
+            .unwrap()
+            .is_none());
+
+        let edited = fs_browse::announcement_rule("edited");
+        fs::write(&announcement, &edited).unwrap();
+        assert!(rule_files::web(&state.db_path, "g")
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("已存在"));
+        assert_eq!(fs::read_to_string(&announcement).unwrap(), edited);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), legacy);
+        fs::remove_file(&backup).unwrap();
+
+        fs::write(&announcement, "custom").unwrap();
+        assert!(rule_files::web(&state.db_path, "g")
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("自定义"));
+        assert_eq!(fs::read_to_string(&announcement).unwrap(), "custom");
+        fs::remove_file(&announcement).unwrap();
+        let external = outside.join("group-announcement.mdc");
+        fs::write(&external, &edited).unwrap();
+        fs::hard_link(&external, &announcement).unwrap();
+        assert!(rule_files::web(&state.db_path, "g")
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("安全"));
+        assert!(!backup.exists());
+        fs::remove_file(&announcement).unwrap();
+        symlink(&external, &announcement).unwrap();
+        assert!(rule_files::web(&state.db_path, "g")
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("安全"));
+        assert!(announcement.is_symlink());
+        fs::remove_file(&announcement).unwrap();
 
         let marker = outside.join("marker");
         fs::write(&marker, "untouched").unwrap();
         fs::remove_file(&memory).unwrap();
         symlink(&marker, &memory).unwrap();
-        fs::remove_dir_all(&rules).unwrap();
+        fs::remove_dir(&rules).unwrap();
         symlink(&outside, &rules).unwrap();
         save(&state, "second").await;
         assert_eq!(fs::read_to_string(marker).unwrap(), "untouched");
-        assert!(!outside.join("group-announcement.mdc").exists());
+        assert_eq!(fs::read_to_string(external).unwrap(), edited);
+        assert!(!outside
+            .join("group-announcement.mdc.ohmyworkpanel.bak")
+            .exists());
         assert_eq!(db_get_group(&conn, "g").unwrap().announcement, "second");
         let count: i64 = conn
             .query_row(
@@ -4064,12 +4375,16 @@ mod acl_tests {
         assert_eq!(count, 1);
 
         fs::remove_file(memory).unwrap();
-        fs::remove_file(rules).unwrap();
+        fs::remove_file(&rules).unwrap();
+        fs::create_dir(&rules).unwrap();
+        let current = fs_browse::announcement_rule("second");
+        fs::write(&announcement, &current).unwrap();
         grant["workspaces"] = json!({});
         fs::write(config, grant.to_string()).unwrap();
         save(&state, "no grant").await;
         assert!(!project.join(".ohmyworkpanel/memory/group.md").exists());
-        assert!(!announcement.exists());
+        assert_eq!(fs::read_to_string(&announcement).unwrap(), current);
+        assert!(!backup.exists());
     }
 
     fn msg(group_id: &str, sender_member_id: &str, content: &str) -> Json<SendMessageInput> {

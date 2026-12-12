@@ -172,14 +172,23 @@ fn session_key(run: &TaskRun) -> String {
 }
 
 pub(crate) fn session(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
-    let trusted = db::get_setting_str(conn, &session_key(run))?;
+    let key = session_key(run);
+    let trusted = db::get_setting_str(conn, &key)?;
+    // The CLI retains its previous system instructions on resume.
+    if db::get_setting_str(conn, &format!("{key}.rules"))? != Some(super::rules::prompt(conn, run)?)
+    {
+        return Ok(None);
+    }
     Ok(db::get_cli_session_id(conn, &run.agent_member_id)?
         .filter(|id| trusted.as_ref() == Some(id)))
 }
 
 pub(crate) fn save_session(conn: &Connection, run: &TaskRun, id: Option<&str>) -> AppResult<()> {
+    let key = session_key(run);
+    let rules = super::rules::prompt(conn, run)?;
     db::set_cli_session_id(conn, &run.agent_member_id, id)?;
-    db::set_setting_str(conn, &session_key(run), id.unwrap_or_default())
+    db::set_setting_str(conn, &format!("{key}.rules"), &rules)?;
+    db::set_setting_str(conn, &key, id.unwrap_or_default())
 }
 
 /// Only show these instructions to eligible project tasks. Other workflows

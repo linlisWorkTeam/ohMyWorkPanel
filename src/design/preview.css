@@ -307,6 +307,10 @@
 @media(pointer:coarse){.pv-root button, .pv-root .tabs button, .pv-root .rightTabs button{min-height:44px}
 .pv-root .icon{min-width:44px}
 .pv-root .composerTools button{min-width:44px}}
+@media (max-width: 720px), (pointer: coarse) {
+  .pv-root .headRight .icon { min-width: 44px; min-height: 44px; }
+}
+
 /* 隔离旧设计系统的通用类（旧样式仍全局加载）：显式固定 shell 尺寸 */
 .pv-root .review, .pv-root .header, .pv-root .tabs { flex: none; }
 .pv-root .app { width: 100%; }

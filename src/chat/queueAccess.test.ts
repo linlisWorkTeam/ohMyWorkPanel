@@ -36,6 +36,12 @@ describe("queue operations", () => {
     expect(runRoute(state, run, "bob", false)).toBeNull();
     expect(runRoute(state, run, "bob", true)).toBe("queue");
     expect(runRoute(state, run, "alice", false)).toBe("queue");
+    state.queue!.pending = [{ ...row("r"), conflictKeywords: ["发布"] }];
+    expect(runRoute(state, run, "alice", false)).toBeNull();
+    expect(runRoute(state, run, "owner", true)).toBeNull();
+    run.status = "queued";
+    expect(runRoute(state, run, "owner", true)).toBeNull();
+    run.status = "failed";
     state.queue!.pending = [];
     expect(runRoute(state, run, "alice", false)).toBeNull();
     run.status = "cancelled";

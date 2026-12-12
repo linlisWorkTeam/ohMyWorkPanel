@@ -33,7 +33,7 @@ pub(crate) fn enqueue(conn: &Connection, run: &TaskRun) -> AppResult<()> {
 // Walk a verified retry chain in insertion order. A change of assignee
 // permanently breaks the output link. Explicit user notes remain instructions.
 // An ordinary retry never reads its failed predecessor's output.
-pub(crate) fn context(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
+fn history(conn: &Connection, run: &TaskRun, include_output: bool) -> AppResult<(String, String)> {
     let mut stmt=conn.prepare(
         "WITH RECURSIVE history(id,pos,same,include_output) AS (
             SELECT id,rowid,1,0 FROM task_runs
@@ -44,8 +44,9 @@ pub(crate) fn context(conn: &Connection, run: &TaskRun) -> AppResult<Option<Stri
             FROM history h JOIN run_events r ON r.run_id=h.id AND r.kind='retry_of'
             JOIN task_runs p ON p.id=CASE WHEN json_valid(r.payload) THEN json_extract(r.payload,'$.runId') END
             WHERE p.group_id=?2 AND p.root_message_id=?4 AND p.parent_run_id IS ?5 AND p.rowid<h.pos
+              AND NOT EXISTS(SELECT 1 FROM run_events WHERE run_id=h.id AND kind='rule_revised')
          )
-         SELECT h.id,CASE WHEN h.same AND h.include_output THEN m.content END
+         SELECT h.id,CASE WHEN ?6 AND h.same AND h.include_output THEN m.content END
          FROM history h JOIN task_runs t ON t.id=h.id
          LEFT JOIN messages m ON m.id=t.output_message_id AND m.parent_run_id=t.id AND m.group_id=t.group_id
               AND m.sender_member_id=t.agent_member_id AND m.status IN ('completed','interrupted')
@@ -58,7 +59,8 @@ pub(crate) fn context(conn: &Connection, run: &TaskRun) -> AppResult<Option<Stri
                 run.group_id,
                 run.agent_member_id,
                 run.root_message_id,
-                run.parent_run_id
+                run.parent_run_id,
+                include_output
             ],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
         )
@@ -81,6 +83,15 @@ pub(crate) fn context(conn: &Connection, run: &TaskRun) -> AppResult<Option<Stri
             break;
         }
     }
+    Ok((results, notes))
+}
+
+pub(super) fn notes(conn: &Connection, run: &TaskRun) -> AppResult<String> {
+    Ok(history(conn, run, false)?.1)
+}
+
+pub(crate) fn context(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
+    let (results, notes) = history(conn, run, true)?;
     if notes.is_empty() && results.is_empty() {
         return Ok(None);
     }
