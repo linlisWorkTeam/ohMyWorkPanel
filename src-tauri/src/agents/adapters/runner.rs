@@ -227,6 +227,15 @@ impl RunnerWorkspace {
     }
 
     pub(crate) fn command(&self, executable: &Path) -> AppResult<Command> {
+        self.launch(executable, false)
+    }
+
+    /// Git inspection never inherits a CLI's network or workspace write grant.
+    pub(crate) fn git_command(&self) -> AppResult<Command> {
+        self.launch(Path::new("/usr/bin/git"), true)
+    }
+
+    fn launch(&self, executable: &Path, read_only: bool) -> AppResult<Command> {
         // SAFETY: these POSIX calls take no pointers and have no preconditions.
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
         let mut cmd = if uid == 0 {
@@ -260,7 +269,7 @@ impl RunnerWorkspace {
             "--unshare-user",
             "--disable-userns",
         ]);
-        if self.config.network {
+        if self.config.network && !read_only {
             cmd.arg("--share-net");
         }
         cmd.args([
@@ -285,7 +294,15 @@ impl RunnerWorkspace {
         }
         cmd.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
             .args(["--dir", "/tmp/runner-home"])
-            .args(["--bind-fd", &workspace_fd, SANDBOX_WORKSPACE])
+            .args([
+                if read_only {
+                    "--ro-bind-fd"
+                } else {
+                    "--bind-fd"
+                },
+                &workspace_fd,
+                SANDBOX_WORKSPACE,
+            ])
             .args(["--chdir", SANDBOX_WORKSPACE])
             .args(["--setenv", "HOME", "/tmp/runner-home"])
             .args(["--setenv", "PATH", TOOL_PATH])
@@ -340,6 +357,10 @@ impl RunnerWorkspace {
         Err("Web 本地 CLI Runner 需要 Linux。".into())
     }
 
+    pub(crate) fn git_command(&self) -> AppResult<Command> {
+        Err("Web 本地 CLI Runner 需要 Linux。".into())
+    }
+
     pub(crate) fn command(&self, _: &Path) -> AppResult<Command> {
         Err("Web 本地 CLI Runner 需要 Linux。".into())
     }
@@ -357,6 +378,24 @@ mod tests {
             network: false,
             workspaces: HashMap::from([("g".into(), workspace)]),
         }
+    }
+
+    #[test]
+    fn git_stays_offline_and_read_only_even_with_a_network_grant() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("project");
+        fs::create_dir(&workspace).unwrap();
+        let mut grant = config(workspace.clone());
+        grant.network = true;
+        let runner =
+            RunnerWorkspace::open_grant(grant, "g", &workspace, None, &root.path().join("data"))
+                .unwrap();
+        let cmd = runner.git_command().unwrap();
+        let args: Vec<_> = cmd.as_std().get_args().filter_map(|v| v.to_str()).collect();
+        assert!(args.contains(&"--ro-bind-fd"));
+        assert!(!args.contains(&"--bind-fd"));
+        assert!(!args.contains(&"--share-net"));
+        assert_eq!(args.last(), Some(&"/usr/bin/git"));
     }
 
     #[test]
@@ -487,5 +526,55 @@ Path('/workspace/owned').touch()
         assert!(status.success());
         assert!(selected.join("ready").is_file());
         assert!(!workspace.join("ready").exists());
+        // Initialize with the normal adapter grant. Inspection of the same
+        // pinned directory must still be offline and read-only.
+        for args in [
+            &["init", "-b", "main"][..],
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "first",
+            ][..],
+        ] {
+            assert!(runner
+                .command(Path::new("/usr/bin/git"))
+                .unwrap()
+                .args(args)
+                .status()
+                .await
+                .unwrap()
+                .success());
+        }
+        assert!(selected.join(".git").is_dir());
+        let head = runner
+            .git_command()
+            .unwrap()
+            .args([
+                "--git-dir=.git/",
+                "--work-tree=.",
+                "show-ref",
+                "--verify",
+                "--hash",
+                "refs/heads/main",
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(head.status.success());
+        assert_eq!(String::from_utf8(head.stdout).unwrap().trim().len(), 40);
+        let write = runner
+            .git_command()
+            .unwrap()
+            .args(["tag", "must-not-write"])
+            .output()
+            .await
+            .unwrap();
+        assert!(!write.status.success());
+        assert!(!selected.join(".git/refs/tags/must-not-write").exists());
     }
 }

@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [版本建议和 Git 关联](./2026-12-13-project-version-git.md)
+
 - 2026-12-13 · [项目群版本归属](./2026-12-13-project-version-ownership.md)
 
 - 2026-12-13 · [审查驳回与返工](./2026-12-13-review-rework-decisions.md)

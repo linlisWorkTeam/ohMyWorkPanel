@@ -1,6 +1,9 @@
 //! ohMyWorkPanel V1.3.0 workflow: versions / roadmap / waves / ask helpers.
 
 pub(crate) mod access;
+pub(crate) mod git_access;
+pub(crate) mod git_binding;
+pub(crate) mod suggestions;
 pub(crate) mod versions;
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -97,6 +100,8 @@ pub struct VersionBoard {
     pub conflict_version_ids: Vec<String>,
     pub can_manage: bool,
     pub git: GitSnapshot,
+    pub git_bindings: std::collections::HashMap<String, git_binding::Binding>,
+    pub next_suggestion: Option<suggestions::Suggestion>,
     pub versions: Vec<ProjectVersion>,
     pub waves: Vec<Wave>,
     pub asking_version_id: Option<String>,
@@ -251,9 +256,16 @@ pub fn workspace_peer_group_names(
 }
 
 pub fn board_for_group(db_path: &Path, group: &Group) -> AppResult<VersionBoard> {
+    board_with_git(db_path, group, inspect_workspace(&group.workspace_path))
+}
+
+pub(crate) fn board_with_git(
+    db_path: &Path,
+    group: &Group,
+    git: GitSnapshot,
+) -> AppResult<VersionBoard> {
     let conn = open_db(db_path)?;
     ensure_workflow_tables(&conn)?;
-    let git = inspect_workspace(&group.workspace_path);
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let versions = list_versions(&tx, &group.id)?;
     let waves = list_waves_for_group(&tx, &group.id)?;
@@ -267,6 +279,8 @@ pub fn board_for_group(db_path: &Path, group: &Group) -> AppResult<VersionBoard>
         .iter()
         .find(|v| Some(&v.id) == active_version_id.as_ref() && v.status == "asking")
         .map(|v| v.id.clone());
+    let git_bindings = git_binding::bindings(&tx, &group.id)?;
+    let next_suggestion = suggestions::latest(&tx, &group.id)?;
     let workspace_shared_with = workspace_peer_group_names(&tx, &group.id, &group.workspace_path)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(VersionBoard {
@@ -274,6 +288,8 @@ pub fn board_for_group(db_path: &Path, group: &Group) -> AppResult<VersionBoard>
         conflict_version_ids,
         can_manage: false,
         git,
+        git_bindings,
+        next_suggestion,
         versions,
         waves,
         asking_version_id: asking,
@@ -302,6 +318,17 @@ pub fn create_version(
     group: &Group,
     input: &CreateVersionInput,
 ) -> AppResult<ProjectVersion> {
+    let git =
+        (input.mode.as_deref() == Some("import")).then(|| inspect_workspace(&group.workspace_path));
+    create_with_git(conn, group, input, git.as_ref())
+}
+
+pub(crate) fn create_with_git(
+    conn: &Connection,
+    group: &Group,
+    input: &CreateVersionInput,
+    git: Option<&GitSnapshot>,
+) -> AppResult<ProjectVersion> {
     versions::write(conn, |conn| {
         ensure_workflow_tables(conn)?;
         if group.admin_member_id.as_deref().unwrap_or("").is_empty() {
@@ -323,8 +350,10 @@ pub fn create_version(
 
         let (name, kind, git_tag, git_sha, status, what, who, how, one_liner) = if mode == "import"
         {
-            let git = inspect_workspace(&group.workspace_path);
-            let tag = git.tags.first();
+            let git = git
+                .filter(|snapshot| snapshot.is_git_repo)
+                .ok_or("未找到可导入的 Git 仓库。")?;
+            let tag = git.tags.iter().find(|tag| !tag.is_virtual);
             let name = input
                 .name
                 .clone()
@@ -693,6 +722,12 @@ pub fn mark_released(
             return Err("只有待发布的当前版本才能手动发布。".into());
         }
         crate::groups::version_binding::ensure_settled(conn, version_id)?;
+        git_access::discard(conn, version_id)?;
+        if git_tag.is_some()
+            && git_binding::bindings(conn, &version.group_id)?.contains_key(version_id)
+        {
+            return Err("请在发布前通过 Git 预览确认关联，发布时不能覆盖已确认的引用。".into());
+        }
         let ts = now();
         conn.execute(
             "UPDATE project_versions SET status='released', released_at=?1, updated_at=?1, git_tag=COALESCE(?2, git_tag), kind=CASE WHEN ?2 IS NOT NULL THEN 'tag' ELSE kind END WHERE id=?3",

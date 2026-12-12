@@ -2,12 +2,14 @@
 //!
 //! 查看历史记录和确认唯一当前版本是两个独立操作。
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api";
 import { FormField, UiButton } from "../components/ui";
 import { currentVersion } from "./versionOwnership";
 import type { Group, Member, ProjectVersion, VersionBoard, Wave } from "../types";
+
+const VersionGitPanel = lazy(() => import("./VersionGitPanel"));
 
 const PHASE_LABEL: Record<string, string> = {
   assign: "原始需求分配",
@@ -43,26 +45,32 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [candidate, setCandidate] = useState("");
+  const [ignoredSuggestion, setIgnoredSuggestion] = useState("");
+  const request = useRef<symbol | null>(null);
   const [releasing, setReleasing] = useState(false);
   const [draft, setDraft] = useState({ name: "", what: "", who: "", how: "", oneLiner: "" });
 
   const refresh = useCallback(async () => {
+    const generation = Symbol();
+    request.current = generation;
     try {
       const next = await api.getVersionBoard(group.id);
+      if (generation !== request.current) return;
       setBoard(next);
       setSelectedId(currentVersion(next, group.id)?.id ?? null);
       setReleasing(false);
       setCandidate("");
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      if (generation === request.current) onError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (generation === request.current) setLoading(false);
     }
   }, [group.id, onError]);
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    return () => { request.current = null; };
+  }, [refresh, group.workspacePath]);
 
   const wavesByVersion = useMemo(() => {
     const map = new Map<string, Wave[]>();
@@ -76,12 +84,13 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
 
   const run = async (key: string, fn: () => Promise<void>) => {
     if (busy) return;
+    const generation = request.current;
     setBusy(key);
     try {
       await fn();
-      await refresh();
+      if (generation === request.current) await refresh();
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      if (generation === request.current) onError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -128,6 +137,10 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
   const candidates = conflicts.map(id => versions.find(v => v.id === id)).filter(v => !!v && v.status !== "released" && v.releasedAt == null);
   const canCreate = board.canManage === true && board.activeVersionId === null && conflicts.length === 0;
   const canManage = board.canManage === true && !!active && active.id === selectedId;
+  const suggestion = board.nextSuggestion;
+  const source = versions.find(v => v.id === suggestion?.versionId);
+  const showSuggestion = suggestion && source && ignoredSuggestion !== suggestion.runId && !conflicts.length &&
+    (active ? active.id === source.id : source.status === "released");
   const candidateId = candidates.find(v => v?.id === candidate)?.id ?? "";
   const waves = selected ? (wavesByVersion.get(selected.id) ?? []) : [];
 
@@ -137,14 +150,14 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
         <div>
           <p className="version-git">
             {board.git.isGitRepo
-              ? `Git · HEAD ${(board.git.headSha || "").slice(0, 8)}${board.git.finishLastRound ? " · finish-last-round" : ""}`
-              : "工作区不是 git 仓库（仍可新建草稿版本）"}
+              ? `Git · HEAD ${(board.git.headSha || "").slice(0, 8)}${board.git.finishLastRound ? " · HEAD 与最新标签一致" : ""}`
+              : "当前工作区未启用 Git"}
             {board.askingVersionId ? " · Ask 进行中" : ""}
             {admin ? ` · 管理员 ${admin.displayName}` : " · 未设管理员"}
           </p>
           {(board.workspacePath || group.workspacePath) && (
             <p className="version-workspace-hint">
-              Git 来自工作区 <code>{board.workspacePath || group.workspacePath}</code>
+              工作区 <code>{board.workspacePath || group.workspacePath}</code>
               {" · "}版本记录按本群隔离
               {(board.workspaceSharedWith?.length ?? 0) > 0
                 ? ` · 与其他群共享该路径：${board.workspaceSharedWith!.join("、")}`
@@ -180,12 +193,27 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
           <div className="version-actions">
             <UiButton type="button" variant="primary" disabled={!!busy || !board.adminMemberId}
               onClick={() => void onCreate("create")}>新建版本</UiButton>
-            <UiButton type="button" disabled={!!busy || !board.adminMemberId}
-              onClick={() => void onCreate("import")}>导入版本</UiButton>
+            {board.git.isGitRepo && <UiButton type="button" disabled={!!busy || !board.adminMemberId}
+              onClick={() => void onCreate("import")}>导入版本</UiButton>}
           </div>
         </>}
         {board.canManage && !senderMemberId && <p>请先将当前账号加入本群，再发起 Ask 或执行 Wave。</p>}
       </section>
+      {showSuggestion && (
+        <section className="version-suggestion" aria-label="下一版本建议">
+          <h3>下一版本建议 · {suggestion.name}</h3>
+          <p>{suggestion.reason}</p>
+          <p>来自 {source.name} 的管理员 Agent{active && "，当前版本发布后可采用"}。</p>
+          <div className="version-actions">
+            {canCreate && <UiButton type="button" variant="primary" disabled={!!busy || !board.adminMemberId}
+              onClick={() => void run("adopt", async () => {
+                await api.acceptVersionSuggestion(group.id, suggestion.runId);
+                setDraft({ name: "", what: "", who: "", how: "", oneLiner: "" });
+              })}>采用建议并新建</UiButton>}
+            <UiButton type="button" disabled={!!busy} onClick={() => setIgnoredSuggestion(suggestion.runId)}>暂时忽略</UiButton>
+          </div>
+        </section>
+      )}
       {(board.workspaceSharedWith?.length ?? 0) > 0 && (
         <div className="version-banner warn">
           多个项目群指向同一工作区时，Git Tag 时间线会看起来一样；左侧版本列表仍只属于本群。
@@ -213,7 +241,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
           <h3>版本</h3>
           {versions.length === 0 ? (
             <p className="version-list-empty">
-              {board.git.tags.length > 0 ? "暂无入库版本；可导入已有 Tag。" : "还没有版本。"}
+              {canCreate && board.git.isGitRepo && board.git.tags.length > 0 ? "暂无入库版本，可导入已有标签。" : "还没有版本。"}
             </p>
           ) : (
             <ul>
@@ -231,7 +259,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                     <span className="version-item-meta">
                       <span>{STATUS_LABEL[version.status] ?? version.status}</span>
                       <span>{active?.id === version.id ? "当前版本" : conflicts.includes(version.id) ? "候选版本" : "只读历史"}</span>
-                      {version.gitTag && <code>{version.gitTag}</code>}
+                      {version.gitTag && !board.gitBindings?.[version.id] && <code>{version.gitTag}</code>}
                     </span>
                   </button>
                 </li>
@@ -243,7 +271,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
         <section className="version-detail" aria-label="版本详情">
           {!selected ? (
             <div className="version-empty">
-              <p>选择左侧版本查看 Roadmap、Wave 与发布状态。</p>
+              <p>选择版本可查看 Roadmap、Wave 与发布状态。</p>
               {board.git.tags.length > 0 && (
                 <p className="version-workspace-hint">
                   检测到 Tag：{board.git.tags.slice(0, 6).map((tag) => tag.name).join("、")}
@@ -257,13 +285,22 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                   <h2>{selected.name}</h2>
                   <p className="version-detail-meta">
                     <span>{STATUS_LABEL[selected.status] ?? selected.status}</span>
-                    <span>{selected.kind}</span>
-                    {selected.gitTag && <code>{selected.gitTag}</code>}
                   </p>
                   {selected.oneLiner && <p className="version-oneliner">{selected.oneLiner}</p>}
                 </div>
               </header>
 
+              <Suspense fallback={<p>正在加载 Git 关联…</p>}>
+                <VersionGitPanel
+                  key={JSON.stringify([selected.id, group.workspacePath, board.workspacePath, canManage])}
+                  version={selected}
+                  binding={board.gitBindings?.[selected.id]}
+                  gitAvailable={board.git.isGitRepo}
+                  canManage={canManage}
+                  busy={!!busy}
+                  onSave={binding => void run("git", async () => { await api.setVersionGit(selected.id, binding); })}
+                />
+              </Suspense>
               <form key={selected.id} className="version-roadmap" onSubmit={(e) => saveRoadmap(selected, e)}>
                 <label>名称<input name="name" defaultValue={selected.name} disabled={!canManage} /></label>
                 <label>一句话<input name="oneLiner" defaultValue={selected.oneLiner} disabled={!canManage} /></label>

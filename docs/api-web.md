@@ -99,10 +99,15 @@
 | GET | `/api/groups/{group_id}/version-board` | 当前版本、待确认的旧版本、管理权限、历史和 Wave |
 | POST | `/api/groups/{group_id}/versions/{version_id}/select` | 多个未发布版本时确认唯一当前版本，其他历史只读 |
 | POST | `/api/project-versions` | 手动创建或导入。已有活动版本时拒绝 |
+| POST | `/api/groups/{group_id}/version-suggestions/{run_id}/accept` | 手动采用上一版管理员的有效建议并新建版本 |
+| POST | `/api/project-versions/{version_id}/git/preview` | 传入 `kind` 和 `value`。返回完整提交号及 `previewId` |
+| POST | `/api/project-versions/{version_id}/git` | `binding` 传完整预览对象，显式传 `null` 解除关联 |
 | PUT | `/api/project-versions/{version_id}/roadmap` | 更新当前版本路线图 |
 | POST | `/api/project-versions/{version_id}/release` | 标记发布，之后锁定。不会自动创建下一版 |
 
 群状态的 `versionBindings` 按近期运行 ID 列出已知版本 ID，空时省略。缺失值代表没有已知归属。版本管理仅开放给该群创建者和平台管理员。
+
+版本板的 `nextSuggestion` 是可采用的建议或当前版本的下一版提议，`gitBindings` 按版本 ID 返回已确认的本地引用。引用类型为 `tag`、`branch` 或 `commit`。确认时再次校验同一账号、版本、工作区、引用和提交号。Web 只在授权 Runner 内读取 Git。没有 Runner 时可以手动建版或解除关联。
 
 ## 路线图 / 特性 / 编排
 

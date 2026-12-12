@@ -34,7 +34,7 @@ pub struct Card {
 
 // Only whole lines outside Markdown code blocks can be commands. Projection
 // and execution must agree on precisely which text is a command.
-pub(super) fn command_lines<'a>(
+pub(crate) fn command_lines<'a>(
     text: &'a str,
     prefix: &'a str,
 ) -> impl Iterator<Item = (&'a str, Option<&'a str>)> {
@@ -72,6 +72,7 @@ pub(crate) fn visible_text(text: &str) -> String {
         last_was_command = command.is_some_and(|line| {
             line.starts_with("handoff ")
                 || line.starts_with("delivery ")
+                || line.starts_with("version ")
                 || line.starts_with("rework ")
         });
         if !last_was_command {

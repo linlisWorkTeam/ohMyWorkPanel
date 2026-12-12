@@ -1,5 +1,6 @@
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
+import type { ProjectVersion, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
   RoadmapItem, Feature, FeatureTask, RoadmapState, RoadmapOrchestration,
@@ -470,6 +471,16 @@ export const api = {
       body: JSON.stringify(envelope),
     }),
 
+  acceptVersionSuggestion: (groupId: string, runId: string) =>
+    apiFetch<ProjectVersion>(`/api/groups/${encodeURIComponent(groupId)}/version-suggestions/${encodeURIComponent(runId)}/accept`, { method: "POST" }),
+  previewVersionGit: (versionId: string, kind: VersionGitBinding["kind"], value: string) =>
+    apiFetch<VersionGitPreview>(`/api/project-versions/${encodeURIComponent(versionId)}/git/preview`, {
+      method: "POST", body: JSON.stringify({ kind, value }),
+    }),
+  setVersionGit: (versionId: string, binding: VersionGitPreview | null) =>
+    apiFetch<ProjectVersion>(`/api/project-versions/${encodeURIComponent(versionId)}/git`, {
+      method: "POST", body: JSON.stringify({ binding }),
+    }),
   selectCurrentVersion: (groupId: string, versionId: string) =>
     apiFetch<import("./types").ProjectVersion>(`/api/groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/select`, { method: "POST" }),
   getVersionBoard: (groupId: string) =>

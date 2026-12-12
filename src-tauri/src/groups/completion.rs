@@ -189,6 +189,9 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
         "UPDATE task_runs SET status=?1,completed_at=?2,review_status=?3,reviewer_member_id=?4,error_message=?6 WHERE id=?5",
         params![status,now(),pending.then_some("pending"),reviewer,id,manual],
     ).map_err(|e|e.to_string())?;
+    if !is_review && !continuing && !stopped {
+        crate::workflow::suggestions::record(&tx, &run, &output)?;
+    }
     if let Some(reason) = manual {
         insert_run_event(
             &tx,

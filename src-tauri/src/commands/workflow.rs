@@ -12,6 +12,43 @@ fn versions(state: &AppState) -> Versions<'_> {
 }
 
 #[tauri::command]
+pub async fn accept_version_suggestion(
+    group_id: String,
+    run_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<crate::workflow::ProjectVersion> {
+    versions(&state)
+        .accept_suggestion(&group_id, &run_id)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn preview_version_git(
+    version_id: String,
+    kind: String,
+    value: String,
+    state: State<'_, AppState>,
+) -> AppResult<crate::workflow::git_access::Preview> {
+    versions(&state)
+        .preview_git(&version_id, &kind, &value)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn set_version_git(
+    version_id: String,
+    binding: serde_json::Value,
+    state: State<'_, AppState>,
+) -> AppResult<crate::workflow::ProjectVersion> {
+    let preview = serde_json::from_value(binding).map_err(|_| "Git 预览数据无效。")?;
+    versions(&state)
+        .set_git(&version_id, preview)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn select_current_version(
     group_id: String,
     version_id: String,
@@ -27,7 +64,7 @@ pub async fn get_version_board(
     group_id: String,
     state: State<'_, AppState>,
 ) -> AppResult<crate::workflow::VersionBoard> {
-    versions(&state).board(&group_id).map_err(Into::into)
+    versions(&state).board(&group_id).await.map_err(Into::into)
 }
 
 #[tauri::command]
@@ -35,7 +72,7 @@ pub async fn create_project_version(
     input: crate::workflow::CreateVersionInput,
     state: State<'_, AppState>,
 ) -> AppResult<crate::workflow::ProjectVersion> {
-    versions(&state).create(&input).map_err(Into::into)
+    versions(&state).create(&input).await.map_err(Into::into)
 }
 
 #[tauri::command]

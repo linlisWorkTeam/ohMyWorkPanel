@@ -444,7 +444,24 @@ async function checkProjectVersions(executor) {
   assert.equal(first.status, "planning");
   assert.equal(first.gitSha, null);
   assert.equal(initial.activeVersionId, first.id);
-  const before = await api(group, { token });
+  // The real administrator transport uses the in-process loopback provider.
+  repliesForReview.push('ci-next-delivery\n!version {"name":"v0.2.0","reason":"ci-next-feature"}');
+  const { runIds: [advice] } = await api("/api/messages", {
+    token, body: { groupId, senderMemberId: "ci-owner", content: "ci-propose", mentionMemberIds: [initial.adminMemberId] },
+  });
+  const before = await waitForQueue(token, ({ runs }) => runs.some((r) => r.id === advice && r.status === "completed"), group);
+  assert.ok(!before.messages.some((m) => m.content.includes("!version ")));
+  const suggestion = { versionId: first.id, runId: advice, name: "v0.2.0", reason: "ci-next-feature" };
+  assert.deepEqual((await board()).nextSuggestion, suggestion);
+  const adopt = (status) => api(group + "/version-suggestions/" + advice + "/accept", { token, status, body: {} });
+  await adopt(400);
+  const git = endpoint + "/" + first.id + "/git";
+  await api(git + "/preview", { token, status: 400, body: { kind: "branch", value: "main" } });
+  await api(git, { token, status: 422, body: {} });
+  await api(git, { token, status: 400, body: { binding: {
+    kind: "branch", value: "main", sha: "a".repeat(40), previewId: "unconfirmed",
+  } } });
+  assert.deepEqual((await board()).gitBindings, {});
   assert.ok(before.runs.length >= 5);
   for (const run of before.runs) assert.equal(before.versionBindings[run.id], first.id);
   const create = (status) => api(endpoint, {
@@ -483,14 +500,21 @@ async function checkProjectVersions(executor) {
   assert.equal(blocked.runs.length, before.runs.length);
   assert.equal(requests.length, count);
 
-  const next = await create(200);
+  assert.deepEqual(empty.nextSuggestion, suggestion);
+  const next = await adopt(200);
+  assert.equal(next.name, suggestion.name);
+  assert.equal(next.oneLiner, suggestion.reason);
+  assert.equal(next.requesterMemberId, "ci-owner");
+  await adopt(400);
+  assert.equal((await board()).nextSuggestion, null);
+  assert.equal(requests.length, count);
   assert.notEqual(next.id, first.id);
   assert.equal((await board()).activeVersionId, next.id);
   const { runIds: [id] } = await api("/api/messages", { token, body: { ...body, mentionMemberIds: [initial.adminMemberId] } });
   const saved = await waitForQueue(token, ({ runs }) => runs.some((r) => r.id === id && r.status === "completed"), group);
   assert.equal(saved.versionBindings[id], next.id);
   for (const run of before.runs) assert.equal(saved.versionBindings[run.id], first.id);
-  console.log("Versions OK: one initial version, inherited review history, release lock, restart and manual creation");
+  console.log("Versions OK: one initial version, inherited review history, release lock, restart, explicit suggestion adoption and Git scope");
 }
 
 try {

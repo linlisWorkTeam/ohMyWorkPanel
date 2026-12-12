@@ -219,7 +219,20 @@ mod tests {
 
     #[test]
     fn concurrent_create_and_import_cannot_both_win() {
-        let (file, _conn) = fixture();
+        let (file, initial) = fixture();
+        let folder = tempfile::tempdir().unwrap();
+        assert!(std::process::Command::new("git")
+            .current_dir(folder.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        initial
+            .execute(
+                "UPDATE groups SET workspace_path=?1 WHERE id='g'",
+                [folder.path().to_str().unwrap()],
+            )
+            .unwrap();
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
         let jobs = ["create", "import"].map(|mode| {
             let conn = db::open_db(file.path()).unwrap();

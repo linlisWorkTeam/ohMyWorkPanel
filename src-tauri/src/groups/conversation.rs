@@ -202,8 +202,9 @@ pub(crate) fn instructions(
         "SELECT kind FROM run_events WHERE run_id=?1 AND kind IN ('user_dispatch','delegated') LIMIT 1",
         [&run.id], |r| r.get(0),
     ).optional().map_err(|e|e.to_string())?;
+    let suggestion = crate::workflow::suggestions::instructions(conn, run)?;
     let Some(kind) = kind else {
-        return Ok(String::new());
+        return Ok(suggestion.to_owned());
     };
     let targets: Vec<_> = members
         .iter()
@@ -218,6 +219,7 @@ pub(crate) fn instructions(
     let mut rules = r#"
 如有交付结果，在最终答复中另起一行写 !delivery 后接单行 JSON，不加代码围栏。只包含真实结果，未提供的字段省略。不要报告耗时或 Token。格式如下。
 !delivery {"files":["修改的文件路径"],"diff":"本次变更的补丁","tests":["测试命令与结果"],"artifacts":["交付物路径"]}"#.to_string();
+    rules.push_str(suggestion);
     if targets.is_empty() {
         return Ok(rules);
     }
