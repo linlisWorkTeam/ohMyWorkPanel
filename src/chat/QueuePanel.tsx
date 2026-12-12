@@ -1,16 +1,14 @@
 import { useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Badge, ButtonGroup, FormField, Modal, UiButton } from "../components/ui";
+import { Badge, ButtonGroup, FormField, UiButton } from "../components/ui";
 import type { GroupState, Member, QueueAction, QueueItem } from "../types";
 import { useGroupRules } from "../groups/groupRules";
 import { displayReply, splitReply } from "./chatUi";
-import { canDecide, moveWaiting } from "./queueAccess";
-import { AppendedInstructions, RunControls, runPhase } from "./RunControls";
-import "./queuePanel.css";
+import { canDecide, moveWaiting, waitingPriority } from "./queueAccess";
+import { AppendedInstructions, RunControls } from "./RunControls";
 
 export type QueueCommand = Omit<QueueAction, "groupId"> | { action: "stop"; runId: string };
 
-type Props = {
+export type QueueProps = {
   state?: GroupState;
   queue: NonNullable<GroupState["queue"]>;
   members: Member[];
@@ -20,33 +18,7 @@ type Props = {
   onAction: (action: QueueCommand) => Promise<void>;
 };
 
-export function QueuePanel(props: Props) {
-  const [open, setOpen] = useState(false);
-  const { pending, waiting, running } = props.queue;
-  const agent = props.members.find(member => member.id === running?.agentMemberId);
-  return (
-    <section className="queue-bar" aria-label="群任务队列">
-      <div role="status">
-        {running && <span>{agent?.displayName ?? "Agent"} · {runPhase(running, props.state)} · </span>}
-        {pending.length > 0 && <><strong>队列已暂停</strong> · {pending.length} 项待处理 · </>}
-        {pending.some(item => item.conflictKeywords?.length) && <strong>规则冲突 · </strong>}
-        {waiting.length} 项等待执行
-      </div>
-      <UiButton onClick={() => setOpen(true)}>管理队列</UiButton>
-      {!open && running?.warningId && (
-        <RunControls key={running.runId} task={running} state={props.state} warningOnly
-          allowed={canDecide(running, props.viewerId, props.manager)} onAction={props.onAction} />
-      )}
-      {open && createPortal(
-        <Modal title="任务队列" onClose={() => setOpen(false)}>
-          <QueueContents {...props} />
-        </Modal>, document.body,
-      )}
-    </section>
-  );
-}
-
-function QueueContents(props: Props) {
+export default function QueuePanel(props: QueueProps) {
   // For unlinked platform admins the chat sender falls back to the owner.
   // Only the authenticated rules response can grant a one-time override.
   const checkOwner = props.manager && props.queue.pending.some(item => item.conflictKeywords?.length);
@@ -59,7 +31,7 @@ function QueueContents(props: Props) {
 
 type Editor = { mode: "append" | "agent" | "edit" | "terminate" | "clear"; runId?: string; value: string };
 
-export function QueueBoard({ state, queue: { pending, waiting, running }, members, manager, creator, viewerId, onAction }: Props) {
+export function QueueBoard({ state, queue: { pending, waiting, running }, members, manager, creator, viewerId, onAction }: QueueProps) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,6 +63,11 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
   const controls = (item: QueueItem, failed: boolean) => {
     if (!canDecide(item, viewerId, manager)) return null;
     const { runId } = item;
+    if (item.reviewDecision) return failed ? null : (
+      <ButtonGroup align="start">
+        <UiButton onClick={() => submit({ action: "cancel", runId })}>取消任务</UiButton>
+      </ButtonGroup>
+    );
     const { prefix, body } = splitReply(item.instruction);
     const begin = (mode: Editor["mode"]) => setEditor({ mode, runId, value: mode === "edit" ? body : "" });
     if (item.conflictKeywords?.length) {
@@ -166,12 +143,13 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
   const row = (item: QueueItem, index: number, failed: boolean) => {
     const { runId, priority } = item;
     const sortable = !failed && manager && !busy;
+    const samePriority = (other?: QueueItem) => other && waitingPriority(item) === waitingPriority(other);
     const above = waiting[index - 1];
     const below = waiting[index + 1];
     return (
       <article key={runId} className="queue-task"
         onDragOver={event => {
-          if (sortable && drag.current && waiting.some(q => q.runId === drag.current && q.priority === priority)) {
+          if (sortable && drag.current && waiting.some(q => q.runId === drag.current && samePriority(q))) {
             event.preventDefault();
           }
         }}
@@ -185,7 +163,9 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
         <div className="queue-task-title">
           <strong>{index + 1}. {name(item.agentMemberId)}</strong>
           <span>{name(item.requesterMemberId)} 发起</span>
-          {priority && <Badge tone="accent">优先</Badge>}
+          {priority && <Badge tone="accent">手动插队</Badge>}
+          {item.reviewDecision && <Badge tone="accent">管理员决策</Badge>}
+          {item.reviewRework && <Badge tone="accent">自动返工</Badge>}
           {sortable && waiting.length > 1 && (
             <span draggable className="queue-handle" onDragStart={event => {
               drag.current = runId;
@@ -194,20 +174,20 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
             }} onDragEnd={() => { drag.current = null; }}>拖动排序</span>
           )}
         </div>
-        <p>{displayReply(item.instruction, () => undefined)}</p>
+        {!item.reviewDecision && <p>{displayReply(item.instruction, () => undefined)}</p>}
         {!!item.conflictKeywords?.length && <>
           <p className="queue-error">命中冲突关键词 · {item.conflictKeywords.join("、")}</p>
           <p>修改后将按当前群规则重新判断。仅群创建者可放行本次任务。</p>
         </>}
-        {!!item.error && !item.conflictKeywords?.length && <p className="queue-error">{item.error}</p>}
+        {!item.reviewDecision && !!item.error && !item.conflictKeywords?.length && <p className="queue-error">{item.error}</p>}
         {item.resumable && <p>任务已中断。恢复时会保留原记录，新建关联运行并带上原指令和已产生的输出。已写入的文件不会回滚。</p>}
-        <AppendedInstructions entries={item.appended} />
+        {!item.reviewDecision && <AppendedInstructions entries={item.appended} />}
         {controls(item, failed)}
         {manager && !failed && (
           <ButtonGroup align="start">
             <UiButton variant="primary" onClick={() => submit({ action: "jump", runId })}>插队</UiButton>
-            <UiButton disabled={above?.priority !== priority} onClick={() => move(runId, above.runId)}>上移</UiButton>
-            <UiButton disabled={below?.priority !== priority} onClick={() => move(runId, below.runId)}>下移</UiButton>
+            <UiButton disabled={!samePriority(above)} onClick={() => move(runId, above.runId)}>上移</UiButton>
+            <UiButton disabled={!samePriority(below)} onClick={() => move(runId, below.runId)}>下移</UiButton>
           </ButtonGroup>
         )}
       </article>
@@ -229,7 +209,7 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
       {!!waiting.length && (
         <section aria-label="等待执行">
           <h3>等待执行 · {waiting.length}</h3>
-          {manager && <p>插队可在暂停时优先执行，不打断当前任务。同优先级的任务可拖动或上下移动。</p>}
+          {manager && <p>手动插队优先于管理员决策和自动返工。暂停时仅插队项可执行，不打断当前任务。相同优先级可拖动或上下移动。</p>}
           {waiting.map((item, i) => row(item, i, false))}
           {manager && (editor?.mode === "clear" ? <>
             <p>取消全部等待任务。正在执行的任务和待处理项保留。</p>

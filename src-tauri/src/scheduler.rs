@@ -182,7 +182,9 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         };
-        if !crate::groups::rules::retire_unavailable_review(&tx, group_id, &run_id)? {
+        if !crate::groups::rework::retire_invalid(&tx, &run_id)?
+            && !crate::groups::rules::retire_unavailable_review(&tx, group_id, &run_id)?
+        {
             break (run_id, agent_id);
         }
         *blocked = true;
@@ -638,11 +640,26 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             truncate_chars_end(&lines, max_history_chars)
         );
     }
-    let root_raw = conversation::input(&conn, &run)?;
+    use crate::groups::{review_context, rework};
+    let original = review_context::original(&conn, &run)?;
+    let decision = rework::decision_prompt(&conn, &run)?;
+    if let Some(frozen) = &original {
+        lines.clone_from(&frozen.history);
+    }
+    let root_raw = match &original {
+        Some(frozen) => frozen.root.clone(),
+        None => conversation::input(&conn, &run)?,
+    };
     // Self-Marketing keeps the visible root message compact and expands its frozen,
     // evidence-bounded prompt only inside the scheduler.
     let continuation = crate::groups::continuation::context(&conn, &run)?;
-    let mut root = if let Some(extra) = &continuation {
+    let mut root = if original.is_some() {
+        format!(
+            "{}{}",
+            root_raw,
+            continuation.as_deref().unwrap_or_default()
+        )
+    } else if let Some(extra) = &continuation {
         format!(
             "{}{}",
             truncate_chars(&root_raw, 8_000_usize.saturating_sub(extra.chars().count())),
@@ -657,7 +674,11 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         String::new()
     };
-    let handoff = crate::groups::handoff::input(&conn, &run)?;
+    let handoff = if original.is_none() && decision.is_none() {
+        crate::groups::handoff::input(&conn, &run)?
+    } else {
+        None
+    };
     if let Some(text) = &handoff {
         root.push_str("\n\n");
         root.push_str(text);
@@ -690,7 +711,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         Ok(results)
     })().unwrap_or_default();
 
-    let experience_block = if experiences.is_empty() {
+    let experience_block = if let Some(frozen) = &original {
+        frozen.experience.clone()
+    } else if experiences.is_empty() {
         String::new()
     } else {
         let entries: Vec<String> = experiences
@@ -709,7 +732,12 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
 
     // Review the same validated result as the task root; never reload an
     // arbitrary output id or the parent's private reasoning channels.
-    let review_block = if let Some(parent_id) = &run.parent_run_id {
+    if original.is_none() {
+        review_context::capture(&conn, &run, &root, &lines, &experience_block)?;
+    }
+    let review_block = if let Some(prompt) = decision {
+        Some(prompt)
+    } else if let Some(parent_id) = &run.parent_run_id {
         conn.query_row(
             "SELECT s.display_name FROM task_runs p JOIN members s
              ON s.id=p.agent_member_id AND s.group_id=p.group_id
@@ -725,7 +753,15 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     };
 
     let collaboration_instructions = match review_block.as_deref() {
-        Some(review) if agent.kind == "chatbot" => review.to_string(),
+        Some(review)
+            if agent.kind == "chatbot"
+                || agent
+                    .adapter
+                    .as_deref()
+                    .is_some_and(chatbot::is_chatbot_adapter) =>
+        {
+            review.to_string()
+        }
         _ => collaboration_instructions,
     };
     let announcement_block = format_announcement_block(&group.announcement);
@@ -827,7 +863,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         root_task: root,
         collaboration_instructions,
         has_handoff: handoff.is_some(),
-        continued: continuation.is_some(),
+        continued: continuation.is_some() || original.is_some(),
         context_ledger,
     })
 }
@@ -1040,18 +1076,24 @@ async fn run_agent(
         let model = context.agent.model.as_deref();
         let api_url = crate::db::get_agent_api_url(&conn, &context.agent.id)?;
         let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
-        let window = build_chatbot_rolling_window(
-            state,
-            &context.run,
-            keep,
-            adapter_name,
-            api_url.as_deref(),
-            &api_key,
-            model,
-            token,
-        )
-        .await
-        .unwrap_or_else(|_| context.recent_chat.clone());
+        let window =
+            if let Some(snapshot) = crate::groups::review_context::original(&conn, &context.run)? {
+                snapshot.chatbot.unwrap_or(snapshot.history)
+            } else {
+                build_chatbot_rolling_window(
+                    state,
+                    &context.run,
+                    keep,
+                    adapter_name,
+                    api_url.as_deref(),
+                    &api_key,
+                    model,
+                    token,
+                )
+                .await
+                .unwrap_or_else(|_| context.recent_chat.clone())
+            };
+        crate::groups::review_context::capture_window(&conn, &context.run, &window)?;
         if token.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -1521,6 +1563,12 @@ fn append_delta(
         params![next, output_id],
     )
     .map_err(|e| e.to_string())?;
+    if crate::db::is_review_decision(&conn, &run.id)? {
+        // Decision output can arrive as many fragments. Keep it off the
+        // public event stream until a complete statement has been validated.
+        insert_run_event(&conn, &run.id, "delta", "{}")?;
+        return conn.commit().map_err(|e| e.to_string());
+    }
     let payload =
         serde_json::json!({ "channel": channel, "delta": delta, "replace": replace }).to_string();
     insert_run_event(&conn, &run.id, "delta", &payload)?;
@@ -1879,8 +1927,10 @@ mod tests {
         .unwrap();
         crate::groups::completion::finish(&mut conn, &reviewer).unwrap();
         let runs = crate::db::get_runs(&conn, "g").unwrap();
-        assert_eq!(runs[0].status, "changes_requested");
-        assert_eq!(runs[0].review_status.as_deref(), Some("rejected"));
+        assert_eq!(runs[0].status, "awaiting_review");
+        assert_eq!(runs[0].review_status.as_deref(), Some("pending"));
+        assert!(runs[0].error_message.as_ref().unwrap().contains("人工"));
+        assert_eq!(runs.len(), 2);
     }
 
     #[tokio::test]
@@ -2324,6 +2374,105 @@ mod tests {
         rules::save(&conn, None, &config).unwrap();
         assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
         assert_eq!(queue::snapshot(&conn, "g").unwrap().pending[0].run_id, next);
+    }
+
+    #[test]
+    fn review_context_released_when_result_no_longer_needs_rework() {
+        use crate::groups::{
+            completion::{finish, human_review},
+            review_context::saved,
+        };
+        for reviewed in [true, false] {
+            let (_file, _state, mut conn, ctx) = prepared_reply(
+                if reviewed {
+                    "done\n!review @AgentB"
+                } else {
+                    "done"
+                },
+                false,
+            );
+            assert!(saved(&conn, &ctx.run).unwrap());
+            assert_eq!(finish(&mut conn, &ctx.run.id).unwrap().unwrap().1, reviewed);
+            if reviewed {
+                assert!(saved(&conn, &ctx.run).unwrap());
+                assert!(human_review(&conn, &ctx.run.id, "rejected").unwrap());
+            }
+            assert!(!saved(&conn, &ctx.run).unwrap());
+        }
+    }
+
+    #[test]
+    fn rework_inherits_original_context_and_reviews_after_rules_change() {
+        use crate::groups::completion::finish;
+        let (_file, state, mut conn, ctx) = prepared_reply("version one\n!review @AgentB", false);
+        finish(&mut conn, &ctx.run.id).unwrap();
+        let (review, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        conn.execute(
+            "UPDATE messages SET content='CHANGES_REQUESTED: add a case' WHERE id=?1",
+            [output],
+        )
+        .unwrap();
+        finish(&mut conn, &review).unwrap();
+        let (decision, output) = super::claim_next_run(&mut conn, "g")
+            .unwrap()
+            .expect("an administrator must decide");
+        let admin = super::get_execution_context(&state, &decision).unwrap();
+        assert!(admin.prompt.contains("add a case") && admin.prompt.contains("!rework"));
+        assert_eq!(admin.run.agent_member_id, "a");
+        super::append_delta(
+            &state,
+            &admin.run,
+            "thinking",
+            "unused private notes",
+            false,
+        )
+        .unwrap();
+        super::append_delta(
+            &state,
+            &admin.run,
+            "final",
+            r#"!rework {"action":"rework","feedback":"check the boundary"}"#,
+            false,
+        )
+        .unwrap();
+        let filtered = crate::db::group_state(&conn, "g").unwrap();
+        let msg = filtered.messages.iter().find(|m| m.id == output).unwrap();
+        assert!(!msg.has_thinking && !msg.content.contains("!rework"));
+        assert!(
+            crate::db::get_message_channel_text(&conn, "g", &output, "thinking")
+                .unwrap_or_default()
+                .is_empty()
+        );
+        finish(&mut conn, &decision).unwrap();
+        conn.execute(
+            "UPDATE messages SET content='new unrelated content' WHERE id='m'",
+            [],
+        )
+        .unwrap();
+        setup_rules(&conn, vec![], None);
+        let (new, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let rework = super::get_execution_context(&state, &new).unwrap();
+        assert_eq!(rework.recent_chat, ctx.recent_chat);
+        assert_eq!(rework.run.agent_member_id, ctx.run.agent_member_id);
+        for text in [
+            "version one",
+            "add a case",
+            "check the boundary",
+            "first rules",
+            "check release",
+        ] {
+            assert!(rework.prompt.contains(text), "missing {text}");
+        }
+        assert!(!rework.prompt.contains("unused private notes"));
+        assert!(finish(&mut conn, &new).unwrap().unwrap().1);
+        let (next_review, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(
+            super::get_execution_context(&state, &next_review)
+                .unwrap()
+                .run
+                .agent_member_id,
+            "b"
+        );
     }
 
     #[test]

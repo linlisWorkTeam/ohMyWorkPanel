@@ -695,13 +695,17 @@ pub fn project_message_for_client(mut message: Message) -> Message {
     message.content = projected.content;
     if message.parent_run_id.is_some()
         && message.status == "completed"
-        && (message.content.contains("!handoff") || message.content.contains("!delivery"))
+        && (message.content.contains("!handoff")
+            || message.content.contains("!delivery")
+            || message.content.contains("!rework"))
     {
         let text = crate::message_content::extract_channel_text(&message.content, "final");
         let visible = crate::groups::handoff::visible_text(&text);
         if visible != text {
             message.content = if !visible.trim().is_empty() {
                 visible
+            } else if text.contains("!rework") {
+                "管理员已提交审查处理决定。".into()
             } else if text.contains("!delivery") {
                 "任务已完成。".to_string()
             } else {
@@ -714,11 +718,15 @@ pub fn project_message_for_client(mut message: Message) -> Message {
     message
 }
 
-pub fn project_messages_for_client(messages: Vec<Message>) -> Vec<Message> {
-    messages
+pub fn project_messages_for_client(
+    conn: &Connection,
+    mut messages: Vec<Message>,
+) -> AppResult<Vec<Message>> {
+    crate::groups::review_cards::conceal(conn, &mut messages)?;
+    Ok(messages
         .into_iter()
         .map(project_message_for_client)
-        .collect()
+        .collect())
 }
 
 pub fn get_message_channel_text(
@@ -730,7 +738,8 @@ pub fn get_message_channel_text(
     crate::groups::guide_access::require_visible(connection, group_id)?;
     let content: String = connection
         .query_row(
-            "SELECT content FROM messages WHERE id=?1 AND group_id=?2",
+            "SELECT content FROM messages WHERE id=?1 AND group_id=?2
+              AND NOT EXISTS(SELECT 1 FROM run_events WHERE run_id=messages.parent_run_id AND kind='review_decision')",
             params![message_id, group_id],
             |row| row.get(0),
         )
@@ -1766,13 +1775,15 @@ pub fn get_runs_recent(
 pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupState> {
     let messages = get_messages_recent(connection, group_id, HOT_MESSAGE_LIMIT)?;
     let total = count_messages(connection, group_id)?;
+    let runs = get_runs_recent(connection, group_id, HOT_RUN_LIMIT)?;
     Ok(GroupState {
         group: get_group(connection, group_id)?,
         members: get_members(connection, group_id)?,
         messages_has_more: total > messages.len() as i64,
         messages_total: total,
-        messages: project_messages_for_client(messages),
-        runs: get_runs_recent(connection, group_id, HOT_RUN_LIMIT)?,
+        messages: project_messages_for_client(connection, messages)?,
+        reworks: crate::groups::review_cards::cards(connection, group_id, &runs)?,
+        runs,
         handoffs: crate::groups::handoff::cards(connection, group_id)?,
         queue: crate::groups::queue::snapshot(connection, group_id)?,
     })
@@ -1926,8 +1937,17 @@ pub fn cancel_run(conn: &Connection, run_id: &str) -> AppResult<Option<CancelRun
 pub(crate) fn is_ordinary_run(conn: &Connection, run_id: &str) -> AppResult<bool> {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM run_events WHERE run_id=?1
-         AND kind IN ('user_dispatch','delegated','delegation_summary','review_request'))",
+         AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision'))",
         [run_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn is_review_decision(conn: &Connection, id: &str) -> AppResult<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind='review_decision')",
+        [id],
         |r| r.get(0),
     )
     .map_err(|e| e.to_string())
@@ -1967,8 +1987,14 @@ pub(crate) fn cancel_run_in_tx(
         .map_err(|e| e.to_string())?;
     }
     if info.is_some() {
+        if running {
+            crate::groups::review_context::discard(conn, run_id)?;
+        } else {
+            crate::groups::review_context::release(conn, run_id)?;
+        }
         insert_run_event(conn, run_id, "cancelled", "{}")?;
-        if running && is_ordinary_run(conn, run_id)? {
+        let manual = crate::groups::rework::fallback(conn, run_id, "管理员决策已取消。")?;
+        if !manual && running && is_ordinary_run(conn, run_id)? {
             insert_run_event(conn, run_id, "queue_pending", "{}")?;
         }
     }
@@ -1987,6 +2013,11 @@ pub(crate) fn retry_run_in_tx(
     conn: &Connection,
     run_id: &str,
 ) -> AppResult<Option<(String, String)>> {
+    // An administrator verdict is tied to one pending parent. Replaying it
+    // as an ordinary agent message would bypass the review state machine.
+    if is_review_decision(conn, run_id)? {
+        return Err("管理员决策不能重试或更换执行者。".into());
+    }
     let run: Option<TaskRun> = conn
         .query_row(
             &format!("{} WHERE id=?1", RUN_SELECT),

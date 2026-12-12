@@ -1129,7 +1129,8 @@ async fn list_messages_web(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let has_more = messages.len() as i64 >= limit;
     Ok(Json(crate::models::MessagePage {
-        messages: crate::db::project_messages_for_client(messages),
+        messages: crate::db::project_messages_for_client(&conn, messages)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
         has_more,
     }))
 }

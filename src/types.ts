@@ -219,6 +219,8 @@ export interface QueueItem {
   priority: boolean;
   resumable?: boolean;
   conflictKeywords?: string[];
+  reviewDecision?: boolean;
+  reviewRework?: boolean;
   appended?: string[];
 }
 
@@ -249,7 +251,16 @@ export interface QueueState {
   appendHistory?: Record<string, string[]>;
 }
 
+export interface ReworkInfo {
+  originalRunId: string;
+  round: number;
+  feedback: string;
+  requesterMemberId: string;
+  decision?: boolean;
+}
+
 export interface GroupState {
+  reworks?: Record<string, ReworkInfo>;
   queue?: QueueState;
   group: Group;
   members: Member[];

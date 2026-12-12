@@ -147,6 +147,7 @@ pub(super) fn decide(
                 [id],
             )
             .map_err(|e| e.to_string())?;
+            super::review_context::release(conn, id)?;
             db::insert_run_event(conn, id, "cancelled", "{}")?;
             None
         }

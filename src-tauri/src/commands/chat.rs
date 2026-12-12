@@ -19,7 +19,7 @@ pub fn list_messages_before(
         crate::db::get_messages_before(&conn, &group_id, before_created_at, &before_id, limit)?;
     let has_more = messages.len() as i64 >= limit;
     Ok(crate::models::MessagePage {
-        messages: crate::db::project_messages_for_client(messages),
+        messages: crate::db::project_messages_for_client(&conn, messages)?,
         has_more,
     })
 }

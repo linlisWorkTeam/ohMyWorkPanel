@@ -1,0 +1,51 @@
+.run-rework {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-block: 8px;
+  padding: 10px;
+  border-inline-start: 3px solid var(--lp-accent);
+  border-radius: var(--lp-radius-md);
+  background: var(--lp-bg-panel);
+  color: var(--lp-text-primary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.run-rework p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.run-rework > .ui-button { justify-self: start; color: var(--lp-accent); }
+
+@media (max-width: 720px), (pointer: coarse) {
+  .run-rework .ui-button { min-width: 44px; min-height: 44px; }
+}
+
+.pv-root .messageTools:has(.review-choice) {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.pv-root .messageTools .review-choice,
+.wp-run .review-choice {
+  color: var(--lp-text-primary);
+  font-size: 13px;
+  padding: 6px 9px;
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  text-decoration: none;
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  .pv-root .messageTools .review-choice,
+  .wp-run .review-choice,
+  .run-details-actions .pm-btn,
+  .queue-card.review .qc-actions .mini-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

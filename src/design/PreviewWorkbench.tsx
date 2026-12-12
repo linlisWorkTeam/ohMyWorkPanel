@@ -16,7 +16,7 @@ import { api } from "../api";
 import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
-import { RunDeliveryButton } from "../chat/RunDelivery";
+import { RunResult } from "../chat/RunResult";
 import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { findMentions } from "../chat/mentions";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
@@ -151,8 +151,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [memberView, setMemberView] = useState<Member | null>(null);
   const [inspectorGoal, setInspectorGoal] = useState<Goal | null>(null);
   const [summaryBoard, setSummaryBoard] = useState<VersionBoard | null>(null);
-  const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
-  const [runView, setRunView] = useState<TaskRun | null>(null);
+  const [messageId, selectMessage] = useState<string | null>(null);
+  const [runViewId, setRunViewId] = useState<string | null>(null);
+  const setRunView = (run: TaskRun | null) => setRunViewId(run?.id ?? null);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -169,8 +170,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const group = current?.group ?? null;
   useEffect(() => {
     setDraft("");
-    setSelectedMessage(null);
-    setRunView(null);
+    selectMessage(null);
+    setRunViewId(null);
     setNoticeOpen(false);
   }, [group?.id]);
   const members = current?.members ?? [];
@@ -268,6 +269,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     : "尚无 Wave";
 
   const runFor = (message: Message) => runs.find((run) => run.outputMessageId === message.id);
+  const runView = runs.find(run => run.id === runViewId);
+  const selectedMessage = messages.find(message => message.id === messageId);
   const selectedRun = selectedMessage && runFor(selectedMessage);
   const activeRuns = runs.filter((run) => run.status === "running" || run.status === "queued");
 
@@ -390,7 +393,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     const own = message.senderMemberId === senderMemberId;
                     const streaming = message.status === "streaming" || run?.status === "running" || run?.status === "queued";
                     const avatarTone = own ? "you" : AVATAR_TONES[(members.findIndex((m) => m.id === message.senderMemberId) % 3) + 1] || "a";
-                    const reply = !streaming ? quoteForMessage(message, sender) : null;
+                    const decision = current?.reworks?.[run?.id ?? message.parentRunId ?? ""]?.decision;
+                    const reply = !decision && !streaming ? quoteForMessage(message, sender) : null;
                     const projected = projectContentForList(message.content);
                     const displayText = partsToPlainText(projected.content);
                     return (
@@ -407,7 +411,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                             className="bubble"
                             style={{ cursor: "pointer" }}
                             onClick={() => {
-                              setSelectedMessage(message);
+                              selectMessage(message.id);
                               setRightTab("details");
                               if (window.innerWidth <= 1020) setMemberOpen(true);
                             }}
@@ -452,19 +456,16 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                               </div>
                             )}
                           </div>
-                          {!streaming && message.parentRunId && (
+                          {!decision && !streaming && message.parentRunId && (
                             <AppendedInstructions entries={current?.queue?.appendHistory?.[message.parentRunId]} />
                           )}
-                          {run?.status === "awaiting_review" && run.errorMessage && (
-                            <p className="run-error">{run.errorMessage}</p>
-                          )}
-                          <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />
-                          {run && <RunDeliveryButton run={run} />}
-                          {!own && !streaming && (
+                          {!decision && <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />}
+                          {run && current && <RunResult run={run} scope={current} onOpenRun={setRunView} />}
+                          {!decision && !own && !streaming && (
                             <div className="messageTools">
                               {run?.reviewStatus === "pending" && canChangeRun(run) && <>
-                                <button type="button" onClick={() => onReview(run, "approved")}>✓ 通过审阅</button>
-                                <button type="button" onClick={() => onReview(run, "rejected")}>↺ 要求修改</button>
+                                <button type="button" className="review-choice" onClick={() => onReview(run, "approved")}>✓ 通过审阅</button>
+                                <button type="button" className="review-choice" onClick={() => onReview(run, "rejected")}>↺ 要求修改</button>
                               </>}
                               {reply && (
                                 <button type="button" className="chat-reply" onClick={() => {
@@ -652,14 +653,14 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       <p>{partsToPlainText(projectContentForList(selectedMessage.content).content).slice(0, 160) || "（空消息）"}</p>
                       <footer>
                         <span>{selectedMessage.status}</span>
-                        <button type="button" style={{ fontSize: 9, color: "var(--accent)", padding: 0 }} onClick={() => { setSelectedMessage(null); }}>清除选择</button>
+                        <button type="button" style={{ fontSize: 9, color: "var(--accent)", padding: 0 }} onClick={() => { selectMessage(null); }}>清除选择</button>
                       </footer>
                     </div>
                     {selectedRun && (
                       <div className="rightCard">
                         <h4>关联运行</h4>
                         <p>状态：{selectedRun.status}<br />阶段：{selectedRun.phase || "—"}</p>
-                        <RunDeliveryButton run={selectedRun} />
+                        {current && <RunResult run={selectedRun} scope={current} onOpenRun={setRunView} detail />}
                         <button type="button" className="secondary" onClick={() => setRunView(selectedRun)}>执行详情 ↗</button>
                       </div>
                     )}
@@ -713,8 +714,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             深度：{runView.depth} · 父任务：{runView.parentRunId?.slice(0, 6) ?? "无"}<br />
             开始：{runView.startedAt ? timeLabel(runView.startedAt) : "—"} · 完成：{runView.completedAt ? timeLabel(runView.completedAt) : "—"}
           </p>
-          <RunDeliveryButton run={runView} />
-          {runView.errorMessage && <p style={{ color: "var(--red)" }}>{runView.errorMessage}</p>}
+          {current && <RunResult run={runView} scope={current} onOpenRun={setRunView} detail />}
           {["running", "queued"].includes(runView.status) && canChangeRun(runView) && (
             <button type="button" className="secondary" onClick={() => { onCancelRun(runView); setRunView(null); }}>取消运行</button>
           )}

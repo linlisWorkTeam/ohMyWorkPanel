@@ -133,6 +133,8 @@ pub struct GroupState {
     pub runs: Vec<TaskRun>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handoffs: Vec<crate::groups::handoff::Card>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub reworks: std::collections::HashMap<String, crate::groups::review_cards::Card>,
     #[serde(default)]
     pub queue: crate::groups::queue::QueueState,
     /// True when older messages exist beyond the hot window (default 100).

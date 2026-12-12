@@ -2,9 +2,9 @@
 //!
 //! 只读展示 + 允许的操作（取消 / 重试 / 审阅）；不伪造调度图。
 
-import { RunDeliveryButton } from "../chat/RunDelivery";
+import { RunResult } from "../chat/RunResult";
 import { PHASE_LABEL } from "../components/uiShared";
-import type { Member, TaskRun } from "../types";
+import type { GroupState, Member, TaskRun } from "../types";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "排队中",
@@ -37,6 +37,8 @@ function time(ts: number | null): string {
 
 interface RunDetailsProps {
   canChange: boolean;
+  scope: Pick<GroupState, "runs" | "reworks">;
+  onOpenRun: (run: TaskRun) => void;
   run: TaskRun;
   member: Member | undefined;
   parent: TaskRun | null;
@@ -46,7 +48,7 @@ interface RunDetailsProps {
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
 }
 
-export function RunDetails({ canChange, run, member, parent, onClose, onCancel, onRetry, onReview }: RunDetailsProps) {
+export function RunDetails({ canChange, scope, onOpenRun, run, member, parent, onClose, onCancel, onRetry, onReview }: RunDetailsProps) {
   const canCancel = canChange && (run.status === "running" || run.status === "queued");
   const canRetry = canChange && ["failed", "cancelled", "interrupted", "changes_requested"].includes(run.status);
   const elapsed = run.startedAt
@@ -79,11 +81,7 @@ export function RunDetails({ canChange, run, member, parent, onClose, onCancel, 
           父运行：{parent.id.slice(0, 12)}…（{STATUS_LABEL[parent.status] ?? parent.status}）
         </p>
       )}
-      {run.errorMessage && (
-        <p className="run-details-error" role="alert">{run.errorMessage}</p>
-      )}
-
-      <RunDeliveryButton run={run} />
+      <RunResult run={run} scope={scope} onOpenRun={onOpenRun} detail />
       <div className="run-details-actions">
         {canCancel && (
           <button type="button" className="pm-btn sm" onClick={() => onCancel(run)}>请求停止</button>

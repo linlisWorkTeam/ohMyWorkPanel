@@ -1,4 +1,4 @@
-import type { Member, Message } from "../types";
+import type { GroupState, Member, Message, TaskRun } from "../types";
 import { parseMessageContent } from "./messageContent";
 
 /** Distance from bottom (px) counted as "stuck to bottom". */
@@ -60,7 +60,7 @@ export function displayReply(content: string, authorOf: (messageId: string) => s
 
 // Streamed deltas can reach the view before server-side final projection.
 // Suppress protocol lines only. The delivery card always loads its data by run ID.
-function hideDeliveryLines(text: string) {
+function hideControlLines(text: string) {
   let fence = "";
   return text.split("\n").filter(line => {
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)\r?$/);
@@ -68,27 +68,45 @@ function hideDeliveryLines(text: string) {
       if (!fence) fence = marker[1];
       else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
     }
-    return fence || !/^ {0,3}!delivery(?: |\r?$)/.test(line);
+    return fence || !/^ {0,3}!(?:delivery|rework)(?:\s|$)/.test(line);
   }).join("\n");
 }
 
-function visibleRunContent(message: Message) {
-  if (!message.parentRunId || !message.content.includes("!delivery")) return message.content;
-  const doc = parseMessageContent(message.content);
-  if (!doc) return hideDeliveryLines(message.content);
-  for (const part of doc.parts) {
-    if (part.channel === "final") part.text = hideDeliveryLines(part.text);
+function visibleOutput(message: Message, sender?: Member) {
+  const { content } = message;
+  const rework = content.includes("!rework");
+  if ((!message.parentRunId && (!rework || sender?.kind === "user")) ||
+      (!rework && !content.includes("!delivery"))) return message;
+  const doc = parseMessageContent(content);
+  if (doc) {
+    if (rework) doc.parts = doc.parts.filter(part => part.channel === "final");
+    for (const part of doc.parts) {
+      if (part.channel === "final") part.text = hideControlLines(part.text);
+    }
   }
-  return JSON.stringify(doc);
+  return {
+    ...message, content: doc ? JSON.stringify(doc) : hideControlLines(content),
+    ...(rework ? { hasThinking: false, hasArtifact: false } : {}),
+  };
 }
 
-export function messagesForDisplay(messages: Message[], members: Member[]): Message[] {
-  if (!messages.some(m => m.content.startsWith("[引用消息 ") || (m.parentRunId && m.content.includes("!delivery")))) return messages;
-  const names = new Map(members.map(m => [m.id, m.displayName]));
-  const authors = new Map(messages.map(m => [m.id, names.get(m.senderMemberId)]));
+export function messagesForDisplay(
+  messages: Message[], members: Member[], reworks?: GroupState["reworks"], runs: TaskRun[] = [],
+): Message[] {
+  const decisions = new Set(runs.filter(run => reworks?.[run.id]?.decision).map(run => run.outputMessageId));
+  if (!decisions.size && !messages.some(m => m.content.startsWith("[引用消息 ") ||
+    m.content.includes("!rework") || (m.parentRunId && (m.content.includes("!delivery") || reworks?.[m.parentRunId]?.decision)))) {
+    return messages;
+  }
+  const senders = new Map(members.map(m => [m.id, m]));
+  const authors = new Map(messages.map(m => [m.id, senders.get(m.senderMemberId)?.displayName]));
   return messages.map(message => {
-    const content = displayReply(visibleRunContent(message), id => authors.get(id));
-    return content === message.content ? message : { ...message, content };
+    if (decisions.has(message.id) || (message.parentRunId && reworks?.[message.parentRunId]?.decision)) {
+      return { ...message, content: "管理员决策", hasThinking: false, hasArtifact: false };
+    }
+    const visible = visibleOutput(message, senders.get(message.senderMemberId));
+    const content = displayReply(visible.content, id => authors.get(id));
+    return content === visible.content ? visible : { ...visible, content };
   });
 }
 

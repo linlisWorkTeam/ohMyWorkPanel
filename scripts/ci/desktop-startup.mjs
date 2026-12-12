@@ -38,6 +38,7 @@ try {
   });
   const deliveryCalls = [];
   const ruleSaves = [];
+  const humanReviews = [];
   let groupRules;
   const noEvidence = { files: [], diff: null, tokens: null, tests: [], artifacts: [] };
   const adapterEvidence = {
@@ -179,6 +180,15 @@ try {
           group, runs: [], members: [{ id: "owner", kind: "user", displayName: "alice", isActive: true }, responder],
           messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" }],
         };
+      }
+      case "set_run_review": {
+        const run = reopenedProject.runs.find(run => run.id === args.runId);
+        assert.equal(run.reviewStatus, "pending");
+        humanReviews.push(args);
+        run.status = args.decision === "approved" ? "completed" : "changes_requested";
+        run.reviewStatus = args.decision;
+        run.errorMessage = null;
+        return;
       }
       case "get_group_rules":
         assert.equal(args.groupId, groupRules.groupId);
@@ -1063,7 +1073,102 @@ try {
       { groupId, runId: "conflict1", action: "cancel_conflict" },
       { groupId, runId: "conflict2", action: "allow_conflict" },
     ]);
+    // B11/B12: only server-projected feedback may identify an administrator decision.
+    const beforeDecisions = humanReviews.length;
+    const reviewRun = (id, status, agentMemberId = "Codex") => ({
+      id, groupId, agentMemberId, status, outputMessageId: "out-" + id, rootMessageId: "earlier-request",
+      reviewStatus: status === "awaiting_review" ? "pending" : status === "changes_requested" ? "rejected" : null,
+      createdAt: 1, startedAt: 2, completedAt: 3, depth: 0,
+    });
+    const reviewLink = (round, feedback, decision = false) => ({
+      originalRunId: "original-run", requesterMemberId: "owner", feedback, round, decision,
+    });
+    reopenedProject.reworks = {
+      "original-run": reviewLink(0, ""),
+      "decision-run": reviewLink(1, "管理员公开意见", true),
+      "rework-run": reviewLink(3, "补齐 <i>测试记录</i>"),
+    };
+    reopenedProject.runs = [
+      reviewRun("original-run", "changes_requested"),
+      reviewRun("decision-run", "completed", "Claude Code"),
+      { ...reviewRun("rework-run", "awaiting_review"), errorMessage: "已达到返工次数上限，请人工审查" },
+    ];
+    const privateLine = '!rework {"action":"rework","feedback":"原始决策内容"}';
+    reopenedProject.messages = reopenedProject.runs.map((run, i) => ({
+      id: run.outputMessageId, groupId, senderMemberId: run.agentMemberId, parentRunId: run.id,
+      status: "completed", createdAt: i + 3,
+      content: ["首次交付正文", JSON.stringify({ v: 1, parts: [
+        { channel: "thinking", text: "内部推理内容" },
+        { channel: "final", text: "私有草稿\n" + privateLine },
+      ] }), "第三次交付正文"][i],
+      hasThinking: i === 1, hasArtifact: i === 1,
+    }));
+    reopenedProject.messages.push({
+      id: "orphan", groupId, senderMemberId: "Codex", status: "completed", createdAt: 7,
+      content: "历史公开内容\n" + privateLine,
+    });
     delete reopenedProject.queue;
+    await page.reload();
+    const latest = historical.filter({ hasText: "第三次交付正文" });
+    await latest.waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(), /!rework|原始决策内容|内部推理内容|私有草稿/);
+    const decisionMessage = historical.filter({ hasText: "管理员公开意见" });
+    await decisionMessage.getByText("管理员决策", { exact: true }).waitFor();
+    assert.equal(await decisionMessage.getByRole("button", { name: /引用回复|交付结果|思考|分析与执行过程|工具日志/ }).count(), 0);
+    await latest.getByText("第 3 次返工 · 上限 3 次", { exact: true }).waitFor();
+    await latest.getByText("补齐 <i>测试记录</i>", { exact: true }).waitFor();
+    assert.equal(await latest.locator("i").count(), 0);
+    await latest.getByText("已达到返工次数上限，请人工审查", { exact: true }).waitFor();
+    const originalLink = latest.getByRole("button", { name: "查看原运行" });
+    if (!legacy) {
+      assert.ok(await originalLink.evaluate(el => el.offsetHeight >= 44));
+      const verdicts = latest.getByRole("button", { name: /通过审阅|要求修改/ });
+      assert.equal(await verdicts.count(), 2);
+      assert.ok(await verdicts.evaluateAll(nodes => nodes.every(el => el.offsetHeight >= 44 && el.offsetWidth >= 44)));
+      assert.ok(await latest.evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await originalLink.click();
+    const runDetails = page.locator(legacy ? ".run-details" : ".pv-root dialog");
+    await runDetails.getByText("首次交付", { exact: true }).waitFor();
+    assert.equal(await runDetails.getByRole("button", { name: /重试/ }).count(), 0);
+    if (!legacy) await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1800, height: 980 });
+    await selectRun(latest);
+    await details.getByText("第 3 次返工 · 上限 3 次", { exact: true }).waitFor();
+    const reviewChoice = latest.getByRole("button", { name: legacy ? "驳回" : /通过审阅/ });
+    await reviewChoice.click();
+    await reviewChoice.waitFor({ state: "hidden" });
+    assert.deepEqual(humanReviews.slice(beforeDecisions), [
+      { runId: "rework-run", decision: legacy ? "rejected" : "approved" },
+    ]);
+    // Do not offer hand edits of an administrator's decision while it is queued or executing.
+    reopenedProject.reworks["next-decision"] = reviewLink(2, "", true);
+    reopenedProject.queue = {
+      pending: [],
+      running: { runId: "next-decision", requesterMemberId: "owner", agentMemberId: "Claude Code", appended: [] },
+      waiting: [
+        { ...queueItem("jumped", "手动优先"), priority: true },
+        { ...queueItem("decision", privateLine), reviewDecision: true },
+        { ...queueItem("automatic", "补充返工说明"), reviewRework: true },
+        queueItem("ordinary", "普通等待任务"),
+      ],
+    };
+    await page.reload();
+    await manage.click();
+    const activeDecision = queue.getByRole("region", { name: "正在执行" });
+    await activeDecision.getByText(/管理员决策/).first().waitFor();
+    assert.equal(await activeDecision.getByRole("button", { name: /暂停任务|追加指令/ }).count(), 0);
+    const pendingDecision = row("管理员决策");
+    await pendingDecision.waitFor();
+    assert.doesNotMatch(await queue.innerText(), /!rework|原始决策内容/);
+    assert.equal(await pendingDecision.getByRole("button", { name: "修改指令" }).count(), 0);
+    assert.ok(await pendingDecision.getByRole("button", { name: "上移" }).isDisabled());
+    assert.ok(await pendingDecision.getByRole("button", { name: "下移" }).isEnabled());
+    assert.ok(await row("普通等待任务").getByRole("button", { name: "上移" }).isDisabled());
+    await queue.getByRole("button", { name: "关闭弹窗" }).click();
+    await queue.waitFor({ state: "hidden" });
+    delete reopenedProject.queue;
+    delete reopenedProject.reworks;
     reopenedProject.runs = [];
   }
   // Chat-only groups keep their announcement without project-only controls.
@@ -1087,7 +1192,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions and conflict decisions in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval and queue priority in both layouts");
 } finally {
   await browser.close();
 }

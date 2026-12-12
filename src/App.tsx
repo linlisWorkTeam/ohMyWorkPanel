@@ -53,7 +53,8 @@ import type { ChatEvent, ExtensionStatus, Group, GroupState, Member, PresetRole,
 import { Avatar, Status, TypingIndicator, RunQueuePane, EmptyHome } from "./components/furniture";
 import { RightDockHost } from "./components/RightDockHost";
 import { Shell } from "./shell/Shell";
-import { QueuePanel, type QueueCommand } from "./chat/QueuePanel";
+import { QueueBar } from "./chat/QueueBar";
+import type { QueueCommand } from "./chat/QueuePanel";
 import { canDecide, mayManageQueue, runRoute } from "./chat/queueAccess";
 import { ChatTranscript } from "./shell/ChatTranscript";
 import { Composer } from "./shell/Composer";
@@ -211,8 +212,8 @@ export function App() {
   const [quote, setQuote] = useState<ReplyQuote | null>(null);
   useEffect(() => setQuote(null), [current?.group.id]);
   const allMessages = useMemo(
-    () => messagesForDisplay(current?.messages ?? [], current?.members ?? []),
-    [current?.messages, current?.members],
+    () => messagesForDisplay(current?.messages ?? [], current?.members ?? [], current?.reworks, current?.runs),
+    [current?.messages, current?.members, current?.reworks, current?.runs],
   );
   const [dock, setDock] = useState<DockGeom>(() => readDockGeom());
   const unreadJumpRef = useRef(0);
@@ -1291,7 +1292,7 @@ export function App() {
     await refresh(current.group.id);
   };
   const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length) ? (
-    <QueuePanel key={current.group.id} state={{ ...current, messages: allMessages }} queue={current.queue} members={members} manager={managesQueue}
+    <QueueBar key={current.group.id} state={{ ...current, messages: allMessages }} queue={current.queue} members={members} manager={managesQueue}
       viewerId={senderMemberId} onAction={queueAction} />
   ) : null;
   const canChangeRun = (run: TaskRun) => Boolean(current && runRoute(current, run, senderMemberId, managesQueue));
@@ -1320,6 +1321,12 @@ export function App() {
     setShowMembers((open) => !open);
   };
 
+  const openRun = (run: TaskRun) => {
+    setSelectedRunId(run.id);
+    setSelectedMemberId(null);
+    setShowMembers(true);
+    setRightPanelTab("core.details");
+  };
   const selectedRun = current?.runs.find((run) => run.id === selectedRunId) ?? null;
   const selectedMember = members.find((member) => member.id === selectedMemberId) ?? null;
   const groupNavItems: GroupNavItem[] = [
@@ -1604,6 +1611,7 @@ export function App() {
           )}
           {visibleMessages.length > 0 && (
             <ChatTranscript
+              reworks={current.reworks}
               appendHistory={current.queue?.appendHistory}
               handoffs={current.handoffs}
               messages={visibleMessages}
@@ -1617,7 +1625,7 @@ export function App() {
               onPlayVoice={playMessageVoice}
               onQuote={(reply) => { setQuote(reply); composerRef.current?.focus(); }}
               onMarketingError={(message) => setError(message)}
-              onOpenRun={(run) => { setSelectedRunId(run.id); setSelectedMemberId(null); setShowMembers(true); setRightPanelTab("core.details"); }}
+              onOpenRun={openRun}
               onReview={(run, decision) => void changeRunReview(run, decision)}
             />
           )}
@@ -1963,6 +1971,8 @@ export function App() {
         <RunDetails
           canChange={canChangeRun(selectedRun)}
           run={selectedRun}
+          scope={current}
+          onOpenRun={openRun}
           member={members.find((member) => member.id === selectedRun.agentMemberId)}
           parent={current?.runs.find((candidate) => candidate.id === selectedRun.parentRunId) ?? null}
           onClose={() => setSelectedRunId(null)}

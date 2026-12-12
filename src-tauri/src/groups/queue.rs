@@ -26,6 +26,10 @@ pub struct QueueItem {
     pub instruction: String,
     pub error: Option<String>,
     pub priority: bool,
+    #[serde(default)]
+    pub review_decision: bool,
+    #[serde(default)]
+    pub review_rework: bool,
     pub resumable: bool,
     #[serde(default)]
     pub conflict_keywords: Vec<String>,
@@ -44,10 +48,24 @@ pub struct QueueAction {
     pub warning_id: Option<String>,
 }
 
+impl QueueItem {
+    // Only an explicit manual jump can run while another item is pending.
+    // The automatic tier affects ordering, never that permission.
+    fn tier(&self) -> u8 {
+        if self.priority {
+            0
+        } else if self.review_rework || self.review_decision {
+            1
+        } else {
+            2
+        }
+    }
+}
+
 // An output is a valid parent link only if its author, message and run
 // agree on the group and run IDs. All siblings share the original user
 // message, even when a review or delegate has a different immediate root.
-const REQUESTS: &str = "
+pub(super) const REQUESTS: &str = "
 WITH RECURSIVE requests(id,root,sender,agent,output,depth) AS (
     SELECT t.id,m.id,u.id,t.agent_member_id,t.output_message_id,t.depth
     FROM task_runs t
@@ -63,7 +81,7 @@ WITH RECURSIVE requests(id,root,sender,agent,output,depth) AS (
     WHERE child.group_id=?1 AND child.depth=p.depth+1 AND child.root_message_id=m.id
       AND m.group_id=?1 AND m.status='completed'
       AND child.id IN (SELECT run_id FROM run_events
-        WHERE kind IN ('delegated','delegation_summary','review_request'))
+        WHERE kind IN ('delegated','delegation_summary','review_request','review_decision'))
 )";
 
 pub(crate) fn requester(conn: &Connection, run_id: &str) -> AppResult<String> {
@@ -159,19 +177,37 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
           SELECT run_id,
             MAX(CASE WHEN kind='queue_pending' THEN rowid ELSE 0 END) AS failure,
             MAX(kind IN ('queue_resolved','queue_terminated')) AS resolved,
+            MAX(kind='review_decision') AS decision,
+            MAX(kind='review_rework') AS rework,
+            MAX(CASE WHEN kind='retry_of' AND json_valid(payload) THEN json_extract(payload,'$.runId') END) AS retry,
             MAX(CASE WHEN kind='queue_instruction' THEN rowid END) AS edit
           FROM run_events
-          WHERE kind IN ('queue_pending','queue_resolved','queue_terminated','queue_instruction')
+          WHERE kind IN ('queue_pending','queue_resolved','queue_terminated','queue_instruction','review_decision','review_rework','retry_of')
           GROUP BY run_id
         )
         SELECT t.id,t.agent_member_id,r.sender,t.error_message,t.status='queued',
                CASE WHEN ?2 THEN m.content ELSE '' END,m.parent_run_id IS NOT NULL,
-               CASE WHEN ?2 THEN json_extract(e.payload,'$.instruction') END,t.status='interrupted'
+               CASE WHEN ?2 THEN json_extract(e.payload,'$.instruction') END,t.status='interrupted',
+               COALESCE(marks.decision,0),
+               -- Inherit scheduling order without recording a new rework round.
+               -- A retry may change the assignee but never the group or origin.
+               CASE WHEN marks.retry IS NULL THEN COALESCE(marks.rework,0) ELSE EXISTS (
+                 WITH RECURSIVE attempts(id,pos) AS (
+                   SELECT t.id,t.rowid
+                   UNION
+                   SELECT p.id,p.rowid FROM attempts a
+                   JOIN marks link ON link.run_id=a.id
+                   JOIN task_runs p ON p.id=link.retry
+                   WHERE p.group_id=t.group_id AND p.root_message_id=t.root_message_id
+                     AND p.parent_run_id IS t.parent_run_id AND p.depth=t.depth AND p.rowid<a.pos
+                 )
+                 SELECT 1 FROM attempts a JOIN marks mark ON mark.run_id=a.id WHERE mark.rework=1
+               ) END
         FROM requests r JOIN task_runs t ON t.id=r.id
         JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
         LEFT JOIN marks ON marks.run_id=t.id LEFT JOIN run_events e ON marks.edit=e.rowid
         WHERE t.status='queued' OR (t.status IN ('failed','cancelled','interrupted')
-          AND marks.failure>0 AND marks.resolved=0)
+          AND marks.failure>0 AND marks.resolved=0 AND marks.decision=0)
         ORDER BY CASE WHEN t.status<>'queued' THEN marks.failure END,t.created_at,t.rowid"
         ))
         .map_err(|e| e.to_string())?;
@@ -199,6 +235,8 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                     requester_member_id: r.get(2)?,
                     error: r.get(3)?,
                     resumable: r.get(8)?,
+                    review_decision: r.get(9)?,
+                    review_rework: r.get(10)?,
                     conflict_keywords: Vec::new(),
                     appended: vec![],
                     instruction,
@@ -224,10 +262,13 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
         }
     }
     state.waiting.sort_by_key(|item| {
-        ranks
-            .get(item.run_id.as_str())
-            .copied()
-            .unwrap_or(usize::MAX)
+        (
+            item.tier(),
+            ranks
+                .get(item.run_id.as_str())
+                .copied()
+                .unwrap_or(usize::MAX),
+        )
     });
     Ok(state)
 }
@@ -251,8 +292,12 @@ pub(crate) fn next(conn: &Connection, group_id: &str) -> AppResult<Option<(Strin
         return Ok(None);
     }
     if let Some(item) = first {
-        // A manual jump supersedes every ordinary or background entry.
-        if item.priority || state.waiting.iter().any(|w| w.run_id == id) {
+        // Background FIFO still yields to a jump, decision or automatic rework.
+        if item.priority
+            || item.review_decision
+            || item.review_rework
+            || state.waiting.iter().any(|w| w.run_id == id)
+        {
             return Ok(Some((item.run_id.clone(), item.agent_member_id.clone())));
         }
     }
@@ -304,6 +349,7 @@ fn terminate(conn: &Connection, group: &str, id: &str, state: &QueueState) -> Ap
         if state.pending.iter().any(|i| i.run_id == run_id) {
             resolve(conn, &run_id, "terminate", None)?;
         }
+        super::review_context::discard(conn, &run_id)?;
         // A running sibling may finish later. Its output is retained but
         // completion must not publish another delegation for this request.
         db::insert_run_event(conn, &run_id, "queue_terminated", "{}")?;
@@ -401,8 +447,10 @@ pub(super) fn place_followup(
     old: &str,
     new: String,
 ) -> AppResult<()> {
-    if let Some(text) = instruction(conn, old)? {
-        write_instruction(conn, &new, &text)?;
+    if old != new {
+        if let Some(text) = instruction(conn, old)? {
+            write_instruction(conn, &new, &text)?;
+        }
     }
     let mut state = load(conn, group, false)?;
     let index = state
@@ -433,9 +481,9 @@ fn reorder(waiting: &mut [QueueItem], order: &[String]) -> AppResult<()> {
     waiting.sort_by_key(|item| positions[&item.run_id]);
     if waiting
         .windows(2)
-        .any(|pair| !pair[0].priority && pair[1].priority)
+        .any(|pair| pair[0].tier() > pair[1].tier())
     {
-        return Err("插队项必须排在普通等待项之前。".into());
+        return Err("请依次排列手动插队、管理员决策或自动返工、普通等待项。".into());
     }
     Ok(())
 }
@@ -469,7 +517,10 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
                 {
                     return Err("仅能由原 Agent 恢复中断任务。".into());
                 }
-                "skip" => resolve(conn, id, "skip", None)?,
+                "skip" => {
+                    super::review_context::release(conn, id)?;
+                    resolve(conn, id, "skip", None)?;
+                }
                 "terminate" => terminate(conn, group, id, &state)?,
                 _ => {
                     let new_id = retry(conn, action, item)?;
@@ -507,6 +558,9 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
                     item.priority = true;
                     state.waiting.insert(0, item);
                     db::insert_run_event(conn, id, "queue_jump", "{}")?;
+                }
+                "edit" if state.waiting[index].review_decision => {
+                    return Err("管理员决策不能修改指令。".into());
                 }
                 "edit" => {
                     write_instruction(conn, id, action.instruction.as_deref().ok_or("缺少指令。")?)?
@@ -821,5 +875,252 @@ mod tests {
         act(&conn, action("clear", "")).unwrap();
         assert!(snapshot(&conn, "g").unwrap().waiting.is_empty());
         assert_eq!(head(&conn), Some(legacy));
+    }
+
+    fn decision(conn: &Connection) -> (String, String) {
+        let parent = enqueue(conn, "m1", "b");
+        conn.execute("UPDATE groups SET admin_member_id='a' WHERE id='g'", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
+             VALUES('out','g','b',?1,'work','completed',1)",[&parent]
+        ).unwrap();
+        conn.execute(
+            "UPDATE task_runs SET status='awaiting_review',review_status='pending',output_message_id='out' WHERE id=?1",
+            [&parent]
+        ).unwrap();
+        let id = db::create_task_run(conn, "g", "out", "a", Some(&parent), 1).unwrap();
+        db::insert_run_event(conn, &id, "review_decision", "{}").unwrap();
+        (parent, id)
+    }
+
+    #[test]
+    fn review_priority_is_stable_across_reorder_restart_and_background_fifo() {
+        let (file, conn) = fixture();
+        let background = db::create_task_run(&conn, "g", "m1", "a", None, 0).unwrap();
+        let normal = enqueue(&conn, "m2", "b");
+        let rework = enqueue(&conn, "m3", "b");
+        db::insert_run_event(&conn, &rework, "review_rework", "{}").unwrap();
+        place_followup(&conn, "g", &rework, rework.clone()).unwrap();
+        assert_eq!(head(&conn), Some(rework.clone()));
+        let mut order = action("reorder", "");
+        order.order = Some(vec![normal.clone(), rework.clone()]);
+        assert!(act(&conn, order).is_err());
+        let (_, decision) = decision(&conn);
+        place_followup(&conn, "g", &decision, decision.clone()).unwrap();
+        act(&conn, action("jump", &normal)).unwrap();
+        drop(conn);
+        let conn = db::open_db(file.path()).unwrap();
+        assert_eq!(head(&conn), Some(normal.clone()));
+        act(&conn, action("cancel", &normal)).unwrap();
+        assert_eq!(head(&conn), Some(decision.clone()));
+        act(&conn, action("cancel", &decision)).unwrap();
+        assert_eq!(head(&conn), Some(rework.clone()));
+        act(&conn, action("cancel", &rework)).unwrap();
+        assert_eq!(head(&conn), Some(background));
+    }
+
+    #[test]
+    fn automatic_followups_cannot_release_a_pause_without_explicit_jump() {
+        let (_file, conn) = fixture();
+        let failed = enqueue(&conn, "m2", "a");
+        fail(&conn, &failed);
+        let rework = enqueue(&conn, "m3", "b");
+        db::insert_run_event(&conn, &rework, "review_rework", "{}").unwrap();
+        let (_, id) = decision(&conn);
+        assert_eq!(requester(&conn, &id).unwrap(), "u");
+        assert_eq!(head(&conn), None);
+        act(&conn, action("jump", &rework)).unwrap();
+        assert_eq!(head(&conn), Some(rework.clone()));
+        act(&conn, action("cancel", &rework)).unwrap();
+        assert_eq!(head(&conn), None);
+        act(&conn, action("skip", &failed)).unwrap();
+        assert_eq!(head(&conn), Some(id));
+    }
+
+    #[test]
+    fn an_administrator_decision_cannot_be_rewritten_or_replayed() {
+        use crate::groups::queue_access;
+        let (_file, mut conn) = fixture();
+        let (_, id) = decision(&conn);
+        assert!(db::is_ordinary_run(&conn, &id).unwrap());
+        let mut edit = action("edit", &id);
+        edit.instruction = Some("force a verdict".into());
+        assert!(act(&conn, edit).is_err());
+        assert!(db::retry_run(&conn, &id).is_err());
+        assert!(queue_access::retry(&mut conn, None, &id).is_err());
+        conn.execute("UPDATE task_runs SET status='running' WHERE id=?1", [&id])
+            .unwrap();
+        let mut append = action("append", &id);
+        append.instruction = Some("force a verdict".into());
+        assert!(queue_access::act(&mut conn, None, &append).is_err());
+        assert!(queue_access::act(&mut conn, None, &action("pause", &id)).is_err());
+        let mut retry = action("retry", &id);
+        retry.agent_member_id = Some("c".into());
+        fail(&conn, &id);
+        assert!(act(&conn, retry).is_err());
+        assert!(act(&conn, action("resume", &id)).is_err());
+    }
+
+    #[test]
+    fn a_lost_decision_goes_to_human_review_and_does_not_pause_other_work() {
+        use crate::groups::{queue_access, queue_lifecycle};
+        for mode in ["cancel", "stop", "fail", "recover"] {
+            let (_file, mut conn) = fixture();
+            let (parent, id) = decision(&conn);
+            let normal = enqueue(&conn, "m2", "b");
+            if mode != "cancel" {
+                conn.execute("UPDATE task_runs SET status='running' WHERE id=?1", [&id])
+                    .unwrap();
+            }
+            match mode {
+                "recover" => queue_lifecycle::recover(&conn).unwrap(),
+                "fail" => {
+                    queue_lifecycle::fail(&mut conn, &id, "offline")
+                        .unwrap()
+                        .unwrap();
+                }
+                _ => {
+                    queue_access::cancel(&mut conn, None, &id).unwrap().unwrap();
+                }
+            }
+            let pending:bool=conn.query_row(
+                "SELECT status='awaiting_review' AND review_status='pending' AND reviewer_member_id IS NULL
+                   AND length(COALESCE(error_message,''))>0 FROM task_runs WHERE id=?1",[&parent],|r|r.get(0)
+            ).unwrap();
+            assert!(pending, "{mode} must provide a manual review reason");
+            assert!(snapshot(&conn, "g").unwrap().pending.is_empty());
+            assert_eq!(head(&conn), Some(normal));
+            assert!(queue_access::retry(&mut conn, None, &id).is_err());
+            assert!(queue_lifecycle::fail(&mut conn, &id, "late")
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn decision_cancellation_checks_the_original_requester_and_respects_a_human_verdict() {
+        use crate::groups::{queue_access, queue_lifecycle};
+        for running in [false, true] {
+            let (_file, mut conn) = fixture();
+            let (parent, id) = decision(&conn);
+            conn.execute_batch(
+                "INSERT INTO users(id,username,password_hash,created_at) VALUES
+                  ('author','author','x',1),('other','other','x',1);
+                 UPDATE members SET auth_user_id='author' WHERE id='u';
+                 INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+                    VALUES('peer','g','user','peer','','',1,'other'),('owner','g','user','creator','','',1,NULL);
+                 UPDATE groups SET owner_member_id='owner' WHERE id='g';"
+            ).unwrap();
+            queue_lifecycle::recover(&conn).unwrap();
+            let queued = snapshot(&conn, "g").unwrap().waiting;
+            assert_eq!(queued[0].run_id, id);
+            assert!(queued[0].review_decision && !queued[0].priority);
+            if running {
+                conn.execute("UPDATE task_runs SET status='running' WHERE id=?1", [&id])
+                    .unwrap();
+            }
+            assert!(matches!(
+                queue_access::cancel(&mut conn, Some("other"), &id),
+                Err(queue_access::Error::Forbidden(_))
+            ));
+            assert!(queue_access::human_review(&mut conn, "author", &parent, "approved").unwrap());
+            if running {
+                queue_access::cancel(&mut conn, Some("author"), &id).unwrap();
+            }
+            assert!(queue_lifecycle::fail(&mut conn, &id, "late")
+                .unwrap()
+                .is_none());
+            assert!(conn.query_row(
+                "SELECT status='completed' AND review_status='approved' AND error_message IS NULL FROM task_runs WHERE id=?1",
+                [&parent],|r|r.get::<_,bool>(0)
+            ).unwrap());
+            let state = snapshot(&conn, "g").unwrap();
+            assert!(state.waiting.is_empty() && state.pending.is_empty());
+        }
+    }
+
+    #[test]
+    fn automatic_rework_still_allows_instruction_edits_and_a_user_retry_with_another_agent() {
+        let (_file, conn) = fixture();
+        let rework = enqueue(&conn, "m1", "b");
+        db::insert_run_event(&conn, &rework, "review_rework", "{}").unwrap();
+        let mut edit = action("edit", &rework);
+        edit.instruction = Some("please fix".into());
+        act(&conn, edit).unwrap();
+        let state = snapshot(&conn, "g").unwrap();
+        assert!(state.waiting[0].review_rework && !state.waiting[0].priority);
+        fail(&conn, &rework);
+        let mut retry = action("retry", &rework);
+        retry.agent_member_id = Some("a".into());
+        let next = act(&conn, retry).unwrap().unwrap();
+        assert_eq!(
+            instruction(&conn, &next).unwrap().as_deref(),
+            Some("please fix")
+        );
+        assert_eq!(super::next(&conn, "g").unwrap(), Some((next, "a".into())));
+    }
+
+    #[test]
+    fn permitted_and_resumed_attempts_keep_one_rework_round_ahead_of_other_work() {
+        use crate::groups::{queue_access, queue_lifecycle, rule_conflicts, rules};
+        let (_file, mut conn) = fixture();
+        conn.execute(
+            "UPDATE members SET auth_user_id='seed-user-root' WHERE id='u'",
+            [],
+        )
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        let mut config = rules::read(&tx, "g").unwrap();
+        config.conflict_keywords = vec!["third".into()];
+        rules::save(&tx, None, &config).unwrap();
+        tx.commit().unwrap();
+        let _background = db::create_task_run(&conn, "g", "m1", "a", None, 0).unwrap();
+        let normal = enqueue(&conn, "m2", "a");
+        let rework = enqueue(&conn, "m3", "b");
+        db::insert_run_event(&conn, &rework, "review_rework", "{}").unwrap();
+        assert!(!rule_conflicts::prepare(&conn, "g", &rework).unwrap());
+        let permitted = queue_access::act(&mut conn, None, &action("allow_conflict", &rework))
+            .unwrap()
+            .unwrap();
+        assert_eq!(head(&conn).as_deref(), Some(permitted.as_str()));
+        conn.execute(
+            "UPDATE task_runs SET status='running' WHERE id=?1",
+            [&permitted],
+        )
+        .unwrap();
+        queue_lifecycle::recover(&conn).unwrap();
+        assert!(head(&conn).is_none());
+        let resumed = act(&conn, action("resume", &permitted)).unwrap().unwrap();
+        assert_eq!(head(&conn).as_deref(), Some(resumed.as_str()));
+        let item = &snapshot(&conn, "g").unwrap().waiting[0];
+        assert!(item.review_rework && !item.priority);
+        let mut order = action("reorder", "");
+        order.order = Some(vec![normal, resumed]);
+        assert!(act(&conn, order).is_err());
+        let rounds: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM run_events WHERE kind='review_rework'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rounds, 1);
+    }
+
+    #[test]
+    fn retry_references_cannot_lend_rework_priority_to_an_unrelated_request() {
+        let (_file, conn) = fixture();
+        let rework = enqueue(&conn, "m1", "a");
+        db::insert_run_event(&conn, &rework, "review_rework", "{}").unwrap();
+        let forged = enqueue(&conn, "m2", "a");
+        let bad = serde_json::json!({"runId":rework}).to_string();
+        db::insert_run_event(&conn, &forged, "retry_of", &bad).unwrap();
+        let malformed = enqueue(&conn, "m3", "b");
+        db::insert_run_event(&conn, &malformed, "retry_of", "{").unwrap();
+        let items = snapshot(&conn, "g").unwrap().waiting;
+        assert_eq!(items.len(), 3);
+        assert_eq!(items.iter().filter(|i| i.review_rework).count(), 1);
+        assert_eq!(items[0].run_id, rework);
     }
 }

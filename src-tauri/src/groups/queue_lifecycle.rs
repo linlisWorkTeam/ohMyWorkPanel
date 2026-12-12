@@ -35,8 +35,9 @@ pub(crate) fn fail(
         )
         .map_err(|e| e.to_string())?;
     }
+    super::review_context::discard(&tx, run_id)?;
     insert_run_event(&tx, run_id, "failed", error)?;
-    if ordinary {
+    if ordinary && !super::rework::fallback(&tx, run_id, "管理员决策执行失败。")? {
         insert_run_event(&tx, run_id, "queue_pending", "{}")?;
     }
     tx.commit().map_err(|e| e.to_string())?;
@@ -70,8 +71,11 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
              error_message='上次执行意外中断，请确认是否重试。' WHERE id=?2",
             params![ts,id],
         ).map_err(|e|e.to_string())?;
+        super::review_context::discard(&tx, &id)?;
         insert_run_event(&tx, &id, "interrupted", "{}")?;
-        insert_run_event(&tx, &id, "queue_pending", "{}")?;
+        if !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")? {
+            insert_run_event(&tx, &id, "queue_pending", "{}")?;
+        }
     }
     // Keep the existing restart contract for background workflows and legacy runs.
     // An unstarted ordinary task must retain its initial queue position and phase.
@@ -81,7 +85,7 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
          error_message='recovered_after_restart'
          WHERE status IN ('queued','running') AND NOT EXISTS (
            SELECT 1 FROM run_events WHERE run_id=task_runs.id
-           AND kind IN ('user_dispatch','delegated','delegation_summary','review_request'))",
+           AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision'))",
         [ts],
     )
     .map_err(|e| e.to_string())?;
