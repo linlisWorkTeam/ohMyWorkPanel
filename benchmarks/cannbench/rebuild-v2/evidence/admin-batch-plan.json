@@ -1,0 +1,109 @@
+{
+  "batches": [
+    {
+      "id": "R1-A",
+      "assignee": "OpenCode",
+      "functions": [
+        "swi_glu",
+        "arg_max",
+        "cross_entropy_loss",
+        "cummin",
+        "gather",
+        "gcd",
+        "rms_norm",
+        "scatter",
+        "softmax",
+        "unsorted_segment_sum",
+        "strided_slice",
+        "top_k",
+        "transpose",
+        "unique",
+        "linear_cross_entropy"
+      ]
+    },
+    {
+      "id": "R1-B",
+      "assignee": "DSH",
+      "functions": [
+        "grid_sampler_3d",
+        "image_resize_normalize",
+        "conv_2d",
+        "conv_3d_backprop_filter",
+        "depthwise_conv_2d",
+        "dilation_2d",
+        "nms",
+        "roi_align",
+        "fft_conv",
+        "fused_causal_conv1d",
+        "aggregate_hidden",
+        "aggregate_hidden_grad",
+        "categorical_embedding_bag",
+        "embedding_hash_table_lookup_or_insert",
+        "scatter_block_update"
+      ]
+    },
+    {
+      "id": "R2-A",
+      "assignee": "OpenCode",
+      "functions": [
+        "dynamic_quant",
+        "add_rms_norm_dynamic_quant",
+        "dequant_swiglu_quant",
+        "grouped_matmul",
+        "q4_0_dequant_matmul",
+        "quant_matmul",
+        "weight_quant_batch_matmul",
+        "dynamic_mx_quant",
+        "grouped_matmul_swiglu_quant",
+        "engram_gate_fusion",
+        "mhc_post_grad",
+        "mhc_sinkhorn",
+        "moe_gating_top_k_softmax",
+        "moe_re_routing",
+        "tensor_program_vm"
+      ]
+    },
+    {
+      "id": "R2-B",
+      "assignee": "DSH",
+      "functions": [
+        "apply_rotary_pos_emb",
+        "kv_cache_append",
+        "attention_residual",
+        "flash_attention_score_grad_enhance",
+        "gqa",
+        "lstm",
+        "mla",
+        "mla_prolog",
+        "selective_scan",
+        "sparse_flash_attention",
+        "compressed_sparse_attention_core",
+        "kimi_delta_attention",
+        "lact_ttt_chunk",
+        "sparse_lightning_indexer_grad_kl_loss_enhance"
+      ]
+    }
+  ],
+  "integration_notes": [
+    "已核对四批共 59 题，无重复，覆盖 manifest 中除 exp 外的全部函数。第一轮两批完成后再启动第二轮。",
+    "每题只由对应执行者实现于独立的 cann_bench/<function>.py。执行者不得修改共享导出，根 __init__.py 由整合阶段统一生成。",
+    "每批交付真实 Triton-Ascend 张量计算、正确 schema、基本 smoke 测试和明确的未验证清单。保留契约规定的动态形状和副作用，禁止占位、Golden 调用及 Torch 候选计算。",
+    "所有 OpenCode Go 调用仅使用 deepseek-v4.1-flash。记录实际测试命令、退出码、规模和源码 SHA-256。保留可取得的真实截图并关联运行记录，缺失时注明。",
+    "按批次备份，整合 exp 后交付 60 题基础实现和三个包，暂缓性能优化与穷尽测试。官方提交和 NPU 实测须待用户终审。"
+  ],
+  "execution_update": {
+    "reason": "User requests a quick complete basic version; use the idle administrator for implementation and require DSH cross-review.",
+    "batch": "R2-B",
+    "implementation_assignee": "Codex",
+    "review_assignee": "DSH",
+    "start_policy": "May run concurrently with R1-A and R1-B because files are disjoint."
+  },
+  "additional_execution_updates": [
+    {
+      "batch": "R2-A",
+      "implementation_assignee": "Codex",
+      "reason": "Administrator finished R2-B while OpenCode is still completing R1-A; use idle runtime to accelerate the required complete basic version.",
+      "review_assignee": "OpenCode or DSH after their current batch; actual user final approval remains pending."
+    }
+  ]
+}

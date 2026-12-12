@@ -1,0 +1,74 @@
+{
+  "previous_timeout_seconds": 900,
+  "new_timeout_seconds": 3600,
+  "reason": "Preserve in-progress basic implementations and resume unfinished work after both native tasks timed out. No failed run is overwritten or marked successful.",
+  "batches": [
+    {
+      "batch": "R1-A",
+      "previous_status": "failed: runtime timeout",
+      "written_unverified": [
+        "swi_glu",
+        "arg_max",
+        "cummin",
+        "gather",
+        "gcd",
+        "rms_norm",
+        "softmax",
+        "strided_slice",
+        "transpose"
+      ],
+      "remaining": [
+        "cross_entropy_loss",
+        "scatter",
+        "unsorted_segment_sum",
+        "top_k",
+        "unique",
+        "linear_cross_entropy"
+      ],
+      "source_sha256_at_resume": {
+        "swi_glu": "7d7fceea067d675ece178f4973edf3b3304127752ab1e5d96955dff4dd47ce75",
+        "arg_max": "27df53d4f3c0c8b8f8466fee54d7b053dc1c620e4094dee435e22ad7b112589f",
+        "cummin": "72cf3d4867315e091dcc82cfe05368f3ff216dd8e06a805e4c11849792d9f092",
+        "gather": "9704282135ae33e6faa93f6ebea406620fd1a87e4f0621fa801df96bb3906da8",
+        "gcd": "5c9451ddccd053a79683c5883b1dde61426bbd2ac7a46ccfa423ffd3260e145d",
+        "rms_norm": "bc5d71eb78c49621258a8b5d33486e9f1500535b2e7ecc8e15481f30e483a429",
+        "softmax": "e638f676ecbf1846676fbd7f0577649c29fc82ff27b11d75a5bf035093fe5002",
+        "strided_slice": "62f3b896ffc11de9b9e9cd0d67268966e29da9283040e274b19e9b47313a4cfb",
+        "transpose": "9bfa05791be70e6021495102febcbdbe2d9e15741aef3e9356f53235b5bc7dca"
+      }
+    },
+    {
+      "batch": "R1-B",
+      "previous_status": "failed: runtime timeout",
+      "written_unverified": [
+        "image_resize_normalize",
+        "conv_2d",
+        "conv_3d_backprop_filter",
+        "depthwise_conv_2d",
+        "aggregate_hidden",
+        "aggregate_hidden_grad",
+        "categorical_embedding_bag",
+        "scatter_block_update"
+      ],
+      "remaining": [
+        "grid_sampler_3d",
+        "dilation_2d",
+        "nms",
+        "roi_align",
+        "fft_conv",
+        "fused_causal_conv1d",
+        "embedding_hash_table_lookup_or_insert"
+      ],
+      "source_sha256_at_resume": {
+        "image_resize_normalize": "e8dc0b56445a39af943f1b95fa9438c8661e871a03f448e0555a28fd3365e184",
+        "conv_2d": "06a7fcf1f869e98bd8b6bd8be277114780268a32fe644b3967e765426cac07d7",
+        "conv_3d_backprop_filter": "936a05c65aa374dc6647ff2fdd410d7524f9f48e2930a93d416f9131df9c7122",
+        "depthwise_conv_2d": "0784fa30fcae54b90b6859df3c8f3a155744959b30ac023bd5dd773618ac99ed",
+        "aggregate_hidden": "06559410b6a889194c88febdfae8a8abbd657378d79e91f4f3ad365a7df10918",
+        "aggregate_hidden_grad": "0cee9e2a381cb1d593cc889e750607b44cb953b7819baae8fe400103f538678c",
+        "categorical_embedding_bag": "a7b86a63fa5d3b2789dc00159a7ee60b86987598e70c2df7b59cf22a86a3ab7b",
+        "scatter_block_update": "83892007953b6a76c2bb1b074e63b13e252a6936b56ef220d29754720b8cdda0"
+      }
+    }
+  ]
+}

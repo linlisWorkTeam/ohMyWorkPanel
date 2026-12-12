@@ -1,0 +1,69 @@
+{
+  "name": "Unique",
+  "category": "SortSelect",
+  "difficulty": "L3",
+  "formula": "y, inverse = unique(x, return_inverse)",
+  "description": "去除张量中的重复元素",
+  "shape_support": "输入 ND 格式",
+  "precision_thresholds": {
+    "bfloat16": 0,
+    "float16": 0,
+    "float32": 0,
+    "int8": 0,
+    "int32": 0,
+    "int64": 0,
+    "uint8": 0
+  },
+  "attrs": [
+    {
+      "name": "return_inverse",
+      "type": "bool",
+      "default": false,
+      "description": "是否返回逆索引，用于重建原始张量",
+      "required": false
+    }
+  ],
+  "inputs": [
+    {
+      "name": "x",
+      "description": "输入张量",
+      "dtype": [
+        "bfloat16",
+        "float16",
+        "float32",
+        "int8",
+        "int32",
+        "int64",
+        "uint8"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "y",
+      "dtype_relation": {
+        "kind": "same_as",
+        "input": "x"
+      },
+      "description": "输出张量，唯一值",
+      "dtype": [
+        "bfloat16",
+        "float16",
+        "float32",
+        "int8",
+        "int32",
+        "int64",
+        "uint8"
+      ]
+    },
+    {
+      "name": "inverse",
+      "description": "逆索引，满足 x = y[inverse]",
+      "optional": true,
+      "dtype": [
+        "int64"
+      ]
+    }
+  ],
+  "schema": "unique(Tensor x, bool return_inverse) -> (Tensor y, Tensor inverse)"
+}

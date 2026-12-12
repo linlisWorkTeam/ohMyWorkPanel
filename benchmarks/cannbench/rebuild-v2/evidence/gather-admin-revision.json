@@ -1,0 +1,9 @@
+{
+  "reason": "Administrator found unsupported rank-zero wrapper using Torch clone. Public contract supports ranks 1-8; reject rank zero explicitly and keep valid-rank kernel unchanged.",
+  "changed_by": "authorized user proxy integration",
+  "old_sha256": "9704282135ae33e6faa93f6ebea406620fd1a87e4f0621fa801df96bb3906da8",
+  "new_sha256": "f89e9a6b9028ec10e16c0ae98c10114ec3625484b2d0d9c4771a5e3b7e959289",
+  "static_audit_change": "Method-style clone is now rejected.",
+  "review_status": "Administrator recheck closed source-compliance blocker; frozen suite passed 211 tests with 1 separately recorded known xfail.",
+  "review_evidence": "all60-admin-recheck.md"
+}

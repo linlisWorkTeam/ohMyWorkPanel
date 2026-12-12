@@ -164,6 +164,9 @@ pub(crate) fn plan_queued_starts(
 }
 
 pub fn schedule_group(state: SchedulerState, group_id: String) {
+    if matches!(state.event_sender, EventSender::LocalTask) {
+        return;
+    }
     let inserted = {
         let Ok(mut guard) = state.scheduling_groups.lock() else {
             return;
@@ -530,7 +533,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     })
 }
 
-async fn execute_run(state: SchedulerState, run_id: String) {
+pub(crate) async fn execute_run(state: SchedulerState, run_id: String) {
     let context = match get_execution_context(&state, &run_id) {
         Ok(v) => {
             emit_phase(&state, &v.group.id, &run_id, "preparing");
@@ -1228,7 +1231,7 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
             );
         }
         crate::marketing::on_run_terminal(state, run_id, false, Some(error));
-        if changed {
+        if changed && !matches!(state.event_sender, EventSender::LocalTask) {
             if let Some((route_group_id, routed_runs)) =
                 crate::routing::route_failed_run(state, run_id, error)
             {
@@ -1327,7 +1330,8 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
         let members = get_members(&conn, &context.group.id)?;
         let mut reviewer_id = None;
         for m in &members {
-            if m.kind == "agent"
+            if !matches!(state.event_sender, EventSender::LocalTask)
+                && m.kind == "agent"
                 && m.is_active
                 && m.id != context.agent.id
                 && content.contains(&format!("!review @{}", m.display_name))
@@ -1437,6 +1441,9 @@ async fn delegate_from_admin(
     context: &ExecutionContext,
     output_message_id: &str,
 ) {
+    if matches!(state.event_sender, EventSender::LocalTask) {
+        return;
+    }
     let created = (|| -> AppResult<Vec<String>> {
         let conn = open_db(&state.db_path)?;
         let group = get_group(&conn, &context.group.id)?;

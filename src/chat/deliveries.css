@@ -1,0 +1,7 @@
+.delivery-attachments { display: grid; gap: 8px; margin-block: 8px; min-width: 0; }
+.delivery-attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--lp-border-l1); border-radius: 8px; }
+.delivery-attachment > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.delivery-attachment small { display: block; margin-top: 4px; color: var(--lp-text-secondary); }
+.delivery-attachment .ui-button { min-height: 44px; }
+.delivery-attachments [role="alert"] { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) { .delivery-attachment .ui-button { width: 100%; } }

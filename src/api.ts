@@ -22,6 +22,10 @@ export function onUnauthorized(_listener: () => void): () => void {
 }
 
 export const api = {
+  downloadMessageAttachment: async (groupId: string, messageId: string, attachmentId: string): Promise<Blob> => {
+    const reply = await invoke<{ bytes: number[] }>("download_message_attachment", { groupId, messageId, attachmentId });
+    return new Blob([new Uint8Array(reply.bytes)], { type: "application/octet-stream" });
+  },
   login: (_username: string, _password: string) =>
     Promise.reject(new Error("Desktop mode does not use web login")) as Promise<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>,
   register: (_username: string, _password: string) =>

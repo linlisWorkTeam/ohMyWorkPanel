@@ -1,0 +1,37 @@
+{
+  "checked_at": "2026-12-11T09:35:26.679767+00:00",
+  "scope": "Three rebuilt basic-delivery ZIPs, user-proxy stage feedback only. No real-user final approval, official submission or NPU evaluation.",
+  "message_id": "177c46bb-bdb5-4946-9671-883256e1b776",
+  "archives": [
+    {
+      "file": "cannbench-rebuild-v2-project.zip",
+      "size": 904532,
+      "sha256": "d5764fe1dd09ace01d5c8cbc4138db4ad51e659986502f10b05039d5020b80d2",
+      "files": 405,
+      "attachment_id": "f68cb062-380e-408a-ba3d-083b5bbcaeeb",
+      "download_verified": true
+    },
+    {
+      "file": "cannbench-rebuild-v2-submission.zip",
+      "size": 196468,
+      "sha256": "fff7968d872dbf9c5acadfaf53082663d61378c59765c1fde192e97bcc1dce0e",
+      "files": 76,
+      "attachment_id": "8e3c33a0-b335-4697-a17b-0b14f63c614b",
+      "download_verified": true
+    },
+    {
+      "file": "cannbench-rebuild-v2-retrospective.zip",
+      "size": 218312,
+      "sha256": "bdb73fde84ca058bc7eb06e1a16ccda30144dd8d910de9cf67470866db32ac51",
+      "files": 81,
+      "attachment_id": "52c0f4e1-56a9-4782-b4b3-9d8048be47a3",
+      "download_verified": true
+    }
+  ],
+  "guide_feedback": {
+    "up": 1,
+    "down": 0,
+    "myVote": "up"
+  },
+  "screenshots_captured": false
+}

@@ -1,0 +1,37 @@
+{
+  "checkpoint": "M0 public-contract snapshot",
+  "application_base_commit": "ee4cd1d35e2548de40c479b7ab3851260204fceb",
+  "task_manifest_sha256": "af424010456eb62adaffef9d57ba890e7617dc088319a819776538dff24396ab",
+  "checks": [
+    {
+      "command": "pnpm run check:ai",
+      "exit_code": 0
+    },
+    {
+      "command": "python -m unittest discover -s benchmarks/cannbench/rebuild-v2/tools -p test_*.py",
+      "exit_code": 0,
+      "tests_passed": 4
+    },
+    {
+      "command": "python benchmarks/cannbench/rebuild-v2/tools/verify_snapshot.py",
+      "exit_code": 0,
+      "operators": 60,
+      "public_cases": 1200,
+      "file_digests": 240
+    },
+    {
+      "command": "pnpm run test:gate",
+      "exit_code": 0,
+      "frontend_tests_passed": 220,
+      "frontend_files": 46,
+      "rust_tests_passed": 320,
+      "rust_tests_ignored": 3,
+      "log_sha256": "538c53d4a4d05a46732b4e03c259d49804c9b55e35dd87173d9002450cf2824f"
+    }
+  ],
+  "limitations": [
+    "No application behavior changed at M0; no deployment required.",
+    "No candidate implementations, CLI task runs or NPU evaluations are claimed.",
+    "Full gate uses a user-local Rust toolchain and extracted Debian development libraries; no gate skips."
+  ]
+}

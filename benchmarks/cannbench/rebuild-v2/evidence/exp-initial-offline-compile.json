@@ -1,0 +1,6 @@
+{
+  "scope": "offline CUDA sm80 compiler diagnostic, NOT Ascend compilation or hardware execution",
+  "sha256": "10677e2a9b4a7f7e746ea165c34404dd63ef18074aedf41409c1516c2aee8e9f",
+  "passed": false,
+  "error": "at 32:19:\n        src += (remaining % dims[d]) * x_strides[d]\n        remaining = remaining // dims[d]\n\n    values = tl.load(x_ptr + src, mask=mask, other=0.0)\n    work = values.to(tl.float32)\n    work = work * scale\n    work = work + shift\n    if USE_LOG:\n        work = work * log_base\n    result = tl.exp(work)\n\n    if OUT_KIND == _KIND_FP16:\n                   ^\nNameError(\"Cannot access global variable _KIND_FP16 from within @jit'ed function. Triton kernels can only access global variables that are instanstiated as constexpr (`x = triton.language.constexpr(42)`). Note that this is different from annotating a variable as constexpr (`x: triton.language.constexpr = 42`), which is not supported.  Alternatively, set the envvar TRITON_ALLOW_NON_CONSTEXPR_GLOBALS=1, but we do not promise to support this forever.\")"
+}

@@ -1,0 +1,73 @@
+{
+  "scope": "Offline CUDA sm80 compilation only; no GPU/NPU execution and no Ascend compilation.",
+  "triton_version": "3.6.0",
+  "source_sha256": "6ba8b68663e4f0d93414b79ff489859f3534a6fedf8f6814f6e9c2181095b8be",
+  "variants": [
+    {
+      "dtype": "fp16",
+      "use_log": false,
+      "rank": 2,
+      "block": 128,
+      "scale_shift": "runtime fp32",
+      "enable_fp_fusion": false,
+      "passed": true,
+      "ptx_sha256": "fcb82b46ad4179f985d57edfa016619ba3403bb4ab6899ad202d863af27078ff",
+      "ptx_has_fma": false
+    },
+    {
+      "dtype": "fp16",
+      "use_log": true,
+      "rank": 2,
+      "block": 128,
+      "scale_shift": "runtime fp32",
+      "enable_fp_fusion": false,
+      "passed": true,
+      "ptx_sha256": "7c7319c4ed31b62661eeb1a88afd68b07edbf374715d9988b8efeee32e44d1de",
+      "ptx_has_fma": false
+    },
+    {
+      "dtype": "bf16",
+      "use_log": false,
+      "rank": 2,
+      "block": 128,
+      "scale_shift": "runtime fp32",
+      "enable_fp_fusion": false,
+      "passed": true,
+      "ptx_sha256": "c218e273450d13740791a952d37dbc54ce306e084db0a1387f21aeb48c24b2d4",
+      "ptx_has_fma": false
+    },
+    {
+      "dtype": "bf16",
+      "use_log": true,
+      "rank": 2,
+      "block": 128,
+      "scale_shift": "runtime fp32",
+      "enable_fp_fusion": false,
+      "passed": true,
+      "ptx_sha256": "a9cdf0cda48800bf4ecc2b6d778ee6097b6b1b36485047048b862fe6ac4054cb",
+      "ptx_has_fma": false
+    },
+    {
+      "dtype": "fp32",
+      "use_log": false,
+      "rank": 2,
+      "block": 128,
+      "scale_shift": "runtime fp32",
+      "enable_fp_fusion": false,
+      "passed": true,
+      "ptx_sha256": "c783245993579d8fd00e4e8ccc2ee7c8fc0e98631cc9b3aacc2fe99b19cb0f56",
+      "ptx_has_fma": false
+    },
+    {
+      "dtype": "fp32",
+      "use_log": true,
+      "rank": 2,
+      "block": 128,
+      "scale_shift": "runtime fp32",
+      "enable_fp_fusion": false,
+      "passed": true,
+      "ptx_sha256": "46bad07c3a9de8e65c91d4f508a01c0c3e1a4c85cd9b71999be7078e5f91710c",
+      "ptx_has_fma": false
+    }
+  ]
+}

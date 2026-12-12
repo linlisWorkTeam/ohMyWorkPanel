@@ -1,0 +1,12 @@
+{
+  "base_commit": "861a1f0d6bb9f3af50dc7b8e24195fa07fd49dfa",
+  "head_commit": "4470366d7ed5add18d52d73b794f3b4cbb34a687",
+  "scope": "Actual committed ohMyWorkPanel source changes through M3a, including native ChatGPT auth, read-only observer, authorized attachments and local native-task CLI; not the missing old patch.",
+  "patch": "ohMyWorkPanel-rebuild.patch",
+  "sha256": "fc2af576455f75527e7e26fca4cb8acece5b9eaefcce6f4e113bdac5da547177",
+  "apply_check": {
+    "base_checkout": "detached isolated worktree at base_commit",
+    "command": "git apply --check ohMyWorkPanel-rebuild.patch",
+    "exit_code": 0
+  }
+}

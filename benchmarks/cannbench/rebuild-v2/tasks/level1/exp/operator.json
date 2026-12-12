@@ -1,0 +1,56 @@
+{
+  "name": "Exp",
+  "category": "Elementwise",
+  "difficulty": "L1",
+  "formula": "y = e^((x * scale + shift) * ln(base))",
+  "description": "计算输入张量的指数函数，支持自定义底数、缩放和偏移",
+  "shape_support": "输入任意维度，输出与输入相同shape",
+  "attrs": [
+    {
+      "name": "base",
+      "type": "float",
+      "default": -1.0,
+      "description": "指数底数，-1.0表示使用自然底数e，正值表示自定义底数"
+    },
+    {
+      "name": "scale",
+      "type": "float",
+      "default": 1.0,
+      "description": "输入缩放因子"
+    },
+    {
+      "name": "shift",
+      "type": "float",
+      "default": 0.0,
+      "description": "输入偏移量"
+    }
+  ],
+  "note": "当base=-1时，公式简化为 y = e^(x * scale + shift)",
+  "inputs": [
+    {
+      "name": "x",
+      "description": "输入张量",
+      "dtype": [
+        "float16",
+        "float32",
+        "bfloat16"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "y",
+      "dtype_relation": {
+        "kind": "same_as",
+        "input": "x"
+      },
+      "description": "指数计算结果，输出数据类型与输入一致",
+      "dtype": [
+        "float16",
+        "float32",
+        "bfloat16"
+      ]
+    }
+  ],
+  "schema": "exp(Tensor x, float base=-1.0, float scale=1.0, float shift=0.0) -> Tensor y"
+}

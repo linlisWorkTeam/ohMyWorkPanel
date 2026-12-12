@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod agents;
+pub mod chat;
 pub mod operations;
 
 // Compatibility re-exports preserve existing Rust paths while the filesystem is
@@ -99,6 +100,7 @@ pub fn run() {
             commands::get_group_state,
             commands::list_messages_before,
             commands::get_message_channel_part,
+            commands::download_message_attachment,
             commands::get_runtime_settings,
             commands::update_runtime_settings,
             commands::create_group,

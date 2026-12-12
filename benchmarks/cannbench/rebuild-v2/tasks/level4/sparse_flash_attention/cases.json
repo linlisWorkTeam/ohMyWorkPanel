@@ -1,0 +1,1202 @@
+[
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 1,
+    "input_shape": [
+      [
+        2,
+        256,
+        32,
+        128
+      ],
+      [
+        2,
+        4096,
+        8,
+        128
+      ],
+      [
+        2,
+        4096,
+        8,
+        128
+      ],
+      [
+        2,
+        256,
+        8,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.08838,
+      "inputLayout": "BSND",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "FP16、BSND 布局的分组预填充与右下对齐因果掩码; float16 BSND B=2 S1=256 S2=4096 N1=32 N2=8 Dk=128 Dv=128 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 2,
+    "input_shape": [
+      [
+        2,
+        128,
+        32,
+        192
+      ],
+      [
+        2,
+        4096,
+        8,
+        192
+      ],
+      [
+        2,
+        4096,
+        8,
+        128
+      ],
+      [
+        2,
+        128,
+        8,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.07217,
+      "inputLayout": "BSND",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "FP16、BSND 布局的 Dk192/Dv128 同源前缀输出; float16 BSND B=2 S1=128 S2=4096 N1=32 N2=8 Dk=192 Dv=128 topK=512; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 3,
+    "input_shape": [
+      [
+        2,
+        32,
+        128,
+        128
+      ],
+      [
+        2,
+        8,
+        8192,
+        128
+      ],
+      [
+        2,
+        8,
+        8192,
+        128
+      ],
+      [
+        2,
+        8,
+        128,
+        1024
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.08838,
+      "inputLayout": "BNSD",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        8191
+      ]
+    ],
+    "note": "BF16、BNSD 布局同时覆盖 topK1024 与上下文8192，查询行数缩为128; bfloat16 BNSD B=2 S1=128 S2=8192 N1=32 N2=8 Dk=128 Dv=128 topK=1024; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 4,
+    "input_shape": [
+      [
+        2,
+        32,
+        128,
+        192
+      ],
+      [
+        2,
+        8,
+        4096,
+        192
+      ],
+      [
+        2,
+        8,
+        4096,
+        128
+      ],
+      [
+        2,
+        8,
+        128,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.07217,
+      "inputLayout": "BNSD",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "FP16、BNSD 布局的 Dk192/Dv128 非因果预填充; float16 BNSD B=2 S1=128 S2=4096 N1=32 N2=8 Dk=192 Dv=128 topK=512; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 5,
+    "input_shape": [
+      [
+        1,
+        256,
+        64,
+        128
+      ],
+      [
+        1,
+        4096,
+        8,
+        128
+      ],
+      [
+        1,
+        4096,
+        8,
+        128
+      ],
+      [
+        1,
+        256,
+        8,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.08838,
+      "inputLayout": "BSND",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "每个 KV 头共享八个查询头的因果分组注意力; float16 BSND B=1 S1=256 S2=4096 N1=64 N2=8 Dk=128 Dv=128 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 6,
+    "input_shape": [
+      [
+        4,
+        1,
+        32,
+        128
+      ],
+      [
+        4,
+        2048,
+        8,
+        128
+      ],
+      [
+        4,
+        2048,
+        8,
+        128
+      ],
+      [
+        4,
+        1,
+        8,
+        256
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.08838,
+      "inputLayout": "BSND",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2047
+      ]
+    ],
+    "note": "四批次 FP16 分组单词元解码; float16 BSND B=4 S1=1 S2=2048 N1=32 N2=8 Dk=128 Dv=128 topK=256; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 7,
+    "input_shape": [
+      [
+        4,
+        32,
+        1,
+        192
+      ],
+      [
+        4,
+        8,
+        2048,
+        192
+      ],
+      [
+        4,
+        8,
+        2048,
+        128
+      ],
+      [
+        4,
+        8,
+        1,
+        256
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.07217,
+      "inputLayout": "BNSD",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2047
+      ]
+    ],
+    "note": "BF16、BNSD 布局的 Dk192 前缀值解码; bfloat16 BNSD B=4 S1=1 S2=2048 N1=32 N2=8 Dk=192 Dv=128 topK=256; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 8,
+    "input_shape": [
+      [
+        8,
+        4,
+        64,
+        128
+      ],
+      [
+        8,
+        4096,
+        8,
+        128
+      ],
+      [
+        8,
+        4096,
+        8,
+        128
+      ],
+      [
+        8,
+        4,
+        8,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.08838,
+      "inputLayout": "BSND",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "八批次、四词元分组 MTP; float16 BSND B=8 S1=4 S2=4096 N1=64 N2=8 Dk=128 Dv=128 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 9,
+    "input_shape": [
+      [
+        1,
+        128,
+        128,
+        512
+      ],
+      [
+        1,
+        2048,
+        1,
+        512
+      ],
+      [
+        1,
+        2048,
+        1,
+        512
+      ],
+      [
+        1,
+        128,
+        1,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04419,
+      "inputLayout": "BSND",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2047
+      ]
+    ],
+    "note": "Dk512/Dv512、每个 KV 头共享128个查询头的 MLA; float16 BSND B=1 S1=128 S2=2048 N1=128 N2=1 Dk=512 Dv=512 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 10,
+    "input_shape": [
+      [
+        1,
+        128,
+        128,
+        576
+      ],
+      [
+        1,
+        2048,
+        1,
+        576
+      ],
+      [
+        1,
+        2048,
+        1,
+        512
+      ],
+      [
+        1,
+        128,
+        1,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04167,
+      "inputLayout": "BSND",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2047
+      ]
+    ],
+    "note": "Dk576/Dv512 的 MLA 前缀切片与因果预填充; float16 BSND B=1 S1=128 S2=2048 N1=128 N2=1 Dk=576 Dv=512 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 11,
+    "input_shape": [
+      [
+        2,
+        128,
+        128,
+        512
+      ],
+      [
+        2,
+        1,
+        2048,
+        512
+      ],
+      [
+        2,
+        1,
+        2048,
+        512
+      ],
+      [
+        2,
+        1,
+        128,
+        512
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04419,
+      "inputLayout": "BNSD",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2047
+      ]
+    ],
+    "note": "BF16、BNSD 布局的双批次 MLA，保留128查询头并将查询行缩为128; bfloat16 BNSD B=2 S1=128 S2=2048 N1=128 N2=1 Dk=512 Dv=512 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 12,
+    "input_shape": [
+      [
+        2,
+        128,
+        128,
+        576
+      ],
+      [
+        2,
+        1,
+        1024,
+        576
+      ],
+      [
+        2,
+        1,
+        1024,
+        512
+      ],
+      [
+        2,
+        1,
+        128,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04167,
+      "inputLayout": "BNSD",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1023
+      ]
+    ],
+    "note": "FP16、BNSD 布局的非因果 MLA 前缀切片; float16 BNSD B=2 S1=128 S2=1024 N1=128 N2=1 Dk=576 Dv=512 topK=512; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 13,
+    "input_shape": [
+      [
+        2,
+        64,
+        128,
+        512
+      ],
+      [
+        2,
+        1536,
+        1,
+        512
+      ],
+      [
+        2,
+        1536,
+        1,
+        512
+      ],
+      [
+        2,
+        64,
+        1,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04419,
+      "inputLayout": "BSND",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1535
+      ]
+    ],
+    "note": "双批次 MLA，查询长度64、KV 长度1536; float16 BSND B=2 S1=64 S2=1536 N1=128 N2=1 Dk=512 Dv=512 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 14,
+    "input_shape": [
+      [
+        16,
+        1,
+        128,
+        512
+      ],
+      [
+        16,
+        8192,
+        1,
+        512
+      ],
+      [
+        16,
+        8192,
+        1,
+        512
+      ],
+      [
+        16,
+        1,
+        1,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04419,
+      "inputLayout": "BSND",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        8191
+      ]
+    ],
+    "note": "十六批次 MLA 解码与8192上下文; float16 BSND B=16 S1=1 S2=8192 N1=128 N2=1 Dk=512 Dv=512 topK=512; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 15,
+    "input_shape": [
+      [
+        4,
+        64,
+        1,
+        576
+      ],
+      [
+        4,
+        1,
+        2048,
+        576
+      ],
+      [
+        4,
+        1,
+        2048,
+        512
+      ],
+      [
+        4,
+        1,
+        1,
+        256
+      ]
+    ],
+    "dtype": [
+      "bfloat16",
+      "bfloat16",
+      "bfloat16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04167,
+      "inputLayout": "BNSD",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2047
+      ]
+    ],
+    "note": "BF16、BNSD 布局的 MLA 解码与 topK256; bfloat16 BNSD B=4 S1=1 S2=2048 N1=64 N2=1 Dk=576 Dv=512 topK=256; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 16,
+    "input_shape": [
+      [
+        8,
+        4,
+        128,
+        512
+      ],
+      [
+        8,
+        4096,
+        1,
+        512
+      ],
+      [
+        8,
+        4096,
+        1,
+        512
+      ],
+      [
+        8,
+        4,
+        1,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04419,
+      "inputLayout": "BSND",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "八批次、四词元 MLA MTP; float16 BSND B=8 S1=4 S2=4096 N1=128 N2=1 Dk=512 Dv=512 topK=512; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 17,
+    "input_shape": [
+      [
+        8,
+        64,
+        4,
+        576
+      ],
+      [
+        8,
+        1,
+        8192,
+        576
+      ],
+      [
+        8,
+        1,
+        8192,
+        512
+      ],
+      [
+        8,
+        1,
+        4,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04167,
+      "inputLayout": "BNSD",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        8191
+      ]
+    ],
+    "note": "八批次、BNSD 布局的四词元 MLA 因果 MTP，保留8192上下文; float16 BNSD B=8 S1=4 S2=8192 N1=64 N2=1 Dk=576 Dv=512 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 18,
+    "input_shape": [
+      [
+        32,
+        1,
+        128,
+        512
+      ],
+      [
+        32,
+        4096,
+        1,
+        512
+      ],
+      [
+        32,
+        4096,
+        1,
+        512
+      ],
+      [
+        32,
+        1,
+        1,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.04419,
+      "inputLayout": "BSND",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "三十二批次 MLA 单词元解码; float16 BSND B=32 S1=1 S2=4096 N1=128 N2=1 Dk=512 Dv=512 topK=512; causal=False"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 19,
+    "input_shape": [
+      [
+        8,
+        2,
+        32,
+        128
+      ],
+      [
+        8,
+        4096,
+        8,
+        128
+      ],
+      [
+        8,
+        4096,
+        8,
+        128
+      ],
+      [
+        8,
+        2,
+        8,
+        512
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.08838,
+      "inputLayout": "BSND",
+      "is_causal": true
+    },
+    "value_range": [
+      [
+        -1,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        4095
+      ]
+    ],
+    "note": "八批次、双词元分组因果 MTP; float16 BSND B=8 S1=2 S2=4096 N1=32 N2=8 Dk=128 Dv=128 topK=512; causal=True"
+  },
+  {
+    "operator": "SparseFlashAttention",
+    "case_id": 20,
+    "input_shape": [
+      [
+        1,
+        3,
+        4,
+        64
+      ],
+      [
+        1,
+        7,
+        2,
+        64
+      ],
+      [
+        1,
+        7,
+        2,
+        64
+      ],
+      [
+        1,
+        3,
+        2,
+        3
+      ]
+    ],
+    "dtype": [
+      "float16",
+      "float16",
+      "float16",
+      "int32"
+    ],
+    "attrs": {
+      "scaleValue": 0.125,
+      "inputLayout": "BSND",
+      "is_causal": false
+    },
+    "value_range": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        6
+      ]
+    ],
+    "note": "小型显式全零边界，保留非二次幂序列长度; float16 BSND B=1 S1=3 S2=7 N1=4 N2=2 Dk=64 Dv=64 topK=3; causal=False"
+  }
+]

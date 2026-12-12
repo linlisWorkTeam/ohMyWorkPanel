@@ -5,6 +5,16 @@
 use super::*;
 
 #[tauri::command]
+pub fn download_message_attachment(
+    group_id: String,
+    message_id: String,
+    attachment_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<crate::chat::deliveries::Download> {
+    crate::chat::deliveries::download(&state.db_path, &group_id, &message_id, &attachment_id)
+}
+
+#[tauri::command]
 pub fn list_messages_before(
     group_id: String,
     before_created_at: i64,

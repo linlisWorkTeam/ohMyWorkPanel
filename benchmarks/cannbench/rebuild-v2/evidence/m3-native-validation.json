@@ -1,0 +1,136 @@
+{
+  "checkpoint": "M3a local native execution foundation; Exp cycle still pending",
+  "base_commit": "2a8a8b0724cb96495071ef7612da45ac03575078",
+  "source_sha256": {
+    "src-tauri/Cargo.toml": "f015d31f2babc1227b9f85d63dcc34347e67de6369103eb996df023c2c89c402",
+    "src-tauri/src/agents/mod.rs": "fa2ff02a8f41684c9219f9021edc8b96b8704e0e4e935e5575aa6e0fa749b071",
+    "src-tauri/src/agents/local_tasks.rs": "b2ae2c77619dfca51166e46f8c9e255d09a5d2c13dafa8caaa7528e2e3dfda0c",
+    "src-tauri/src/agents/local_tasks/tests.rs": "4aef0dff36d1718474d2d9ec88cbeb8e3954da568bf6eaebcd3fe2b410e74035",
+    "src-tauri/src/bin/local-task.rs": "f3b1f87052db683e6399fa3fc7ea150fb888c7b513a6c34c4ecfe003f1f03113",
+    "src-tauri/src/event_sender.rs": "141bbbb77136258308f1904073724d8c77df937385c86596d60dd979406c21bf",
+    "src-tauri/src/scheduler.rs": "84d830ee190820f59c6248c383085a337d49a25a0605226e612950fb248c40e2"
+  },
+  "checks": {
+    "full_gate": {
+      "exit_code": 0,
+      "frontend_tests": 222,
+      "rust_tests": 330,
+      "rust_ignored": 3,
+      "log_sha256": "67181163de9904e404c58d6f63dddfc78191740cc30bb6c72320ca2c8436f27d"
+    },
+    "targeted_local_task_tests": 2,
+    "native_runs": [
+      {
+        "runId": "24e7c421-b467-4dc2-b259-c2b951d03489",
+        "status": "failed",
+        "outputMessageId": "69363471-8968-4de0-8eab-353ee2fc1175",
+        "adapter": "codex",
+        "failure": "ChatGPT authentication 401; refresh requires login"
+      },
+      {
+        "runId": "438b3d8e-3d8f-4e5c-999d-9536de47ee43",
+        "status": "failed",
+        "outputMessageId": "5feacb5b-355e-41b8-afa0-146831e5534f",
+        "adapter": "codex",
+        "failure": "ChatGPT authentication 401; refresh requires login"
+      },
+      {
+        "runId": "94b5f92c-2750-4338-a549-144f0bc03f73",
+        "status": "completed",
+        "outputMessageId": "910a771d-da82-42cf-b814-031d3ba3aed4",
+        "adapter": "opencode",
+        "command": "python tools/verify_snapshot.py",
+        "exit_code": 0,
+        "operators": 60,
+        "public_cases": 1200,
+        "file_digests": 240
+      },
+      {
+        "runId": "f1c3cb2f-f133-4ab3-b574-f1060ee90543",
+        "status": "failed",
+        "outputMessageId": "5e666c5f-e9b4-46f0-a919-90940592900b",
+        "adapter": "dsh",
+        "failure": "Duplicate dsh-llm-pi-ai registration; fixed by configuring existing plugin"
+      },
+      {
+        "runId": "dadee378-77f0-421d-8960-71902a63a746",
+        "status": "completed",
+        "outputMessageId": "b9867166-2f39-4a5b-9f1f-7aa0a58c097d",
+        "adapter": "dsh",
+        "command": "python tools/verify_snapshot.py",
+        "exit_code": 0,
+        "operators": 60,
+        "public_cases": 1200,
+        "file_digests": 240
+      },
+      {
+        "runId": "9b4695d7-cb1a-4484-812d-7543cbb6e5d9",
+        "status": "completed",
+        "outputMessageId": "e09894da-5136-4026-a222-084bc96eac5f",
+        "adapter": "codex",
+        "authentication": "ChatGPT (reauthenticated)",
+        "command": "python tools/verify_snapshot.py",
+        "exit_code": 0,
+        "operators": 60,
+        "public_cases": 1200,
+        "file_digests": 240
+      }
+    ],
+    "independent_tool_evidence": [
+      {
+        "source": "OpenCode persisted tool record",
+        "status": "completed",
+        "command": "python tools/verify_snapshot.py; echo \"EXIT_CODE=$?\"",
+        "output": "Verified: 60 operators, 1200 public cases, 240 SHA-256 file digests\nEXIT_CODE=0\n",
+        "exit": 0
+      },
+      {
+        "source": "DeepSeek Harness persisted tool result",
+        "output": "Verified: 60 operators, 1200 public cases, 240 SHA-256 file digests\nEXIT_CODE=0\n",
+        "isError": false
+      },
+      {
+        "source": "Codex persisted tool call and result",
+        "records": [
+          {
+            "name": "exec",
+            "input": "text(await tools.exec_command({cmd:\"python tools/verify_snapshot.py\",workdir:\"/workspace/work/cannbench-runtime\"}))\n",
+            "output": [
+              {
+                "type": "input_text",
+                "text": "Script completed\nWall time 0.3 seconds\nOutput:\n"
+              },
+              {
+                "type": "input_text",
+                "text": "{\"chunk_id\":\"253a37\",\"wall_time_seconds\":0.000006924,\"exit_code\":0,\"original_token_count\":17,\"output\":\"Verified: 60 operators, 1200 public cases, 240 SHA-256 file digests\\n\"}"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "observer_http": {
+      "runtime": "ohMyRsiAgent",
+      "readOnly": true,
+      "nativeRunCount": 6,
+      "statuses": [
+        "running",
+        "completed",
+        "failed",
+        "failed",
+        "completed",
+        "failed"
+      ]
+    }
+  },
+  "model_policy": {
+    "codex": "ChatGPT login only; reauthenticated and native task passed",
+    "opencode": "go-fixed/deepseek-v4.1-flash",
+    "dsh": "go-fixed/deepseek-v4.1-flash",
+    "observer": "No model credentials or executor"
+  },
+  "limitations": [
+    "Exp implementation/review/revision/delivery cycle not complete.",
+    "No official submission, 950DT evaluation or browser visual acceptance."
+  ]
+}
