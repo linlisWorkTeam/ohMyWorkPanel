@@ -56,6 +56,17 @@ describe("version ownership", () => {
     ]);
   });
 
+  it("submits only the reviewed draft ID with the edited Web roadmap, without approving or starting", async () => {
+    vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
+    const request = vi.fn(async () => Response.json(versions[1]));
+    vi.stubGlobal("fetch", request);
+    const { api } = await import("../api-web");
+    const edited = { what: "用户审阅", reviewedDraftRunId: "draft-1", requesterMemberId: "owner" };
+    await api.updateVersionRoadmap("current", edited);
+    expect(request).toHaveBeenCalledExactlyOnceWith("/api/project-versions/current/roadmap",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify(edited) }));
+  });
+
   it("selects a version with both IDs scoped and encoded", async () => {
     vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
     const request = vi.fn(async () => Response.json(versions[1]));

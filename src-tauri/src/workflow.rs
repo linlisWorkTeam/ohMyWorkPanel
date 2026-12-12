@@ -1,6 +1,8 @@
 //! ohMyWorkPanel V1.3.0 workflow: versions / roadmap / waves / ask helpers.
 
 pub(crate) mod access;
+pub(crate) mod approval;
+pub(crate) mod ask;
 pub(crate) mod git_access;
 pub(crate) mod git_binding;
 pub(crate) mod suggestions;
@@ -105,6 +107,7 @@ pub struct VersionBoard {
     pub versions: Vec<ProjectVersion>,
     pub waves: Vec<Wave>,
     pub asking_version_id: Option<String>,
+    pub clarification: Option<ask::Clarification>,
     pub admin_member_id: Option<String>,
     /// Group workspace used for Git tag timeline (not the same as version rows).
     pub workspace_path: String,
@@ -279,6 +282,10 @@ pub(crate) fn board_with_git(
         .iter()
         .find(|v| Some(&v.id) == active_version_id.as_ref() && v.status == "asking")
         .map(|v| v.id.clone());
+    let clarification = match &active_version_id {
+        Some(id) => ask::view(&tx, id)?,
+        None => None,
+    };
     let git_bindings = git_binding::bindings(&tx, &group.id)?;
     let next_suggestion = suggestions::latest(&tx, &group.id)?;
     let workspace_shared_with = workspace_peer_group_names(&tx, &group.id, &group.workspace_path)?;
@@ -293,6 +300,7 @@ pub(crate) fn board_with_git(
         versions,
         waves,
         asking_version_id: asking,
+        clarification,
         admin_member_id: group.admin_member_id.clone(),
         workspace_path: group.workspace_path.clone(),
         workspace_shared_with,
@@ -447,6 +455,7 @@ pub(crate) fn create_with_git(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRoadmapInput {
+    pub reviewed_draft_run_id: Option<String>,
     pub what: Option<String>,
     pub who: Option<String>,
     pub how: Option<String>,
@@ -462,6 +471,11 @@ pub fn update_roadmap(
 ) -> AppResult<ProjectVersion> {
     versions::write(conn, |conn| {
         let mut v = versions::require_current(conn, version_id)?;
+        if let Some(run) = input.reviewed_draft_run_id.as_deref() {
+            ask::review_draft(conn, version_id, run)?;
+        } else if ask::view(conn, version_id)?.is_some_and(|session| session.draft.is_some()) {
+            return Err("请先审核最新初稿，明确选择采用或保留原路线图。".into());
+        }
         if let Some(x) = &input.what {
             v.what = x.clone();
         }
@@ -482,7 +496,8 @@ pub fn update_roadmap(
         }
         let ts = now();
         conn.execute(
-            "UPDATE project_versions SET what=?1, who=?2, how=?3, one_liner=?4, name=?5, requester_member_id=?6, updated_at=?7 WHERE id=?8",
+            "UPDATE project_versions SET what=?1, who=?2, how=?3, one_liner=?4, name=?5, requester_member_id=?6, updated_at=?7,
+             status=CASE WHEN status='asking' THEN 'planning' ELSE status END WHERE id=?8",
             params![
                 v.what,
                 v.who,
@@ -495,6 +510,16 @@ pub fn update_roadmap(
             ],
         )
         .map_err(|e| e.to_string())?;
+        ask::clear(conn, version_id)?;
+        if matches!(v.status.as_str(), "planning" | "asking")
+            && (input.what.is_some()
+                || input.who.is_some()
+                || input.how.is_some()
+                || input.one_liner.is_some()
+                || input.reviewed_draft_run_id.is_some())
+        {
+            approval::remember_review(conn, &v)?;
+        }
         get_version(conn, version_id)
     })
 }
@@ -508,6 +533,8 @@ pub fn start_ask(conn: &Connection, group: &Group, version_id: &str) -> AppResul
         if v.group_id != group.id {
             return Err("版本不属于本群".into());
         }
+        approval::require_planning(conn, &v)?;
+        approval::forget_review(conn, version_id)?;
         conn.execute(
             "UPDATE project_versions SET status='asking', updated_at=?1 WHERE id=?2",
             params![now(), version_id],
@@ -519,7 +546,12 @@ pub fn start_ask(conn: &Connection, group: &Group, version_id: &str) -> AppResul
 
 pub fn cancel_ask(conn: &Connection, version_id: &str) -> AppResult<ProjectVersion> {
     versions::write(conn, |conn| {
-        versions::require_current(conn, version_id)?;
+        let v = versions::require_current(conn, version_id)?;
+        if v.status != "asking" {
+            return Err("没有可取消的澄清。".into());
+        }
+        ask::clear(conn, version_id)?;
+        approval::forget_review(conn, version_id)?;
         conn.execute(
             "UPDATE project_versions SET status='planning', updated_at=?1 WHERE id=?2 AND status='asking'",
             params![now(), version_id],
@@ -548,14 +580,22 @@ pub fn approve_waves(
 ) -> AppResult<(ProjectVersion, Vec<Wave>)> {
     versions::write(conn, |conn| {
         let v = versions::require_current(conn, version_id)?;
-        if input.waves.is_empty() {
-            return Err("至少需要一个 Wave".into());
+        approval::require_planning(conn, &v)?;
+        let default_waves;
+        let waves = if input.waves.is_empty() {
+            if v.one_liner.trim().is_empty() && v.what.trim().is_empty() {
+                return Err("请先补充并保存路线图，或指定 Wave 标题。".into());
+            }
+            default_waves = default_waves_from_roadmap(&v);
+            &default_waves
+        } else {
+            &input.waves
+        };
+        if waves.iter().any(|w| w.title.trim().is_empty()) {
+            return Err("Wave 标题不能为空。".into());
         }
-        // replace waves
-        conn.execute("DELETE FROM waves WHERE version_id=?1", params![version_id])
-            .map_err(|e| e.to_string())?;
         let ts = now();
-        for (i, w) in input.waves.iter().enumerate() {
+        for (i, w) in waves.iter().enumerate() {
             conn.execute(
                 "INSERT INTO waves(id,version_id,group_id,idx,title,status,phase,phase_cursor,play_state,summary,created_at,updated_at)
                  VALUES(?1,?2,?3,?4,?5,'pending','assign','','paused','',?6,?7)",
@@ -568,10 +608,10 @@ pub fn approve_waves(
             params![ts, version_id],
         )
         .map_err(|e| e.to_string())?;
-        Ok((
-            get_version(conn, version_id)?,
-            list_waves(conn, version_id)?,
-        ))
+        let waves = list_waves(conn, version_id)?;
+        approval::record(conn, &v, &waves)?;
+        ask::clear(conn, version_id)?;
+        Ok((get_version(conn, version_id)?, waves))
     })
 }
 
@@ -613,6 +653,12 @@ pub fn phase_label(phase: &str) -> String {
 pub fn play_wave(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
     versions::write(conn, |conn| {
         let w = versions::require_wave(conn, wave_id)?;
+        if list_waves(conn, &w.version_id)?
+            .iter()
+            .any(|wave| wave.play_state == "playing")
+        {
+            return Err("当前已有 Wave 正在执行。".into());
+        }
         conn.execute(
             "UPDATE waves SET play_state='playing', status='running', updated_at=?1 WHERE id=?2",
             params![now(), wave_id],
@@ -642,6 +688,9 @@ pub fn pause_wave(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
 pub fn advance_wave_phase(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
     versions::write(conn, |conn| {
         let w = versions::require_wave(conn, wave_id)?;
+        if w.status != "running" || w.play_state != "playing" {
+            return Err("请先启动此 Wave，再推进阶段。".into());
+        }
         let idx = WAVE_PHASES.iter().position(|p| *p == w.phase).unwrap_or(0);
         if idx + 1 >= WAVE_PHASES.len() {
             conn.execute(
@@ -678,11 +727,9 @@ pub fn advance_wave_phase(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
 
 pub fn play_version_roadmap(conn: &Connection, version_id: &str) -> AppResult<Option<Wave>> {
     versions::write(conn, |conn| {
-        versions::require_current(conn, version_id)?;
+        let v = versions::require_current(conn, version_id)?;
+        approval::require_execution(conn, &v)?;
         let waves = list_waves(conn, version_id)?;
-        if waves.is_empty() {
-            return Err("请先确认 Wave，再开始执行。".into());
-        }
         let next = waves
             .into_iter()
             .find(|w| w.status != "done" && w.status != "skipped");
@@ -701,7 +748,12 @@ pub fn play_version_roadmap(conn: &Connection, version_id: &str) -> AppResult<Op
 
 pub fn pause_version_roadmap(conn: &Connection, version_id: &str) -> AppResult<()> {
     versions::write(conn, |conn| {
-        versions::require_current(conn, version_id)?;
+        let v = versions::require_current(conn, version_id)?;
+        // Pausing an idle project is an idempotent operation. Do not mutate
+        // unapproved Wave rows or turn a pause into execution authority.
+        if !approval::approved(conn, &v.id)? || v.status == "awaiting_release" {
+            return Ok(());
+        }
         conn.execute(
             "UPDATE waves SET play_state='paused', status=CASE WHEN status='running' THEN 'paused' ELSE status END, updated_at=?1 WHERE version_id=?2 AND play_state='playing'",
             params![now(), version_id],
@@ -784,6 +836,11 @@ pub fn ask_allows_agent_run(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
+    if ask::view(conn, &vid)?.is_some_and(|session| {
+        session.requester_member_id == sender_member_id && session.admin_member_id == admin_id
+    }) {
+        return Ok(true);
+    }
     if sender_member_id == owner {
         return Ok(true);
     }
@@ -794,12 +851,11 @@ pub fn ask_allows_agent_run(
 }
 
 pub fn build_ask_kickoff_prompt(v: &ProjectVersion) -> String {
+    // This text also appears as the user's message. The wire format is
+    // supplied privately by ask::instructions for this pinned turn.
     format!(
-        "【版本 Ask 模式 · {}】\n你已进入 Ask 模式，请主动 @需求提出人澄清 What / Who / How。\n\
-         一句话：{}\nWhat：{}\nWho：{}\nHow：{}\n\
-         澄清完成后，请给出 Wave1…WaveN 拆分方案，等待需求提出人同意。\n\
-         同意后可在版本页点「确认 Waves」或让平台按默认两 Wave 落库。\n\
-         Ask 期间请优先只与需求提出人对话；忽略无关闲聊。",
+        "请帮我澄清版本 {} 的需求。信息不足时，每次只问一个问题。信息充分后请提出路线图初稿，等我审核。不要开始执行或委派任务。\n\
+         一句话目标 {}\n范围 {}\n负责人 {}\n实施方案 {}",
         v.name, v.one_liner, v.what, v.who, v.how
     )
 }
@@ -845,14 +901,7 @@ pub fn try_slash_command(
     if rest.is_empty() {
         return Ok(None);
     }
-    let (cmd, arg) = match rest.split_once(char::is_whitespace) {
-        Some((c, a)) => (c.trim(), a.trim()),
-        None => (rest, ""),
-    };
-    if matches!(cmd, "approve" | "wave") {
-        let group = crate::db::get_group(conn, group_id)?;
-        access::require_manager(conn, &group, web_user, Some(sender_member_id))?;
-    }
+    let cmd = rest.split_whitespace().next().unwrap_or_default();
     match cmd {
         "board" => {
             let Some(id) = versions::current(conn, group_id)? else {
@@ -888,43 +937,30 @@ pub fn try_slash_command(
             }
             Ok(Some(text))
         }
-        "approve" => {
-            let Some(id) = asking_version_id(conn, group_id)? else {
-                return Ok(Some("没有处于 Ask 待批准的版本。".into()));
-            };
-            let input = ApproveWavesInput {
-                waves: default_waves_from_roadmap(&get_version(conn, &id)?),
-            };
-            let (version, waves) = approve_waves(conn, &id, &input)?;
-            let titles: Vec<&str> = waves.iter().map(|w| w.title.as_str()).collect();
-            Ok(Some(format!(
-                "已批准版本 {}，生成 {} 个 Wave：{}",
-                version.name,
-                waves.len(),
-                titles.join(" / ")
-            )))
-        }
-        "wave" => {
-            if arg.is_empty() {
-                return Ok(Some("用法：/wave <Wave 标题>".into()));
-            }
+        "approve" => versions::write(conn, |conn| {
+            let group = crate::db::get_group(conn, group_id)?;
+            access::require_manager(conn, &group, web_user, Some(sender_member_id))?;
             let Some(id) = versions::current(conn, group_id)? else {
                 return Ok(Some("当前没有活动版本，请先创建新版本。".into()));
             };
             let v = get_version(conn, &id)?;
-            let input = ApproveWavesInput {
-                waves: vec![ApproveWaveItem {
-                    title: arg.to_string(),
-                }],
-            };
-            let (version, waves) = approve_waves(conn, &v.id, &input)?;
-            let titles: Vec<&str> = waves.iter().map(|w| w.title.as_str()).collect();
+            if v.status != "planning" || !approval::reviewed(conn, &v)? {
+                return Ok(Some("请先在版本页审核并保存规划中的路线图。".into()));
+            }
+            let (version, waves) =
+                approve_waves(conn, &id, &ApproveWavesInput { waves: Vec::new() })?;
             Ok(Some(format!(
-                "版本 {} 的 Wave 已更新为 {} 个：{}",
+                "已批准版本 {}，生成 {} 个 Wave。请在版本页启动执行。",
                 version.name,
-                waves.len(),
-                titles.join(" / ")
+                waves.len()
             )))
+        }),
+        "wave" => {
+            let group = crate::db::get_group(conn, group_id)?;
+            access::require_manager(conn, &group, web_user, Some(sender_member_id))?;
+            Ok(Some(
+                "请在版本页审核并批准路线图，聊天命令无法改写 Wave。".into(),
+            ))
         }
         _ => Ok(None),
     }
@@ -992,18 +1028,15 @@ mod tests {
             .unwrap();
         assert!(b.contains("v0.1.0"));
 
-        // /wave <title> → 生成 1 个 Wave 并置 ready
         let w = try_slash_command(&conn, "g", "project", "user", "/wave 第一波", "o", None)
             .unwrap()
             .unwrap();
-        assert!(w.contains("第一波"));
-        assert_eq!(list_waves(&conn, &v.id).unwrap().len(), 1);
-
-        // /approve 无 asking → 提示
+        assert!(w.contains("版本页"));
         let a = try_slash_command(&conn, "g", "project", "user", "/approve", "o", None)
             .unwrap()
             .unwrap();
-        assert!(a.contains("没有处于 Ask"));
+        assert!(a.contains("审核并保存"));
+        assert!(list_waves(&conn, &v.id).unwrap().is_empty());
     }
 
     #[test]
@@ -1041,6 +1074,7 @@ mod tests {
         );
         assert!(!ask_allows_agent_run(&conn, "g", "stranger", "admin", &[], false).unwrap());
         assert!(ask_allows_agent_run(&conn, "g", "o", "admin", &[], false).unwrap());
+        cancel_ask(&conn, &v.id).unwrap();
         let (_v2, waves) = approve_waves(
             &conn,
             &v.id,

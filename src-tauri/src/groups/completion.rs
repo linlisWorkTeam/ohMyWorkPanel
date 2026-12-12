@@ -39,6 +39,9 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     if terminated(conn, run)? {
         return Ok(());
     }
+    if crate::workflow::ask::publish(conn, run, output)? {
+        return Ok(());
+    }
     let depth = db::get_settings_from(conn)?.max_delegation_depth;
     handoff::record(conn, run, output)?;
     delegation::on_completed(conn, run, output, depth)
@@ -144,6 +147,7 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     let output = final_output(&tx, &run)?;
     let stopped = terminated(&tx, &run)?;
     let decision = db::is_review_decision(&tx, id)?;
+    let planning = crate::workflow::ask::reserved(&tx, &run, &output)?;
     if decision {
         if !stopped {
             rework::finish_decision(&tx, &run, &output)?;
@@ -153,7 +157,7 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
             params![output_id, rework::PUBLIC_DECISION],
         )
         .map_err(|e| e.to_string())?;
-    } else {
+    } else if !planning {
         super::delivery::report(&tx, &run, &output)?;
     }
     let continuing = !decision && !stopped && super::continuation::needs_next(&tx, id)?;
@@ -189,7 +193,7 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
         "UPDATE task_runs SET status=?1,completed_at=?2,review_status=?3,reviewer_member_id=?4,error_message=?6 WHERE id=?5",
         params![status,now(),pending.then_some("pending"),reviewer,id,manual],
     ).map_err(|e|e.to_string())?;
-    if !is_review && !continuing && !stopped {
+    if !is_review && !continuing && !stopped && !planning {
         crate::workflow::suggestions::record(&tx, &run, &output)?;
     }
     if let Some(reason) = manual {

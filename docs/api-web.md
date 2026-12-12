@@ -102,10 +102,17 @@
 | POST | `/api/groups/{group_id}/version-suggestions/{run_id}/accept` | 手动采用上一版管理员的有效建议并新建版本 |
 | POST | `/api/project-versions/{version_id}/git/preview` | 传入 `kind` 和 `value`。返回完整提交号及 `previewId` |
 | POST | `/api/project-versions/{version_id}/git` | `binding` 传完整预览对象，显式传 `null` 解除关联 |
-| PUT | `/api/project-versions/{version_id}/roadmap` | 更新当前版本路线图 |
+| POST | `/api/project-versions/{version_id}/ask` | 手动发起当前版本澄清，传 `senderMemberId` |
+| POST | `/api/project-versions/{version_id}/ask/cancel` | 退出澄清，保留已保存的路线图和聊天记录 |
+| PUT | `/api/project-versions/{version_id}/roadmap` | 更新当前版本路线图。存在待审初稿时附上 `reviewedDraftRunId` |
+| POST | `/api/project-versions/{version_id}/waves/approve` | 审批当前保存的路线图。需已结束澄清，且已填写 What 或一句话 |
+| POST | `/api/project-versions/{version_id}/play` | 显式执行已批准的路线图，传 `senderMemberId` |
+| POST | `/api/project-versions/{version_id}/pause` | 暂停当前版本的执行 |
 | POST | `/api/project-versions/{version_id}/release` | 标记发布，之后锁定。不会自动创建下一版 |
 
 群状态的 `versionBindings` 按近期运行 ID 列出已知版本 ID，空时省略。缺失值代表没有已知归属。版本管理仅开放给该群创建者和平台管理员。
+
+版本板的 `clarification` 包含当前问答的发起人、管理员、提问列表和待审初稿。用户可以载入初稿后编辑，也可以保留原文。两种选择都要以当前初稿的 `runId` 确认保存。初稿已失效或换版时请重新读取看板。批准与启动分开，批准后编辑不会重置 Wave。
 
 版本板的 `nextSuggestion` 是可采用的建议或当前版本的下一版提议，`gitBindings` 按版本 ID 返回已确认的本地引用。引用类型为 `tag`、`branch` 或 `commit`。确认时再次校验同一账号、版本、工作区、引用和提交号。Web 只在授权 Runner 内读取 Git。没有 Runner 时可以手动建版或解除关联。
 

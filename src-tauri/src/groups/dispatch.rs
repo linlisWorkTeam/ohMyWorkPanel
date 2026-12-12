@@ -90,6 +90,18 @@ pub(crate) fn send(
         }
     }
     let group = db::get_group(&tx, group_id).map_err(Missing)?;
+    let actor = web_user.unwrap_or("seed-user-root");
+    // Existing Web administrators may relay a member's ordinary message.
+    // Only the authenticated speaker can open or advance a clarification.
+    if web_user.is_none()
+        && group.group_kind == "project"
+        && sender_kind == "user"
+        && auth_user
+            .as_deref()
+            .is_some_and(|user| !user.is_empty() && user != actor)
+    {
+        return Err(Denied("只能以本人成员身份发言".into()));
+    }
     let message = insert_message(&tx, group_id, sender, content)?;
     for mentioned in mentions {
         tx.execute(
@@ -121,6 +133,10 @@ pub(crate) fn send(
         // inactive members) must not fall back to the administrator.
         let targets =
             db::resolve_target_agent_ids(&tx, group_id, admin, mentions).map_err(Storage)?;
+        let planning = targets.len() == 1
+            && admin == Some(&targets[0])
+            && auth_user.as_deref() == Some(actor)
+            && mentions.iter().all(|id| Some(id.as_str()) == admin);
         let mut version = None;
         for agent_id in targets {
             if workflow::ask_allows_agent_run(&tx, group_id, sender, &agent_id, mentions, false)
@@ -144,6 +160,9 @@ pub(crate) fn send(
                 }
                 if sender_kind == "user" && group.group_kind == "project" {
                     db::insert_run_event(&tx, &run, "user_dispatch", "{}").map_err(Storage)?;
+                    if planning && version.is_some() {
+                        workflow::ask::pin(&tx, &run).map_err(Storage)?;
+                    }
                 }
                 run_ids.push(run);
             }

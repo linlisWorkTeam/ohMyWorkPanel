@@ -214,13 +214,9 @@ impl Versions<'_> {
         &self,
         id: &str,
         sender: Option<&str>,
-        mut input: ApproveWavesInput,
+        input: ApproveWavesInput,
     ) -> Result<Value, Error> {
         self.change(Target::Version(id), sender, |_, c, _| {
-            if input.waves.is_empty() {
-                input.waves =
-                    flow::default_waves_from_roadmap(&flow::versions::require_current(c, id)?);
-            }
             let (version, waves) = flow::approve_waves(c, id, &input)?;
             Ok(json!({"version":version,"waves":waves}))
         })
@@ -285,6 +281,9 @@ impl Versions<'_> {
                 }
             };
             let (run, event) = enqueue(conn, group, sender, &version, &prompt)?;
+            if matches!(action, Kickoff::Ask(_)) {
+                flow::ask::kickoff(conn, &run)?;
+            }
             response["runId"] = json!(run);
             Ok((response, Some(event)))
         })?;

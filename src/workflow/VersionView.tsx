@@ -2,23 +2,16 @@
 //!
 //! 查看历史记录和确认唯一当前版本是两个独立操作。
 
-import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../api";
 import { FormField, UiButton } from "../components/ui";
+import { useRoadmapSession } from "./VersionScope";
 import { currentVersion } from "./versionOwnership";
-import type { Group, Member, ProjectVersion, VersionBoard, Wave } from "../types";
+import type { Group, Member, VersionBoard, Wave } from "../types";
 
+const RoadmapEditor = lazy(() => import("./RoadmapEditor"));
 const VersionGitPanel = lazy(() => import("./VersionGitPanel"));
-
-const PHASE_LABEL: Record<string, string> = {
-  assign: "原始需求分配",
-  clarify: "需求澄清",
-  design: "需求设计",
-  develop: "迭代开发",
-  verify: "测试灰度验收",
-  summary: "总结",
-};
 
 const STATUS_LABEL: Record<string, string> = {
   draft: "草稿",
@@ -47,19 +40,20 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
   const [candidate, setCandidate] = useState("");
   const [ignoredSuggestion, setIgnoredSuggestion] = useState("");
   const request = useRef<symbol | null>(null);
-  const [releasing, setReleasing] = useState(false);
+  const { activity } = useRoadmapSession();
+  const lastActivity = useRef(activity);
   const [draft, setDraft] = useState({ name: "", what: "", who: "", how: "", oneLiner: "" });
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (preserve = false) => {
     const generation = Symbol();
     request.current = generation;
     try {
       const next = await api.getVersionBoard(group.id);
       if (generation !== request.current) return;
       setBoard(next);
-      setSelectedId(currentVersion(next, group.id)?.id ?? null);
-      setReleasing(false);
-      setCandidate("");
+      setSelectedId(old => preserve && old && next.versions.some(v => v.id === old && v.groupId === group.id)
+        ? old : currentVersion(next, group.id)?.id ?? null);
+      if (!preserve) setCandidate("");
     } catch (e) {
       if (generation === request.current) onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -72,25 +66,34 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
     return () => { request.current = null; };
   }, [refresh, group.workspacePath]);
 
+  // Request a fresh board on status or review transitions, never per streamed token.
+  useEffect(() => {
+    if (busy || activity === lastActivity.current) return;
+    lastActivity.current = activity;
+    void refresh(true);
+  }, [activity, busy, refresh]);
+
   const wavesByVersion = useMemo(() => {
     const map = new Map<string, Wave[]>();
     for (const wave of board?.waves ?? []) {
+      if (wave.groupId !== group.id) continue;
       const list = map.get(wave.versionId) ?? [];
       list.push(wave);
       map.set(wave.versionId, list);
     }
     return map;
-  }, [board?.waves]);
+  }, [board?.waves, group.id]);
 
-  const run = async (key: string, fn: () => Promise<void>) => {
+  const run = async (key: string, fn: () => Promise<void>, report = onError) => {
     if (busy) return;
-    const generation = request.current;
+    const generation = Symbol();
+    request.current = generation;
     setBusy(key);
     try {
       await fn();
       if (generation === request.current) await refresh();
     } catch (e) {
-      if (generation === request.current) onError(e instanceof Error ? e.message : String(e));
+      if (generation === request.current) report(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -110,21 +113,6 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
       });
       setDraft({ name: "", what: "", who: "", how: "", oneLiner: "" });
     });
-
-  const saveRoadmap = (version: ProjectVersion, event: FormEvent) => {
-    event.preventDefault();
-    const form = new FormData(event.target as HTMLFormElement);
-    void run(`road-${version.id}`, async () => {
-      await api.updateVersionRoadmap(version.id, {
-        name: String(form.get("name") || version.name),
-        what: String(form.get("what") || ""),
-        who: String(form.get("who") || ""),
-        how: String(form.get("how") || ""),
-        oneLiner: String(form.get("oneLiner") || ""),
-        requesterMemberId: senderMemberId ?? undefined,
-      });
-    });
-  };
 
   if (loading) return <div className="version-view loading">加载版本页…</div>;
   if (!board) return <div className="version-view empty-chat">无法加载版本板</div>;
@@ -165,6 +153,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
             </p>
           )}
         </div>
+        <UiButton type="button" disabled={!!busy} onClick={() => void refresh(true)}>刷新进度</UiButton>
       </header>
 
       <section className="version-ownership">
@@ -253,7 +242,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                     aria-current={version.id === selectedId}
                     aria-label={`查看版本 ${version.name}`}
                     disabled={!!busy}
-                    onClick={() => { setSelectedId(version.id); setCandidate(""); setReleasing(false); }}
+                    onClick={() => { setSelectedId(version.id); setCandidate(""); }}
                   >
                     <span className="version-item-name">{version.name}</span>
                     <span className="version-item-meta">
@@ -301,102 +290,20 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                   onSave={binding => void run("git", async () => { await api.setVersionGit(selected.id, binding); })}
                 />
               </Suspense>
-              <form key={selected.id} className="version-roadmap" onSubmit={(e) => saveRoadmap(selected, e)}>
-                <label>名称<input name="name" defaultValue={selected.name} disabled={!canManage} /></label>
-                <label>一句话<input name="oneLiner" defaultValue={selected.oneLiner} disabled={!canManage} /></label>
-                <label>What<textarea name="what" defaultValue={selected.what} disabled={!canManage} rows={3} /></label>
-                <label>Who<textarea name="who" defaultValue={selected.who} disabled={!canManage} rows={2} /></label>
-                <label>How<textarea name="how" defaultValue={selected.how} disabled={!canManage} rows={2} /></label>
-                {canManage && (
-                  <div className="version-actions">
-                    <button type="submit" className="pm-btn sm" disabled={!!busy}>保存 Roadmap</button>
-                    {(selected.status === "planning" || selected.status === "asking") && (
-                      <button
-                        type="button"
-                        className="pm-btn primary sm"
-                        disabled={!!busy || !senderMemberId}
-                        onClick={() => void run(`ask-${selected.id}`, async () => {
-                          if (!senderMemberId) throw new Error("无发送者");
-                          await api.startVersionAsk(selected.id, senderMemberId);
-                          onGotoChat?.();
-                        })}
-                      >
-                        {selected.status === "asking" ? "继续 Ask" : "开始 Ask"}
-                      </button>
-                    )}
-                    {selected.status === "asking" && (
-                      <>
-                        <button type="button" className="pm-btn sm" disabled={!!busy} onClick={() => void run(`cancel-${selected.id}`, () => api.cancelVersionAsk(selected.id).then(() => undefined))}>
-                          退出 Ask
-                        </button>
-                        <button
-                          type="button"
-                          className="pm-btn primary sm"
-                          disabled={!!busy}
-                          onClick={() => void run(`waves-${selected.id}`, async () => {
-                            await api.approveVersionWaves(selected.id);
-                          })}
-                        >
-                          确认默认 Waves
-                        </button>
-                      </>
-                    )}
-                    {(selected.status === "ready" || selected.status === "wave_running" || selected.status === "paused") && (
-                      <>
-                        <button type="button" className="pm-btn primary sm" disabled={!!busy || !senderMemberId} onClick={() => void run(`vplay-${selected.id}`, async () => {
-                          if (!senderMemberId) throw new Error("无发送者");
-                          await api.playVersion(selected.id, senderMemberId);
-                          onGotoChat?.();
-                        })}>▶ 播放 Roadmap</button>
-                        <button type="button" className="pm-btn sm" disabled={!!busy} onClick={() => void run(`vpause-${selected.id}`, () => api.pauseVersion(selected.id).then(() => undefined))}>⏸ 暂停</button>
-                      </>
-                    )}
-                    {selected.status === "awaiting_release" && (releasing ? (
-                      <div className="version-release" role="group" aria-label="发布确认">
-                        <p>发布后，{selected.name} 将永久锁定。历史保留，下一版本需要手动创建。本操作只记录发布状态。</p>
-                        <UiButton type="button" disabled={!!busy} onClick={() => setReleasing(false)}>取消</UiButton>
-                        <UiButton type="button" variant="primary" disabled={!!busy}
-                          onClick={() => void run(`rel-${selected.id}`, () => api.releaseVersion(selected.id).then(() => undefined))}>
-                          确认发布
-                        </UiButton>
-                      </div>
-                    ) : (
-                      <UiButton type="button" disabled={!!busy} onClick={() => setReleasing(true)}>标记已发布</UiButton>
-                    ))}
-                  </div>
-                )}
-              </form>
-
-              <div className="wave-list">
-                <h3>Waves</h3>
-                {waves.length === 0 ? (
-                  <p className="version-workspace-hint">还没有 Wave。Ask 完成后可确认默认 Waves。</p>
-                ) : (
-                  waves.map((wave) => (
-                    <div key={wave.id} className={`wave-row ${wave.playState}`}>
-                      <div>
-                        <strong>W{wave.idx}. {wave.title}</strong>
-                        <span>{wave.status} · {PHASE_LABEL[wave.phase] ?? wave.phase}</span>
-                        {wave.summary && <p>{wave.summary}</p>}
-                      </div>
-                      {canManage && (
-                        <div className="version-actions">
-                          {wave.playState !== "playing" ? (
-                            <button type="button" className="pm-btn sm" disabled={!!busy || !senderMemberId} title="播放" onClick={() => void run(`wplay-${wave.id}`, async () => {
-                              if (!senderMemberId) throw new Error("无发送者");
-                              await api.playWave(wave.id, senderMemberId);
-                              onGotoChat?.();
-                            })}>▶</button>
-                          ) : (
-                            <button type="button" className="pm-btn sm" disabled={!!busy} onClick={() => void run(`wpause-${wave.id}`, () => api.pauseWave(wave.id).then(() => undefined))}>⏸</button>
-                          )}
-                          <button type="button" className="pm-btn sm" disabled={!!busy} onClick={() => void run(`wadv-${wave.id}`, () => api.advanceWave(wave.id).then(() => undefined))}>下一阶段</button>
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
+              <Suspense fallback={<p>正在加载路线图…</p>}>
+                <RoadmapEditor
+                  key={JSON.stringify([selected.id, canManage])}
+                  version={selected}
+                  clarification={selected.id === active?.id && board.clarification?.versionId === selected.id &&
+                    board.clarification.adminMemberId === board.adminMemberId ? board.clarification : null}
+                  waves={waves}
+                  canManage={canManage}
+                  senderMemberId={senderMemberId}
+                  busy={!!busy}
+                  run={run}
+                  onGotoChat={() => { if (request.current) onGotoChat?.(); }}
+                />
+              </Suspense>
             </>
           )}
         </section>

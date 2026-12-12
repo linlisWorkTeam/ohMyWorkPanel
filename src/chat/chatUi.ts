@@ -68,12 +68,12 @@ function hideControlLines(text: string) {
       if (!fence) fence = marker[1];
       else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
     }
-    return fence || !/^ {0,3}!(?:delivery|rework|version)(?:\s|$)/.test(line);
+    return fence || !/^ {0,3}!(?:delivery|rework|version|ask|roadmap)(?:\s|$)/.test(line);
   }).join("\n");
 }
 
 function hasReport(text: string) {
-  return text.includes("!delivery") || text.includes("!version");
+  return /!(delivery|version|ask|roadmap)/.test(text);
 }
 
 function visibleOutput(message: Message, sender?: Member) {

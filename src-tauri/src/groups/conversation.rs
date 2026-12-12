@@ -44,12 +44,23 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
         .map_err(|e| e.to_string())?;
     let mut text = extract_channel_text(&content, "final");
     if !user {
+        let review = run.parent_run_id.is_some() && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind='review_request')",
+            [&run.id], |r|r.get::<_,bool>(0)
+        ).map_err(|e|e.to_string())?;
+        let details = review
+            .then(|| crate::workflow::ask::review_text(&text))
+            .flatten();
         text = super::handoff::visible_text(&text);
+        if let Some(details) = details {
+            text.push_str("\n\n");
+            text.push_str(&details);
+        }
     }
     if let Some(edited) = super::queue::instruction(conn, &run.id)? {
         text = edited;
     }
-    if user && active {
+    if user && active && !crate::workflow::ask::followup(conn, &run.id)? {
         if let Some(quoted) = quote_id(&text) {
             let reply: Option<String> = conn
                 .query_row(
@@ -73,6 +84,35 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
         }
     }
     Ok(text)
+}
+
+/// Store only the effective human input of an accepted turn. Quoted Agent
+/// output and intermediate execution results belong to their originating run.
+pub(crate) fn planning_input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
+    let text = match super::queue::instruction(conn, &run.id)? {
+        Some(edit) => edit,
+        None => {
+            let raw: String = conn
+                .query_row(
+                    "SELECT content FROM messages WHERE id=?1 AND group_id=?2",
+                    params![run.root_message_id, run.group_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            extract_channel_text(&raw, "final")
+        }
+    };
+    let mut input: String = text.chars().take(4000).collect();
+    let notes = super::continuation::notes(conn, run)?;
+    if !notes.is_empty() {
+        input.push_str("\n追加指令：");
+        input.extend(
+            notes
+                .chars()
+                .skip(notes.chars().count().saturating_sub(4000)),
+        );
+    }
+    Ok(input)
 }
 
 /// Bound by insertion order, including when multiple messages share one timestamp.
@@ -202,6 +242,13 @@ pub(crate) fn instructions(
         "SELECT kind FROM run_events WHERE run_id=?1 AND kind IN ('user_dispatch','delegated') LIMIT 1",
         [&run.id], |r| r.get(0),
     ).optional().map_err(|e|e.to_string())?;
+    let planning = crate::workflow::ask::instructions(conn, run)?;
+    if crate::workflow::ask::followup(conn, &run.id)? {
+        return Ok(format!(
+            "\n当前仅澄清同一需求，请参考本轮问答。{}",
+            planning.unwrap_or_default()
+        ));
+    }
     let suggestion = crate::workflow::suggestions::instructions(conn, run)?;
     let Some(kind) = kind else {
         return Ok(suggestion.to_owned());
@@ -220,6 +267,7 @@ pub(crate) fn instructions(
 如有交付结果，在最终答复中另起一行写 !delivery 后接单行 JSON，不加代码围栏。只包含真实结果，未提供的字段省略。不要报告耗时或 Token。格式如下。
 !delivery {"files":["修改的文件路径"],"diff":"本次变更的补丁","tests":["测试命令与结果"],"artifacts":["交付物路径"]}"#.to_string();
     rules.push_str(suggestion);
+    rules.push_str(planning.unwrap_or_default());
     if targets.is_empty() {
         return Ok(rules);
     }

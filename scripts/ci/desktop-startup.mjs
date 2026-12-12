@@ -43,6 +43,8 @@ try {
   let versionBoard;
   const commitSha = "0123456789abcdef".repeat(4);
   const gitCalls = [];
+  const roadmapCalls = [];
+  let failRoadmap = false;
   const projectVersion = (id, name, status = "planning") => ({
     id, name, status, groupId: reopenedProject.group.id, kind: "virtual", oneLiner: "", what: "计划 " + name, who: "", how: "",
     createdAt: 1, updatedAt: 1,
@@ -253,6 +255,51 @@ try {
           if (input.action === "jump") queue.pending.push({ ...item, priority: true, error: "插队任务失败" });
         }
         return input.action === "retry" ? "retried" : null;
+      }
+      case "start_version_ask":
+      case "cancel_version_ask":
+      case "update_version_roadmap":
+      case "approve_version_waves":
+      case "play_version": {
+        assert.equal(versionBoard.canManage, true);
+        assert.equal(args.versionId, versionBoard.activeVersionId);
+        roadmapCalls.push({ name, args });
+        const version = versionBoard.versions.find(v => v.id === args.versionId);
+        if (name === "start_version_ask") {
+          assert.equal(args.senderMemberId, "owner");
+          assert.equal(version.status, "planning");
+          version.status = "asking";
+          versionBoard.clarification = { versionId: version.id, requesterMemberId: "owner", adminMemberId: "Claude Code",
+            turns: [{ runId: "q1", question: "面向哪些用户？" }, { runId: "q2", question: "如何验证？" }] };
+          return { version, runId: "q1" };
+        }
+        if (name === "cancel_version_ask") {
+          versionBoard.clarification = null;
+          version.status = "planning";
+          return version;
+        }
+        if (name === "update_version_roadmap") {
+          assert.equal(args.input.reviewedDraftRunId, versionBoard.clarification?.draft?.runId);
+          assert.equal(args.input.requesterMemberId, "owner");
+          if (failRoadmap) throw new Error("保存失败，请重试");
+          const { what, who, how, oneLiner, name: title } = args.input;
+          Object.assign(version, { what, who, how, oneLiner, name: title });
+          if (version.status === "asking") version.status = "planning";
+          versionBoard.clarification = null;
+          return version;
+        }
+        assert.equal(versionBoard.clarification, null);
+        if (name === "approve_version_waves") {
+          assert.equal(version.status, "planning");
+          version.status = "ready";
+          versionBoard.waves = [{ groupId: version.groupId, versionId: version.id, id: "ready-wave", idx: 1,
+            title: "已批准的执行计划", status: "pending", phase: "assign", playState: "paused" }];
+          return { version, waves: versionBoard.waves };
+        }
+        assert.equal(version.status, "ready");
+        assert.equal(args.senderMemberId, "owner");
+        version.status = "wave_running";
+        return { status: "running", runId: "wave1", wave: versionBoard.waves[0] };
       }
       case "preview_version_git": {
         assert.equal(versionBoard.canManage && versionBoard.git.isGitRepo, true);
@@ -899,10 +946,10 @@ try {
     assert.ok(await bubbles.filter({ hasText: "当前进度 active" }).isVisible(), "Show the running task in chat");
     await page.evaluate(groupId => window.emitChat({
       groupId, kind: "message_delta", runId: "active", messageId: "output-active", channel: "final",
-      delta: '，已校验\n!delivery {"files":["not-for-chat"]}\n!version {"name":"next","reason":"hidden"}',
+      delta: '，已校验\n!delivery {"files":["not-for-chat"]}\n!version {"name":"next","reason":"hidden"}\n!ask {"question":"hidden"}\n!roadmap {"what":"hidden"}',
     }), groupId);
     await bubbles.filter({ hasText: "当前进度 active，已校验" }).waitFor();
-    assert.doesNotMatch(await page.locator("body").innerText(), /!(delivery|version)/);
+    assert.doesNotMatch(await page.locator("body").innerText(), /!(delivery|version|ask|roadmap)/);
     reopenedProject.messages.at(-1).content += "，已校验";
     assert.equal(await bar.getByRole("alert").count(), 0);
     const warn = async id => {
@@ -1290,7 +1337,7 @@ try {
     await ownership.getByText("当前版本 · v0.2.0", { exact: true }).waitFor();
     assert.equal(await versionButton("新建版本").count(), 0);
     assert.equal(await page.getByText("历史任务", { exact: true }).count(), 0);
-    assert.ok(await versionButton("保存 Roadmap").isVisible());
+    await versionButton("保存 Roadmap").waitFor();
     await versionButton("查看版本 v0.3.0").click();
     const detail = page.getByRole("region", { name: "版本详情" });
     await detail.getByText(/历史任务/).waitFor();
@@ -1408,6 +1455,97 @@ try {
       { name: "accept_version_suggestion", args: { groupId, runId: "advice" } },
     ]);
     assert.equal(projectRequests.length, sentBeforeVersions + 1);
+    // A legacy Wave row cannot authorize execution of a planning version.
+    await goChat();
+    versionBoard.waves = [{ id: "legacy", groupId, versionId: "adopted", idx: 1, title: "未获批准的历史项",
+      status: "pending", phase: "assign", playState: "paused" }];
+    await goDelivery();
+    await ownership.getByText("当前版本 · v0.5.0", { exact: true }).waitFor();
+    await versionButton("保存 Roadmap").waitFor();
+    assert.equal(await versionButton("下一阶段").count(), 0, "Planning Waves cannot advance before approval");
+    assert.equal(await ownership.getByTitle("播放", { exact: true }).count(), 0);
+    assert.equal(await versionButton("批准路线图").count(), 0);
+    const reviewStart = roadmapCalls.length;
+    versionBoard.waves = [];
+    await versionButton("刷新进度").click();
+    await versionButton("开始 Ask").click();
+    await composer.waitFor();
+    await goDelivery();
+    const clarification = ownership.getByRole("region", { name: "需求澄清" });
+    await clarification.getByText("面向哪些用户？", { exact: true }).waitFor();
+    await clarification.getByText("如何验证？", { exact: true }).waitFor();
+    await versionButton("退出 Ask").click();
+    await clarification.getByText(/放弃.*建议/).waitFor();
+    assert.equal(roadmapCalls.length, reviewStart + 1);
+    await versionButton("确认退出").click();
+    await versionButton("开始 Ask").click();
+    await composer.waitFor();
+    await goDelivery();
+    await clarification.waitFor();
+    const what = ownership.getByLabel("What", { exact: true });
+    const oneLiner = ownership.getByLabel("一句话", { exact: true });
+    const save = versionButton("保存 Roadmap");
+    const approve = versionButton("批准路线图");
+    const play = versionButton("开始执行");
+    await what.fill("保留人工输入");
+    const publishDraft = async (runId, text) => {
+      versionBoard.clarification.draft = { runId, what: text, who: "开发组", how: "离线验证", oneLiner: "初步计划" };
+      reopenedProject.runs.push({ ...reopenedProject.runs[0], id: runId, groupId, status: "completed",
+        agentMemberId: "Claude Code", reviewStatus: null, outputMessageId: null });
+      await page.evaluate(groupId => globalThis.emitChat({ groupId, kind: "refresh" }), groupId);
+      await clarification.getByText(text, { exact: true }).waitFor();
+    };
+    await publishDraft("draft1", "管理员第一稿");
+    assert.equal(await what.inputValue(), "保留人工输入");
+    assert.ok(await save.isDisabled());
+    assert.equal(await approve.count(), 0);
+    assert.equal(await play.count(), 0);
+    await versionButton("载入初稿").click();
+    assert.equal(await what.inputValue(), "管理员第一稿");
+    await oneLiner.fill("我补充的内容");
+    await versionButton("查看版本 v0.1.0").click();
+    assert.equal(await clarification.count(), 0);
+    await versionButton("查看版本 v0.5.0").click();
+    assert.equal(await oneLiner.inputValue(), "我补充的内容");
+    await goChat();
+    await goDelivery();
+    await clarification.waitFor();
+    assert.equal(await oneLiner.inputValue(), "我补充的内容");
+    await publishDraft("draft2", "管理员第二稿");
+    assert.equal(await oneLiner.inputValue(), "我补充的内容");
+    assert.ok(await save.isDisabled(), "A new draft invalidates the earlier review");
+    if (!legacy) {
+      assert.ok(await clarification.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await versionButton("载入初稿").evaluate(el => el.offsetHeight >= 44));
+    }
+    await versionButton(legacy ? "保留原文" : "载入初稿").click();
+    assert.equal(await what.inputValue(), legacy ? "管理员第一稿" : "管理员第二稿");
+    await oneLiner.fill("用户最终修订");
+    failRoadmap = true;
+    await save.click();
+    await page.getByText(/保存失败，请重试/).first().waitFor();
+    assert.equal(await oneLiner.inputValue(), "用户最终修订");
+    failRoadmap = false;
+    await save.click();
+    await approve.waitFor();
+    const saved = roadmapCalls.at(-1).args.input;
+    assert.equal(saved.reviewedDraftRunId, "draft2");
+    assert.equal(saved.oneLiner, "用户最终修订");
+    assert.equal(saved.what, legacy ? "管理员第一稿" : "管理员第二稿");
+    assert.equal(await play.count(), 0);
+    assert.equal((await page.getByText(/保存失败，请重试/).count()), 0, "Clear the prior error after a successful retry");
+    await approve.click();
+    await play.waitFor();
+    assert.equal(await approve.count(), 0);
+    await what.fill("已批准后调整");
+    assert.ok(await play.isDisabled());
+    await save.click();
+    await play.click();
+    await composer.waitFor();
+    assert.deepEqual(roadmapCalls.slice(reviewStart).map(item => item.name), [
+      "start_version_ask", "cancel_version_ask", "start_version_ask", "update_version_roadmap",
+      "update_version_roadmap", "approve_version_waves", "update_version_roadmap", "play_version",
+    ]);
     versionBoard = undefined;
     delete reopenedProject.versionBindings;
     reopenedProject.runs = [];
@@ -1433,7 +1571,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews and version suggestions in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review and separate execution in both layouts");
 } finally {
   await browser.close();
 }

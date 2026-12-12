@@ -244,6 +244,7 @@ mod tests {
                 &conn,
                 &created.id,
                 &UpdateRoadmapInput {
+                    reviewed_draft_run_id: None,
                     what: Some("做版本页".into()),
                     who: Some("Codex".into()),
                     how: Some("先契约后实现".into()),
@@ -292,20 +293,21 @@ mod tests {
                 },
             )
             .unwrap();
-        {
-            conn.execute(
-                "INSERT INTO waves (id, version_id, group_id, idx, title, status, phase, phase_cursor, play_state, summary, created_at, updated_at)
-                 VALUES ('w1', ?1, 'g', 0, 'Wave1', 'idle', 'assign', 'assign', 'idle', '', 1, 1)",
-                [&version.id],
-            )
-            .unwrap();
-        }
-
-        let playing = service.play_wave(&conn, "w1").unwrap();
+        let (_, waves) = crate::workflow::approve_waves(
+            &conn,
+            &version.id,
+            &crate::workflow::ApproveWavesInput {
+                waves: vec![crate::workflow::ApproveWaveItem {
+                    title: "Wave1".into(),
+                }],
+            },
+        )
+        .unwrap();
+        let playing = service.play_wave(&conn, &waves[0].id).unwrap();
         assert_eq!(playing.status, "running");
         assert_eq!(playing.play_state, "playing");
 
-        let paused = service.pause_wave(&conn, "w1").unwrap();
+        let paused = service.pause_wave(&conn, &waves[0].id).unwrap();
         assert_eq!(paused.status, "paused");
         assert_eq!(paused.play_state, "paused");
     }

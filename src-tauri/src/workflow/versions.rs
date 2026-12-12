@@ -118,6 +118,10 @@ pub(super) fn require_wave(conn: &Connection, id: &str) -> AppResult<super::Wave
     if version.group_id != wave.group_id {
         return Err("Wave 不属于该版本所在群。".into());
     }
+    super::approval::require_execution(conn, &version)?;
+    if matches!(wave.status.as_str(), "done" | "skipped") {
+        return Err("该 Wave 已结束。".into());
+    }
     Ok(wave)
 }
 
@@ -290,6 +294,7 @@ mod tests {
             wf::try_slash_command(&conn, "g", "project", "user", cmd, "owner", None).unwrap();
         }
         let change = wf::UpdateRoadmapInput {
+            reviewed_draft_run_id: None,
             name: Some("renamed".into()),
             what: None,
             who: None,
@@ -321,11 +326,13 @@ mod tests {
             );
         }
         assert!(wf::list_waves(&conn, "v").unwrap().is_empty());
+        wf::cancel_ask(&conn, "v").unwrap();
+        conn.execute_batch("CREATE TRIGGER broken BEFORE INSERT ON app_settings WHEN NEW.key LIKE 'version.approved.%' BEGIN SELECT RAISE(ABORT,'no'); END;").unwrap();
+        assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
+        assert!(wf::list_waves(&conn, "v").unwrap().is_empty());
+        assert_eq!(wf::get_version(&conn, "v").unwrap().status, "planning");
+        conn.execute_batch("DROP TRIGGER broken;").unwrap();
         let (_, list) = wf::approve_waves(&conn, "v", &waves()).unwrap();
-        conn.execute_batch(
-            "CREATE TRIGGER broken BEFORE INSERT ON waves BEGIN SELECT RAISE(ABORT,'no'); END;",
-        )
-        .unwrap();
         assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
         assert_eq!(wf::list_waves(&conn, "v").unwrap()[0].id, list[0].id);
     }
@@ -356,5 +363,240 @@ mod tests {
         assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
         assert_eq!(wf::get_wave(&conn, &list[0].id).unwrap().group_id, "h");
         assert_eq!(wf::get_version(&conn, "v").unwrap().status, "ready");
+    }
+
+    fn one_wave(conn: &Connection, id: &str) {
+        conn.execute("INSERT INTO waves(id,version_id,group_id,idx,title,status,phase,play_state,created_at,updated_at)
+          VALUES ('pretend',?1,'g',1,'before','pending','assign','paused',1,1)",[id]).unwrap();
+    }
+
+    #[test]
+    fn a_wave_row_does_not_approve_a_roadmap_but_legacy_ready_is_compatible() {
+        let (_file, conn) = fixture();
+        version(&conn, "v", "planning");
+        one_wave(&conn, "v");
+        for status in ["planning", "asking"] {
+            conn.execute(
+                "UPDATE project_versions SET status=?1 WHERE id='v'",
+                [status],
+            )
+            .unwrap();
+            assert!(!wf::approval::approved(&conn, "v").unwrap());
+            wf::pause_version_roadmap(&conn, "v").unwrap();
+            assert!(wf::play_wave(&conn, "pretend").is_err());
+            assert!(wf::advance_wave_phase(&conn, "pretend").is_err());
+            assert!(wf::play_version_roadmap(&conn, "v").is_err());
+            let wave = wf::get_wave(&conn, "pretend").unwrap();
+            assert_eq!(wave.phase, "assign");
+            assert_eq!(wave.play_state, "paused");
+        }
+        for status in ["ready", "wave_running", "awaiting_release"] {
+            conn.execute(
+                "UPDATE project_versions SET status=?1 WHERE id='v'",
+                [status],
+            )
+            .unwrap();
+            assert!(wf::approval::approved(&conn, "v").unwrap());
+            assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
+        }
+        assert!(wf::play_wave(&conn, "pretend").is_err());
+        conn.execute(
+            "UPDATE project_versions SET status='ready' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        wf::play_wave(&conn, "pretend").unwrap();
+    }
+
+    fn edits(what: &str) -> wf::UpdateRoadmapInput {
+        serde_json::from_value(serde_json::json!({"what":what})).unwrap()
+    }
+
+    #[test]
+    fn concurrent_approvals_commit_only_one_set_of_wave_ids() {
+        let (file, conn) = fixture();
+        version(&conn, "v", "planning");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let jobs = ["one", "two"].map(|name| {
+            let conn = db::open_db(file.path()).unwrap();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let mut input = waves();
+                input.waves[0].title = name.to_string();
+                barrier.wait();
+                wf::approve_waves(&conn, "v", &input)
+            })
+        });
+        let winners: Vec<_> = jobs
+            .into_iter()
+            .filter_map(|job| job.join().unwrap().ok())
+            .collect();
+        assert_eq!(winners.len(), 1);
+        let persisted = wf::list_waves(&conn, "v").unwrap();
+        assert_eq!(persisted.len(), 1);
+        assert_eq!(persisted[0].id, winners[0].1[0].id);
+        assert!(wf::approval::approved(&conn, "v").unwrap());
+    }
+
+    #[test]
+    fn trusted_approval_survives_reopen_and_edits_without_resetting_execution() {
+        let (file, conn) = fixture();
+        let group = db::get_group(&conn, "g").unwrap();
+        version(&conn, "v", "planning");
+        let empty = wf::ApproveWavesInput { waves: vec![] };
+        assert!(wf::approve_waves(&conn, "v", &empty).is_err());
+        let mut bad = waves();
+        bad.waves[0].title = "  ".to_string();
+        assert!(wf::approve_waves(&conn, "v", &bad).is_err());
+        wf::start_ask(&conn, &group, "v").unwrap();
+        assert!(wf::start_ask(&conn, &group, "v").is_err());
+        assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
+        let mut stale = edits("old");
+        stale.reviewed_draft_run_id = Some("wrong".into());
+        assert!(wf::update_roadmap(&conn, "v", &stale).is_err());
+        let draft = wf::update_roadmap(&conn, "v", &edits("human plan")).unwrap();
+        assert_eq!(draft.status, "planning");
+        assert!(!wf::approval::approved(&conn, "v").unwrap());
+        assert!(wf::list_waves(&conn, "v").unwrap().is_empty());
+        let (ready, planned) = wf::approve_waves(&conn, "v", &empty).unwrap();
+        assert_eq!(planned.len(), 2);
+        assert_eq!(ready.status, "ready");
+        let id = &planned[0].id;
+        assert_eq!(planned[0].play_state, "paused");
+        assert!(wf::advance_wave_phase(&conn, id).is_err());
+        drop(conn);
+        let conn = db::open_db(file.path()).unwrap();
+        assert!(wf::approval::approved(&conn, "v").unwrap());
+        wf::play_wave(&conn, id).unwrap();
+        wf::advance_wave_phase(&conn, id).unwrap();
+        assert!(wf::play_version_roadmap(&conn, "v").is_err());
+        let changed = wf::update_roadmap(&conn, "v", &edits("new scope")).unwrap();
+        assert_eq!(changed.status, "wave_running");
+        assert_eq!(changed.what, "new scope");
+        assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
+        assert!(wf::start_ask(&conn, &group, "v").is_err());
+        assert!(wf::cancel_ask(&conn, "v").is_err());
+        let w = wf::get_wave(&conn, id).unwrap();
+        assert_eq!(w.phase, "clarify");
+        assert_eq!(w.play_state, "playing");
+        assert!(wf::approval::approved(&conn, "v").unwrap());
+        one_wave(&conn, "v");
+        assert!(!wf::approval::approved(&conn, "v").unwrap());
+        assert!(wf::play_wave(&conn, "pretend").is_err());
+        assert!(wf::advance_wave_phase(&conn, id).is_err());
+    }
+
+    #[test]
+    fn slash_approval_requires_explicit_human_review_and_wave_cannot_approve() {
+        let (_file, conn) = fixture();
+        version(&conn, "v", "planning");
+        let cmd = |text| wf::try_slash_command(&conn, "g", "project", "user", text, "owner", None);
+        conn.execute(
+            "UPDATE project_versions SET what='automated import' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        let _ = cmd("/wave bypass");
+        let _ = cmd("/approve");
+        assert!(wf::list_waves(&conn, "v").unwrap().is_empty());
+        wf::update_roadmap(&conn, "v", &edits("reviewed scope")).unwrap();
+        cmd("/approve").unwrap();
+        let before = wf::list_waves(&conn, "v").unwrap();
+        assert_eq!(before.len(), 2);
+        let _ = cmd("/wave bypass");
+        let _ = cmd("/approve");
+        let after = wf::list_waves(&conn, "v").unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(before[0].id, after[0].id);
+    }
+
+    fn dispatch_admin(conn: &mut Connection, text: &str) -> String {
+        crate::groups::dispatch::send(conn, "g", "owner", text.into(), &[], None)
+            .unwrap()
+            .result
+            .run_ids
+            .remove(0)
+    }
+
+    fn respond(conn: &mut Connection, id: &str, text: &str) {
+        let message = db::id();
+        conn.execute("INSERT INTO messages SELECT ?1,group_id,agent_member_id,id,?2,'streaming',3 FROM task_runs WHERE id=?3",params![message,text,id]).unwrap();
+        conn.execute(
+            "UPDATE task_runs SET status='running',output_message_id=?1 WHERE id=?2",
+            params![message, id],
+        )
+        .unwrap();
+        crate::groups::completion::finish(conn, id)
+            .unwrap()
+            .unwrap();
+    }
+
+    #[test]
+    fn manual_clarification_shows_readable_intent_and_keeps_protocol_in_agent_instructions() {
+        let (_file, conn) = fixture();
+        version(&conn, "v", "planning");
+        let group = db::get_group(&conn, "g").unwrap();
+        let plan = wf::start_ask(&conn, &group, "v").unwrap();
+        let prompt = wf::build_ask_kickoff_prompt(&plan);
+        assert!(prompt.contains("初稿"));
+        assert!(!prompt.contains("!ask") && !prompt.contains("!roadmap"));
+        conn.execute(
+            "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+            VALUES('manual','g','owner',?1,'completed',2)",
+            [prompt],
+        )
+        .unwrap();
+        let run = db::create_task_run(&conn, "g", "manual", "admin", None, 0).unwrap();
+        crate::groups::version_binding::bind(&conn, &run, "v").unwrap();
+        wf::ask::kickoff(&conn, &run).unwrap();
+        let task = db::get_runs(&conn, "g").unwrap().pop().unwrap();
+        let protocol = wf::ask::instructions(&conn, &task).unwrap().unwrap();
+        assert!(protocol.contains("!ask") && protocol.contains("!roadmap"));
+    }
+
+    #[test]
+    fn board_review_is_bound_to_the_current_draft_and_cancellation_expires_it() {
+        let (file, mut conn) = fixture();
+        version(&conn, "v", "planning");
+        let group = db::get_group(&conn, "g").unwrap();
+        conn.execute("INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES('admin','mock','ready',1)",[]).unwrap();
+        let board = || {
+            wf::board_with_git(
+                file.path(),
+                &group,
+                crate::git_inspect::GitSnapshot::unavailable("fixture"),
+            )
+            .unwrap()
+        };
+        let plan = r#"!roadmap {"what":"desktop","who":"end user","how":"double click","oneLiner":"local startup"}"#;
+        wf::update_roadmap(&conn, "v", &edits("original")).unwrap();
+        let first = dispatch_admin(&mut conn, "startup");
+        assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
+        respond(&mut conn, &first, r#"!ask {"question":"Which platform?"}"#);
+        let second = dispatch_admin(&mut conn, "Windows");
+        respond(&mut conn, &second, plan);
+        let session = board().clarification.unwrap();
+        assert_eq!(session.turns.len(), 1);
+        assert_eq!(session.draft.unwrap().run_id, second);
+        assert!(wf::update_roadmap(&conn, "v", &edits("implicit")).is_err());
+        assert!(wf::approve_waves(&conn, "v", &waves()).is_err());
+        let mut reviewed = edits("human edit");
+        reviewed.reviewed_draft_run_id = Some(second);
+        wf::cancel_ask(&conn, "v").unwrap();
+        assert!(board().clarification.is_none());
+        assert!(wf::update_roadmap(&conn, "v", &reviewed).is_err());
+        let third = dispatch_admin(&mut conn, "change platform");
+        respond(&mut conn, &third, plan);
+        assert!(wf::update_roadmap(&conn, "v", &reviewed).is_err());
+        assert_eq!(wf::get_version(&conn, "v").unwrap().what, "original");
+        reviewed.reviewed_draft_run_id = Some(third);
+        let saved = wf::update_roadmap(&conn, "v", &reviewed).unwrap();
+        assert_eq!(saved.what, "human edit");
+        assert_eq!(saved.status, "planning");
+        assert!(board().clarification.is_none());
+        assert!(wf::update_roadmap(&conn, "v", &reviewed).is_err());
+        assert!(!wf::approval::approved(&conn, "v").unwrap());
+        wf::approve_waves(&conn, "v", &waves()).unwrap();
+        assert!(wf::approval::approved(&conn, "v").unwrap());
     }
 }
