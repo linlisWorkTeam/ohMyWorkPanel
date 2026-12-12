@@ -4051,10 +4051,12 @@ mod acl_tests {
             )
         };
         let guest = || claims("u-scoped", "guest");
-        assert_eq!(
-            preview(guest(), "panel").await.unwrap_err().0,
-            StatusCode::FORBIDDEN
-        );
+        for mode in ["panel", "workspace"] {
+            assert_eq!(
+                preview(guest(), mode).await.unwrap_err().0,
+                StatusCode::FORBIDDEN
+            );
+        }
         assert_eq!(
             recover_git_release_web(State(state.clone()), guest(), Path("v".into()))
                 .await
@@ -4068,6 +4070,10 @@ mod acl_tests {
         );
         // No Runner authorization in the fixture. The server may never use the host Git.
         assert!(preview(manager(), "commit").await.is_err());
+        assert_eq!(
+            preview(manager(), "workspace").await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
         let preview = preview(manager(), "panel").await.unwrap().0;
         assert!(preview.files.is_empty());
         assert_eq!(preview.mode, "panel");

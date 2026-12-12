@@ -1,4 +1,5 @@
-//! Two-phase local publication. Only a reviewed staged tree may update a branch.
+//! Only reviewed staged changes may advance a branch. Whole-workspace
+//! snapshots have a separate, immutable destination per group and version.
 use super::access::{Error, Versions};
 use super::ProjectVersion;
 use crate::db::AppResult;
@@ -15,6 +16,7 @@ pub struct Preview {
     pub workspace_path: String,
     pub branch: Option<String>,
     pub head: Option<String>,
+    pub snapshot_ref: Option<String>,
     pub files: Vec<String>,
     pub message: String,
 }
@@ -27,6 +29,7 @@ pub struct Receipt {
     pub status: String,
     pub branch: Option<String>,
     pub commit: Option<String>,
+    pub snapshot_ref: Option<String>,
     pub reason: String,
 }
 
@@ -34,7 +37,7 @@ use super::{
     acceptance,
     access::Target,
     git_binding::{self, Binding},
-    git_local::{self, Stage},
+    git_local::{self, workspace, Stage},
     versions,
 };
 use crate::{db, models::Group};
@@ -47,9 +50,10 @@ use std::{
 mod tests;
 
 const STALE: &str = "发布预览或终验已失效，请刷新后重新预览。";
-const PENDING: &str = "发布未完成，请先核对原分支的提交记录。";
+const PENDING: &str = "发布未完成，请先核对原提交记录。";
 const UNCERTAIN: &str = "无法核对原分支的提交号，请确认本地仓库与访问权限后再核对。";
 const NO_WRITE: &str = "未更新本地分支。请检查 Git 状态后重新预览。";
+const NO_SNAPSHOT: &str = "未保存工作区快照。请检查本地仓库后重新预览。";
 const BUSY: &str = "正在处理 Git 发布，请稍后再核对。";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +67,16 @@ struct Scope {
     fingerprint: String,
 }
 impl Scope {
+    fn snapshot_ref(&self) -> AppResult<String> {
+        use sha2::{Digest, Sha256};
+        let identity =
+            serde_json::to_vec(&(&self.group, &self.version)).map_err(|e| e.to_string())?;
+        Ok(format!(
+            "refs/ohmyworkpanel/releases/{:x}",
+            Sha256::digest(identity)
+        ))
+    }
+
     fn verified(c: &Connection, g: &Group, version: &str) -> AppResult<Self> {
         let v = versions::require_current(c, version)?;
         if v.group_id != g.id || v.status != "awaiting_release" {
@@ -103,12 +117,21 @@ impl Scope {
     }
 }
 
+// Keep the original staged journal readable. An older client must fail
+// closed on a workspace operation instead of treating it as a branch write.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged, deny_unknown_fields)]
+enum Destination {
+    Branch(Stage),
+    Snapshot { reference: String, tree: Stage },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Operation {
     id: String,
     actor: Option<String>,
     scope: Scope,
-    stage: Option<Stage>,
+    stage: Option<Destination>,
     message: String,
     expected: Option<String>,
     status: String,
@@ -116,12 +139,31 @@ struct Operation {
     acknowledged: Option<(Scope, Option<String>)>,
 }
 impl Operation {
-    fn mode(&self) -> &str {
-        if self.stage.is_some() {
-            "commit"
-        } else {
-            "panel"
+    fn tree(&self) -> Option<&Stage> {
+        match self.stage.as_ref()? {
+            Destination::Branch(tree) | Destination::Snapshot { tree, .. } => Some(tree),
         }
+    }
+    fn snapshot_ref(&self) -> Option<&str> {
+        match self.stage.as_ref()? {
+            Destination::Branch(_) => None,
+            Destination::Snapshot { reference, .. } => Some(reference),
+        }
+    }
+    fn mode(&self) -> &str {
+        match self.stage {
+            Some(Destination::Snapshot { .. }) => "workspace",
+            Some(Destination::Branch(_)) => "commit",
+            None => "panel",
+        }
+    }
+    fn same_attempt(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.actor == other.actor
+            && self.scope == other.scope
+            && self.stage == other.stage
+            && self.message == other.message
+            && self.expected == other.expected
     }
     fn preview(&self) -> Preview {
         Preview {
@@ -130,13 +172,10 @@ impl Operation {
             mode: self.mode().into(),
             workspace_path: self.scope.workspace.clone(),
             message: self.message.clone(),
-            branch: self.stage.as_ref().map(|s| s.branch.clone()),
-            head: self.stage.as_ref().map(|s| s.head.clone()),
-            files: self
-                .stage
-                .as_ref()
-                .map(|s| s.files.clone())
-                .unwrap_or_default(),
+            branch: self.tree().map(|s| s.branch.clone()),
+            head: self.tree().map(|s| s.head.clone()),
+            snapshot_ref: self.snapshot_ref().map(str::to_owned),
+            files: self.tree().map(|s| s.files.clone()).unwrap_or_default(),
         }
     }
     fn receipt(&self) -> Receipt {
@@ -144,7 +183,8 @@ impl Operation {
             version_id: self.scope.version.clone(),
             mode: self.mode().into(),
             status: self.status.clone(),
-            branch: self.stage.as_ref().map(|s| s.branch.clone()),
+            branch: self.tree().map(|s| s.branch.clone()),
+            snapshot_ref: self.snapshot_ref().map(str::to_owned),
             commit: if self.status == "released" {
                 self.expected.clone()
             } else {
@@ -163,8 +203,8 @@ impl Operation {
             "time":db::now(),"group":self.scope.group,"versionId":self.scope.version,
             "operation":self.id,"actor":actor.unwrap_or("seed-user-root"),"web":actor.is_some(),
             "reportId":self.scope.report,"expected":self.expected,"receipt":self.receipt(),
-            "head":self.stage.as_ref().map(|s|&s.head),
-            "digest":self.stage.as_ref().map(|s|&s.digest)
+            "head":self.tree().map(|s|&s.head),
+            "digest":self.tree().map(|s|&s.digest)
         });
         db::set_setting_str(
             c,
@@ -181,7 +221,15 @@ fn preview_prefix(version: &str) -> String {
 }
 fn read(c: &Connection, key: &str) -> AppResult<Option<Operation>> {
     db::get_setting_str(c, key)?
-        .map(|raw| serde_json::from_str(&raw).map_err(|_| "发布记录无效，请核对。".into()))
+        .map(|raw| {
+            let op: Operation = serde_json::from_str(&raw).map_err(|_| "发布记录无效，请核对。")?;
+            if let Some(reference) = op.snapshot_ref() {
+                if reference != op.scope.snapshot_ref()? {
+                    return Err("快照引用与原项目或版本不一致。".into());
+                }
+            }
+            Ok(op)
+        })
         .transpose()
 }
 pub(super) fn discard(c: &Connection, version: &str) -> AppResult<()> {
@@ -262,23 +310,36 @@ impl Versions<'_> {
         format!("{}{}", preview_prefix(v), serde_json::json!(self.user))
     }
     pub async fn preview_git_release(&self, version: &str, mode: &str) -> Result<Preview, Error> {
-        if !matches!(mode, "commit" | "panel") {
-            return Err(Error::Invalid("请选择本地提交或仅记录发布。".into()));
+        if !matches!(mode, "commit" | "workspace" | "panel") {
+            return Err(Error::Invalid(
+                "请选择提交暂存内容、整个工作区快照或仅记录发布。".into(),
+            ));
         }
         let (group, scope) = self.change(Target::Version(version), None, |_, c, g| {
             ensure_clear(c, version)?;
             Ok((g.clone(), Scope::verified(c, g, version)?))
         })?;
-        let (stage, message) = if mode == "commit" {
+        let (stage, message) = if mode != "panel" {
+            let web = self.user.is_some();
             scope
-                .verify_ref(&group, self.path, self.user.is_some())
+                .verify_ref(&group, self.path, web)
                 .await
                 .map_err(Error::Invalid)?;
-            let s = git_local::inspect(&group, self.path, self.user.is_some())
-                .await
-                .map_err(Error::Invalid)?;
+            let s = if mode == "workspace" {
+                workspace::inspect(&group, self.path, web).await
+            } else {
+                git_local::inspect(&group, self.path, web).await
+            }
+            .map_err(Error::Invalid)?;
             if s.files.is_empty() {
-                return Err(Error::Invalid("暂存区没有可提交的变更。".into()));
+                return Err(Error::Invalid(
+                    if mode == "workspace" {
+                        "工作区没有可保存的变更。"
+                    } else {
+                        "暂存区没有可提交的变更。"
+                    }
+                    .into(),
+                ));
             }
             if s.head != scope.binding.sha
                 || (scope.binding.kind == "branch" && s.branch != scope.binding.value)
@@ -292,7 +353,22 @@ impl Versions<'_> {
             if name.is_empty() || message.len() > 4096 || scope.name.chars().any(char::is_control) {
                 return Err(Error::Invalid("版本名称不能作为单行提交标题。".into()));
             }
-            (Some(s), message)
+            let target = if mode == "workspace" {
+                let reference = scope.snapshot_ref().map_err(Error::Invalid)?;
+                if workspace::head(&group, self.path, web, &s, &reference)
+                    .await
+                    .map_err(Error::Invalid)?
+                    .is_some()
+                {
+                    return Err(Error::Invalid(format!(
+                        "本版本的快照引用 {reference} 已存在，请核对原记录，不能覆盖。"
+                    )));
+                }
+                Destination::Snapshot { reference, tree: s }
+            } else {
+                Destination::Branch(s)
+            };
+            (Some(target), message)
         } else {
             (None, "仅在面板记录版本发布，不操作 Git。".into())
         };
@@ -328,10 +404,12 @@ impl Versions<'_> {
             return Err("未能写入发布记录，请刷新后核对。".into());
         }
         op.status = "released".into();
-        op.reason = if op.stage.is_some() {
-            "已提交到本地分支，未推送。"
-        } else {
-            "仅记录发布，未操作 Git。"
+        op.reason = match op.stage {
+            Some(Destination::Snapshot { .. }) => {
+                "已保存独立的本地工作区快照，未推进当前分支，未推送。"
+            }
+            Some(Destination::Branch(_)) => "已提交到本地分支，未推送。",
+            None => "仅记录发布，未操作 Git。",
         }
         .into();
         op.persist(c, self.user)?;
@@ -380,15 +458,17 @@ impl Versions<'_> {
                 (g, op, guard)
             }
         };
-        let stage = op
-            .stage
-            .as_ref()
-            .ok_or_else(|| Error::Invalid(STALE.into()))?;
+        let stage = op.tree().ok_or_else(|| Error::Invalid(STALE.into()))?;
         let web = self.user.is_some();
         if let Err(reason) = op.scope.verify_ref(&group, self.path, web).await {
             return self.release_failed(&op, &reason);
         }
-        let commit = match git_local::prepare(&group, self.path, web, stage, &op.message).await {
+        let result = if op.snapshot_ref().is_some() {
+            workspace::prepare(&group, self.path, web, stage, &op.message).await
+        } else {
+            git_local::prepare(&group, self.path, web, stage, &op.message).await
+        };
+        let commit = match result {
             Ok(commit) => commit,
             Err(reason) => return self.release_failed(&op, &reason),
         };
@@ -397,7 +477,7 @@ impl Versions<'_> {
         }
         let prepared = self.change(Target::Version(version), None, |_, c, g| {
             let mut pending = pending(c, g, version)?;
-            if pending.id != op.id
+            if !pending.same_attempt(&op)
                 || pending.expected.is_some()
                 || Scope::verified(c, g, version)? != op.scope
             {
@@ -412,8 +492,7 @@ impl Versions<'_> {
         let before_cas = || {
             self.change(Target::Version(version), None, |_, c, g| {
                 let op = pending(c, g, version)?;
-                if op.id != prepared.id
-                    || op.expected != prepared.expected
+                if !op.same_attempt(&prepared)
                     || op.actor.as_deref() != self.user
                     || Scope::verified(c, g, version)? != prepared.scope
                 {
@@ -423,9 +502,15 @@ impl Versions<'_> {
             })
             .map_err(|_| "发布授权或终验已变更，请重新核对。".to_string())
         };
-        let reason = git_local::apply(&group, self.path, web, stage, &commit, before_cas)
+        let reason = if let Some(reference) = op.snapshot_ref() {
+            workspace::apply(
+                &group, self.path, web, stage, &commit, reference, before_cas,
+            )
             .await
-            .err();
+        } else {
+            git_local::apply(&group, self.path, web, stage, &commit, before_cas).await
+        }
+        .err();
         self.reconcile(&group, &prepared, reason.as_deref(), false)
             .await
     }
@@ -434,7 +519,7 @@ impl Versions<'_> {
         let v = &op.scope.version;
         self.change(Target::Version(v), None, |_, c, g| {
             let mut current = pending(c, g, v)?;
-            if current.id != op.id || current.expected != op.expected {
+            if !current.same_attempt(op) {
                 return Err(STALE.into());
             }
             current.status = "failed".into();
@@ -453,12 +538,29 @@ impl Versions<'_> {
         failure: Option<&str>,
         manual: bool,
     ) -> Result<ProjectVersion, Error> {
-        let (Some(stage), Some(_)) = (&op.stage, &op.expected) else {
-            return self.release_failed(op, NO_WRITE);
+        let snapshot = op.snapshot_ref();
+        let (Some(stage), Some(_)) = (op.tree(), &op.expected) else {
+            return self.release_failed(
+                op,
+                if snapshot.is_some() {
+                    NO_SNAPSHOT
+                } else {
+                    NO_WRITE
+                },
+            );
         };
-        let head = git_local::head(g, self.path, self.user.is_some(), stage)
-            .await
-            .ok();
+        let web = self.user.is_some();
+        let head = if let Some(reference) = snapshot {
+            // A missing ref is known not to have been written. A damaged
+            // or unreadable ref is ambiguous and must stay pending.
+            match workspace::head(g, self.path, web, stage, reference).await {
+                Ok(None) => return self.release_failed(op, failure.unwrap_or(NO_SNAPSHOT)),
+                Ok(Some(sha)) => Some(sha),
+                Err(_) => None,
+            }
+        } else {
+            git_local::head(g, self.path, web, stage).await.ok()
+        };
         self.reconcile_head(op, head.as_deref(), failure, manual)
     }
 
@@ -474,13 +576,11 @@ impl Versions<'_> {
             .expected
             .as_deref()
             .ok_or_else(|| Error::Invalid(STALE.into()))?;
-        let stage = op
-            .stage
-            .as_ref()
-            .ok_or_else(|| Error::Invalid(STALE.into()))?;
+        let stage = op.tree().ok_or_else(|| Error::Invalid(STALE.into()))?;
+        let snapshot = op.snapshot_ref();
         let result = self.change(Target::Version(v), None, |_, c, g| {
             let mut current = pending(c, g, v)?;
-            if current.id != op.id || current.expected != op.expected {
+            if !current.same_attempt(op) {
                 return Err(STALE.into());
             }
             let mut reason = if head == Some(expected) {
@@ -506,25 +606,31 @@ impl Versions<'_> {
                     }
                     Err(_) => {
                         current.acknowledged = None;
-                        "终验已失效，请重新完成验收，再核对原分支。".into()
+                        "终验已失效，请重新完成验收，再核对原提交。".into()
                     }
                 }
-            } else if head == Some(&stage.head) {
+            } else if snapshot.is_none() && head == Some(&stage.head) {
                 current.status = "failed".into();
                 failure.unwrap_or(NO_WRITE).to_owned()
             } else {
                 current.acknowledged = None;
-                if head.is_none() {
+                if snapshot.is_some() {
+                    if head.is_none() {
+                        "无法读取原快照引用，请检查仓库与访问权限后再核对。".into()
+                    } else {
+                        "原快照引用指向其他提交，请核对本地快照，面板未发布。".into()
+                    }
+                } else if head.is_none() {
                     UNCERTAIN.into()
                 } else {
                     "原分支已指向其他提交。请核对本地提交历史，面板未发布。".into()
                 }
             };
             if current.status == "pending" {
-                reason.push_str(&format!(
-                    " 原分支 {}，预期提交 {}。",
-                    stage.branch, expected
-                ));
+                let target = snapshot
+                    .map(|r| format!("原快照引用 {r}"))
+                    .unwrap_or_else(|| format!("原分支 {}", stage.branch));
+                reason.push_str(&format!(" {target}，预期提交 {expected}。"));
             }
             current.reason = reason.clone();
             current.persist(c, self.user)?;

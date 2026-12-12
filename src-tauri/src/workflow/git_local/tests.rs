@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 mod agent;
 mod approval;
+mod workspace;
 
 fn fixture_git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");

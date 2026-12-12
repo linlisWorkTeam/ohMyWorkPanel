@@ -1,4 +1,6 @@
 //! Real SQLite and isolated, local repositories only.
+mod workspace;
+
 use super::*;
 use crate::{db, workflow as wf};
 use std::{
@@ -312,12 +314,12 @@ async fn unfinished_preparation_cannot_be_recovered_while_the_writer_is_alive() 
     let mut op = read(&f.conn, &api.release_preview_key("v"))
         .unwrap()
         .unwrap();
-    op.stage = Some(Stage {
+    op.stage = Some(Destination::Branch(Stage {
         branch: "main".into(),
         head: "a".repeat(40),
         digest: "digest".into(),
         files: vec!["A file".into()],
-    });
+    }));
     op.status = "pending".into();
     op.persist(&f.conn, None).unwrap();
     discard(&f.conn, "v").unwrap();
@@ -431,9 +433,7 @@ async fn a_replaced_approval_needs_an_explicit_reconciliation_by_the_informed_ma
     assert_eq!(f.head(), committed);
 }
 
-#[tokio::test]
-async fn a_second_group_sharing_the_repo_has_its_own_lock_and_preview() {
-    let mut f = fixture(true);
+fn share_repository(f: &mut Fixture) {
     f.conn.execute_batch(
         "INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at)
            SELECT 'h','other',workspace_path,'x','b',1 FROM groups WHERE id='g';
@@ -449,6 +449,12 @@ async fn a_second_group_sharing_the_repo_has_its_own_lock_and_preview() {
         .unwrap();
     git_binding::save(&f.conn, "second", Some(&binding)).unwrap();
     wf::acceptance::approve_fixture(&mut f.conn, "second", "x");
+}
+
+#[tokio::test]
+async fn a_second_group_sharing_the_repo_has_its_own_lock_and_preview() {
+    let mut f = fixture(true);
+    share_repository(&mut f);
     let first = f.api().preview_git_release("v", "commit").await.unwrap();
     let second = f
         .api()
@@ -477,11 +483,10 @@ async fn a_second_group_sharing_the_repo_has_its_own_lock_and_preview() {
     assert_eq!(git(&f.repo, &["rev-list", "--count", "HEAD"]), "2");
 }
 
-#[tokio::test]
-async fn revocation_after_journaling_stops_before_the_branch_update() {
+async fn revoke_before_write(mode: &str) {
     let f = fixture(true);
     let initial = f.head();
-    let preview = f.api().preview_git_release("v", "commit").await.unwrap();
+    let preview = f.api().preview_git_release("v", mode).await.unwrap();
     f.conn.execute_batch("CREATE TRIGGER revoke AFTER UPDATE ON app_settings
         WHEN NEW.key='version.git-release.operation.v' AND json_extract(NEW.value,'$.expected') IS NOT NULL
         BEGIN UPDATE groups SET archived=1 WHERE id='g'; END;").unwrap();
@@ -490,11 +495,20 @@ async fn revocation_after_journaling_stops_before_the_branch_update() {
         .confirm_git_release("v", &preview.preview_id)
         .await
         .is_err());
+    let reserved = read(&f.conn, &operation_key("v")).unwrap().unwrap();
+    assert_eq!(reserved.status, "pending");
+    assert!(reserved.expected.is_some());
     f.conn
         .execute_batch("DROP TRIGGER revoke;UPDATE groups SET archived=0 WHERE id='g'")
         .unwrap();
     assert_eq!(f.head(), initial);
+    assert!(git(&f.repo, &["for-each-ref", "refs/ohmyworkpanel/releases/"]).is_empty());
     assert!(f.api().recover_git_release("v").await.is_err());
     assert_eq!(f.receipt().status, "failed");
     f.waiting();
+}
+
+#[tokio::test]
+async fn revocation_after_journaling_stops_before_the_branch_update() {
+    revoke_before_write("commit").await;
 }

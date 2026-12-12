@@ -27,14 +27,14 @@ const UNSAFE: &str = "Git 元数据路径或仓库状态不适合本地提交，
 // Bind confirmation to the same working checkout and object store, even
 // when the path now names a byte-for-byte copy of the original repository.
 #[cfg(unix)]
-fn identity(path: &Path) -> AppResult<(u64, u64, u64)> {
+pub(super) fn identity(path: &Path) -> AppResult<(u64, u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let stat = std::fs::metadata(path).map_err(|_| UNSAFE)?;
     Ok((stat.dev(), stat.ino(), stat.nlink()))
 }
 
 #[cfg(windows)]
-fn identity(path: &Path) -> AppResult<(u64, u64, u64)> {
+pub(super) fn identity(path: &Path) -> AppResult<(u64, u64, u64)> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
@@ -239,22 +239,57 @@ impl<'a> Repo<'a> {
             return Err(INVALID.into());
         }
         self.check_paths(Some(branch))?;
-        let name = format!("refs/heads/{branch}");
+        self.exact_ref(&format!("refs/heads/{branch}")).await
+    }
+
+    fn release_paths(&self, name: &str) -> AppResult<()> {
+        if !name
+            .strip_prefix("refs/ohmyworkpanel/releases/")
+            .is_some_and(|digest| {
+                digest.len() == 64
+                    && sha(digest)
+                    && digest.bytes().all(|ch| !ch.is_ascii_uppercase())
+            })
+        {
+            return Err(INVALID.into());
+        }
+        for mut path in [self.common.clone(), self.common.join("logs")] {
+            local_entry(&path)?;
+            for part in name.split('/') {
+                path.push(part);
+                local_entry(&path)?;
+            }
+            if local_entry(&path)? && (!path.is_file() || identity(&path)?.2 != 1) {
+                return Err(UNSAFE.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn release_ref(&self, name: &str) -> AppResult<Option<String>> {
+        self.release_paths(name)?;
+        if local_entry(&self.common.join(format!("{name}.lock")))? {
+            return Err("工作区快照引用仍被锁定。".into());
+        }
+        self.exact_ref(name).await
+    }
+
+    async fn exact_ref(&self, name: &str) -> AppResult<Option<String>> {
         let output = self
             .read(
                 &[
                     "for-each-ref",
                     "--format=%(refname)%00%(symref)%00%(objectname)%00%(objecttype)",
-                    &name,
+                    name,
                 ],
                 2048,
             )
             .await?;
-        if output.is_empty() && !local_entry(&self.common.join(&name))? {
+        if output.is_empty() && !local_entry(&self.common.join(name))? {
             return Ok(None);
         }
         let mut fields = output.trim_end().split('\0');
-        if fields.next() != Some(&name) || fields.next() != Some("") {
+        if fields.next() != Some(name) || fields.next() != Some("") {
             return Err(INVALID.into());
         }
         let oid = fields.next().filter(|s| sha(s)).ok_or(INVALID)?;
@@ -265,6 +300,13 @@ impl<'a> Repo<'a> {
     }
 
     pub(super) async fn checkout(&self) -> AppResult<String> {
+        if !local_entry(&self.metadata.join("index"))? {
+            return Err("未找到 Git 暂存区。".into());
+        }
+        self.workspace_checkout().await
+    }
+
+    pub(super) async fn workspace_checkout(&self) -> AppResult<String> {
         for entry in [
             "index.lock",
             "MERGE_HEAD",
@@ -278,9 +320,6 @@ impl<'a> Repo<'a> {
             if local_entry(&self.metadata.join(entry))? {
                 return Err("仓库正处于其他 Git 操作中，请处理完成再预览。".into());
             }
-        }
-        if !local_entry(&self.metadata.join("index"))? {
-            return Err("未找到 Git 暂存区。".into());
         }
         let sym = self
             .read(&["symbolic-ref", "--no-recurse", "HEAD"], 1024)
@@ -368,6 +407,43 @@ impl<'a> Repo<'a> {
         before_cas: impl FnOnce() -> AppResult<()> + Send,
     ) -> AppResult<()> {
         self.check_write(&stage.branch)?;
+        self.transact(&ops, || async {
+            self.verify(stage).await.map_err(|_| CHANGED.to_string())?;
+            if let Some((name, old)) = merge {
+                self.single_checkout()?;
+                if self.head(name).await? != old {
+                    return Err(CHANGED.into());
+                }
+                self.check_write(name)?;
+            }
+            before_cas()
+        })
+        .await
+    }
+
+    pub(super) async fn create_release<F>(
+        &self,
+        name: &str,
+        id: &str,
+        authorize: impl FnOnce() -> F,
+    ) -> AppResult<()>
+    where
+        F: std::future::Future<Output = AppResult<()>>,
+    {
+        if !sha(id) || self.release_ref(name).await?.is_some() {
+            return Err("快照引用不可用或已经存在。".into());
+        }
+        self.transact(&format!("create {name} {id}\n"), || async {
+            self.release_paths(name)?;
+            authorize().await
+        })
+        .await
+    }
+
+    async fn transact<F>(&self, ops: &str, authorize: impl FnOnce() -> F) -> AppResult<()>
+    where
+        F: std::future::Future<Output = AppResult<()>>,
+    {
         let mut child = self
             .command(true)?
             .args(["update-ref", "--no-deref", "--stdin"])
@@ -386,18 +462,7 @@ impl<'a> Repo<'a> {
         if &buf[..] != PREPARED {
             return Err(ERROR.into());
         }
-        let checked = async {
-            self.verify(stage).await.map_err(|_| CHANGED.to_string())?;
-            if let Some((name, old)) = merge {
-                self.single_checkout()?;
-                if self.head(name).await? != old {
-                    return Err(CHANGED.into());
-                }
-                self.check_write(name)?;
-            }
-            before_cas()
-        }
-        .await;
+        let checked = authorize().await;
         let proceed = checked.is_ok();
         input
             .write_all(if proceed { b"commit\n" } else { b"abort\n" })

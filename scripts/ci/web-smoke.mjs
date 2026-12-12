@@ -533,9 +533,15 @@ async function checkProjectVersions(executor) {
   await release(400);
   await preview("push", 400);
   await preview("commit", 400);
+  await preview("workspace", 400);
+  await api(publication + "/preview", {
+    token, status: 422,
+    body: { mode: "workspace", snapshotRef: "refs/heads/main", workspacePath: tmp },
+  });
   assert.equal((await board()).versions[0].status, "awaiting_release");
   const publicationPreview = await preview("panel", 200);
   assert.equal(publicationPreview.mode, "panel");
+  assert.equal(publicationPreview.snapshotRef ?? null, null);
   assert.deepEqual(publicationPreview.files, []);
   await confirm("forged", 400);
   assert.equal((await confirm(publicationPreview.previewId, 200)).status, "released");
@@ -543,6 +549,7 @@ async function checkProjectVersions(executor) {
   const receipt = (await board()).gitReleases[first.id];
   assert.equal(receipt.status, "released");
   assert.equal(receipt.mode, "panel");
+  assert.equal(receipt.snapshotRef ?? null, null);
   assert.equal(receipt.commit, null);
   console.log("Git release OK: no host fallback, deliberate panel-only choice, single confirmation");
   await release(400);
