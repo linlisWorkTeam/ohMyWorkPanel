@@ -31,7 +31,10 @@ describe("run delivery", () => {
     expect(html).toContain('<th scope="row">Token</th><td>未提供</td><td>未提供</td>');
   });
 
-  it.each(['!delivery {"artifacts":["private.zip"]}', '!version {"name":"v0.2.0","reason":"新需求"}'])(
+  it.each([
+    '!delivery {"artifacts":["private.zip"]}', '!version {"name":"v0.2.0","reason":"新需求"}',
+    '!ask {"question":"哪些用户？"}', '!roadmap {"what":"这是建议"}',
+  ])(
     "hides %s in streamed output but preserves examples and user messages", command => {
     const examples = ["~~~", command, "~~~", "    " + command].join("\n");
     const source = { id: "m", senderMemberId: "a", groupId: "g", createdAt: 1, status: "streaming",

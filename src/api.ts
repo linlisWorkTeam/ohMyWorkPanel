@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ProjectVersion, VersionGitBinding, VersionGitPreview } from "./types";
+import type { ProjectVersion, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
@@ -187,7 +187,7 @@ export const api = {
   getVersionBoard: (groupId: string) => invoke<import("./types").VersionBoard>("get_version_board", { groupId }),
   createProjectVersion: (input: { groupId: string; name?: string; mode?: string; what?: string; who?: string; how?: string; oneLiner?: string; requesterMemberId?: string }): Promise<import("./types").ProjectVersion> =>
     invoke<import("./types").ProjectVersion>("create_project_version", { input }),
-  updateVersionRoadmap: (versionId: string, input: { what?: string; who?: string; how?: string; oneLiner?: string; name?: string; requesterMemberId?: string }): Promise<import("./types").ProjectVersion> =>
+  updateVersionRoadmap: (versionId: string, input: UpdateRoadmapInput): Promise<import("./types").ProjectVersion> =>
     invoke<import("./types").ProjectVersion>("update_version_roadmap", { versionId, input }),
   startVersionAsk: (versionId: string, senderMemberId: string): Promise<{ version: import("./types").ProjectVersion; runId: string }> =>
     invoke<{ version: import("./types").ProjectVersion; runId: string }>("start_version_ask", { versionId, senderMemberId }),

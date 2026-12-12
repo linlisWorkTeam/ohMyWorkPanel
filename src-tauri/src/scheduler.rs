@@ -182,7 +182,8 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         };
-        if !crate::groups::rework::retire_invalid(&tx, &run_id)?
+        if !crate::workflow::ask::retire(&tx, &run_id)?
+            && !crate::groups::rework::retire_invalid(&tx, &run_id)?
             && !crate::groups::rules::retire_unavailable_review(&tx, group_id, &run_id)?
         {
             break (run_id, agent_id);
@@ -211,7 +212,9 @@ fn try_claim_next(
     if updated != 1 {
         return Err("任务状态已变化，无法启动。".into());
     }
-    crate::groups::handoff::receive(&tx, &run_id)?;
+    if !crate::workflow::ask::followup(&tx, &run_id)? {
+        crate::groups::handoff::receive(&tx, &run_id)?;
+    }
     insert_run_event(&tx, &run_id, "started", "{}")?;
     set_run_phase(&tx, &run_id, "starting")?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -609,7 +612,12 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     );
     let max_history_chars =
         crate::context_policy::effective_history_char_budget(&group.group_kind, &agent.kind);
-    let history = conversation::user_history(&conn, &run, None, history_limit)?;
+    let clarification = crate::workflow::ask::history(&conn, &run)?;
+    let history = if clarification.is_some() {
+        vec![]
+    } else {
+        conversation::user_history(&conn, &run, None, history_limit)?
+    };
     let members = get_members(&conn, &group.id)?;
     let display: HashMap<_, _> = members
         .iter()
@@ -629,7 +637,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             )
         })
         .collect();
-    let mut lines = line_parts.join("\n");
+    let mut lines = clarification
+        .clone()
+        .unwrap_or_else(|| line_parts.join("\n"));
     while lines.len() > max_history_chars && line_parts.len() > 1 {
         line_parts.remove(0);
         lines = line_parts.join("\n");
@@ -665,6 +675,8 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             truncate_chars(&root_raw, 8_000_usize.saturating_sub(extra.chars().count())),
             extra
         )
+    } else if clarification.is_some() {
+        truncate_chars(&root_raw, 8_000)
     } else {
         crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
             .unwrap_or_else(|| truncate_chars(&root_raw, 8_000))
@@ -674,7 +686,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         String::new()
     };
-    let handoff = if original.is_none() && decision.is_none() {
+    let handoff = if original.is_none() && decision.is_none() && clarification.is_none() {
         crate::groups::handoff::input(&conn, &run)?
     } else {
         None
@@ -711,7 +723,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         Ok(results)
     })().unwrap_or_default();
 
-    let experience_block = if let Some(frozen) = &original {
+    let experience_block = if clarification.is_some() {
+        String::new()
+    } else if let Some(frozen) = &original {
         frozen.experience.clone()
     } else if experiences.is_empty() {
         String::new()
@@ -768,7 +782,8 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     // An empty path must never resolve repository files relative to the desktop process.
     let unbound = group.workspace_path.is_empty();
     let (epitaph_block, mem_excerpt) =
-        if unbound || matches!(&state.event_sender, EventSender::Web(_)) {
+        if clarification.is_some() || unbound || matches!(&state.event_sender, EventSender::Web(_))
+        {
             (String::new(), String::new())
         } else {
             let workspace = Path::new(&group.workspace_path);
@@ -789,7 +804,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         format!("\n{mem_excerpt}\n")
     };
     // Shared Wiki pack — same for Cursor/Codex/OpenClaw (fail-open).
-    let wiki_block = if unbound {
+    let wiki_block = if unbound || clarification.is_some() {
         String::new()
     } else {
         crate::wiki_context::wiki_context_block(&group.name, &root, &group.announcement)
@@ -863,7 +878,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         root_task: root,
         collaboration_instructions,
         has_handoff: handoff.is_some(),
-        continued: continuation.is_some() || original.is_some(),
+        continued: continuation.is_some() || original.is_some() || clarification.is_some(),
         context_ledger,
     })
 }
@@ -1076,29 +1091,42 @@ async fn run_agent(
         let model = context.agent.model.as_deref();
         let api_url = crate::db::get_agent_api_url(&conn, &context.agent.id)?;
         let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
-        let window =
-            if let Some(snapshot) = crate::groups::review_context::original(&conn, &context.run)? {
-                snapshot.chatbot.unwrap_or(snapshot.history)
-            } else {
-                build_chatbot_rolling_window(
-                    state,
-                    &context.run,
-                    keep,
-                    adapter_name,
-                    api_url.as_deref(),
-                    &api_key,
-                    model,
-                    token,
-                )
-                .await
-                .unwrap_or_else(|_| context.recent_chat.clone())
-            };
+        let asking = crate::workflow::ask::followup(&conn, &context.run.id)?;
+        let window = if asking {
+            context.recent_chat.clone()
+        } else if let Some(snapshot) = crate::groups::review_context::original(&conn, &context.run)?
+        {
+            snapshot.chatbot.unwrap_or(snapshot.history)
+        } else {
+            build_chatbot_rolling_window(
+                state,
+                &context.run,
+                keep,
+                adapter_name,
+                api_url.as_deref(),
+                &api_key,
+                model,
+                token,
+            )
+            .await
+            .unwrap_or_else(|_| context.recent_chat.clone())
+        };
         crate::groups::review_context::capture_window(&conn, &context.run, &window)?;
         if token.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let messages =
-            chatbot::build_chat_messages(&system, &window, &context.agent.display_name, &root);
+        // Ask history is a bounded, requester-scoped transcript. Parsing its free text
+        // as "name: content" would drop lines or let a quoted name assign a role.
+        let messages = if asking && !window.is_empty() {
+            chatbot::build_chat_messages(
+                &system,
+                "",
+                &context.agent.display_name,
+                &format!("本轮已确认的澄清问答：\n{window}\n本次回复：\n{root}"),
+            )
+        } else {
+            chatbot::build_chat_messages(&system, &window, &context.agent.display_name, &root)
+        };
         // Live short replies: tighter completion budget (TTS < 50 汉字).
         // Non-live: allow longer narrative (e.g. TRPG scene openers).
         let max_tokens = if live_block.is_empty() { 1024 } else { 128 };
@@ -1799,6 +1827,77 @@ mod tests {
         state.scheduling_groups.lock().unwrap().insert("g".into());
         let ctx = super::get_execution_context(&state, &run).unwrap();
         (file, state, conn, ctx)
+    }
+
+    #[test]
+    fn ask_turns_receive_only_their_prior_question_and_requester_not_other_users_or_future_answers()
+    {
+        use crate::groups::{completion, dispatch};
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let mut conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "DELETE FROM task_runs; UPDATE groups SET admin_member_id='a' WHERE id='g';
+             UPDATE members SET auth_user_id='seed-user-root' WHERE id='u';
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+             VALUES ('other','g','user','Other','','',1);
+             INSERT INTO messages VALUES ('prior','g','u',NULL,'previous-unrelated','completed',2);"
+        ).unwrap();
+        let state = super::SchedulerState {
+            db_path: file.path().to_owned(),
+            event_sender: super::EventSender::Web(tokio::sync::broadcast::channel(1).0),
+            cancellations: Default::default(),
+            scheduling_groups: Default::default(),
+            live_sessions: Default::default(),
+        };
+        let send = |conn: &mut rusqlite::Connection, text: &str| {
+            dispatch::send(conn, "g", "u", text.into(), &[], None)
+                .unwrap()
+                .result
+                .run_ids
+                .remove(0)
+        };
+        let first = send(&mut conn, "initial-requirement");
+        let (_, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let text = super::apply_channel_delta("", "thinking", "never-thought", false);
+        let text = super::apply_channel_delta(
+            &text,
+            "final",
+            r#"!ask {"question":"choose-platform?"}"#,
+            false,
+        );
+        conn.execute(
+            "UPDATE messages SET content=?1 WHERE id=?2",
+            params![text, output],
+        )
+        .unwrap();
+        completion::finish(&mut conn, &first).unwrap();
+        conn.execute("INSERT INTO messages VALUES ('interrupt','g','other',NULL,'other-private','completed',3)",[]).unwrap();
+        let answer = send(&mut conn, "reply-platform");
+        send(&mut conn, "future-personal");
+        assert_eq!(
+            super::claim_next_run(&mut conn, "g").unwrap().unwrap().0,
+            answer
+        );
+        let ctx = super::get_execution_context(&state, &answer).unwrap();
+        for value in [
+            "initial-requirement",
+            "choose-platform?",
+            "reply-platform",
+            "!roadmap",
+        ] {
+            assert!(ctx.prompt.contains(value), "missing {value}");
+        }
+        for hidden in [
+            "previous-unrelated",
+            "never-thought",
+            "other-private",
+            "future-personal",
+            "!delegate",
+            "!version",
+        ] {
+            assert!(!ctx.prompt.contains(hidden), "leaked {hidden}");
+        }
     }
 
     #[tokio::test]

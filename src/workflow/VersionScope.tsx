@@ -1,5 +1,7 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { UiButton } from "../components/ui";
+import type { TaskRun } from "../types";
+import type { RoadmapEdit } from "./roadmapReview";
 import "./versionOwnership.css";
 
 type Scope = {
@@ -9,9 +11,23 @@ type Scope = {
 
 const Versions = createContext<Scope>({});
 
-export function VersionScope({ bindings, names, children }: Scope & { children: ReactNode }) {
+// User edits stay in memory for this signed-in session, including when
+// switching between chat, versions and other groups. Never persist them to disk.
+const Roadmaps = createContext<{ edits: Map<string, RoadmapEdit>; activity: string } | null>(null);
+
+export function useRoadmapSession() {
+  const session = useContext(Roadmaps);
+  if (!session) throw new Error("版本页缺少当前账号会话");
+  return session;
+}
+
+export function VersionScope({ bindings, names, runs, children }: Scope & { runs?: TaskRun[]; children: ReactNode }) {
+  const [edits] = useState(() => new Map<string, RoadmapEdit>());
+  const activity = useMemo(() => JSON.stringify(runs?.map(r => [r.id, r.status, r.reviewStatus]) ?? []), [runs]);
   const value = useMemo(() => ({ bindings, names }), [bindings, names]);
-  return <Versions.Provider value={value}>{children}</Versions.Provider>;
+  return <Versions.Provider value={value}>
+    <Roadmaps.Provider value={{ edits, activity }}>{children}</Roadmaps.Provider>
+  </Versions.Provider>;
 }
 
 export function RunVersion({ runId }: { runId: string }) {

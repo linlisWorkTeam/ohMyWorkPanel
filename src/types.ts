@@ -418,7 +418,24 @@ export interface VersionGitPreview extends VersionGitBinding {
   previewId: string;
 }
 
+export type RoadmapText = Pick<ProjectVersion, "oneLiner" | "what" | "who" | "how">;
+
+export interface UpdateRoadmapInput extends Partial<RoadmapText> {
+  name?: string;
+  requesterMemberId?: string;
+  reviewedDraftRunId?: string;
+}
+
+export interface Clarification {
+  versionId: string;
+  requesterMemberId: string;
+  adminMemberId: string;
+  turns: { runId: string; question: string }[];
+  draft?: (RoadmapText & { runId: string }) | null;
+}
+
 export interface VersionBoard {
+  clarification?: Clarification | null;
   gitBindings?: Record<string, VersionGitBinding>;
   nextSuggestion?: { versionId: string; runId: string; name: string; reason: string } | null;
   activeVersionId?: string | null;

@@ -1393,12 +1393,12 @@ export function App() {
         onRefresh={async () => { if (current) await refresh(current.group.id); }}
       />
     );
-    return <VersionScope bindings={current?.versionBindings} names={goalBar?.versionNames}>
+    return <VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
       {workbench}{createGroupDialog}
     </VersionScope>;
   }
 
-  return <VersionScope bindings={current?.versionBindings} names={goalBar?.versionNames}>
+  return <VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
   <main className="app-shell" ref={frame.rootRef} style={{ ...frame.rootStyle, display: "flex", flexDirection: "column" }} data-left={frame.leftMode} data-right={frame.rightOpen ? "open" : "closed"}>
     {showMembers && <div className="members-backdrop" onClick={() => setShowMembers(false)} />}
     <div style={{ flex: 1, minHeight: 0, width: "100%" }}>

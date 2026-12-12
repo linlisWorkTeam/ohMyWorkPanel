@@ -68,11 +68,15 @@ pub(crate) fn command_lines<'a>(
 pub(crate) fn visible_text(text: &str) -> String {
     let mut visible = String::new();
     let mut last_was_command = false;
+    let planning = crate::workflow::ask::contains_control(text);
     for (raw, command) in command_lines(text, "!") {
         last_was_command = command.is_some_and(|line| {
             line.starts_with("handoff ")
                 || line.starts_with("delivery ")
                 || line.starts_with("version ")
+                || line.starts_with("ask ")
+                || line.starts_with("roadmap ")
+                || (planning && (line.starts_with("review @") || line.starts_with("delegate @")))
                 || line.starts_with("rework ")
         });
         if !last_was_command {
@@ -81,6 +85,9 @@ pub(crate) fn visible_text(text: &str) -> String {
     }
     if last_was_command {
         visible.truncate(visible.trim_end_matches(['\r', '\n']).len());
+    }
+    if planning && visible.trim().is_empty() {
+        return crate::workflow::ask::fallback(text);
     }
     visible
 }

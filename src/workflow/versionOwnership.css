@@ -58,7 +58,7 @@
 }
 .version-ownership > .ui-button, .version-ownership > .version-actions { align-self: flex-end; }
 
-.version-git-panel, .version-suggestion {
+.version-git-panel, .version-suggestion, .roadmap-clarification {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
@@ -73,8 +73,18 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.version-view :is(.version-git-panel, .version-suggestion) h3 { margin: 0; font-size: 14px; }
-.version-view :is(.version-git-panel, .version-suggestion) p { margin: 0; color: var(--lp-text-secondary); }
+.version-view :is(.version-git-panel, .version-suggestion, .roadmap-clarification, .version-roadmap) h3 { margin: 0; font-size: 14px; }
+.version-view :is(.version-git-panel, .version-suggestion, .roadmap-clarification, .version-roadmap) p { margin: 0; color: var(--lp-text-secondary); }
+.version-view .version-head { flex-wrap: wrap; }
+.version-view .version-head > div { flex: 1 1 180px; min-width: 0; }
+.version-roadmap :is(.ui-form-field, .ui-form-control, input, textarea) { min-width: 0; }
+.version-roadmap p { font-size: 13px; }
+.roadmap-clarification :is(ol, dl) { margin: 0; }
+.roadmap-clarification ol { padding-inline-start: 22px; }
+.roadmap-clarification dl { display: grid; width: 100%; gap: 6px; }
+.roadmap-clarification dt { color: var(--lp-text-secondary); font-size: 12px; }
+.roadmap-clarification dd { margin: 0; white-space: pre-wrap; }
+.version-view .version-roadmap p[role="alert"],
 .version-view .version-git-panel p[role="alert"] { color: var(--lp-error); }
 .version-reference, .version-commit {
   display: flex;

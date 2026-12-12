@@ -56,9 +56,9 @@ async function stop() {
   }
 }
 
-async function api(path, { token, body, status = 200 } = {}) {
+async function api(path, { token, body, status = 200, method = body ? "POST" : "GET" } = {}) {
   const response = await fetch(origin + path, {
-    method: body ? "POST" : "GET",
+    method,
     headers: {
       "Content-Type": "application/json",
       ...(token && { Authorization: "Bearer " + token }),
@@ -517,6 +517,77 @@ async function checkProjectVersions(executor) {
   console.log("Versions OK: one initial version, inherited review history, release lock, restart, explicit suggestion adoption and Git scope");
 }
 
+async function checkClarification() {
+  const groupId = "ci-project";
+  const group = "/api/groups/" + groupId;
+  const senderMemberId = "ci-owner";
+  let token = await login();
+  const loadBoard = () => api(group + "/version-board", { token });
+  const before = await loadBoard();
+  const version = before.activeVersionId;
+  const endpoint = "/api/project-versions/" + version;
+  const play = (status) => api(endpoint + "/play", { token, status, body: { senderMemberId } });
+  const approve = (status) => api(endpoint + "/waves/approve", {
+    token, status, body: { waves: [{ title: "ci-review-scope" }] },
+  });
+  const send = async (content, reply) => {
+    repliesForReview.push(reply);
+    const { runIds: [id] } = await api("/api/messages", {
+      token, body: { groupId, senderMemberId, content, mentionMemberIds: [] },
+    });
+    assert.ok(id, "Manager must handle the requester’s clarification");
+    const state = await waitForQueue(token, ({ runs }) => runs.some((r) => r.id === id && r.status === "completed"), group);
+    const message = state.messages.find((m) => m.parentRunId === id);
+    assert.ok(message && !/!(ask|roadmap) /.test(message.content));
+    assert.equal(state.versionBindings[id], version);
+    return id;
+  };
+  const count = requests.length;
+  const first = await send("ci-scope-request", '请确认平台\n!ask {"question":"ci-which-platform?"}');
+  const opened = await loadBoard();
+  assert.equal(opened.askingVersionId, version);
+  assert.equal(opened.clarification.requesterMemberId, senderMemberId);
+  assert.equal(opened.clarification.turns[0].runId, first);
+  await approve(400);
+  await play(400);
+  await stop();
+  origin = await start(false);
+  token = await login();
+  assert.deepEqual((await loadBoard()).clarification, opened.clarification);
+  await send("ci-linux-and-windows", '请确认网络条件\n!ask {"question":"ci-which-network?"}');
+  const draft = { what: "ci-draft-scope", who: "ci-owner", how: "ci-mock", oneLiner: "ci-plan" };
+  const last = await send("ci-offline", "路线图可供审阅\n!roadmap " + JSON.stringify(draft));
+  const messages = requests.at(-1).body.messages;
+  assert.deepEqual(messages.map((m) => m.role), ["system", "user"]);
+  const seenByManager = messages.at(-1).content;
+  for (const text of ["ci-scope-request", "ci-which-platform?", "ci-linux-and-windows", "ci-which-network?", "ci-offline"]) {
+    assert.ok(seenByManager.includes(text), text);
+  }
+  const proposed = await loadBoard();
+  assert.deepEqual(proposed.clarification.draft, { runId: last, ...draft });
+  assert.equal(proposed.clarification.turns.length, 2);
+  assert.notEqual(proposed.versions.find((v) => v.id === version).what, draft.what);
+  await approve(400);
+  const save = (status, body) => api(endpoint + "/roadmap", { token, method: "PUT", status, body });
+  await save(400, { ...draft, reviewedDraftRunId: first });
+  const saved = await save(200, { ...draft, what: "ci-user-edited", reviewedDraftRunId: last });
+  assert.equal(saved.what, "ci-user-edited");
+  assert.equal(saved.status, "planning");
+  await play(400);
+  const approved = await approve(200);
+  assert.equal(approved.version.status, "ready");
+  await approve(400);
+  const modified = await save(200, { how: "ci-later-change" });
+  assert.equal(modified.status, "ready");
+  assert.equal((await loadBoard()).waves.find((w) => w.versionId === version).id, approved.waves[0].id);
+  assert.equal(requests.length, count + 3);
+  const { runId } = await play(200);
+  const done = await waitForQueue(token, ({ runs }) => runs.some((r) => r.id === runId && r.status === "completed"), group);
+  assert.equal(done.versionBindings[runId], version);
+  assert.ok(JSON.stringify(requests.at(-1).body.messages).includes("ci-later-change"));
+  console.log("Ask OK: scoped conversation, restart, reviewable draft, explicit approval and separate execution");
+}
+
 try {
   await writeFile(passwordFile, password, { mode: 0o600 });
   origin = await start(true);
@@ -589,6 +660,7 @@ try {
   const executor = await checkRules(afterRestart);
   await checkRework(afterRestart, executor);
   await checkProjectVersions(executor);
+  await checkClarification();
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

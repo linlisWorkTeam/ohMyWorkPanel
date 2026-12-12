@@ -699,6 +699,8 @@ pub fn project_message_for_client(mut message: Message) -> Message {
         && (message.content.contains("!handoff")
             || message.content.contains("!delivery")
             || message.content.contains("!version")
+            || message.content.contains("!ask ")
+            || message.content.contains("!roadmap ")
             || message.content.contains("!rework"))
     {
         let text = crate::message_content::extract_channel_text(&message.content, "final");
@@ -749,7 +751,7 @@ pub fn get_message_channel_text(
     let text = crate::message_content::extract_channel_text(&content, channel);
     if from_run
         && crate::message_content::normalize_channel(channel) == "final"
-        && text.contains("!version ")
+        && (text.contains("!version ") || text.contains("!ask ") || text.contains("!roadmap "))
     {
         return Ok(crate::groups::handoff::visible_text(&text));
     }
@@ -2068,6 +2070,7 @@ pub(crate) fn retry_run_in_tx(
         "delegated",
         "delegation_summary",
         "review_request",
+        "ask_turn",
     ] {
         let payload: Option<String> = conn
             .query_row(

@@ -3867,6 +3867,105 @@ mod acl_tests {
     }
 
     #[tokio::test]
+    async fn version_ask_tracks_the_human_actor_and_cannot_be_approved_mid_turn() {
+        let (_file, state, conn) = version_fixture().await;
+        let owner = || claims("u-owner", "owner");
+        let id = || Path("v".into());
+        let input = || Json(crate::workflow::ApproveWavesInput { waves: vec![] });
+        conn.execute(
+            "UPDATE project_versions SET what='existing plan' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        let _ = start_ask_web(
+            State(state.clone()),
+            owner(),
+            id(),
+            Json(StartAskBody {
+                sender_member_id: "om".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let board = version_board_web(State(state.clone()), owner(), Path("g".into()))
+            .await
+            .unwrap();
+        let data = serde_json::to_value(board.0).unwrap();
+        assert_eq!(data["clarification"]["requesterMemberId"], "om");
+        assert_eq!(data["clarification"]["adminMemberId"], "a");
+        assert_eq!(data["clarification"]["versionId"], "v");
+        let denied = approve_waves_web(State(state.clone()), owner(), id(), input())
+            .await
+            .unwrap_err();
+        assert_eq!(denied.0, StatusCode::BAD_REQUEST);
+        let denied = cancel_ask_web(State(state.clone()), claims("u-scoped", "guest"), id())
+            .await
+            .unwrap_err();
+        assert_eq!(denied.0, StatusCode::FORBIDDEN);
+        let duplicate = start_ask_web(
+            State(state.clone()),
+            owner(),
+            id(),
+            Json(StartAskBody {
+                sender_member_id: "om".into(),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(duplicate.0, StatusCode::BAD_REQUEST);
+        assert!(crate::workflow::list_waves(&conn, "v").unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn version_approval_requires_content_and_never_replaces_progress() {
+        let (_file, state, conn) = version_fixture().await;
+        let owner = || claims("u-owner", "owner");
+        let id = || Path("v".into());
+        let approve = || {
+            approve_waves_web(
+                State(state.clone()),
+                owner(),
+                id(),
+                Json(crate::workflow::ApproveWavesInput { waves: vec![] }),
+            )
+        };
+        assert_eq!(approve().await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        let edit = |body| {
+            update_version_roadmap_web(
+                State(state.clone()),
+                owner(),
+                id(),
+                Json(serde_json::from_value(body).unwrap()),
+            )
+        };
+        assert_eq!(
+            edit(json!({"what":"stale","reviewedDraftRunId":"stale-id"}))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        let _ = edit(json!({"what":"first"})).await.unwrap();
+        assert_eq!(
+            crate::workflow::get_version(&conn, "v").unwrap().status,
+            "planning"
+        );
+        let approved = approve().await.unwrap().0;
+        assert_eq!(approved["version"]["status"], "ready");
+        let first = approved["waves"][0]["id"].as_str().unwrap();
+        assert_eq!(approve().await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        let _ = edit(json!({"what":"second"})).await.unwrap();
+        assert_eq!(
+            crate::workflow::get_version(&conn, "v").unwrap().status,
+            "ready"
+        );
+        assert_eq!(
+            crate::workflow::list_waves(&conn, "v").unwrap()[0].id,
+            first
+        );
+    }
+
+    #[tokio::test]
     async fn version_kickoff_binds_ask_and_wave_and_prevents_premature_release() {
         let (_file, state, conn) = version_fixture().await;
         let actor = || claims("u-admin", "admin");
@@ -3889,6 +3988,14 @@ mod acl_tests {
         let _ = cancel_ask_web(State(state.clone()), actor(), id())
             .await
             .unwrap();
+        let _ = update_version_roadmap_web(
+            State(state.clone()),
+            actor(),
+            id(),
+            Json(serde_json::from_value(json!({"what":"verified release plan"})).unwrap()),
+        )
+        .await
+        .unwrap();
         let _ = approve_waves_web(
             State(state.clone()),
             actor(),

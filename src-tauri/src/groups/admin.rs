@@ -62,6 +62,9 @@ pub(crate) fn set(conn: &Connection, group_id: &str, member_id: Option<&str>) ->
     } else if project {
         return Err("项目群必须指定管理员 Agent。".into());
     }
+    if project && group.admin_member_id.as_deref() != member_id {
+        crate::workflow::ask::manager_changed(&tx, group_id)?;
+    }
     tx.execute(
         "UPDATE groups SET admin_member_id=?1 WHERE id=?2",
         params![member_id, group_id],
