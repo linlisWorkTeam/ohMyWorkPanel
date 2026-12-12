@@ -3,10 +3,12 @@
 //! 类名/结构/尺寸严格对齐参考站；数据来自真实 group state。
 //! 入口：`?design=1105` 或 localStorage `omwp.design=1105`。
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
+import { DesktopGuide } from "../accounts/desktopSetup";
+import { GuideNextStep } from "../accounts/AgentSetup";
 import { api } from "../api";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
 import { parseMarketingMarker } from "../marketing/markers";
@@ -127,6 +129,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     onRefresh,
   } = props;
 
+  const guide = useContext(DesktopGuide);
+  const canCreateProject = guide?.access !== "chat";
   const [light, setLight] = useState(false);
   const [phone, setPhone] = useState(false);
   const [rightTab, setRightTab] = useState<"members" | "queue" | "details">("members");
@@ -139,7 +143,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [noRight, setNoRight] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newKind, setNewKind] = useState<"project" | "chat">("project");
+  const [newKind, setNewKind] = useState<"project" | "chat">(canCreateProject ? "project" : "chat");
   const [newPath, setNewPath] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -166,8 +170,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const messages = current?.messages ?? [];
   const runs = current?.runs ?? [];
   const isChatGroup = group?.groupKind === "chat";
-  const agents = members.filter((m) => m.kind === "agent");
-  const people = members.filter((m) => m.kind !== "agent");
+  const isGuideGroup = guide && isChatGroup && group?.isSystem;
+  const agents = members.filter((m) => m.kind === "agent" || (isGuideGroup && m.kind === "chatbot"));
+  const people = members.filter((m) => m.kind === "user" || (!isGuideGroup && m.kind === "chatbot"));
 
   const myMessages = useMemo(
     () =>
@@ -325,7 +330,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             <div className="projectIcon">◈</div>
             <div>
               <h1>{group?.name ?? "未选择群"} <span>{isChatGroup ? "聊天群" : "项目群"}</span></h1>
-              <p>⌁ {group?.workspacePath ?? "/workspace"}</p>
+              <p>{isGuideGroup ? "引导群 · 未绑定工作目录" : `⌁ ${group?.workspacePath ?? "/workspace"}`}</p>
             </div>
             <div className="headRight">
               <span className="connected"><span className="dot" /> {connected ? "已连接" : "连接中"}</span>
@@ -336,7 +341,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 ))}
                 <span>{members.length} 位成员</span>
               </button>
-              <button type="button" className="icon" title="群设置" onClick={onOpenSettings}>⋯</button>
+              {!isGuideGroup && <button type="button" className="icon" title="群设置" onClick={onOpenSettings}>⋯</button>}
             </div>
           </header>
 
@@ -351,6 +356,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div id="content">
             {view === "chat" ? (
               <>
+                {isGuideGroup && <GuideNextStep onCreate={() => { setNewKind("project"); setCreateOpen(true); }} />}
                 {!isChatGroup && (
                   <div className="summary">
                     <span style={{ color: "var(--accent)" }}>◉</span>
@@ -540,7 +546,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     </button>
                   );
                 })}
-                <button type="button" className="addMember" onClick={() => setCreateOpen(true)}>＋ 添加 Agent 或成员</button>
+                {!isGuideGroup && <button type="button" className="addMember" onClick={() => setCreateOpen(true)}>＋ 添加 Agent 或成员</button>}
                 <div className="eyebrow">PEOPLE <span>{people.length} 位</span></div>
                 {people.map((person, index) => {
                   const online = Boolean(person.authUserId && onlineUserIds?.has(person.authUserId));
@@ -674,18 +680,21 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <label className="formLabel">群名称<input value={newName} placeholder="项目或协作空间的名称" onChange={(e) => setNewName(e.target.value)} /></label>
           <label className="formLabel">群类型
             <select value={newKind} onChange={(e) => setNewKind(e.target.value as "project" | "chat")}>
-              <option value="project">项目群</option>
+              {canCreateProject && <option value="project">项目群</option>}
               <option value="chat">聊天群</option>
             </select>
           </label>
-          <label className="formLabel">服务器工作区<input value={newPath} placeholder="/workspace/my-project" onChange={(e) => setNewPath(e.target.value)} /></label>
-          <p>工作区指服务端目录，不是浏览器本机目录。</p>
+          {(!guide || newKind === "project") && <>
+            <label className="formLabel">{guide ? "本地工作目录" : "服务器工作区"}<input value={newPath} placeholder="/workspace/my-project" onChange={(e) => setNewPath(e.target.value)} /></label>
+            <p>{guide ? "请输入已存在的本地目录绝对路径。" : "工作区使用服务器上的目录。"}</p>
+          </>}
           {createError && <p style={{ color: "var(--red)" }}>{createError}</p>}
           <button type="button" className="primary" disabled={creating} onClick={() => {
             if (!newName.trim()) { setCreateError("请填写群名称"); return; }
+            if (guide && newKind === "project" && !newPath.trim()) { setCreateError("请填写本地工作目录"); return; }
             setCreating(true);
             setCreateError(null);
-            void api.createGroup({ name: newName.trim(), workspacePath: newPath.trim() || ".", ownerName: userName, groupKind: newKind })
+            void api.createGroup({ name: newName.trim(), workspacePath: guide ? (newKind === "chat" ? "" : newPath.trim()) : newPath.trim() || ".", ownerName: userName, groupKind: newKind })
               .then((state) => {
                 onGroupCreated(state.group);
                 setCreateOpen(false);
@@ -702,7 +711,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div className="modalTop"><h2>{memberView.displayName} · 成员详情</h2><button type="button" onClick={() => setMemberView(null)}>×</button></div>
           <div className="buttonRow">
             <span className="tag green">● {memberView.kind === "agent" ? (memberView.runtimeStatus === "ready" ? "就绪" : "待检测") : "成员"}</span>
-            <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : "人类成员"}</span>
+            <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>
           </div>
           <p>角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
           <label className="formLabel">工作区<input value={group?.workspacePath ?? ""} readOnly /></label>

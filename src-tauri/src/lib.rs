@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod agents;
+pub(crate) mod groups;
 pub mod operations;
 
 // Compatibility re-exports preserve existing Rust paths while the filesystem is
@@ -103,6 +104,8 @@ pub fn run() {
             commands::desktop::desktop_preview_config,
             commands::desktop::desktop_cancel_config,
             commands::desktop::desktop_confirm_config,
+            commands::desktop::desktop_resume_setup,
+            commands::desktop::desktop_set_cli_confirmed,
             commands::desktop::finish_desktop_setup,
             commands::bootstrap,
             commands::get_group_state,

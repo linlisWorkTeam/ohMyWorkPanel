@@ -213,6 +213,7 @@ pub async fn cancel_run(
 ) -> AppResult<()> {
     let state = state.inner().clone();
     let conn = open_db(&state.db_path)?;
+    guide_access::require_run_visible(&conn, &run_id)?;
     let Some(info) = crate::db::cancel_run(&conn, &run_id)? else {
         return Ok(());
     };
@@ -269,6 +270,7 @@ pub async fn retry_run(
 ) -> AppResult<String> {
     let state = state.inner().clone();
     let conn = open_db(&state.db_path)?;
+    guide_access::require_run_visible(&conn, &run_id)?;
     let Some((new_id, group_id)) = crate::db::retry_run(&conn, &run_id)? else {
         return Err("找不到任务。".to_string());
     };
@@ -304,6 +306,7 @@ pub async fn set_run_review(
         .optional()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "找不到任务。".to_string())?;
+    guide_access::require_visible(&conn, &run.group_id)?;
     if run.status != "awaiting_review" {
         return Err(format!(
             "任务 {} 当前状态 {}，不在待审批状态",
@@ -360,6 +363,7 @@ pub async fn vote_message(
 ) -> AppResult<crate::models::MessageFeedback> {
     let state = state.inner().clone();
     let conn = open_db(&state.db_path)?;
+    guide_access::require_message_visible(&conn, &message_id)?;
     let res = crate::db::vote_message(&conn, &message_id, &member_id, vote.as_deref())?;
     Ok(build_feedback(res))
 }
@@ -373,6 +377,7 @@ pub async fn get_message_feedback(
 ) -> AppResult<crate::models::MessageFeedback> {
     let state = state.inner().clone();
     let conn = open_db(&state.db_path)?;
+    guide_access::require_message_visible(&conn, &message_id)?;
     let res = crate::db::get_message_feedback(&conn, &message_id, &member_id)?;
     Ok(build_feedback(res))
 }
@@ -385,5 +390,6 @@ pub async fn get_run_phases(
 ) -> AppResult<Vec<crate::models::RunPhaseEntry>> {
     let state = state.inner().clone();
     let conn = open_db(&state.db_path)?;
+    guide_access::require_run_visible(&conn, &run_id)?;
     crate::db::list_run_phases(&conn, &run_id)
 }

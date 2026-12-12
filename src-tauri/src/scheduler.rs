@@ -439,16 +439,18 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     };
 
     let announcement_block = format_announcement_block(&group.announcement, 4096);
-    // Repository files are resolved by the sandboxed CLI in Web mode.
-    let (epitaph_block, mem_excerpt) = if matches!(&state.event_sender, EventSender::Web(_)) {
-        (String::new(), String::new())
-    } else {
-        let workspace = Path::new(&group.workspace_path);
-        (
-            crate::context_seams::epitaph_handoff_block(workspace, 1200),
-            memory::read_memory_excerpt(workspace, Some(&agent.id), 1600),
-        )
-    };
+    // An empty path must never resolve repository files relative to the desktop process.
+    let unbound = group.workspace_path.is_empty();
+    let (epitaph_block, mem_excerpt) =
+        if unbound || matches!(&state.event_sender, EventSender::Web(_)) {
+            (String::new(), String::new())
+        } else {
+            let workspace = Path::new(&group.workspace_path);
+            (
+                crate::context_seams::epitaph_handoff_block(workspace, 1200),
+                memory::read_memory_excerpt(workspace, Some(&agent.id), 1600),
+            )
+        };
     let live_block = crate::live_prompt::live_prompt_suffix(
         state.is_live_active(&group.id),
         &agent.kind,
@@ -461,8 +463,11 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         format!("\n{mem_excerpt}\n")
     };
     // Shared Wiki pack — same for Cursor/Codex/OpenClaw (fail-open).
-    let wiki_block =
-        crate::wiki_context::wiki_context_block(&group.name, &root, &group.announcement);
+    let wiki_block = if unbound {
+        String::new()
+    } else {
+        crate::wiki_context::wiki_context_block(&group.name, &root, &group.announcement)
+    };
     let sections: Vec<_> = [
         crate::context_seams::section("announcement", "group.announcement", &announcement_block),
         crate::context_seams::section("epitaph", "docs/epitaph", &epitaph_block),
@@ -497,7 +502,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         && agent.kind != "chatbot"
         && !chatbot::is_chatbot_adapter(adapter_name)
         && !adapters::connecter_remote::is_connecter_remote(adapter_name);
-    let workspace_label = if local_cli && matches!(&state.event_sender, EventSender::Web(_)) {
+    let workspace_label = if unbound {
+        "未绑定项目目录，仅进行对话，不要读取或修改本地文件。"
+    } else if local_cli && matches!(&state.event_sender, EventSender::Web(_)) {
         adapters::runner::SANDBOX_WORKSPACE
     } else {
         &group.workspace_path
@@ -528,6 +535,47 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         root_task: root,
         context_ledger,
     })
+}
+
+enum CliDirectory {
+    Web,
+    Project(PathBuf),
+    Guide(tempfile::TempDir),
+}
+
+impl CliDirectory {
+    fn desktop(
+        group: &crate::models::Group,
+        agent_id: &str,
+        configured: Option<&str>,
+    ) -> AppResult<Self> {
+        // Keep the directory alive through streaming. No member override, layout
+        // or resumed CLI session can attach a guide run to a previous workspace.
+        if group.is_system && group.workspace_path.is_empty() {
+            return tempfile::Builder::new()
+                .prefix("ohmyworkpanel-guide-")
+                .tempdir()
+                .map(Self::Guide)
+                .map_err(|e| format!("无法创建引导群临时目录：{e}"));
+        }
+        let workspace = Path::new(&group.workspace_path);
+        let cwd =
+            memory::resolve_agent_workspace(workspace, agent_id, configured, group.is_system)?;
+        let _ = memory::ensure_ohmyworkpanel_layout(workspace, Some(agent_id));
+        Ok(Self::Project(cwd))
+    }
+
+    fn can_resume(&self) -> bool {
+        matches!(self, Self::Project(_))
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            Self::Web => Path::new(adapters::runner::SANDBOX_WORKSPACE),
+            Self::Project(path) => path,
+            Self::Guide(dir) => dir.path(),
+        }
+    }
 }
 
 async fn execute_run(state: SchedulerState, run_id: String) {
@@ -801,7 +849,16 @@ async fn run_agent(
     } else {
         PathBuf::from(spec.resolve_executable(configured)?)
     };
-    let persists_session = runner.is_none() && spec.persists_session();
+    let directory = if runner.is_some() {
+        CliDirectory::Web
+    } else {
+        CliDirectory::desktop(
+            &context.group,
+            &context.agent.id,
+            context.agent.workspace_path.as_deref(),
+        )?
+    };
+    let persists_session = directory.can_resume() && spec.persists_session();
     let mut session_id = if persists_session {
         let conn = open_db(&state.db_path)?;
         get_cli_session_id(&conn, &context.agent.id)?
@@ -815,28 +872,12 @@ async fn run_agent(
         context.prompt.clone()
     };
 
-    let cwd = if runner.is_some() {
-        PathBuf::from(adapters::runner::SANDBOX_WORKSPACE)
-    } else {
-        let workspace = Path::new(&context.group.workspace_path);
-        let cwd = memory::resolve_agent_workspace(
-            workspace,
-            &context.agent.id,
-            context.agent.workspace_path.as_deref(),
-            context.group.is_system,
-        )?;
-        let _ = memory::ensure_ohmyworkpanel_layout(workspace, Some(&context.agent.id));
-        cwd
-    };
-
     let model = context.agent.model.as_deref();
-    // Member profile key is optional; adapters::codex::resolve_api_key also reads
-    // process env / ~/.codex/auth.json so Codex works under systemd.
-    let codex_key = if spec.builtin_kind() == Some(AdapterKind::Codex) {
+    let auth = if spec.builtin_kind() == Some(AdapterKind::Codex) {
         let conn = open_db(&state.db_path)?;
-        get_agent_api_key(&conn, &context.agent.id)?.filter(|k| !k.trim().is_empty())
+        adapters::codex::Auth::for_member(&conn, &context.agent.id, is_web)?
     } else {
-        None
+        adapters::codex::Auth::Legacy(None)
     };
     let timeout = spec.timeout_secs(context.settings.run_timeout_seconds as u64);
     emit_phase(
@@ -848,14 +889,14 @@ async fn run_agent(
     let result = adapters::run_streaming(
         spec.clone(),
         &executable,
-        &cwd,
+        directory.path(),
         runner.as_ref(),
         &prompt,
         session_id.as_deref(),
         model,
         timeout,
         token,
-        codex_key.as_deref(),
+        &auth,
         make_on_delta(),
     )
     .await;
@@ -874,14 +915,14 @@ async fn run_agent(
             adapters::run_streaming(
                 spec.clone(),
                 &executable,
-                &cwd,
+                directory.path(),
                 runner.as_ref(),
                 &context.prompt,
                 None,
                 model,
                 timeout,
                 token,
-                None,
+                &auth,
                 make_on_delta(),
             )
             .await?
@@ -1544,6 +1585,70 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn guide_context_keeps_chat_without_repository_context() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let conn = open_db(file.path()).unwrap();
+        conn.execute(
+            "UPDATE groups SET workspace_path='', is_system=1, group_kind='chat' WHERE id='g'",
+            [],
+        )
+        .unwrap();
+        let state = super::SchedulerState {
+            db_path: file.path().to_owned(),
+            event_sender: super::EventSender::Web(tokio::sync::broadcast::channel(1).0),
+            cancellations: Default::default(),
+            scheduling_groups: Default::default(),
+            live_sessions: Default::default(),
+        };
+        let context = super::get_execution_context(&state, "r-run").unwrap();
+        assert!(context.prompt.contains("未绑定项目目录"));
+        assert!(context.recent_chat.contains("x"));
+        assert!(context.context_ledger.is_empty());
+    }
+
+    #[test]
+    fn guide_cli_ignores_member_overrides_and_cleans_up_after_each_run() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let conn = open_db(file.path()).unwrap();
+        let mut group = crate::db::get_group(&conn, "g").unwrap();
+        group.group_kind = "chat".into();
+        group.workspace_path.clear();
+        group.is_system = true;
+        let project = tempfile::tempdir().unwrap();
+        let first = super::CliDirectory::desktop(&group, "a", project.path().to_str()).unwrap();
+        let path = first.path().to_path_buf();
+        assert!(path.is_dir() && path.is_absolute());
+        assert_ne!(path, project.path());
+        assert!(!first.can_resume());
+        std::fs::write(path.join("draft"), "guide only").unwrap();
+
+        let second = super::CliDirectory::desktop(&group, "a", None).unwrap();
+        assert_ne!(path, second.path());
+        assert!(!second.path().join("draft").exists());
+        drop(first);
+        assert!(!path.exists());
+        assert!(std::fs::read_dir(project.path()).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn bound_project_keeps_its_own_agent_directory() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let conn = open_db(file.path()).unwrap();
+        let mut group = crate::db::get_group(&conn, "g").unwrap();
+        let project = tempfile::tempdir().unwrap();
+        group.workspace_path = project.path().to_string_lossy().into_owned();
+        let dir = super::CliDirectory::desktop(&group, "a", None).unwrap();
+        assert!(dir.can_resume());
+        let path = dir.path().to_path_buf();
+        drop(dir);
+        assert!(path.starts_with(project.path().canonicalize().unwrap()));
+        assert!(path.join("memory.md").is_file());
     }
 
     #[test]

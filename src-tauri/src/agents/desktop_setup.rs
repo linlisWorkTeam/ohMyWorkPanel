@@ -77,6 +77,7 @@ const TARGETS: [Target; 3] = [
 
 struct Change {
     target: Target,
+    endpoint: Option<String>,
     key: Option<String>,
     model: Option<String>,
 }
@@ -87,6 +88,7 @@ pub(crate) struct Summary {
     label: &'static str,
     model: Option<String>,
     replaces_key: bool,
+    endpoint: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -151,7 +153,12 @@ fn parse(raw: &str) -> AppResult<Vec<Change>> {
                 change.model = model;
             }
         } else {
-            changes.push(Change { target, key, model });
+            changes.push(Change {
+                target,
+                key,
+                model,
+                endpoint: None,
+            });
         }
     }
     if changes.is_empty() {
@@ -174,7 +181,7 @@ fn check_target(conn: &Connection, change: &Change) -> AppResult<bool> {
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM members m JOIN agent_profiles p ON m.id=p.member_id
              WHERE m.id=?1 AND m.group_id=?2 AND p.adapter=?3 AND p.system_locked=0
-             AND COALESCE(p.api_url,'')='' AND COALESCE(p.executable_path,'')='')",
+             AND (p.adapter='codex' OR COALESCE(p.api_url,'')='') AND COALESCE(p.executable_path,'')='')",
                 params![target.id, GROUP, target.adapter],
                 |r| r.get(0),
             )
@@ -194,8 +201,32 @@ fn check_target(conn: &Connection, change: &Change) -> AppResult<bool> {
     Ok(exists)
 }
 
+fn endpoint(conn: &Connection, change: &Change) -> AppResult<Option<String>> {
+    if change.target != CODEX {
+        return crate::adapters::chatbot::provider_base_url(change.target.adapter)
+            .map(|url| Some(url.to_string()));
+    }
+    let stored = clean(db::get_agent_api_url(conn, CODEX.id)?);
+    if change.key.is_none() && !crate::groups::guide::codex_key_set(conn)? {
+        return Ok(None);
+    }
+    let configured = clean(std::env::var("OHMYWORKPANEL_CODEX_BASE_URL").ok());
+    let url = stored.or(configured).unwrap_or_else(|| {
+        if change.key.is_some() {
+            "https://api.openai.com/v1".into()
+        } else {
+            crate::adapters::codex::DEFAULT_BASE_URL.into()
+        }
+    });
+    crate::adapters::codex::validate_destination(&url)?;
+    Ok(Some(url))
+}
+
 fn apply(conn: &Connection, change: Change) -> AppResult<()> {
     let target = change.target;
+    if endpoint(conn, &change)? != change.endpoint {
+        return Err("目标服务地址已更改，请重新预览。".into());
+    }
     if !check_target(conn, &change)? {
         let now = db::now();
         conn.execute(
@@ -208,6 +239,9 @@ fn apply(conn: &Connection, change: Change) -> AppResult<()> {
             params![target.id,target.adapter,now,crate::adapters::chatbot::CHATBOT_MODEL]).map_err(|e|e.to_string())?;
     }
     if let Some(key) = change.key {
+        if target == CODEX {
+            db::set_member_api_url(conn, target.id, change.endpoint.as_deref())?;
+        }
         db::set_member_api_key(conn, target.id, Some(&key))?;
     }
     if let Some(model) = change.model {
@@ -229,14 +263,16 @@ impl Pending {
         let mut pending = self.0.lock().map_err(|_| "预览不可用。".to_string())?;
         *pending = None;
         require_environment(conn)?;
-        let plan = parse(raw)?;
+        let mut plan = parse(raw)?;
         let mut changes = Vec::new();
-        for change in &plan {
+        for change in &mut plan {
             check_target(conn, change)?;
+            change.endpoint = endpoint(conn, change)?;
             changes.push(Summary {
                 label: change.target.label,
                 model: change.model.clone(),
                 replaces_key: change.key.is_some(),
+                endpoint: change.endpoint.clone(),
             });
         }
         let token = Uuid::new_v4();
@@ -288,6 +324,11 @@ mod tests {
         assert!(check_install(&conn, "codex --other").is_err());
         let first = pending.preview(&conn, RAW).unwrap();
         assert_eq!(first.changes.len(), 2);
+        let view = serde_json::to_value(&first).unwrap();
+        assert!(
+            view["changes"][0]["endpoint"].as_str().is_some(),
+            "missing destination in Codex preview"
+        );
         let json = serde_json::to_string(&first).unwrap();
         assert!(!json.contains("synthetic") && !json.contains("ignore"));
         assert!(db::get_agent_api_key(&conn, CODEX.id).unwrap().is_none());
@@ -303,7 +344,13 @@ mod tests {
             (CODEX.id, "synthetic-codex"),
             (TARGETS[1].id, "synthetic-bot"),
         ] {
-            let encrypted:String=conn.query_row("SELECT api_key FROM agent_profiles WHERE member_id=?1 AND api_url IS NULL AND executable_path IS NULL",[id],|r|r.get(0)).unwrap();
+            let encrypted:String=conn.query_row("SELECT api_key FROM agent_profiles WHERE member_id=?1 AND executable_path IS NULL",[id],|r|r.get(0)).unwrap();
+            let url = db::get_agent_api_url(&conn, id).unwrap();
+            if id == CODEX.id {
+                assert_eq!(url.as_deref(), view["changes"][0]["endpoint"].as_str());
+            } else {
+                assert!(url.is_none());
+            }
             assert!(encrypted.starts_with("v1:") && !encrypted.contains(expected));
             assert_eq!(
                 db::get_agent_api_key(&conn, id).unwrap().as_deref(),
@@ -320,10 +367,43 @@ mod tests {
             Some("synthetic-codex")
         );
         let token = pending.preview(&conn, RAW).unwrap().token;
-        desktop::finish(&conn).unwrap();
+        desktop::finish_with(&conn, &[]).unwrap();
         assert!(pending.confirm(&mut conn, token).is_err());
         assert!(pending.preview(&conn, RAW).is_err());
         assert!(check_install(&conn, "codex").is_err());
+    }
+
+    #[test]
+    fn explicit_codex_destination_is_reviewed_and_bound_to_execution() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        desktop::initialize(file.path()).unwrap();
+        let mut conn = db::open_db(file.path()).unwrap();
+        desktop::create_admin(&mut conn, "alice", "test-local-passphrase").unwrap();
+        let pending = Pending::default();
+        let raw = r#"{"schemaVersion":1,"codex":{"apiKey":"synthetic-secret","baseUrl":"https://ignored.invalid/v1","model":"gpt-5"}}"#;
+        let url = "https://trusted.invalid/v1";
+        db::set_member_api_url(&conn, CODEX.id, Some(url)).unwrap();
+        let first = pending.preview(&conn, raw).unwrap();
+        assert_eq!(first.changes[0].endpoint.as_deref(), Some(url));
+        db::set_member_api_url(&conn, CODEX.id, Some("https://changed.invalid/v1")).unwrap();
+        assert!(pending.confirm(&mut conn, first.token).is_err());
+        assert!(db::get_agent_api_key(&conn, CODEX.id).unwrap().is_none());
+        db::set_member_api_url(&conn, CODEX.id, Some("https://private@invalid.test/v1")).unwrap();
+        assert!(pending.preview(&conn, raw).is_err());
+        db::set_member_api_url(&conn, CODEX.id, Some(url)).unwrap();
+        let token = pending.preview(&conn, raw).unwrap().token;
+        pending.confirm(&mut conn, token).unwrap();
+        desktop::finish_with(&conn, &["codex".into()]).unwrap();
+        let auth = crate::adapters::codex::Auth::for_member(&conn, CODEX.id, false).unwrap();
+        let args = auth.args("hello", Some("gpt-5")).unwrap();
+        assert!(args.iter().any(|a| a.contains(url)));
+        assert!(args.iter().any(|a| a == "gpt-5"));
+        assert!(!args
+            .iter()
+            .any(|a| a.contains("synthetic-secret") || a.contains("ignored.invalid")));
+        assert!(
+            matches!(auth,crate::adapters::codex::Auth::Panel{key,..} if key=="synthetic-secret")
+        );
     }
 
     #[test]

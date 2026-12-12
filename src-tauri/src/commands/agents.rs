@@ -7,6 +7,7 @@ use super::*;
 #[tauri::command]
 pub async fn detect_agent(member_id: String, state: State<'_, AppState>) -> AppResult<String> {
     let conn = open_db(&state.db_path)?;
+    guide_access::require_member_mutable(&conn, &member_id)?;
     let record = conn
         .query_row(
             "SELECT p.adapter,COALESCE(p.executable_path,''),m.group_id FROM agent_profiles p JOIN members m ON m.id=p.member_id WHERE p.member_id=?1",
@@ -109,7 +110,7 @@ pub async fn set_member_api_url(
     let state = state.inner().clone();
     crate::adapters::chatbot::validate_api_url(api_url.as_deref())?;
     let conn = open_db(&state.db_path)?;
-    crate::db::assert_member_mutable(&conn, &member_id)?;
+    assert_member_mutable(&conn, &member_id)?;
     crate::db::set_member_api_url(&conn, &member_id, api_url.as_deref())?;
     conn.query_row(
         &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),

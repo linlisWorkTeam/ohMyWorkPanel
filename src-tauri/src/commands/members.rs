@@ -32,6 +32,7 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
         None
     };
     let conn = open_db(&state.db_path)?;
+    guide_access::require_mutable(&conn, &input.group_id)?;
     let group = get_group(&conn, &input.group_id)?;
     if input.kind == "chatbot" && group.group_kind != "chat" {
         let exists: i64 = conn
@@ -169,6 +170,7 @@ pub fn list_joinable_users(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<crate::models::JoinableUser>> {
     let conn = open_db(&state.db_path)?;
+    guide_access::require_mutable(&conn, &group_id)?;
     get_group(&conn, &group_id)?;
     crate::db::list_joinable_users(&conn, &group_id)
 }
@@ -263,6 +265,7 @@ pub fn set_admin(
     state: State<'_, AppState>,
 ) -> AppResult<GroupState> {
     let conn = open_db(&state.db_path)?;
+    guide_access::require_mutable(&conn, &group_id)?;
     let _ = get_group(&conn, &group_id)?;
     if let Some(id) = &member_id {
         assert_member_mutable(&conn, id)?;

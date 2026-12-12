@@ -283,7 +283,7 @@ where
 }
 
 /// Run adapter process. `on_delta(channel, text, replace)`. Returns captured CLI session id if any.
-/// `api_key`: when set for Codex, exported as `OPENAI_API_KEY` (DeepSeek OpenAI-compatible auth).
+/// `auth` supplies the Codex mode for this member without changing process-wide settings.
 #[expect(
     clippy::too_many_arguments,
     reason = "adapter process boundary inputs remain explicit"
@@ -298,7 +298,7 @@ pub async fn run_streaming<F, Fut>(
     model: Option<&str>,
     timeout_secs: u64,
     token: &Arc<AtomicBool>,
-    api_key: Option<&str>,
+    auth: &codex::Auth,
     mut on_delta: F,
 ) -> AppResult<Option<String>>
 where
@@ -324,32 +324,47 @@ where
         command
     };
     command
-        .args(spec.build_args(prompt, session_id, model))
+        .args(
+            auth.args(prompt, model)
+                .unwrap_or_else(|| spec.build_args(prompt, session_id, model)),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if kind == Some(AdapterKind::Codex) && !codex::native_auth_enabled() {
-        // systemd units usually omit shell OPENAI_API_KEY; fall back to ~/.codex/auth.json
-        // (same key OpenCode Zen Go / local Codex CLI already use).
-        let key = if runner.is_some() {
-            api_key.map(str::to_owned)
-        } else {
-            codex::resolve_api_key(api_key)
-        };
-        match key {
-            Some(key) => {
-                command.env("OPENAI_API_KEY", key);
-            }
-            None if runner.is_some() => {
-                return Err("Web Runner 的 Codex 需要为该成员配置 API Key。".into());
-            }
-            None => {
-                return Err(
+    match auth {
+        codex::Auth::Native => {
+            command.env_remove("OPENAI_API_KEY");
+        }
+        codex::Auth::Panel { key, .. } => {
+            command.env("OHMYWORKPANEL_MEMBER_API_KEY", key);
+        }
+        codex::Auth::Legacy(member_key)
+            if kind == Some(AdapterKind::Codex) && !codex::native_auth_enabled() =>
+        {
+            let api_key = member_key.as_deref();
+            // systemd units usually omit shell OPENAI_API_KEY; fall back to ~/.codex/auth.json
+            // (same key OpenCode Zen Go / local Codex CLI already use).
+            let key = if runner.is_some() {
+                api_key.map(str::to_owned)
+            } else {
+                codex::resolve_api_key(api_key)
+            };
+            match key {
+                Some(key) => {
+                    command.env("OPENAI_API_KEY", key);
+                }
+                None if runner.is_some() => {
+                    return Err("Web Runner 的 Codex 需要为该成员配置 API Key。".into());
+                }
+                None => {
+                    return Err(
                     "Codex 缺少 OPENAI_API_KEY：请在成员 API Key、环境变量 OHMYWORKPANEL_CODEX_API_KEY/OPENAI_API_KEY，或 ~/.codex/auth.json 中配置（OpenCode Go 所用密钥）。"
                         .into(),
                 );
+                }
             }
         }
+        _ => {}
     }
 
     let mut child = command

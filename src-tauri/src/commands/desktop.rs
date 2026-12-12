@@ -3,6 +3,7 @@ use crate::accounts::desktop::{self, Startup};
 use crate::agent_config::{self, CliPresence};
 use crate::agents::desktop_setup as setup;
 use crate::db::{open_db, AppResult};
+use crate::groups::guide;
 use crate::AppState;
 use serde::Serialize;
 use tauri::State;
@@ -31,17 +32,44 @@ pub async fn create_desktop_admin(
 pub struct DesktopEnvironment {
     node_path: Option<String>,
     clis: Vec<CliPresence>,
+    confirmed_clis: Vec<String>,
+    codex_key_set: bool,
 }
 
 #[tauri::command]
 pub async fn desktop_environment(state: State<'_, AppState>) -> AppResult<DesktopEnvironment> {
-    setup::require_environment(&open_db(&state.db_path)?)?;
-    tauri::async_runtime::spawn_blocking(|| DesktopEnvironment {
+    let (confirmed_clis, codex_key_set) = {
+        let conn = open_db(&state.db_path)?;
+        setup::require_environment(&conn)?;
+        (guide::confirmed(&conn)?, guide::codex_key_set(&conn)?)
+    };
+    tauri::async_runtime::spawn_blocking(move || DesktopEnvironment {
+        confirmed_clis,
+        codex_key_set,
         node_path: crate::adapters::find_executable_on_path("node"),
         clis: agent_config::cli_presence(),
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn desktop_resume_setup(state: State<'_, AppState>) -> AppResult<Startup> {
+    desktop::resume(&open_db(&state.db_path)?)
+}
+
+#[tauri::command]
+pub fn desktop_set_cli_confirmed(
+    state: State<'_, AppState>,
+    cli: String,
+    confirmed: bool,
+) -> AppResult<()> {
+    let detected = agent_config::cli_presence()
+        .into_iter()
+        .filter(|tool| tool.present)
+        .map(|tool| tool.cli)
+        .collect::<Vec<_>>();
+    guide::set_confirmed(&mut open_db(&state.db_path)?, &cli, confirmed, &detected)
 }
 
 #[tauri::command]

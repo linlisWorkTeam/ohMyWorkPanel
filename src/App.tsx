@@ -9,7 +9,8 @@ import {
   formatQuotePrefix,
   isNearBottom,
 } from "./chat/chatUi";
-import { DesktopUsername } from "./accounts/desktopSetup";
+import { DesktopGuide, DesktopUsername } from "./accounts/desktopSetup";
+import { GuideNextStep } from "./accounts/AgentSetup";
 import { bootSession } from "./shell/bootSession";
 import { PreviewWorkbench } from "./design/PreviewWorkbench";
 import { dispatchChatEvent, type ChatEventBridgeDeps } from "./chat/chatEventBridge";
@@ -181,6 +182,8 @@ function SceneSlot({ groupId, ...props }: SceneViewProps & { groupId: string }) 
 
 export function App() {
   const desktopUsername = useContext(DesktopUsername);
+  const guide = useContext(DesktopGuide);
+  const canCreateProject = guide?.access !== "chat";
   const inviteToken =
     typeof window !== "undefined" ? parseInviteTokenFromPath(window.location.pathname) : null;
   // Web: never enter main UI until bootstrap succeeds; stale localStorage token → login.
@@ -217,7 +220,7 @@ export function App() {
   const [extensions, setExtensions] = useState<ExtensionStatus[]>([]);
   const [extTogglingId, setExtTogglingId] = useState<string | null>(null);
   const [workspacePath, setWorkspacePath] = useState("/AI/ohMyWorkPanel");
-  const [createGroupKind, setCreateGroupKind] = useState<"project" | "chat">("project");
+  const [createGroupKind, setCreateGroupKind] = useState<"project" | "chat">(canCreateProject ? "project" : "chat");
   const [showArchived, setShowArchived] = useState(false);
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => loadAuthUser());
@@ -559,7 +562,14 @@ export function App() {
         await bootSession(
           {
             api: {
-              bootstrap: api.bootstrap,
+              bootstrap: async () => {
+                const boot = await api.bootstrap();
+                // Returning from setup should open the guide even if a newer chat exists.
+                if (guide?.openGuide) {
+                  boot.groups.sort((a, b) => Number(!!b.isSystem) - Number(!!a.isSystem));
+                }
+                return boot;
+              },
               getSettings: api.getSettings,
               getPresetRoles: api.getPresetRoles,
             },
@@ -831,6 +841,7 @@ export function App() {
   const members = current?.members ?? [];
   const chatbotTaken = chatbotSlotTaken(current?.group, members);
   const isChatGroup = current?.group.groupKind === "chat";
+  const isGuideGroup = guide && isChatGroup && current?.group.isSystem;
   const isAdmin = authUser?.isAdmin ?? !requiresAuth;
   const senderMemberId = current
     ? resolveSenderMemberId(members, current.group.ownerMemberId, authUser?.userId, isAdmin)
@@ -862,7 +873,7 @@ export function App() {
         groupKind: createGroupKind,
       });
       setCurrent(created); setGroups((previous) => [created.group, ...previous]); setShowCreate(false); setError(null); setMainView("chat");
-      setCreateGroupKind("project");
+      setCreateGroupKind(canCreateProject ? "project" : "chat");
     } catch (reason) { setError(readError(reason)); }
   };
   const archiveGroup = async (group: Group, archived: boolean, event?: MouseEvent) => {
@@ -1344,7 +1355,7 @@ export function App() {
                 <em className="unread-badge" aria-label={`${group.unreadCount} 条未读`}>{formatUnreadBadge(group.unreadCount ?? 0)}</em>
               )}
             </button>
-            {isAdmin && <button type="button" className="group-archive-btn" title="归档群组" aria-label="归档群组" onClick={(e) => void archiveGroup(group, true, e)}>−</button>}
+            {isAdmin && !(guide && group.isSystem) && <button type="button" className="group-archive-btn" title="归档群组" aria-label="归档群组" onClick={(e) => void archiveGroup(group, true, e)}>−</button>}
           </div>
         ))}
         {archivedGroups.length > 0 && (
@@ -1422,7 +1433,9 @@ export function App() {
       nav={current ? (
         <GroupNavigation items={groupNavItems} active={activeGroupNav} onSelect={(id) => setMainView(id)} />
       ) : null}
-      wave={!isChatGroup && current && mainView === "chat" ? (
+      wave={isGuideGroup && mainView === "chat" ? (
+        <GuideNextStep onCreate={() => { setCreateGroupKind("project"); setShowCreate(true); }} />
+      ) : !isChatGroup && current && mainView === "chat" ? (
         <div className={`wp-summary${summaryOpen ? "" : " is-collapsed"}`}>
           <button
             type="button"
@@ -1676,7 +1689,12 @@ export function App() {
       dockPane={dockedView ? renderExtPane(dockedView) : null}
       onClose={() => setShowMembers(false)}
       pane={<>
-      {rightPanelTab === "core.members" ? <>
+      {rightPanelTab === "core.members" && isGuideGroup ? (
+        <div className="details-pane">
+          <strong>引导群成员</strong>
+          {activeMembers.map(member => <p key={member.id}>{member.displayName}</p>)}
+        </div>
+      ) : rightPanelTab === "core.members" ? <>
         {(current.group.announcement ?? "").trim() && (
           <div className="announce-banner" title={current.group.announcement}>
             公告：{(current.group.announcement ?? "").slice(0, 120)}{(current.group.announcement ?? "").length > 120 ? "…" : ""}
@@ -1886,7 +1904,7 @@ export function App() {
           onRetry={(run) => void changeRun(run, "retry")}
           onReview={(run, decision) => void changeRunReview(run, decision)}
         />
-      ) : selectedMember ? (
+      ) : selectedMember && !isGuideGroup ? (
         <MemberDetail
           member={selectedMember}
           group={current!.group}
@@ -2024,6 +2042,7 @@ export function App() {
           ) : (
             <p className="form-hint">主题已即时生效。运行参数仅管理员可改。</p>
           )}
+          {!isGuideGroup && <>
           <h3 className="settings-section-title">本群</h3>
           <GroupSettingsView
             group={current.group}
@@ -2044,6 +2063,7 @@ export function App() {
             }}
             onError={(msg) => setError(msg)}
           />
+          </>}
           <details className="help-fold">
             <summary>键盘与斜杠</summary>
             <table>
@@ -2069,7 +2089,7 @@ export function App() {
           <label>群类型
             <select value={createGroupKind} onChange={(e) => setCreateGroupKind(e.target.value as "project" | "chat")}>
               <option value="chat">聊天群（多机器人，无项目功能）</option>
-              <option value="project">项目群（工作区 + 路线图/编排）</option>
+              {canCreateProject && <option value="project">项目群（工作区 + 路线图/编排）</option>}
             </select>
           </label>
           <label>群名称<input name="name" required placeholder={createGroupKind === "chat" ? "例如：日常闲聊" : "例如：官网改版"} /></label>

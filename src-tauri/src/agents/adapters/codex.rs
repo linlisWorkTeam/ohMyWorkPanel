@@ -12,6 +12,83 @@ pub fn base_url() -> String {
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
 }
 
+/// Only a local panel setting may select the recipient. Never accept userinfo,
+/// query strings or fragments that could carry credentials into preview/argv.
+pub(crate) fn validate_destination(url: &str) -> Result<(), String> {
+    let invalid =
+        || "Codex 服务地址无效，请使用不含登录信息或查询参数的 HTTP(S) 地址。".to_string();
+    let uri = url.parse::<axum::http::Uri>().map_err(|_| invalid())?;
+    if !matches!(uri.scheme_str(), Some("http" | "https"))
+        || uri.host().is_none_or(str::is_empty)
+        || url.contains(['@', '?', '#', '\\', '"'])
+        || url.chars().any(char::is_whitespace)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Per-invocation auth avoids changing global process settings or CLI files.
+/// Do not derive Debug: these variants may contain a secret.
+pub(crate) enum Auth {
+    Legacy(Option<String>),
+    Native,
+    Panel { url: String, key: String },
+}
+
+impl Auth {
+    pub(crate) fn for_member(
+        conn: &rusqlite::Connection,
+        id: &str,
+        web: bool,
+    ) -> Result<Self, String> {
+        use crate::{db, groups::guide};
+        if !web && guide::access(conn)?.is_some() {
+            let key = db::get_agent_api_key(conn, id);
+            if !matches!(&key, Ok(Some(k)) if !k.trim().is_empty())
+                && guide::confirmed(conn)?.iter().any(|cli| cli == "codex")
+            {
+                return Ok(Self::Native);
+            }
+            let key = key?.ok_or_else(|| "请先确认 Codex 登录或配置密钥。".to_string())?;
+            if let Some(url) = db::get_agent_api_url(conn, id)? {
+                validate_destination(&url)?;
+                return Ok(Self::Panel { url, key });
+            }
+            // Settings saved before endpoint previews keep their original proxy.
+            return Ok(Self::Legacy(Some(key)));
+        }
+        Ok(Self::Legacy(db::get_agent_api_key(conn, id)?))
+    }
+
+    pub(crate) fn args(&self, prompt: &str, model: Option<&str>) -> Option<Vec<String>> {
+        let mut args = build_args_with_mode(prompt, model, true);
+        match self {
+            Self::Legacy(_) => return None,
+            Self::Native => {}
+            Self::Panel { url, .. } => {
+                let base = serde_json::Value::String(url.clone());
+                args.pop();
+                args.extend([
+                    "-c".into(),
+                    r#"model_provider="ohmyworkpanel""#.into(),
+                    "-c".into(),
+                    r#"model_providers.ohmyworkpanel.name="ohMyWorkPanel""#.into(),
+                    "-c".into(),
+                    format!("model_providers.ohmyworkpanel.base_url={base}"),
+                    "-c".into(),
+                    r#"model_providers.ohmyworkpanel.env_key="OHMYWORKPANEL_MEMBER_API_KEY""#
+                        .into(),
+                    "-c".into(),
+                    r#"model_providers.ohmyworkpanel.wire_api="responses""#.into(),
+                    prompt.into(),
+                ]);
+            }
+        }
+        Some(args)
+    }
+}
+
 fn non_empty(value: Option<String>) -> Option<String> {
     value
         .map(|s| s.trim().to_string())
