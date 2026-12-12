@@ -15,4 +15,5 @@ status: active
 - 首次回归中，[Web 冒烟](../../scripts/ci/web-smoke.mjs)的操作列表回落到 HTML，浏览器在普通队列为空时找不到 Git 失败入口。后端临时库还捕获了只读指令接受额外参数的情况。
 - Windows 本地验证使用临时应用与无远端仓库。临时编译的离线 CLI 只输出固定协议请求，面板通过真实调度器创建本地分支并将结果交回原执行者。重复请求同名分支会失败，用户通过桌面队列选择跳过。未调用外部模型。
 - 限制在群根目录的 CLI 任务。每条原始需求中的每个 Agent 最多发起 5 次。原始 Git 结果单独保存于面板，仅回送给原任务。只读结果最多 16 KiB，历史操作最多展示最近 20 项。写入尚未取得确定快照或结果不明确时不能直接重试。
+- Linux 首次完整门禁中 LLVM 在编译测试时触及进程虚拟地址空间上限。[门禁](../../scripts/test-gate.sh)先编译，再在原上限下运行相同的测试集，保留 Clippy、隔离与数量核对。
 - Push、Merge 及完整工作区范围后续单独验收。此阶段不访问外部 Git 远端。对照 [B20](../reference/business-baseline/03-delivery.md#b20) 和 [B21](../reference/business-baseline/03-delivery.md#b21)。

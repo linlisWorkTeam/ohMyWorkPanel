@@ -58,13 +58,15 @@ echo "==> test-gate: rust clippy"
 cargo clippy --locked --manifest-path "${ROOT}/src-tauri/Cargo.toml" --all-targets --all-features -- -D warnings
 
 echo "==> test-gate: rust lib (no gui features)"
-# Isolate ulimit so it cannot affect this shell after cargo exits.
-bash -c '
-  set -euo pipefail
-  cd "$1/src-tauri"
+# LLVM needs more virtual address space than the test process. Build the
+# identical target first, then keep the original limit for the full suite.
+(
+  cd "${ROOT}/src-tauri"
+  suite=(cargo test --locked --no-default-features --lib)
+  "${suite[@]}" --no-run >&2
   ulimit -v 1800000 2>/dev/null || true
-  cargo test --locked --no-default-features --lib -- --color never
-' bash "${ROOT}" | tee output/ci/rust.log
+  "${suite[@]}" -- --color never
+) | tee output/ci/rust.log
 pnpm exec node scripts/ci/evidence.mjs
 
 echo "==> test-gate: extension host purity"

@@ -16,7 +16,7 @@ status: active
 |---|---|
 | 金字塔 | 单测为主 → 少量集成 → 极少手工/冒烟 |
 | 门禁绑 canary | `deploy-canary.sh` **构建前**强制跑 `scripts/test-gate.sh` |
-| 内存受限 | `CARGO_BUILD_JOBS=1`、门禁内 `NODE_OPTIONS=--max-old-space-size=768`、cargo 子 shell `ulimit -v` ≈1.8GB |
+| 内存受限 | `CARGO_BUILD_JOBS=1`、门禁内 `NODE_OPTIONS=--max-old-space-size=768`、Rust 单测运行阶段子 shell `ulimit -v` ≈1.8GB |
 | 不测真 CLI | Codex/Claude/Cursor 真机调用走尽力 smoke，**不进门禁** |
 | 数据隔离 | 测试只用 tempfile / `data-canary`；永不写 `/AI/ohMyWorkPanel/data` |
 
@@ -292,7 +292,7 @@ cd src-tauri && CARGO_BUILD_JOBS=1 cargo test --no-default-features --lib
 ## 内存与并发
 
 - canary 构建：`CARGO_BUILD_JOBS=1`、`NODE_OPTIONS=--max-old-space-size=1024`（deploy 脚本）
-- `test-gate.sh`：Vitest 用 `max-old-space-size=768`；仅对 **cargo** 子 shell `ulimit -v 1800000`
+- `test-gate.sh`：Vitest 用 `max-old-space-size=768`；Rust 先用同一组参数加 `--no-run` 编译，再在子 shell 下设置 `ulimit -v 1800000` 并运行全部单测。编译器沿用宿主资源限制。该虚拟地址空间上限曾在 [PR #47](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49016123662/job/150766541915) 导致 LLVM 编译测试时内存不足。
 - 禁止在门禁里拉起全量并行大型套件
 
 ## 目录与命名
