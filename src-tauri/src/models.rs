@@ -131,6 +131,8 @@ pub struct GroupState {
     pub members: Vec<Member>,
     pub messages: Vec<Message>,
     pub runs: Vec<TaskRun>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<crate::groups::handoff::Card>,
     /// True when older messages exist beyond the hot window (default 100).
     #[serde(default)]
     pub messages_has_more: bool,
@@ -321,6 +323,8 @@ pub struct ExecutionContext {
     pub root_task: String,
     /// Compact injected-context ledger line (also logged / WS).
     pub context_ledger: String,
+    pub collaboration_instructions: String,
+    pub has_handoff: bool,
 }
 
 // === Project Management ===

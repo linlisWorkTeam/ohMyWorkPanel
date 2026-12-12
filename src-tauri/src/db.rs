@@ -710,6 +710,20 @@ pub fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
 pub fn project_message_for_client(mut message: Message) -> Message {
     let projected = crate::message_content::project_content_for_list(&message.content);
     message.content = projected.content;
+    if message.parent_run_id.is_some()
+        && message.status == "completed"
+        && message.content.contains("!handoff")
+    {
+        let text = crate::message_content::extract_channel_text(&message.content, "final");
+        let visible = crate::groups::handoff::visible_text(&text);
+        if visible != text {
+            message.content = if visible.trim().is_empty() {
+                "已提交交接决定。".to_string()
+            } else {
+                visible
+            };
+        }
+    }
     message.has_thinking = projected.has_thinking;
     message.has_artifact = projected.has_artifact;
     message
@@ -1774,6 +1788,7 @@ pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupSt
         messages_total: total,
         messages: project_messages_for_client(messages),
         runs: get_runs_recent(connection, group_id, HOT_RUN_LIMIT)?,
+        handoffs: crate::groups::handoff::cards(connection, group_id)?,
     })
 }
 
@@ -1956,14 +1971,36 @@ pub fn retry_run(conn: &Connection, run_id: &str) -> AppResult<Option<(String, S
     let Some(run) = run else {
         return Ok(None);
     };
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let new_id = create_task_run(
-        conn,
+        &tx,
         &run.group_id,
         &run.root_message_id,
         &run.agent_member_id,
         run.parent_run_id.as_deref(),
         run.depth,
     )?;
+    // Carry the dispatch type, never lifecycle events or an unrelated handoff.
+    for kind in ["user_dispatch", "delegated", "delegation_summary"] {
+        let payload: Option<String> = tx
+            .query_row(
+                "SELECT payload FROM run_events WHERE run_id=?1 AND kind=?2 ORDER BY rowid LIMIT 1",
+                params![run.id, kind],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(data) = payload {
+            insert_run_event(&tx, &new_id, kind, &data)?;
+        }
+    }
+    insert_run_event(
+        &tx,
+        &new_id,
+        "retry_of",
+        &serde_json::json!({"runId":run.id}).to_string(),
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(Some((new_id, run.group_id)))
 }
 

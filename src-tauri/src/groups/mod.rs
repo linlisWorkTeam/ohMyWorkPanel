@@ -1,7 +1,10 @@
 pub(crate) mod admin;
+pub(crate) mod completion;
 pub(crate) mod conversation;
+pub(crate) mod delegation;
 pub(crate) mod dispatch;
 pub(crate) mod guide;
 pub(crate) mod guide_access;
+pub(crate) mod handoff;
 pub(crate) mod project;
 pub(crate) mod team;

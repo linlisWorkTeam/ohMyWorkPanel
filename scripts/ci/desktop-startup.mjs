@@ -558,6 +558,56 @@ try {
     await sendProject("目标群后续消息", "目标群后续消息");
     assert.equal(projectRequests[start + 6].groupId, destination.group.id);
     assert.equal(projectRequests.length, start + 7);
+
+    // BR-054–060: a handoff is a server projection bound to a message and its sender.
+    const fields = {
+      objective: "梳理需求", completed: "检查了入口", paths: "src/chat/" + "long-path-".repeat(9) + "index.ts",
+      decisions: "保持原协议", verification: "单测通过", openIssues: "无", nextSteps: "验证重启",
+    };
+    const statuses = ["delivered", "declined", "invalid", "missing"];
+    reopenedProject.messages = statuses.map((status, index) => ({
+      id: "source-" + status, groupId: reopenedProject.group.id, senderMemberId: "Codex",
+      content: "交接场景 " + (index + 1), createdAt: index + 1, status: "completed",
+    }));
+    reopenedProject.messages.push({
+      id: "copied", groupId: reopenedProject.group.id, senderMemberId: "owner",
+      content: "!handoff " + JSON.stringify({ target: "Claude Code", ...fields }), createdAt: 5, status: "completed",
+    });
+    reopenedProject.handoffs = statuses.map(status => ({
+      sourceMessageId: "source-" + status, sourceMemberId: "Codex", targetMemberId: "Claude Code",
+      status, fields: status === "delivered" ? fields : null,
+    }));
+    reopenedProject.handoffs.push(
+      { ...reopenedProject.handoffs[0], sourceMessageId: "copied" },
+      { ...reopenedProject.handoffs[0], sourceMessageId: "not-loaded" },
+    );
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    await page.reload();
+    await bubbles.filter({ hasText: "!handoff" }).waitFor();
+    const cards = page.getByRole("group", { name: "交接卡片", exact: true });
+    assert.equal(await cards.count(), 4, "Render only handoffs bound to the source message and sender");
+    const delivered = cards.filter({ hasText: "已交接" });
+    assert.match(await delivered.innerText(), /Codex\s*→\s*Claude Code/);
+    assert.deepEqual(await delivered.locator("dt").allTextContents(),
+      ["目标", "完成工作", "修改路径", "技术决策", "验证结果", "遗留问题", "下一步注意事项"]);
+    assert.deepEqual(await delivered.locator("dd").allTextContents(), Object.values(fields));
+    const summary = delivered.locator("summary");
+    assert.ok(await summary.evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    assert.ok(await delivered.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await summary.click();
+    await delivered.locator("dl").waitFor({ state: "hidden" });
+    await summary.click();
+    await delivered.locator("dl").waitFor();
+    const skipped = cards.filter({ hasText: "未交接" });
+    assert.equal(await skipped.count(), 3);
+    for (const reason of ["发送方判断无需交接", "交接字段不合格", "缺少交接信息"]) {
+      const warning = skipped.filter({ hasText: reason });
+      assert.match(await warning.innerText(), /可继续执行/);
+      assert.equal(await warning.locator("dd").count(), 0);
+    }
+    await sendProject("继续处理", "继续处理");
+    assert.equal(projectRequests.length, start + 8);
+    delete reopenedProject.handoffs;
   }
   reopenedProject = undefined;
 
@@ -566,7 +616,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes and handoff cards in both layouts");
 } finally {
   await browser.close();
 }

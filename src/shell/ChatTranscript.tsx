@@ -2,6 +2,7 @@ import { Fragment, memo, useState, type JSX } from "react";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { MessagePartsBody, TypingIndicator } from "../components/furniture";
 import { PHASE_LABEL, dayLabel, time } from "../components/uiShared";
+import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { hasRenderableContent } from "../chat/messageContent";
 import { MarketingMessage } from "../marketing/MarketingMessage";
@@ -9,6 +10,7 @@ import { parseMarketingMarker } from "../marketing/markers";
 import type { GroupState, Member, TaskRun } from "../types";
 
 export type ChatTranscriptProps = {
+  handoffs?: GroupState["handoffs"];
   messages: GroupState["messages"];
   members: Member[];
   runs: TaskRun[];
@@ -88,6 +90,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
 }
 
 const TranscriptRow = memo(function TranscriptRow({
+  handoffs,
   message,
   members,
   runs,
@@ -242,6 +245,7 @@ const TranscriptRow = memo(function TranscriptRow({
             </button>
           )}
         </div>
+        <MessageHandoffs message={message} members={members} handoffs={handoffs} />
         <div className="wp-time">
           {time(message.createdAt)}
           {quote && <button type="button" className="chat-reply" onClick={() => onQuote?.(quote)}>引用回复</button>}

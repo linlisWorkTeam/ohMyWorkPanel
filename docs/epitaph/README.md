@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [结构化交接与委派汇总](./2026-12-13-structured-agent-handoffs.md)
+
 - 2026-12-12 · [有序派发和对话边界](./2026-12-12-ordered-project-queue.md)
 
 - 2026-12-12 · [项目群目录、团队和管理员](./2026-12-12-project-group-creation.md)

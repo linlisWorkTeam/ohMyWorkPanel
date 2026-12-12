@@ -1570,6 +1570,7 @@ export function App() {
           )}
           {visibleMessages.length > 0 && (
             <ChatTranscript
+              handoffs={current.handoffs}
               messages={visibleMessages}
               members={members}
               runs={current.runs}
