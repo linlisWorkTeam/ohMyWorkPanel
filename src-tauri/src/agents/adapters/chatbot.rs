@@ -176,7 +176,7 @@ pub async fn run_chatbot_controlled(
     token: &Arc<AtomicBool>,
     model: Option<&str>,
     ordinary: bool,
-) -> AppResult<String> {
+) -> AppResult<(String, super::evidence::Evidence)> {
     if token.load(Ordering::SeqCst) {
         return Err("已取消".into());
     }
@@ -236,7 +236,7 @@ pub async fn run_chatbot_controlled(
         if content.is_empty() {
             return Err(format!("chatbot 返回空内容（{url}）"));
         }
-        return Ok(content);
+        return Ok((content, super::evidence::chatbot(&value)));
     }
     Err(format!(
         "chatbot 返回的是网页而非 JSON（已尝试：{}）。API 地址可能填成了网站首页/文档页——应填 OpenAI 兼容端点（形如 https://api.xxx.com/v1，程序自动拼 /chat/completions），Gemini/Claude 原生 API 不适用。收到：{}",

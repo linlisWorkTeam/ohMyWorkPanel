@@ -4,6 +4,7 @@ pub(crate) mod codex;
 pub mod connecter_remote;
 mod cursor;
 mod dsh;
+pub(crate) mod evidence;
 pub mod manifest;
 mod mock;
 pub mod models;
@@ -307,6 +308,7 @@ pub async fn run_streaming<F, Fut>(
     token: &Arc<AtomicBool>,
     auth: &codex::Auth,
     mut on_delta: F,
+    mut on_evidence: impl FnMut(evidence::Evidence) -> AppResult<()>,
 ) -> AppResult<Option<String>>
 where
     F: FnMut(String, String, bool) -> Fut,
@@ -375,6 +377,12 @@ where
     let mut captured_session = None;
     let mut openclaw_got_final = false;
     let mut last_failure_hint = None;
+    let mut collector = evidence::Collector::default();
+    let reported_root = if runner.is_some() {
+        Path::new(runner::SANDBOX_WORKSPACE)
+    } else {
+        workspace
+    };
     let output = process::run(
         &mut command,
         runner.is_none(),
@@ -411,12 +419,14 @@ where
                     openclaw_buf.clear();
                     event
                 } else if let Some(line) = line {
-                    if kind == Some(AdapterKind::Codex) {
-                        if let Some(hint) = codex_failure_hint(&line) {
-                            last_failure_hint = Some(hint);
-                        }
-                    }
-                    spec.parse_event(&line)
+                    parse_stream_event(
+                        &spec,
+                        &line,
+                        reported_root,
+                        &mut collector,
+                        &mut last_failure_hint,
+                        &mut on_evidence,
+                    )?
                 } else {
                     break;
                 };
@@ -527,8 +537,33 @@ fn resolve_adapter_final_text(kind: AdapterKind, stdout: &str, stderr: &str) -> 
     got_final.then_some(final_text)
 }
 
-fn codex_failure_hint(line: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+// Parse built-in JSON once. Usage-only envelopes can have empty display text.
+fn parse_stream_event(
+    spec: &SpawnSpec,
+    line: &str,
+    workspace: &Path,
+    collector: &mut evidence::Collector,
+    last_hint: &mut Option<String>,
+    on_evidence: &mut impl FnMut(evidence::Evidence) -> AppResult<()>,
+) -> AppResult<ParsedEvent> {
+    let Some(kind) = spec.builtin_kind() else {
+        return Ok(spec.parse_event(line));
+    };
+    let Ok(value) = serde_json::from_str(line) else {
+        return Ok(spec.parse_event(line));
+    };
+    if kind == AdapterKind::Codex {
+        if let Some(hint) = codex_failure_hint(&value) {
+            *last_hint = Some(hint);
+        }
+    }
+    if let Some(evidence) = collector.observe(kind, &value, workspace) {
+        on_evidence(evidence)?;
+    }
+    Ok(parse::parse_json_event(value))
+}
+
+fn codex_failure_hint(value: &serde_json::Value) -> Option<String> {
     let ty = value.get("type")?.as_str()?.to_ascii_lowercase();
     if ty != "error" && ty != "turn.failed" {
         return None;

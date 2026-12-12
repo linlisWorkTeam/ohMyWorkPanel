@@ -144,9 +144,13 @@ const provider = createServer(async (req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "application/json" });
+  const report = requests.length === 2 ? "\n!delivery " + JSON.stringify({
+    files: ["src/ci-probe.txt"], diff: "+CI", tests: ["fixture check"], artifacts: ["probe.txt"],
+  }) : "";
   res.end(JSON.stringify(requests.length === 1
     ? { error: { message: "ci-failed-once" } }
-    : { choices: [{ message: { content: "CI retry succeeded" } }] }));
+    : { choices: [{ message: { content: "CI retry succeeded" + report } }],
+        usage: { prompt_tokens: 31, completion_tokens: 9, total_tokens: 40 } }));
 });
 
 async function waitForQueue(token, ready) {
@@ -250,7 +254,26 @@ async function resumeQueue(token, { failure, waiting, jump }) {
   assert.equal(requests.length, 2);
   assert.ok(requests.every((r) => r.path === "/v1/chat/completions" && r.body.model === "deepseek-v4.1-flash"));
   assert.match(requests[1].body.messages.at(-1).content, /verify-ci-retry/);
-  console.log("Queue OK: pause, restart, manual jump, retain failure, retry with instructions, continue");
+  assert.equal(released.messages.find((m) => m.id === attempt.outputMessageId).content, "CI retry succeeded");
+  return { failure, retry };
+}
+
+async function checkDelivery(token, {failure, retry}) {
+  const get = (id) => api("/api/runs/" + id + "/delivery", { token });
+  const delivery = await get(retry);
+  assert.equal(delivery.runId, retry);
+  assert.ok(Number.isSafeInteger(delivery.elapsedMs) && delivery.elapsedMs >= 0);
+  assert.equal(delivery.adapter.tokens, 40);
+  assert.equal(delivery.reported.tokens, null);
+  assert.deepEqual(delivery.adapter.files, []);
+  assert.deepEqual(delivery.reported.files, ["src/ci-probe.txt"]);
+  assert.equal(delivery.reported.diff, "+CI");
+  assert.deepEqual(delivery.reported.tests, ["fixture check"]);
+  assert.deepEqual(delivery.reported.artifacts, ["probe.txt"]);
+  const original = await get(failure);
+  assert.equal(original.adapter.tokens, null);
+  assert.deepEqual(original.reported.files, []);
+  console.log("Delivery OK: provider usage isolated by run and separate from the Agent report");
 }
 
 try {
@@ -302,10 +325,24 @@ try {
   await page.locator(".pv-root #app #content").first().waitFor();
   await page.getByText(/本地模拟 Agent/).first().waitFor();
   await page.getByRole("group", { name: "交接卡片" }).filter({ hasText: "未交接" }).first().waitFor();
-  await resumeQueue(restarted, held);
+  const result = await resumeQueue(restarted, held);
+  console.log("Queue OK: pause, restart, manual jump, retain failure, retry with instructions, continue");
+  await checkDelivery(restarted, result);
+  const reportMessage = page.locator("article.message").filter({ hasText: "CI retry succeeded" });
+  await reportMessage.getByRole("button", {name: "交付结果", exact: true}).click();
+  const reportCard = reportMessage.getByRole("region", {name: "交付结果", exact: true});
+  await reportCard.getByText("src/ci-probe.txt", {exact: true}).waitFor();
+  await reportCard.getByText("40", {exact: true}).waitFor();
+  assert.doesNotMatch(await reportMessage.locator(".bubble").innerText(), /!delivery/);
+  await reportMessage.getByRole("button", {name: "收起交付结果", exact: true}).click();
   await runControls(restarted, held.botId);
   assert.deepEqual(errors, []);
   assert.ok(assets.has("script") && assets.has("stylesheet"));
+  await browser.close();
+  browser = null;
+  await stop();
+  origin = await start(false);
+  await checkDelivery(await login(), result);
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

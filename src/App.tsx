@@ -1291,7 +1291,7 @@ export function App() {
     await refresh(current.group.id);
   };
   const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length) ? (
-    <QueuePanel key={current.group.id} state={current} queue={current.queue} members={members} manager={managesQueue}
+    <QueuePanel key={current.group.id} state={{ ...current, messages: allMessages }} queue={current.queue} members={members} manager={managesQueue}
       viewerId={senderMemberId} onAction={queueAction} />
   ) : null;
   const canChangeRun = (run: TaskRun) => Boolean(current && runRoute(current, run, senderMemberId, managesQueue));

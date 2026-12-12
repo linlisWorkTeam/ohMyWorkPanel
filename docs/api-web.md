@@ -61,6 +61,10 @@
 | GET | `/api/groups/{group_id}/messages/{message_id}/parts/{channel}` |
 | GET | `/api/groups/{group_id}/runs` |
 | GET | `/api/groups/{group_id}/runs/active`（queued/running，重连 resync） |
+| POST | `/api/groups/{group_id}/queue`（失败决策、等待队列及运行控制） |
+| GET | `/api/runs/{run_id}/delivery`（[单次运行的交付结果](reference/run-delivery.md)） |
+| GET | `/api/runs/{run_id}/phases`（执行阶段） |
+| POST | `/api/runs/{run_id}/review`（人工审查） |
 | POST | `/api/runs/{run_id}/cancel` |
 | POST | `/api/runs/{run_id}/retry` |
 | GET | `/api/health`（无鉴权；发布/重连探活） |

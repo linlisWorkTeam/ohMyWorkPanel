@@ -129,6 +129,21 @@ export interface MessageChannelPart {
   text: string;
 }
 
+export interface RunEvidence {
+  files: string[];
+  diff: string | null;
+  tokens: number | null;
+  tests: string[];
+  artifacts: string[];
+}
+
+export interface RunDelivery {
+  runId: string;
+  elapsedMs: number | null;
+  adapter: RunEvidence;
+  reported: RunEvidence;
+}
+
 export interface TaskRun {
   id: string;
   groupId: string;

@@ -3,6 +3,7 @@ import { ContextActionMenu, useLongPress, type ActionItem } from "../components/
 import { MessagePartsBody, TypingIndicator } from "../components/furniture";
 import { PHASE_LABEL, dayLabel, time } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
+import { RunDeliveryButton } from "../chat/RunDelivery";
 import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { hasRenderableContent } from "../chat/messageContent";
@@ -252,6 +253,7 @@ const TranscriptRow = memo(function TranscriptRow({
         </div>
         {!responding && message.parentRunId && <AppendedInstructions entries={appendHistory?.[message.parentRunId]} />}
         <MessageHandoffs message={message} members={members} handoffs={handoffs} />
+        {run && <RunDeliveryButton run={run} />}
         <div className="wp-time">
           {time(message.createdAt)}
           {quote && <button type="button" className="chat-reply" onClick={() => onQuote?.(quote)}>引用回复</button>}

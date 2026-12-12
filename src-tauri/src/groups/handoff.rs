@@ -68,8 +68,9 @@ pub(super) fn command_lines<'a>(
 pub(crate) fn visible_text(text: &str) -> String {
     let mut visible = String::new();
     let mut last_was_command = false;
-    for (raw, command) in command_lines(text, "!handoff ") {
-        last_was_command = command.is_some();
+    for (raw, command) in command_lines(text, "!") {
+        last_was_command = command
+            .is_some_and(|line| line.starts_with("handoff ") || line.starts_with("delivery "));
         if !last_was_command {
             visible.push_str(raw);
         }

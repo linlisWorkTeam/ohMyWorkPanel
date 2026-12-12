@@ -61,6 +61,7 @@ export const api = {
     invoke<ContentCampaign>("approve_marketing_campaign", { campaignId, input: { actorMemberId } }),
   exportMarketingCampaign: (campaignId: string) =>
     invoke<CampaignExport>("export_marketing_campaign", { campaignId }),
+  getRunDelivery: (runId: string) => invoke<import("./types").RunDelivery>("get_run_delivery", { runId }),
   queueAction: (input: QueueAction) => invoke<string | null>("queue_action", { input }),
   cancelRun: (runId: string) => invoke<void>("cancel_run", { runId }),
   retryRun: (runId: string) => invoke<string>("retry_run", { runId }),

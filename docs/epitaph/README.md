@@ -8,6 +8,7 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [单次交付证据](./2026-12-13-run-delivery-evidence.md)
 - 2026-12-13 · [运行中干预与中断恢复](./2026-12-13-project-run-controls.md)
 - 2026-12-13 · [失败待决和项目队列](./2026-12-13-project-queue-decisions.md)
 - 2026-12-13 · [结构化交接与委派汇总](./2026-12-13-structured-agent-handoffs.md)

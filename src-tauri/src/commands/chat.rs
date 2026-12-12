@@ -274,6 +274,18 @@ pub async fn get_message_feedback(
     Ok(build_feedback(res))
 }
 
+/// Only a visible task may expose a delivery card on the local desktop.
+#[tauri::command]
+pub async fn get_run_delivery(
+    run_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<crate::groups::delivery::Delivery> {
+    let conn = open_db(&state.db_path)?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    guide_access::require_run_visible(&tx, &run_id)?;
+    crate::groups::delivery::get(&tx, &run_id)
+}
+
 /// 读取 run 的阶段轨迹（时间线，P2 run 轨迹视图）。
 #[tauri::command]
 pub async fn get_run_phases(

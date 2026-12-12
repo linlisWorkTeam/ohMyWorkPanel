@@ -267,6 +267,9 @@ export const api = {
   exportMarketingCampaign: (campaignId: string) =>
     apiFetch<CampaignExport>(`/api/marketing/campaigns/${encodeURIComponent(campaignId)}/export`),
 
+  getRunDelivery: (runId: string) =>
+    apiFetch<import("./types").RunDelivery>(`/api/runs/${encodeURIComponent(runId)}/delivery`, { method: "GET" }),
+
   queueAction: (input: QueueAction) =>
     apiFetch<string | null>(`/api/groups/${encodeURIComponent(input.groupId)}/queue`, {
       method: "POST",

@@ -1035,7 +1035,7 @@ async fn run_agent(
         // Live short replies: tighter completion budget (TTS < 50 汉字).
         // Non-live: allow longer narrative (e.g. TRPG scene openers).
         let max_tokens = if live_block.is_empty() { 1024 } else { 128 };
-        let text = chatbot::run_chatbot_controlled(
+        let (text, evidence) = chatbot::run_chatbot_controlled(
             adapter_name,
             api_url.as_deref(),
             &api_key,
@@ -1062,6 +1062,10 @@ async fn run_agent(
             );
             e
         })?;
+        if token.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        crate::groups::delivery::record(&conn, &context.run, &evidence)?;
         emit_phase(state, &context.group.id, &context.run.id, "streaming");
         append_delta(state, &context.run, "final", &text, false)?;
         return Ok(());
@@ -1186,6 +1190,12 @@ async fn run_agent(
         &context.run.id,
         "awaiting_first_token",
     );
+    let on_evidence = |evidence: adapters::evidence::Evidence| {
+        if token.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        crate::groups::delivery::record(&open_db(&state.db_path)?, &context.run, &evidence)
+    };
     let result = adapters::run_streaming(
         spec.clone(),
         &executable,
@@ -1198,6 +1208,7 @@ async fn run_agent(
         token,
         &auth,
         make_on_delta(),
+        on_evidence,
     )
     .await;
 
@@ -1225,6 +1236,7 @@ async fn run_agent(
                 token,
                 &auth,
                 make_on_delta(),
+                on_evidence,
             )
             .await?
         }
@@ -1400,7 +1412,8 @@ async fn build_chatbot_rolling_window(
         )
         .await
         {
-            Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
+            // Context folding is a separate request, not the answer's reported usage.
+            Ok((s, _)) if !s.trim().is_empty() => s.trim().to_string(),
             _ => extractive_fold_summary(&summary_text, &folded, 600),
         };
         if token.load(Ordering::SeqCst) {

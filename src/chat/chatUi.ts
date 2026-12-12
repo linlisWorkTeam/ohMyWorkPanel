@@ -58,12 +58,36 @@ export function displayReply(content: string, authorOf: (messageId: string) => s
   });
 }
 
+// Streamed deltas can reach the view before server-side final projection.
+// Suppress protocol lines only. The delivery card always loads its data by run ID.
+function hideDeliveryLines(text: string) {
+  let fence = "";
+  return text.split("\n").filter(line => {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)\r?$/);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+    }
+    return fence || !/^ {0,3}!delivery(?: |\r?$)/.test(line);
+  }).join("\n");
+}
+
+function visibleRunContent(message: Message) {
+  if (!message.parentRunId || !message.content.includes("!delivery")) return message.content;
+  const doc = parseMessageContent(message.content);
+  if (!doc) return hideDeliveryLines(message.content);
+  for (const part of doc.parts) {
+    if (part.channel === "final") part.text = hideDeliveryLines(part.text);
+  }
+  return JSON.stringify(doc);
+}
+
 export function messagesForDisplay(messages: Message[], members: Member[]): Message[] {
-  if (!messages.some(m => m.content.startsWith("[引用消息 "))) return messages;
+  if (!messages.some(m => m.content.startsWith("[引用消息 ") || (m.parentRunId && m.content.includes("!delivery")))) return messages;
   const names = new Map(members.map(m => [m.id, m.displayName]));
   const authors = new Map(messages.map(m => [m.id, names.get(m.senderMemberId)]));
   return messages.map(message => {
-    const content = displayReply(message.content, id => authors.get(id));
+    const content = displayReply(visibleRunContent(message), id => authors.get(id));
     return content === message.content ? message : { ...message, content };
   });
 }
