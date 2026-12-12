@@ -18,7 +18,20 @@ status: active
 | 不测真 CLI | Codex/Claude/Cursor 真机调用走尽力 smoke，**不进门禁** |
 | 数据隔离 | 测试只用 tempfile / `data-canary`；永不写 `/AI/ohMyWorkPanel/data` |
 
-## 当前基线（2026-08-05 复核）
+## 当前验收（2026-12-12）
+
+[CI 与构建产出件](ci-build.md) 记录触发条件和交付边界。实际用例数以每次运行的 `output/ci/suite.json` 为准。Linux 与 Windows 的条件编译会影响用例总数。
+
+| 范围 | 阻断条件 |
+|---|---|
+| 每次门禁 | Harness 自测、脚本语法、归档故障注入、颜色、lint、双构建、Vitest、fmt、Clippy、Rust lib、扩展检查失败，或测试集为空 |
+| Linux 专项 | 工作区挂载、Web 文件边界、root 降权与默认断网中任一测试缺失、未执行或失败 |
+| 业务 | Rust 临时库验证同一 Agent 串行及重启后已取消任务不会再次执行。解包后用随机管理员密码验证匿名拒绝、旧密码拒绝、登录、Mock 消息与回复、重启持久化、Chromium 工作台显示 |
+| 交付 | 两次 Linux 归档摘要不符、解压内容错误、Windows 安装包为空或清单校验失败 |
+
+以下历史盘点保留原日期和当时结论。当前门禁范围以上表及 [test-gate.sh](../scripts/test-gate.sh) 为准。
+
+## 历史基线（2026-08-05 复核）
 
 | 层 | 工具 | 现状（门禁实测） |
 |---|---|---|
@@ -28,7 +41,7 @@ status: active
 | E2E | 规划中 | Playwright 对 canary（Phase 3）；本机偶发手工用 headless shell，**未进门禁** |
 | 适配器 smoke | `scripts/smoke-adapters.ps1` | 尽力、不阻塞交付 |
 | 发布脚本 | canary announce / promote 门禁 | 行为靠脚本+清单；无自动化契约测 |
-| CI | 无 GitHub Actions | 门禁在本机 canary 部署路径 |
+| CI | 当时仅本机 canary 门禁 | 现已由 GitHub Actions 补充 |
 | 产品内 Ops | 项目视图「质量与发布」 | `POST /api/ops/test-gate` / `deploy-canary`；Promote 不进 UI |
 
 ### 前端 Vitest 清单（门禁）
@@ -66,7 +79,7 @@ status: active
 
 **结论（Rust 用例）**：现有断言未与当前行为冲突；缺口主要在「新能力无测」，不是「旧测撒谎」。
 
-## 测试金字塔
+## 测试金字塔（历史规划）
 
 ```text
         ┌─────────────┐
@@ -121,7 +134,7 @@ deploy-canary.sh
 |---|---|
 | 入口 | [`scripts/test-gate.sh`](../scripts/test-gate.sh) |
 | 调用点 | [`scripts/deploy-canary.sh`](../scripts/deploy-canary.sh) 构建之前 |
-| 跳过 | 仅破窗：`OHMYWORKPANEL_SKIP_TEST_GATE=1`（日常禁止） |
+| 跳过 | 门禁没有环境变量跳过入口 |
 | `BUILD=skip` | **仍跑门禁** |
 | 本地等价 | `pnpm run test:gate` |
 
@@ -154,7 +167,7 @@ cd src-tauri && CARGO_BUILD_JOBS=1 cargo test --no-default-features --lib
 | 策略本文 | `docs/testing-strategy.md` |
 | 门禁脚本 | `scripts/test-gate.sh` |
 
-## 分期路线
+## 分期路线（历史规划）
 
 | 阶段 | 内容 | 完成定义 |
 |---|---|---|
@@ -162,7 +175,7 @@ cd src-tauri && CARGO_BUILD_JOBS=1 cargo test --no-default-features --lib
 | **Phase 2** | Web API 集成、mock 全链路、`/` workspace 拒跑、session 契约、health/metrics 路由 | 关键路径有集成断言 |
 | **Phase 3** | 可选 Playwright canary E2E（登录白屏/#310、releasing 30s 静默） | UI 回归可自动捕 |
 
-## 下次补测建议（按性价比）
+## 早期补测建议（历史规划）
 
 1. **高**：`metrics::PERF_SAMPLE_SECS == 20` 常量锁；`ChatEvent` emit 带 `seq` 的纯函数/单测。  
 2. **高**：Phase 2 最小集成：`GET /api/health`（无鉴权）+ `GET /api/metrics/latest`（鉴权）。  

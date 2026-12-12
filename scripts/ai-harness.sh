@@ -49,26 +49,25 @@ check_tracked_hygiene() {
   backups="$(git ls-files '*.bak' '*.bak.*' '*.old' '*_final' '*_final.*')"
   [[ -z "${backups}" ]] || fail "tracked backup files are forbidden: ${backups//$'\n'/, }"
 
-  local diff_base=""
-  if [[ -n "${AI_HARNESS_BASE_REF:-}" ]] && git rev-parse --verify "${AI_HARNESS_BASE_REF}^{commit}" >/dev/null 2>&1; then
-    diff_base="${AI_HARNESS_BASE_REF}"
+  local diff_base added
+  if [[ -n "${AI_HARNESS_BASE_REF:-}" ]]; then
+    diff_base="$(git rev-parse --verify --end-of-options "${AI_HARNESS_BASE_REF}^{tree}")" \
+      || fail "cannot resolve explicit change base"
   elif git rev-parse --verify origin/main^{commit} >/dev/null 2>&1; then
-    diff_base="origin/main"
+    diff_base=origin/main
   elif git rev-parse --verify HEAD^ >/dev/null 2>&1; then
-    diff_base="HEAD^"
+    diff_base=HEAD^
+  else
+    diff_base=HEAD
   fi
 
-  added_markers="$({
-    if [[ -n "${diff_base}" ]]; then
-      # Compare the base directly to the current worktree so a follow-up removal
-      # cancels an earlier committed addition instead of reporting stale lines.
-      git diff --unified=0 "${diff_base}" -- src src-tauri/src
-    else
-      git diff --unified=0 HEAD -- src src-tauri/src
-    fi
-  } | grep '^+' | grep -v '^+++' \
-    | grep -E '(^|[^A-Za-z0-9_])(TODO|FIXME)([^A-Za-z0-9_]|$)' \
-    | grep -vE '(issue|spec|docs/|根据项目实际补充)' || true)"
+  added="$(git diff --no-ext-diff --unified=0 "$diff_base" -- src src-tauri/src)" \
+    || fail "cannot inspect source changes"
+  added_markers="$(printf '%s\n' "$added" | awk '
+    /^\+/ && !/^\+\+\+ / &&
+    /(^|[^A-Za-z0-9_])(TODO|FIXME)([^A-Za-z0-9_]|$)/ &&
+    !/(issue|spec|docs\/|根据项目实际补充)/ { print }
+  ')"
   if [[ -n "${added_markers}" ]]; then
     fail "source TODO/FIXME comments must reference an issue, spec, or documentation:\n${added_markers}"
   fi
@@ -107,9 +106,12 @@ run_fast_checks() {
   check_root_files
   check_tracked_hygiene
   check_docs_links
-  bash -n scripts/*.sh
   local script
-  for script in scripts/*.mjs scripts/*.cjs; do
+  shopt -s globstar nullglob
+  for script in scripts/**/*.sh packaging/**/*.sh; do
+    bash -n "$script"
+  done
+  for script in scripts/**/*.mjs scripts/**/*.cjs; do
     [[ -e "${script}" ]] || continue
     node --check "${script}"
   done

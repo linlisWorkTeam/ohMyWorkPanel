@@ -1556,6 +1556,26 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_task_stays_cancelled_after_restart() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        {
+            let conn = open_db(file.path()).unwrap();
+            crate::db::cancel_run(&conn, "r-b").unwrap().unwrap();
+        }
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        let status: String = conn
+            .query_row("SELECT status FROM task_runs WHERE id='r-b'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(status, "cancelled");
+        let starts = plan_queued_starts(&conn, "g", 3).unwrap();
+        assert!(starts.iter().all(|(id, _)| id != "r-b"));
+    }
+
+    #[test]
     fn available_zero_starts_nothing() {
         let file = tempfile::NamedTempFile::new().unwrap();
         seed_group(file.path());

@@ -127,6 +127,14 @@ impl AdapterKind {
     /// Resolve the executable to launch. Configured path wins; otherwise prefer the first
     /// candidate found on PATH, else the preferred default name (for detect/spawn errors).
     pub fn resolve_executable(self, configured: Option<&str>) -> Result<String, String> {
+        self.resolve_with(configured, find_executable_on_path)
+    }
+
+    fn resolve_with(
+        self,
+        configured: Option<&str>,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<String, String> {
         // Gateway URLs are not spawnable binaries (common OpenClaw misconfig).
         if let Some(path) = configured
             .map(str::trim)
@@ -140,14 +148,8 @@ impl AdapterKind {
             return Err("此适配器暂未提供运行器。".into());
         }
         for name in candidates {
-            if let Some(full_path) = find_executable_path(name) {
-                return Ok(full_path);
-            }
-            #[cfg(windows)]
-            {
-                if let Some(npm_path) = find_in_npm(name) {
-                    return Ok(npm_path);
-                }
+            if let Some(path) = lookup(name) {
+                return Ok(path);
             }
         }
         Ok(self
@@ -783,15 +785,8 @@ mod tests {
 
     #[test]
     fn resolve_falls_back_to_preferred_name_when_missing() {
-        // Use a unique fake PATH so neither candidate is found.
-        let original = std::env::var_os("PATH");
-        std::env::set_var("PATH", "");
-        let resolved = AdapterKind::Cursor.resolve_executable(None).unwrap();
+        let resolved = AdapterKind::Cursor.resolve_with(None, |_| None).unwrap();
         assert_eq!(resolved, "agent");
-        match original {
-            Some(value) => std::env::set_var("PATH", value),
-            None => std::env::remove_var("PATH"),
-        }
     }
 
     #[test]

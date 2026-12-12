@@ -181,6 +181,17 @@ status: active
 | 安全与恢复 | 独立加密 bearer、幂等 dispatch、取消、重启恢复、`writeBack=false` | schema v6 兼容迁移（含已占用 v5 的部署谱系）+ 全量门禁 ✅ |
 | 发版 | WorkPanel 与 Connecter Host 仅部署 ECS `:8081` canary | PR #18 + ECS API 端到端验收 ✅；桌面 UI 直调与生产 promote 未执行 |
 
+### 轨道 E — 确定性 CI（进行中）
+
+| 阶段 | 验收 |
+|---|---|
+| 1 门禁 | 变更基线固定，脚本错误、专项测试缺失和打包失败均阻断 |
+| 2 环境 | 固定工具链与依赖，隔离临时目录及进程环境，冷暖缓存复测 |
+| 3 业务 | 临时数据库中验证鉴权、工作区、Mock 消息、调度和登录后主壳 |
+| 4 产物 | 独立构建、归档校验、解包冒烟，保留机器可读证据 |
+
+实施与边界见 [CI 与构建产出件](ci-build.md)。不改变灰度和生产审批流程。
+
 ### 安全加固 — Web 管理员引导与 CLI Runner 隔离（轨道 B）
 
 修复启动重置管理员凭据，按群授权工作区并使用非 root Runner。验收范围为隔离环境和 PR CI。详见 [Web Runner 与账户引导](how-to/web-runner-isolation.md)。
