@@ -1,12 +1,16 @@
 //! ohMyWorkPanel V1.3.0 workflow: versions / roadmap / waves / ask helpers.
 
+pub(crate) mod acceptance;
 pub(crate) mod access;
 pub(crate) mod approval;
 pub(crate) mod ask;
 pub(crate) mod git_access;
 pub(crate) mod git_binding;
+pub(crate) mod precheck;
+pub(crate) mod report;
 pub(crate) mod suggestions;
 pub(crate) mod versions;
+pub(crate) mod wave;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -106,6 +110,8 @@ pub struct VersionBoard {
     pub next_suggestion: Option<suggestions::Suggestion>,
     pub versions: Vec<ProjectVersion>,
     pub waves: Vec<Wave>,
+    pub wave_progress: Vec<wave::WaveProgress>,
+    pub acceptance: Vec<acceptance::Acceptance>,
     pub asking_version_id: Option<String>,
     pub clarification: Option<ask::Clarification>,
     pub admin_member_id: Option<String>,
@@ -272,6 +278,8 @@ pub(crate) fn board_with_git(
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let versions = list_versions(&tx, &group.id)?;
     let waves = list_waves_for_group(&tx, &group.id)?;
+    let wave_progress = wave::progress(&tx, &waves)?;
+    let acceptance = acceptance::board(&tx, &versions)?;
     let mut conflict_version_ids = versions::candidates(&tx, &group.id)?;
     let active_version_id = if conflict_version_ids.len() == 1 {
         conflict_version_ids.pop()
@@ -299,6 +307,8 @@ pub(crate) fn board_with_git(
         next_suggestion,
         versions,
         waves,
+        wave_progress,
+        acceptance,
         asking_version_id: asking,
         clarification,
         admin_member_id: group.admin_member_id.clone(),
@@ -615,44 +625,17 @@ pub fn approve_waves(
     })
 }
 
-/// Default wave titles from roadmap one-liner / what (S3 helper when agent hasn't proposed).
-pub fn default_waves_from_roadmap(v: &ProjectVersion) -> Vec<ApproveWaveItem> {
-    let base = if !v.one_liner.trim().is_empty() {
-        v.one_liner.trim().to_string()
-    } else if !v.what.trim().is_empty() {
-        v.what.lines().next().unwrap_or("迭代").trim().to_string()
-    } else {
-        "核心能力".into()
-    };
-    vec![
-        ApproveWaveItem {
-            title: format!("Wave1 · 澄清与设计（{base}）"),
-        },
-        ApproveWaveItem {
-            title: format!("Wave2 · 实现与验收（{base}）"),
-        },
-    ]
-}
-
-pub const WAVE_PHASES: &[&str] = &[
-    "assign", "clarify", "design", "develop", "verify", "summary",
-];
-
-pub fn phase_label(phase: &str) -> String {
-    match phase {
-        "assign" => "原始需求分配".into(),
-        "clarify" => "需求澄清".into(),
-        "design" => "需求设计".into(),
-        "develop" => "迭代开发".into(),
-        "verify" => "测试灰度验收".into(),
-        "summary" => "总结".into(),
-        other => other.to_string(),
-    }
+/// Planning starts only when the user explicitly starts execution.
+fn default_waves_from_roadmap(_v: &ProjectVersion) -> Vec<ApproveWaveItem> {
+    vec![ApproveWaveItem {
+        title: wave::placeholder(1),
+    }]
 }
 
 pub fn play_wave(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
     versions::write(conn, |conn| {
         let w = versions::require_wave(conn, wave_id)?;
+        wave::require_first(conn, &w)?;
         if list_waves(conn, &w.version_id)?
             .iter()
             .any(|wave| wave.play_state == "playing")
@@ -685,44 +668,11 @@ pub fn pause_wave(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
     })
 }
 
+/// Retain the IPC for older clients. Only a reviewed administrator result
+/// can move a Wave to the next stage.
 pub fn advance_wave_phase(conn: &Connection, wave_id: &str) -> AppResult<Wave> {
-    versions::write(conn, |conn| {
-        let w = versions::require_wave(conn, wave_id)?;
-        if w.status != "running" || w.play_state != "playing" {
-            return Err("请先启动此 Wave，再推进阶段。".into());
-        }
-        let idx = WAVE_PHASES.iter().position(|p| *p == w.phase).unwrap_or(0);
-        if idx + 1 >= WAVE_PHASES.len() {
-            conn.execute(
-                "UPDATE waves SET status='done', play_state='paused', phase='summary', updated_at=?1 WHERE id=?2",
-                params![now(), wave_id],
-            )
-            .map_err(|e| e.to_string())?;
-            // if all waves done → awaiting_release
-            let pending: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM waves WHERE version_id=?1 AND status!='done' AND status!='skipped'",
-                    params![w.version_id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if pending == 0 {
-                conn.execute(
-                    "UPDATE project_versions SET status='awaiting_release', updated_at=?1 WHERE id=?2",
-                    params![now(), w.version_id],
-                )
-                .map_err(|e| e.to_string())?;
-            }
-        } else {
-            let next = WAVE_PHASES[idx + 1];
-            conn.execute(
-                "UPDATE waves SET phase=?1, updated_at=?2 WHERE id=?3",
-                params![next, now(), wave_id],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        get_wave(conn, wave_id)
-    })
+    versions::require_wave(conn, wave_id)?;
+    Err("请等待本轮任务完成并由管理员验收，不支持手动跳过阶段。".into())
 }
 
 pub fn play_version_roadmap(conn: &Connection, version_id: &str) -> AppResult<Option<Wave>> {
@@ -733,16 +683,8 @@ pub fn play_version_roadmap(conn: &Connection, version_id: &str) -> AppResult<Op
         let next = waves
             .into_iter()
             .find(|w| w.status != "done" && w.status != "skipped");
-        if let Some(w) = next {
-            Ok(Some(play_wave(conn, &w.id)?))
-        } else {
-            conn.execute(
-                "UPDATE project_versions SET status='awaiting_release', updated_at=?1 WHERE id=?2",
-                params![now(), version_id],
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(None)
-        }
+        let wave = next.ok_or("当前版本没有待执行的 Wave。")?;
+        play_wave(conn, &wave.id).map(Some)
     })
 }
 
@@ -773,7 +715,7 @@ pub fn mark_released(
         if version.status != "awaiting_release" {
             return Err("只有待发布的当前版本才能手动发布。".into());
         }
-        crate::groups::version_binding::ensure_settled(conn, version_id)?;
+        acceptance::require_approved(conn, &version)?;
         git_access::discard(conn, version_id)?;
         if git_tag.is_some()
             && git_binding::bindings(conn, &version.group_id)?.contains_key(version_id)
@@ -857,26 +799,6 @@ pub fn build_ask_kickoff_prompt(v: &ProjectVersion) -> String {
         "请帮我澄清版本 {} 的需求。信息不足时，每次只问一个问题。信息充分后请提出路线图初稿，等我审核。不要开始执行或委派任务。\n\
          一句话目标 {}\n范围 {}\n负责人 {}\n实施方案 {}",
         v.name, v.one_liner, v.what, v.who, v.how
-    )
-}
-
-pub fn build_wave_kickoff_prompt(v: &ProjectVersion, w: &Wave) -> String {
-    format!(
-        "【Wave 执行 · {} / {} · 阶段：{}】\n\
-         请按序执行：原始需求分配 → 需求澄清 → 需求设计 → 迭代开发 → 测试灰度验收 → 总结。\n\
-         当前阶段：{}（{}）\n\
-         版本 Roadmap：What={} | Who={} | How={}\n\
-         有 Codex 时开发阶段可用 Codex；否则用可用 Agent。完成后在版本页推进阶段或继续下一 Wave。\n\
-         播放状态：{}。若用户暂停请停止开新任务。",
-        v.name,
-        w.title,
-        w.phase,
-        phase_label(&w.phase),
-        w.phase,
-        v.what,
-        v.who,
-        v.how,
-        w.play_state
     )
 }
 
@@ -1083,7 +1005,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(waves.len(), 2);
+        assert_eq!(waves.len(), 1);
         let w = play_wave(&conn, &waves[0].id).unwrap();
         assert_eq!(w.play_state, "playing");
         pause_wave(&conn, &w.id).unwrap();

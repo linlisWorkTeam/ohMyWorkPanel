@@ -136,7 +136,7 @@ const provider = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   requests.push({ path: req.url, body: JSON.parse(body) });
   const latest = requests.at(-1).body.messages.at(-1).content;
-  const name = ["ci-wait-append", "ci-wait-pause", "ci-wait-stop"].find((key) => latest.includes(key) && !seen.has(key));
+  const name = ["ci-wait-append", "ci-wait-pause", "ci-wait-stop", "ci-wait-wave"].find((key) => latest.includes(key) && !seen.has(key));
   if (name) {
     seen.add(name);
     blocked = { name, response: res, reply: (content) => {
@@ -428,6 +428,25 @@ async function checkRework(token, executor) {
   assert.equal(saved.runs.find((r) => r.id === undecided).status, "changes_requested");
   assert.deepEqual(saved.reworks[chain[3].id], item);
   console.log("Rework OK: independent review, administrator decision, linked correction, re-review and manual fallback");
+  return reviewer;
+}
+
+function passPrecheck() {
+  return 'ci-version-reviewed\n!precheck {"decision":"pass","reason":"ci-ready","issues":[],"risks":["ci-only"]}';
+}
+
+async function waitForAcceptance(board, id, previous) {
+  const deadline = performance.now() + 30000;
+  while (performance.now() < deadline) {
+    const item = (await board()).acceptance.find((r) => r.versionId === id);
+    if (item && item.reportId !== previous && item.status !== "checking") {
+      assert.equal(item.status, "pending", item.reason);
+      assert.deepEqual(item.risks, ["ci-only"]);
+      return item;
+    }
+    await delay(100);
+  }
+  throw Error("Timed out waiting for the administrator’s precheck");
 }
 
 async function checkProjectVersions(executor) {
@@ -473,7 +492,8 @@ async function checkProjectVersions(executor) {
   await api(endpoint + "/" + first.id + "/ask", { token, status: 403, body: { senderMemberId: executor } });
   assert.equal((await board()).versions[0].status, "planning");
 
-  // Model a project that has already passed acceptance. The acceptance transition belongs to B18.
+  // Previous versions could be waiting for release without an acceptance
+  // report. Such a database must now pass the same two decisions.
   await stop();
   const db = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
   try {
@@ -484,6 +504,20 @@ async function checkProjectVersions(executor) {
   }
   origin = await start(false);
   token = await login();
+  await release(400);
+  const accept = (body, status = 200) => api(endpoint + "/" + first.id + "/acceptance",
+    { token, status, body: { senderMemberId: "ci-owner", ...body } });
+  await accept({ action: "recheck", senderMemberId: executor }, 403);
+  await accept({ action: "approve", reportId: "forged" }, 400);
+  repliesForReview.push(passPrecheck());
+  await accept({ action: "recheck" });
+  const { reportId } = await waitForAcceptance(board, first.id);
+  await release(400);
+  const approved = await accept({ action: "approve", reportId });
+  assert.equal(approved.status, "approved");
+  assert.equal((await board()).versions[0].status, "awaiting_release");
+  const total = (await api(group, { token })).runs.length;
+  assert.ok(total > before.runs.length);
   assert.equal((await release(200)).status, "released");
   await release(400);
   await stop();
@@ -497,7 +531,7 @@ async function checkProjectVersions(executor) {
   await api("/api/messages", { token, status: 400, body });
   const blocked = await api(group, { token });
   assert.ok(!blocked.messages.some((message) => message.content === body.content));
-  assert.equal(blocked.runs.length, before.runs.length);
+  assert.equal(blocked.runs.length, total);
   assert.equal(requests.length, count);
 
   assert.deepEqual(empty.nextSuggestion, suggestion);
@@ -517,7 +551,7 @@ async function checkProjectVersions(executor) {
   console.log("Versions OK: one initial version, inherited review history, release lock, restart, explicit suggestion adoption and Git scope");
 }
 
-async function checkClarification() {
+async function checkClarification(executor, reviewer) {
   const groupId = "ci-project";
   const group = "/api/groups/" + groupId;
   const senderMemberId = "ci-owner";
@@ -581,10 +615,113 @@ async function checkClarification() {
   assert.equal(modified.status, "ready");
   assert.equal((await loadBoard()).waves.find((w) => w.versionId === version).id, approved.waves[0].id);
   assert.equal(requests.length, count + 3);
+  const plan = (title, tasks) => title + "\n!wave-plan " + JSON.stringify({ title, tasks });
+  const verify = (decision, reason) => reason + "\n!wave-check " + JSON.stringify({ decision, reason });
+  const wait = (ready) => waitForQueue(token, ready, group);
+  const waveId = approved.waves[0].id;
+  const firstPlan = plan("ci-wave-one", [
+    { memberId: reviewer, instruction: "ci-wait-wave" },
+    { memberId: executor, instruction: "ci-second-task" },
+  ]);
+  repliesForReview.push(firstPlan);
   const { runId } = await play(200);
-  const done = await waitForQueue(token, ({ runs }) => runs.some((r) => r.id === runId && r.status === "completed"), group);
-  assert.equal(done.versionBindings[runId], version);
-  assert.ok(JSON.stringify(requests.at(-1).body.messages).includes("ci-later-change"));
+  const running = await wait(({ queue, runs }) => {
+    const planRun = runs.find((r) => r.id === runId);
+    if (planRun && (planRun.status === "failed" || (planRun.status === "completed" && !queue.running && !queue.waiting.length))) {
+      throw Error("Wave did not start first assignment: " + JSON.stringify({ status: planRun.status,
+        error: planRun.errorMessage, pending: queue.pending.length, requests: requests.length - count }));
+    }
+    return queue.running && blocked?.name === "ci-wait-wave";
+  }).catch(async (error) => {
+    const progress = (await loadBoard()).waveProgress?.find((p) => p.waveId === waveId);
+    throw new Error("Wave planning stopped: " + (progress?.reason || "unknown reason"), { cause: error });
+  });
+  const task = running.queue.running.runId;
+  assert.equal(running.versionBindings[runId], version);
+  assert.equal(running.versionBindings[task], version);
+  assert.equal(requests.length, count + 5);
+  assert.ok(JSON.stringify(requests[count + 3].body.messages).includes("ci-later-change"));
+  await play(400);
+  await api("/api/waves/" + waveId + "/advance", { token, status: 400, body: {} });
+  await api(endpoint + "/pause", { token, body: {} });
+  blocked.reply("ci-first-evidence");
+  await wait(({ runs }) => runs.some((r) => r.id === task && r.status === "completed"));
+  const paused = await loadBoard();
+  assert.equal(paused.waves.find((w) => w.id === waveId).playState, "paused");
+  assert.equal(requests.length, count + 5);
+  await stop();
+  origin = await start(false);
+  token = await login();
+  assert.deepEqual((await loadBoard()).waveProgress, paused.waveProgress);
+  await save(200, { how: "ci-updated-during-wave" });
+  repliesForReview.push("ci-second-evidence", "APPROVED", verify("next", "ci-first-accepted"),
+    plan("ci-wave-two", [{ memberId: reviewer, instruction: "ci-last-task" }]),
+    'ci-last-evidence\n!delivery {"files":["ci-offline.txt"],"tests":["ci-windows"]}', verify("complete", "ci-final-accepted"), passPrecheck());
+  await play(200);
+  const end = await wait(({ runs, queue }) => requests.length === count + 12 && !queue.running && !queue.waiting.length &&
+    runs.filter((r) => r.status === "completed").length > 5);
+  assert.equal(repliesForReview.length, 0);
+  const wavePrompt = (i) => JSON.stringify(requests[count + i].body.messages);
+  assert.ok(wavePrompt(5).includes("ci-second-task"));
+  assert.ok(!wavePrompt(5).includes("ci-first-evidence"), "independent workers must not inherit each other’s results");
+  assert.ok(wavePrompt(6).includes("ci-second-evidence"));
+  assert.ok(wavePrompt(7).includes("ci-first-evidence") && wavePrompt(7).includes("ci-second-evidence"));
+  assert.ok(wavePrompt(8).includes("ci-updated-during-wave"));
+  assert.ok(wavePrompt(9).includes("ci-last-task"));
+  assert.ok(wavePrompt(10).includes("ci-last-evidence"));
+  const done = await loadBoard();
+  assert.equal(done.versions.find((v) => v.id === version).status, "awaiting_acceptance");
+  assert.deepEqual(done.waves.filter((w) => w.versionId === version).map((w) => w.status), ["done", "done"]);
+  const records = done.waveProgress.flatMap((p) => p.tasks);
+  assert.deepEqual(records.map((r) => r.memberId), [reviewer, executor, reviewer]);
+  assert.equal(records[0].runId, task);
+  for (const item of records) {
+    assert.equal(end.versionBindings[item.runId], version);
+    assert.equal(item.status, "completed");
+  }
+  assert.ok(!end.messages.some((msg) => /!wave-(plan|check)/.test(msg.content)));
+  await play(400);
+  await api(endpoint + "/release", { token, status: 400, body: {} });
+  const decide = (action, reportId, status = 200, reason) => api(endpoint + "/acceptance", {
+    token, status, body: { action, reportId, senderMemberId, reason },
+  });
+  const release = (status) => api(endpoint + "/release", { token, status, body: {} });
+  const pending = await waitForAcceptance(loadBoard, version);
+  assert.equal(pending.report.waves.length, 2);
+  assert.equal(pending.report.roadmap.how, "ci-updated-during-wave");
+  assert.ok(pending.report.reported.files.includes("ci-offline.txt"));
+  assert.ok(pending.report.missingTokens > 0);
+  assert.ok(!end.messages.some((m) => m.content.includes("!precheck")));
+  assert.match(wavePrompt(11), /ci-updated-during-wave/);
+  await decide("approve", "stale", 400);
+  await decide("reject", pending.reportId, 400);
+  const rejected = await decide("reject", pending.reportId, 200, "ci-request-change");
+  assert.equal(rejected.status, "rejected");
+  await release(400);
+  await decide("approve", pending.reportId, 400);
+  await save(200, { what: "ci-revised-scope" });
+  repliesForReview.push(passPrecheck());
+  await decide("recheck", pending.reportId);
+  const fresh = await waitForAcceptance(loadBoard, version, pending.reportId);
+  assert.equal(fresh.report.roadmap.what, "ci-revised-scope");
+  assert.notEqual(fresh.report.fingerprint, pending.report.fingerprint);
+  await stop();
+  origin = await start(false);
+  token = await login();
+  await decide("approve", pending.reportId, 400);
+  const final = await decide("approve", fresh.reportId);
+  assert.equal(final.status, "approved");
+  assert.equal((await loadBoard()).versions.find((v) => v.id === version).status, "awaiting_release");
+  await decide("approve", fresh.reportId, 400);
+  assert.equal((await release(200)).status, "released");
+  const closed = await loadBoard();
+  assert.equal(closed.activeVersionId ?? null, null);
+  assert.equal(closed.versions.length, 2);
+  assert.deepEqual(closed.acceptance.find((record) => record.versionId === version), final);
+  await decide("recheck", fresh.reportId, 400);
+  await release(400);
+  console.log("Acceptance OK: administrator precheck, evidence, human rejection, revision, restart, approval, manual release and lock");
+  console.log("Wave OK: ordered dispatch, pause and restart, group review, acceptance and automatic next plan");
   console.log("Ask OK: scoped conversation, restart, reviewable draft, explicit approval and separate execution");
 }
 
@@ -658,9 +795,9 @@ try {
   const afterRestart = await login();
   await checkDelivery(afterRestart, result);
   const executor = await checkRules(afterRestart);
-  await checkRework(afterRestart, executor);
+  const reviewer = await checkRework(afterRestart, executor);
   await checkProjectVersions(executor);
-  await checkClarification();
+  await checkClarification(executor, reviewer);
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

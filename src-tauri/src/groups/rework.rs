@@ -98,7 +98,7 @@ fn history(conn: &Connection, run: &TaskRun) -> AppResult<Option<(Attempt, Strin
           UNION
           SELECT t.id,t.rowid,t.agent_member_id FROM chain c
           JOIN run_events e ON e.run_id=c.id AND e.kind='retry_of'
-          JOIN task_runs t ON t.id=json_extract(e.payload,'$.runId')
+          JOIN task_runs t ON t.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.runId') END
           WHERE t.group_id=?2 AND t.root_message_id=?3 AND t.parent_run_id IS ?4 AND t.rowid<c.pos
         )
         SELECT c.id,c.agent,e.payload FROM chain c LEFT JOIN run_events e
@@ -201,13 +201,14 @@ fn manual(conn: &Connection, parent: &str, reason: &str) -> AppResult<()> {
     Ok(())
 }
 
+pub(super) fn is_review(conn: &Connection, id: &str) -> AppResult<bool> {
+    Ok(event(conn, id, "review_request")?.is_some())
+}
+
 // Only a single unambiguous verdict from the assigned reviewer is authoritative.
-pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<bool> {
-    if event(conn, &run.id, "review_request")?.is_none() {
-        return Ok(false);
-    }
+pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     let Some(parent_id) = run.parent_run_id.as_deref() else {
-        return Ok(true);
+        return Ok(());
     };
     let parent = run_by_id(conn, parent_id)?;
     if parent.group_id != run.group_id
@@ -217,13 +218,25 @@ pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> A
         || parent.review_status.as_deref() != Some("pending")
         || parent.reviewer_member_id.as_ref() != Some(&run.agent_member_id)
     {
-        return Ok(true);
+        return Ok(());
     }
     if parent.agent_member_id == run.agent_member_id
         || !rules::available(conn, &run.group_id, &run.agent_member_id)?
     {
         manual(conn, parent_id, "无法独立审查，请人工处理。")?;
-        return Ok(true);
+        return Ok(());
+    }
+    if crate::workflow::precheck::stale(conn, parent_id)? {
+        manual(
+            conn,
+            parent_id,
+            "预验收已过期，无法提交这次审查意见，请人工处理。",
+        )?;
+        return Ok(());
+    }
+    if super::handoff::workflow_control(output) {
+        manual(conn, parent_id, "审查回复混入版本控制指令，请人工处理。")?;
+        return Ok(());
     }
     let mut verdicts = command_lines(output, "")
         .filter_map(|(_, line)| line)
@@ -250,7 +263,7 @@ pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> A
             "审查结论不明确或缺少修改意见，请人工处理。",
         )?;
     }
-    Ok(true)
+    Ok(())
 }
 
 fn request(conn: &Connection, parent: &TaskRun, review: &TaskRun, feedback: &str) -> AppResult<()> {
@@ -346,6 +359,7 @@ fn valid_request(conn: &Connection, run: &TaskRun, raw: &str) -> AppResult<Optio
     if pending_parent(conn, &run.id)?.as_ref() != Some(&req.rejected_run_id)
         || manager(conn, &run.group_id)?.as_ref() != Some(&run.agent_member_id)
         || !valid_feedback(&req.review_feedback)
+        || crate::workflow::precheck::stale(conn, &req.rejected_run_id)?
     {
         return Ok(None);
     }

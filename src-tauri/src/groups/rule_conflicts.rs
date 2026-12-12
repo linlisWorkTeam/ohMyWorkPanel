@@ -149,6 +149,7 @@ pub(super) fn decide(
             .map_err(|e| e.to_string())?;
             super::review_context::release(conn, id)?;
             db::insert_run_event(conn, id, "cancelled", "{}")?;
+            queue::abandon_workflow(conn, id, "本轮任务因群规则冲突被取消。")?;
             None
         }
         "allow_conflict" | "revise_conflict" => {

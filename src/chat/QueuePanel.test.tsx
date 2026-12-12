@@ -79,6 +79,19 @@ describe("queue controls", () => {
     expect(decisions("owner", true, true)).toContain("仅放行本次");
   });
 
+  it("restricts reassignment of Wave planning and acceptance to the administrator", () => {
+    const render = (waveStage: QueueItem["waveStage"]) => renderToStaticMarkup(
+      <QueueBoard manager viewerId="owner" members={[]} onAction={async () => {}}
+        queue={{ pending: [{ ...item("failed", "owner"), waveStage }], waiting: [] }}
+      />,
+    );
+    for (const stage of ["plan", "check", "precheck"] as const) {
+      expect(render(stage)).not.toContain("更换 Agent");
+      expect(render(stage)).toContain("直接重试");
+    }
+    expect(render("work")).toContain("更换 Agent");
+  });
+
   it("gives managers the whole queue and sort controls", () => {
     const manager = view("owner", true);
     for (const label of ["直接重试", "修改指令", "插队", "拖动排序", "上移", "下移", "清空等待队列"]) {

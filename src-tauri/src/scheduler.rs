@@ -182,7 +182,9 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         };
-        if !crate::workflow::ask::retire(&tx, &run_id)?
+        if crate::workflow::wave::ready(&tx, &run_id)?
+            && crate::workflow::precheck::ready(&tx, &run_id)?
+            && !crate::workflow::ask::retire(&tx, &run_id)?
             && !crate::groups::rework::retire_invalid(&tx, &run_id)?
             && !crate::groups::rules::retire_unavailable_review(&tx, group_id, &run_id)?
         {
@@ -212,7 +214,9 @@ fn try_claim_next(
     if updated != 1 {
         return Err("任务状态已变化，无法启动。".into());
     }
-    if !crate::workflow::ask::followup(&tx, &run_id)? {
+    if !crate::groups::conversation::workflow_step(&tx, &run_id)?
+        && !crate::workflow::ask::followup(&tx, &run_id)?
+    {
         crate::groups::handoff::receive(&tx, &run_id)?;
     }
     insert_run_event(&tx, &run_id, "started", "{}")?;
@@ -613,7 +617,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     let max_history_chars =
         crate::context_policy::effective_history_char_budget(&group.group_kind, &agent.kind);
     let clarification = crate::workflow::ask::history(&conn, &run)?;
-    let history = if clarification.is_some() {
+    let workflow_step = conversation::workflow_context(&conn, &run)?;
+    let isolated = workflow_step || clarification.is_some();
+    let history = if isolated {
         vec![]
     } else {
         conversation::user_history(&conn, &run, None, history_limit)?
@@ -653,7 +659,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     use crate::groups::{review_context, rework};
     let original = review_context::original(&conn, &run)?;
     let decision = rework::decision_prompt(&conn, &run)?;
-    if let Some(frozen) = &original {
+    if let Some(frozen) = original.as_ref().filter(|_| !workflow_step) {
         lines.clone_from(&frozen.history);
     }
     let root_raw = match &original {
@@ -663,7 +669,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     // Self-Marketing keeps the visible root message compact and expands its frozen,
     // evidence-bounded prompt only inside the scheduler.
     let continuation = crate::groups::continuation::context(&conn, &run)?;
-    let mut root = if original.is_some() {
+    // Controls follow the visible answer. Truncating the end would let a
+    // reviewer approve a Wave without ever seeing the actual plan.
+    let mut root = if original.is_some() || workflow_step {
         format!(
             "{}{}",
             root_raw,
@@ -675,7 +683,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             truncate_chars(&root_raw, 8_000_usize.saturating_sub(extra.chars().count())),
             extra
         )
-    } else if clarification.is_some() {
+    } else if isolated {
         truncate_chars(&root_raw, 8_000)
     } else {
         crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
@@ -686,7 +694,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         String::new()
     };
-    let handoff = if original.is_none() && decision.is_none() && clarification.is_none() {
+    let handoff = if original.is_none() && decision.is_none() && !isolated {
         crate::groups::handoff::input(&conn, &run)?
     } else {
         None
@@ -723,7 +731,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         Ok(results)
     })().unwrap_or_default();
 
-    let experience_block = if clarification.is_some() {
+    let experience_block = if isolated {
         String::new()
     } else if let Some(frozen) = &original {
         frozen.experience.clone()
@@ -782,8 +790,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     // An empty path must never resolve repository files relative to the desktop process.
     let unbound = group.workspace_path.is_empty();
     let (epitaph_block, mem_excerpt) =
-        if clarification.is_some() || unbound || matches!(&state.event_sender, EventSender::Web(_))
-        {
+        if isolated || unbound || matches!(&state.event_sender, EventSender::Web(_)) {
             (String::new(), String::new())
         } else {
             let workspace = Path::new(&group.workspace_path);
@@ -793,7 +800,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             )
         };
     let live_block = crate::live_prompt::live_prompt_suffix(
-        state.is_live_active(&group.id),
+        !workflow_step && state.is_live_active(&group.id),
         &agent.kind,
         &agent.id,
         group.admin_member_id.as_deref(),
@@ -804,7 +811,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         format!("\n{mem_excerpt}\n")
     };
     // Shared Wiki pack — same for Cursor/Codex/OpenClaw (fail-open).
-    let wiki_block = if unbound || clarification.is_some() {
+    let wiki_block = if unbound || isolated {
         String::new()
     } else {
         crate::wiki_context::wiki_context_block(&group.name, &root, &group.announcement)
@@ -850,7 +857,19 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         &group.workspace_path
     };
-    let prompt = format!(
+    let prompt = if workflow_step {
+        format!(
+            "你是 Agent「{}」。职责：{}。\n工作目录：{}{}\n{}\n本次任务：\n{}{}",
+            agent.display_name,
+            agent.role_description,
+            workspace_label,
+            announcement_block,
+            collaboration_instructions,
+            root,
+            review_block.as_deref().unwrap_or_default()
+        )
+    } else {
+        format!(
         "你是群聊中的 Agent「{}」。职责：{}。\n工作目录：{}{}{}{}{}{}\n请只完成当前任务，明确说明结果与风险。{}\n任务根消息：{}\n最近群聊：{}\n你可以将重要经验通过 `!保存经验 <标题>: <内容> #标签` 保存。{}{}{}",
         agent.display_name,
         agent.role_description,
@@ -866,7 +885,8 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         experience_block,
         review_block.as_deref().unwrap_or_default(),
         ledger_suffix
-    );
+    )
+    };
     Ok(ExecutionContext {
         ordinary: crate::db::is_ordinary_run(&conn, &run.id)?,
         run,
@@ -878,7 +898,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         root_task: root,
         collaboration_instructions,
         has_handoff: handoff.is_some(),
-        continued: continuation.is_some() || original.is_some() || clarification.is_some(),
+        continued: continuation.is_some() || original.is_some() || isolated,
         context_ledger,
     })
 }
@@ -1065,14 +1085,21 @@ async fn run_agent(
         };
         let ann = context.group.announcement.trim();
         let role = truncate_chars(context.agent.role_description.trim(), 4000);
+        let workflow_step = conversation::workflow_context(&conn, &context.run)?;
         let live_block = crate::live_prompt::live_prompt_suffix(
-            state.is_live_active(&context.group.id),
+            !workflow_step && state.is_live_active(&context.group.id),
             &context.agent.kind,
             &context.agent.id,
             context.group.admin_member_id.as_deref(),
         );
         // 人设（role_description）必须进 system：否则 chatbot 只剩空壳昵称，无法做剧本/NPC。
-        let system = format!(
+        let system = if workflow_step {
+            format!(
+                "你是「{}」。职责：{}。不要调用工具、不要改代码或文件。\n{}\n{}",
+                context.agent.display_name, role, ann, context.collaboration_instructions
+            )
+        } else {
+            format!(
             "你是群聊机器人「{}」。不要调用工具、不要改代码/文件。结合下方群聊上下文（最近原文 + 必要时的历史摘要）理解指代与话题；不要编造摘要里没有的事实。{}{}{}{}",
             context.agent.display_name,
             if role.is_empty() {
@@ -1087,12 +1114,15 @@ async fn run_agent(
             },
             live_block,
             context.collaboration_instructions
-        );
+        )
+        };
         let model = context.agent.model.as_deref();
         let api_url = crate::db::get_agent_api_url(&conn, &context.agent.id)?;
         let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
         let asking = crate::workflow::ask::followup(&conn, &context.run.id)?;
-        let window = if asking {
+        let window = if workflow_step {
+            String::new()
+        } else if asking {
             context.recent_chat.clone()
         } else if let Some(snapshot) = crate::groups::review_context::original(&conn, &context.run)?
         {
@@ -1591,7 +1621,9 @@ fn append_delta(
         params![next, output_id],
     )
     .map_err(|e| e.to_string())?;
-    if crate::db::is_review_decision(&conn, &run.id)? {
+    if crate::db::is_review_decision(&conn, &run.id)?
+        || crate::db::holds_workflow_output(&conn, &run.id)?
+    {
         // Decision output can arrive as many fragments. Keep it off the
         // public event stream until a complete statement has been validated.
         insert_run_event(&conn, &run.id, "delta", "{}")?;
@@ -1733,6 +1765,9 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
         }
     }
 }
+
+#[cfg(test)]
+mod wave_tests;
 
 #[cfg(test)]
 mod tests {

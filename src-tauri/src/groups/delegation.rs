@@ -150,7 +150,7 @@ fn origin(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
         return Ok(Some(run.id.clone()));
     }
     conn.query_row(
-        "SELECT json_extract(payload,'$.userRunId') FROM run_events
+        "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.userRunId') END FROM run_events
          WHERE run_id=?1 AND kind='delegated'",
         [&run.id],
         |r| r.get(0),

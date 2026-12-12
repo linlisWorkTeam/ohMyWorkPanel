@@ -81,7 +81,7 @@ pub(crate) fn check_silence(conn: &mut Connection, id: &str, now_ms: i64) -> App
 pub(crate) fn appended(conn: &Connection, id: &str) -> AppResult<Vec<String>> {
     let mut stmt = conn
         .prepare(
-            "SELECT json_extract(payload,'$.instruction') FROM run_events
+            "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.instruction') END FROM run_events
          WHERE run_id=?1 AND kind='run_append' ORDER BY rowid",
         )
         .map_err(|e| e.to_string())?;

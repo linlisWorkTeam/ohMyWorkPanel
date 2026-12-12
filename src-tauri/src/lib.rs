@@ -160,6 +160,7 @@ pub fn run() {
             commands::advance_wave,
             commands::play_version,
             commands::pause_version,
+            commands::decide_version_acceptance,
             commands::release_version,
             commands::set_member_api_url,
             commands::set_member_api_key,

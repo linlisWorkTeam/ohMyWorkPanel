@@ -256,7 +256,8 @@ mod tests {
                 ('z','x','agent','Z','','',1);
              INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at) VALUES
                 ('vg','g','v1','virtual','awaiting_release',1,1),
-                ('vx','x','v1','virtual','awaiting_release',1,1);"
+                ('vx','x','v1','virtual','awaiting_release',1,1);
+             UPDATE members SET auth_user_id='seed-user-root' WHERE id IN ('u','v');"
         ).unwrap();
         (file, conn)
     }
@@ -296,10 +297,12 @@ mod tests {
         assert_eq!(hint.run_id, run);
         assert_eq!(hint.version_id, "vg");
         assert!(accept(&conn, "g", &run, Some("u")).is_err());
+        crate::workflow::acceptance::approve_fixture(&mut conn, "vg", "u");
         mark_released(&conn, "vg", None).unwrap();
+        crate::workflow::acceptance::approve_fixture(&mut conn, "vx", "v");
         mark_released(&conn, "vx", None).unwrap();
         drop(conn);
-        let conn = db::open_db(file.path()).unwrap();
+        let mut conn = db::open_db(file.path()).unwrap();
         assert_eq!(latest(&conn, "g").unwrap().unwrap().run_id, run);
         assert!(latest(&conn, "x").unwrap().is_none());
         assert!(accept(&conn, "x", &run, Some("v")).is_err());
@@ -316,7 +319,8 @@ mod tests {
         assert_eq!(new.name, "v0.2.0");
         assert_eq!(new.one_liner, "补齐离线配置");
         assert_eq!(new.requester_member_id.as_deref(), Some("u"));
-        assert_eq!(db::get_runs(&conn, "g").unwrap().len(), 2);
+        // Two original tasks plus the explicit version precheck.
+        assert_eq!(db::get_runs(&conn, "g").unwrap().len(), 3);
         assert!(latest(&conn, "g").unwrap().is_none());
         assert!(accept(&conn, "g", &run, Some("u")).is_err());
         conn.execute(
@@ -324,6 +328,7 @@ mod tests {
             [&new.id],
         )
         .unwrap();
+        crate::workflow::acceptance::approve_fixture(&mut conn, &new.id, "u");
         mark_released(&conn, &new.id, None).unwrap();
         assert!(latest(&conn, "g").unwrap().is_none());
         assert!(accept(&conn, "g", &run, Some("u")).is_err());
@@ -338,6 +343,7 @@ mod tests {
         conn.execute("UPDATE groups SET admin_member_id='b' WHERE id='g'", [])
             .unwrap();
         assert!(latest(&conn, "g").unwrap().is_none());
+        crate::workflow::acceptance::approve_fixture(&mut conn, "vg", "u");
         mark_released(&conn, "vg", None).unwrap();
         for id in [&other, &run] {
             assert!(accept(&conn, "g", id, Some("u")).is_err());
@@ -371,6 +377,7 @@ mod tests {
         )
         .unwrap();
         assert!(latest(&conn, "g").unwrap().is_none());
+        crate::workflow::acceptance::approve_fixture(&mut conn, "vg", "u");
         mark_released(&conn, "vg", None).unwrap();
         for id in [&first, &second] {
             assert!(accept(&conn, "g", id, Some("u")).is_err());

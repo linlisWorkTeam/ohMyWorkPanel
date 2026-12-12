@@ -64,6 +64,7 @@ pub(crate) fn set(conn: &Connection, group_id: &str, member_id: Option<&str>) ->
     }
     if project && group.admin_member_id.as_deref() != member_id {
         crate::workflow::ask::manager_changed(&tx, group_id)?;
+        crate::workflow::approval::manager_changed(&tx, group_id)?;
     }
     tx.execute(
         "UPDATE groups SET admin_member_id=?1 WHERE id=?2",

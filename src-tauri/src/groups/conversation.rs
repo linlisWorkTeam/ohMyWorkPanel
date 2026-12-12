@@ -20,8 +20,31 @@ fn quote_id(text: &str) -> Option<&str> {
     .then_some(id)
 }
 
+pub(crate) fn workflow_step(conn: &Connection, id: &str) -> AppResult<bool> {
+    Ok(crate::workflow::wave::marked(conn, id)? || crate::workflow::precheck::marked(conn, id)?)
+}
+
+// Review and rework decisions read an explicitly authorized parent
+// output, never the surrounding group's history or saved model session.
+pub(crate) fn workflow_context(conn: &Connection, run: &TaskRun) -> AppResult<bool> {
+    if workflow_step(conn, &run.id)? {
+        return Ok(true);
+    }
+    match run.parent_run_id.as_deref() {
+        Some(id) => workflow_step(conn, id),
+        None => Ok(false),
+    }
+}
+
 /// The marker is a request to look up a message, never a trusted copy of its content.
 pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
+    if workflow_step(conn, &run.id)? {
+        // Wave steps share the original kickoff message, but not each
+        // other's assignment. Honor the current edit without expanding quotes.
+        return super::queue::instruction(conn, &run.id)?
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "缺少本轮任务指令，无法执行。".into());
+    }
     if let Some(summary) = super::delegation::summary_input(conn, run)? {
         let override_text = super::queue::instruction(conn, &run.id)?;
         return Ok(match override_text {
@@ -48,9 +71,13 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
             "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind='review_request')",
             [&run.id], |r|r.get::<_,bool>(0)
         ).map_err(|e|e.to_string())?;
-        let details = review
-            .then(|| crate::workflow::ask::review_text(&text))
-            .flatten();
+        let details = if review && workflow_context(conn, run)? {
+            super::handoff::workflow_review(&text)
+        } else if review {
+            crate::workflow::ask::review_text(&text)
+        } else {
+            None
+        };
         text = super::handoff::visible_text(&text);
         if let Some(details) = details {
             text.push_str("\n\n");
@@ -58,7 +85,13 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
         }
     }
     if let Some(edited) = super::queue::instruction(conn, &run.id)? {
-        text = edited;
+        if !user && workflow_context(conn, run)? {
+            // A supplemental review request cannot replace the work under review.
+            text.push_str("\n\n本次审查补充要求：\n");
+            text.push_str(&edited);
+        } else {
+            text = edited;
+        }
     }
     if user && active && !crate::workflow::ask::followup(conn, &run.id)? {
         if let Some(quoted) = quote_id(&text) {
@@ -242,6 +275,13 @@ pub(crate) fn instructions(
         "SELECT kind FROM run_events WHERE run_id=?1 AND kind IN ('user_dispatch','delegated') LIMIT 1",
         [&run.id], |r| r.get(0),
     ).optional().map_err(|e|e.to_string())?;
+    if crate::workflow::precheck::marked(conn, &run.id)? {
+        return crate::workflow::precheck::prompt(conn, run);
+    }
+    if crate::workflow::wave::marked(conn, &run.id)? {
+        return crate::workflow::wave::prompt(conn, run)?
+            .ok_or_else(|| "当前 Wave 的执行上下文已失效。".into());
+    }
     let planning = crate::workflow::ask::instructions(conn, run)?;
     if crate::workflow::ask::followup(conn, &run.id)? {
         return Ok(format!(
