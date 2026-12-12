@@ -295,6 +295,20 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
+/// Discovery for the team picker uses the same trusted roots as execution.
+/// It never grants workspace access or starts a CLI.
+#[cfg(target_os = "linux")]
+pub(crate) fn has_tool(candidates: &[String]) -> bool {
+    candidates.iter().any(|name| {
+        std::env::split_paths(TOOL_PATH).any(|dir| trusted_executable(&dir.join(name)).is_some())
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn has_tool(_: &[String]) -> bool {
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn trusted_executable(path: &Path) -> Option<PathBuf> {
     let path = path.canonicalize().ok()?;

@@ -183,57 +183,37 @@ pub async fn remove_member(
     app: AppHandle,
 ) -> AppResult<()> {
     let state = state.inner().clone();
-    let conn = open_db(&state.db_path)?;
-    let group = get_group(&conn, &group_id)?;
-    assert_member_mutable(&conn, &member_id)?;
-    if group.owner_member_id == member_id {
-        return Err("不能移除群主。".into());
-    }
-    let member: Member = conn
-        .query_row(
-            "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1 AND m.group_id=?2",
-            params![member_id, group_id],
-            member_from_row,
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "找不到成员。".to_string())?;
-    if member.kind == "agent" {
-        let mut stmt = conn
-            .prepare("SELECT id FROM task_runs WHERE agent_member_id=?1 AND status='running'")
+    let mut conn = open_db(&state.db_path)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let kind = crate::groups::admin::deactivate(&tx, &group_id, &member_id)?;
+    let mut run_ids = Vec::new();
+    if kind == "agent" {
+        let mut stmt = tx
+            .prepare("SELECT id FROM task_runs WHERE group_id=?1 AND agent_member_id=?2 AND status='running'")
             .map_err(|e| e.to_string())?;
-        let run_ids = stmt
-            .query_map(params![member_id], |row| row.get::<_, String>(0))
+        run_ids = stmt
+            .query_map(params![group_id, member_id], |row| row.get::<_, String>(0))
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        for run_id in run_ids {
-            if let Some(token) = state
-                .cancellations
-                .lock()
-                .map_err(|_| "取消锁不可用".to_string())?
-                .get(&run_id)
-            {
-                token.store(true, Ordering::SeqCst);
-            }
-        }
-        conn.execute(
-            "UPDATE task_runs SET status='cancelled',completed_at=?1 WHERE agent_member_id=?2 AND status IN ('queued','running')",
-            params![now(), member_id],
+        tx.execute(
+            "UPDATE task_runs SET status='cancelled',completed_at=?1 WHERE group_id=?2 AND agent_member_id=?3 AND status IN ('queued','running')",
+            params![now(), group_id, member_id],
         )
         .map_err(|e| e.to_string())?;
     }
-    conn.execute(
-        "UPDATE members SET is_active=0 WHERE id=?1",
-        params![member_id],
-    )
-    .map_err(|e| e.to_string())?;
-    if group.admin_member_id.as_deref() == Some(member_id.as_str()) {
-        conn.execute(
-            "UPDATE groups SET admin_member_id=NULL WHERE id=?1",
-            params![group_id],
-        )
-        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    for run_id in run_ids {
+        if let Some(token) = state
+            .cancellations
+            .lock()
+            .map_err(|_| "取消锁不可用".to_string())?
+            .get(&run_id)
+        {
+            token.store(true, Ordering::SeqCst);
+        }
     }
     let _ = app.emit(
         "chat-event",
@@ -265,36 +245,6 @@ pub fn set_admin(
     state: State<'_, AppState>,
 ) -> AppResult<GroupState> {
     let conn = open_db(&state.db_path)?;
-    guide_access::require_mutable(&conn, &group_id)?;
-    let _ = get_group(&conn, &group_id)?;
-    if let Some(id) = &member_id {
-        assert_member_mutable(&conn, id)?;
-        if !crate::db::member_is_default_responder_candidate(&conn, &group_id, id)? {
-            return Err("默认响应者必须是本群活跃的 Agent 或聊天机器人。".into());
-        }
-    }
-    conn.execute(
-        "UPDATE groups SET admin_member_id=?1 WHERE id=?2",
-        params![member_id, group_id],
-    )
-    .map_err(|e| e.to_string())?;
-    // Only admin *agent* gets keep-alive; chatbots stay cold / fast HTTP.
-    let _ = conn.execute(
-        "UPDATE agent_profiles SET keep_alive=0, updated_at=?1 WHERE member_id IN (SELECT id FROM members WHERE group_id=?2 AND kind='agent')",
-        params![now(), group_id],
-    );
-    if let Some(id) = &member_id {
-        let kind: String = conn
-            .query_row("SELECT kind FROM members WHERE id=?1", params![id], |r| {
-                r.get(0)
-            })
-            .unwrap_or_default();
-        if kind == "agent" {
-            let _ = conn.execute(
-                "UPDATE agent_profiles SET keep_alive=1, warm_status='warming', updated_at=?1 WHERE member_id=?2",
-                params![now(), id],
-            );
-        }
-    }
+    crate::groups::admin::set(&conn, &group_id, member_id.as_deref())?;
     group_state(&conn, &group_id)
 }

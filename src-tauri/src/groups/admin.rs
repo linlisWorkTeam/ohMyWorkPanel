@@ -1,0 +1,264 @@
+//! A project must keep an active CLI administrator. A chat can have an
+//! optional default responder, stored in the same column.
+use super::{guide_access, team};
+use crate::adapters::AdapterKind;
+use crate::db::{self, AppResult};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+
+fn writable_member_kind(
+    conn: &Connection,
+    group: &str,
+    member: &str,
+    active: bool,
+) -> AppResult<String> {
+    let kind = conn
+        .query_row(
+            "SELECT kind FROM members WHERE id=?1 AND group_id=?2 AND COALESCE(roster_hidden,0)=0
+         AND (?3=0 OR is_active=1)",
+            params![member, group, active],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "找不到成员。".to_string())?;
+    db::assert_member_mutable(conn, member)?;
+    Ok(kind)
+}
+
+pub(crate) fn set(conn: &Connection, group_id: &str, member_id: Option<&str>) -> AppResult<()> {
+    // Serialize against soft removal and purge so a checked member cannot
+    // disappear between validation and assignment.
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    guide_access::require_mutable(&tx, group_id)?;
+    let group = db::get_group(&tx, group_id)?;
+    let project = group.group_kind == "project";
+    let mut warm_agent = None;
+    if let Some(id) = member_id {
+        let kind = writable_member_kind(&tx, group_id, id, true)?;
+        if project {
+            let adapter = tx
+                .query_row(
+                    "SELECT adapter FROM agent_profiles WHERE member_id=?1",
+                    [id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if kind != "agent"
+                || !adapter
+                    .as_deref()
+                    .and_then(|name| AdapterKind::parse(name).ok())
+                    .is_some_and(team::is_project_cli)
+            {
+                return Err("项目群管理员必须是本群活跃的 CLI Agent。".into());
+            }
+        } else if kind != "agent" && kind != "chatbot" {
+            return Err("默认响应者必须是本群活跃的 Agent 或聊天机器人。".into());
+        }
+        if kind == "agent" {
+            warm_agent = Some(id);
+        }
+    } else if project {
+        return Err("项目群必须指定管理员 Agent。".into());
+    }
+    tx.execute(
+        "UPDATE groups SET admin_member_id=?1 WHERE id=?2",
+        params![member_id, group_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE agent_profiles SET keep_alive=0, updated_at=?1
+         WHERE member_id IN (SELECT id FROM members WHERE group_id=?2 AND kind='agent')",
+        params![db::now(), group_id],
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(id) = warm_agent {
+        tx.execute(
+            "UPDATE agent_profiles SET keep_alive=1, warm_status='warming', updated_at=?1
+             WHERE member_id=?2",
+            params![db::now(), id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// Validate both deletion paths before touching membership, tasks, or invites.
+/// The caller performs the actual removal in this same transaction.
+pub(crate) fn prepare_removal(
+    tx: &Transaction<'_>,
+    group_id: &str,
+    member_id: &str,
+) -> AppResult<String> {
+    guide_access::require_mutable(tx, group_id)?;
+    let group = db::get_group(tx, group_id)?;
+    if group.owner_member_id == member_id {
+        return Err("不能移除群主。".into());
+    }
+    let kind = writable_member_kind(tx, group_id, member_id, false)?;
+    if group.admin_member_id.as_deref() == Some(member_id) {
+        if group.group_kind == "project" {
+            return Err("请先改派项目群管理员，再移除该成员。".into());
+        }
+        tx.execute(
+            "UPDATE groups SET admin_member_id=NULL WHERE id=?1",
+            [group_id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(kind)
+}
+
+pub(crate) fn deactivate(
+    tx: &Transaction<'_>,
+    group_id: &str,
+    member_id: &str,
+) -> AppResult<String> {
+    let kind = prepare_removal(tx, group_id, member_id)?;
+    tx.execute(
+        "UPDATE members SET is_active=0 WHERE id=?1 AND group_id=?2",
+        params![member_id, group_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::db;
+    use rusqlite::{params, Connection};
+
+    fn setup() -> (tempfile::NamedTempFile, Connection) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        db::init_db(file.path()).unwrap();
+        let conn = db::open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind)
+             VALUES('project','P','.','owner','a',1,'project'),('chat','C','','other',NULL,2,'chat');"
+        ).unwrap();
+        for (id, group, kind, adapter) in [
+            ("owner", "project", "user", None),
+            ("a", "project", "agent", Some("codex")),
+            ("b", "project", "agent", Some("claude-code")),
+            ("locked", "project", "agent", Some("dsh")),
+            ("inactive", "project", "agent", Some("cursor")),
+            ("hidden", "project", "agent", Some("opencode")),
+            ("bot", "project", "chatbot", Some("chatbot-deepseek")),
+            ("foreign", "chat", "agent", Some("codex")),
+            ("chat-bot", "chat", "chatbot", Some("chatbot-deepseek")),
+        ] {
+            conn.execute(
+                "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,
+                 is_active,roster_hidden,created_at) VALUES(?1,?2,?3,?1,'','',?4,?5,1)",
+                params![id, group, kind, id != "inactive", id == "hidden"],
+            )
+            .unwrap();
+            if let Some(adapter) = adapter {
+                conn.execute(
+                    "INSERT INTO agent_profiles(member_id,adapter,updated_at,system_locked)
+                     VALUES(?1,?2,1,?3)",
+                    params![id, adapter, id == "locked"],
+                )
+                .unwrap();
+            }
+        }
+        (file, conn)
+    }
+
+    #[test]
+    fn purge_cannot_clear_the_project_administrator() {
+        let (_file, conn) = setup();
+        assert!(
+            db::hard_delete_member(&conn, "project", "a").is_err(),
+            "BR-274: current project administrator was purged before reassignment"
+        );
+        assert!(db::get_member(&conn, "a").unwrap().is_active);
+        assert_eq!(
+            db::get_group(&conn, "project")
+                .unwrap()
+                .admin_member_id
+                .as_deref(),
+            Some("a")
+        );
+    }
+
+    #[test]
+    fn project_lead_must_be_an_active_cli_in_this_group() {
+        let (_file, mut conn) = setup();
+        for invalid in [
+            None,
+            Some("owner"),
+            Some("bot"),
+            Some("locked"),
+            Some("inactive"),
+            Some("hidden"),
+            Some("foreign"),
+        ] {
+            assert!(super::set(&conn, "project", invalid).is_err());
+        }
+        let tx = conn.transaction().unwrap();
+        assert!(super::deactivate(&tx, "project", "a").is_err());
+        assert!(super::deactivate(&tx, "chat", "a").is_err());
+        tx.commit().unwrap();
+        assert_eq!(
+            db::get_group(&conn, "project")
+                .unwrap()
+                .admin_member_id
+                .as_deref(),
+            Some("a")
+        );
+        assert!(db::get_member(&conn, "a").unwrap().is_active);
+        super::set(&conn, "project", Some("b")).unwrap();
+        assert_eq!(
+            db::get_group(&conn, "project")
+                .unwrap()
+                .admin_member_id
+                .as_deref(),
+            Some("b")
+        );
+        assert!(db::get_member(&conn, "b").unwrap().keep_alive);
+        let tx = conn.transaction().unwrap();
+        super::deactivate(&tx, "project", "a").unwrap();
+        tx.commit().unwrap();
+        assert!(!db::get_member(&conn, "a").unwrap().is_active);
+        db::hard_delete_member(&conn, "project", "a").unwrap();
+        assert!(db::get_member(&conn, "a").is_err());
+    }
+
+    #[test]
+    fn reassignment_rolls_back_if_activation_fails() {
+        let (_file, conn) = setup();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_activation BEFORE UPDATE OF keep_alive ON agent_profiles
+            WHEN NEW.member_id='b' AND NEW.keep_alive=1 BEGIN SELECT RAISE(ABORT,'fail'); END;",
+        )
+        .unwrap();
+        assert!(super::set(&conn, "project", Some("b")).is_err());
+        assert_eq!(
+            db::get_group(&conn, "project")
+                .unwrap()
+                .admin_member_id
+                .as_deref(),
+            Some("a")
+        );
+    }
+
+    #[test]
+    fn chat_responder_remains_optional() {
+        let (_file, conn) = setup();
+        super::set(&conn, "chat", Some("chat-bot")).unwrap();
+        assert_eq!(
+            db::get_group(&conn, "chat")
+                .unwrap()
+                .admin_member_id
+                .as_deref(),
+            Some("chat-bot")
+        );
+        super::set(&conn, "chat", None).unwrap();
+        assert!(db::get_group(&conn, "chat")
+            .unwrap()
+            .admin_member_id
+            .is_none());
+    }
+}

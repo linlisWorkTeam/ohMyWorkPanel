@@ -23,6 +23,13 @@ try {
     id: "seed-group-ohmyworkpanel", name: "我的引导群", groupKind: "chat", isSystem: true,
     workspacePath: "", ownerMemberId: "owner", adminMemberId: "responder",
   };
+  const roles = [
+    { adapter: "codex", name: "Codex", roleDescription: "代码实现" },
+    { adapter: "claude-code", name: "Claude Code", roleDescription: "需求分析" },
+  ];
+  let availableRoles = roles;
+  const createdGroups = [];
+  const createdStates = new Map();
   let failProbe = false;
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", (route) => {
@@ -100,7 +107,21 @@ try {
           return { groups: [{ ...group, id: "other", name: "已有聊天群", isSystem: false }, group] };
         }
         return { groups: state.guideAccess ? [group] : [] };
+      case "create_group": {
+        createdGroups.push(args.input);
+        const { name, groupKind, workspacePath, presetRoles = [] } = args.input;
+        const id = "group-" + createdGroups.length;
+        const result = {
+          group: { id, name, groupKind, workspacePath, ownerMemberId: "owner", adminMemberId: presetRoles[0] ?? null },
+          members: [{ id: "owner", kind: "user", isActive: true, displayName: "alice" },
+            ...presetRoles.map(name => ({ id: name, kind: "agent", displayName: name, isActive: true }))],
+          messages: [], runs: [],
+        };
+        createdStates.set(id, result);
+        return result;
+      }
       case "get_group_state": {
+        if (createdStates.has(args.groupId)) return createdStates.get(args.groupId);
         assert.equal(args.groupId, group.id);
         const chatbot = state.guideAccess === "chat";
         const responder = {
@@ -120,7 +141,17 @@ try {
         return;
       case "get_version_board": return { versions: [], waves: [] };
       case "list_goals": return [];
-      case "get_preset_roles": return [];
+      case "get_preset_roles_command": return state.guideAccess === "project" ? availableRoles : [];
+      case "create_server_dir":
+        assert.deepEqual(args, { parent: "/workspace", name: "child" });
+        return "/workspace/child";
+      case "list_server_dir":
+        if (args.path === "/workspace/child") return { path: args.path, parent: "/workspace", entries: [] };
+        if (args.path === "/") return {
+          path: "/", parent: null, entries: [{ name: "workspace", path: "/workspace", isDir: true }],
+        };
+        if (args.path !== "/workspace") throw new Error("工作目录不存在");
+        return { path: "/workspace", parent: "/", entries: [] };
       case "plugin:event|listen": return 1;
       default: return {};
     }
@@ -253,12 +284,68 @@ try {
   assert.equal(await page.getByTitle("群设置").count(), 0);
   assert.equal(await page.getByText(/Claude/).count() > 0, true);
   await button("创建项目群").click();
-  assert.equal(await page.getByLabel("群类型").inputValue(), "project");
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  assert.equal(await dialog.getByLabel("群类型").inputValue(), "project");
+  assert.equal(await dialog.getByRole("button", { name: "使用此目录" }).count(), 1,
+    "BR-026: the desktop project form must offer a real directory picker");
+  const formButton = name => dialog.getByRole("button", { name, exact: true });
+  const submitProject = formButton("创建项目群");
+  const admin = dialog.getByLabel("群管理员", { exact: true });
+  const pathInput = dialog.getByLabel("工作目录绝对路径");
+  await page.setViewportSize({ width: 390, height: 740 });
+  await dialog.getByLabel("群名称").fill("手选团队");
+  await formButton("Claude Code").click();
+  assert.equal(await admin.inputValue(), "Claude Code");
+  assert.ok(await submitProject.isDisabled(), "BR-026: an empty path must not submit");
+  await dialog.getByRole("button", { name: /📁 workspace/ }).click();
+  await formButton("使用此目录").click();
+  await formButton("Claude Code").click();
+  assert.ok(await submitProject.isDisabled(), "BR-030: an empty team must not submit");
+  await formButton("Claude Code").click();
+  await formButton("Codex").click();
+  assert.equal(await admin.inputValue(), "Claude Code", "BR-031: preserve manual selection order");
+  assert.ok(await submitProject.isEnabled());
+  const newFolder = dialog.getByLabel("新建文件夹名称");
+  await newFolder.fill("child");
+  await newFolder.press("Enter");
+  await dialog.getByRole("status").getByText("/workspace/child", { exact: true }).waitFor();
+  assert.equal(calls.filter(c => c === "create_server_dir").length, 1);
+  assert.ok(!calls.includes("create_group"), "Adding a folder must not submit the project");
+  await pathInput.fill(".");
+  await formButton("打开").click();
+  await dialog.getByRole("alert").waitFor();
+  await pathInput.fill("/does-not-exist");
+  await formButton("打开").click();
+  await dialog.getByText("工作目录不存在", { exact: true }).waitFor();
+  assert.ok(await submitProject.isDisabled(), "A new invalid path must clear the previous selection");
+  await pathInput.fill("/workspace");
+  await formButton("打开").click();
+  await dialog.getByRole("status").waitFor();
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), "390px modal overflow");
+  assert.ok(calls.includes("get_preset_roles_command"));
   assert.ok(!calls.includes("create_group"));
+  await submitProject.click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("heading", { name: /手选团队/ }).waitFor();
+  assert.deepEqual(createdGroups, [{
+    name: "手选团队", groupKind: "project", workspacePath: "/workspace", ownerName: "alice",
+    presetRoles: ["Claude Code", "Codex"],
+  }]);
+  assert.ok(!calls.includes("send_message"), "BR-032: creating a project should not send a message");
+  await page.setViewportSize({ width: 1200, height: 820 });
   calls.length = 0;
+  availableRoles = [];
   await page.reload();
   await welcome.waitFor();
   assert.ok(!calls.includes("desktop_environment"));
+  await button("创建项目群").click();
+  await dialog.getByText(/暂无可用的 CLI Agent/).waitFor();
+  assert.ok(await formButton("应用全员模板").isDisabled());
+  assert.ok(await submitProject.isDisabled());
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  availableRoles = roles;
   // Simulate another desktop installation, skipping after a failed environment probe.
   calls.length = 0;
   confirmedClis = [];
@@ -288,7 +375,9 @@ try {
   await page.getByTitle("创建群").click();
   assert.equal(await page.getByLabel("群类型").inputValue(), "chat");
   assert.equal(await page.locator('option[value="project"]').count(), 0);
+  assert.equal(await pathInput.count(), 0);
   await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
   await page.getByTitle("提及成员").click();
   await button("@DeepSeek ChatBot").click();
   const draft = page.getByLabel("消息内容");
@@ -320,12 +409,42 @@ try {
   assert.equal(await page.getByTitle("归档群组").count(), 0);
   assert.equal(await page.locator(".add-member-button").count(), 0);
 
+  // Use the same workspace in a second project and choose another administrator.
+  const sent = calls.filter(name => name === "send_message").length;
+  await button("新建群聊").click();
+  await dialog.getByLabel("群名称").fill("模板团队");
+  await pathInput.fill("/workspace");
+  await pathInput.press("Enter");
+  await dialog.getByRole("status").waitFor();
+  await formButton("应用全员模板").click();
+  assert.equal(await admin.inputValue(), "Codex");
+  assert.deepEqual(await admin.locator("option").allTextContents(), ["Codex", "Claude Code"]);
+  await admin.selectOption("Claude Code");
+  assert.equal(await admin.inputValue(), "Claude Code");
+  assert.equal(createdGroups.length, 1);
+  await submitProject.click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(createdGroups[1], {
+    name: "模板团队", groupKind: "project", workspacePath: "/workspace", ownerName: "alice",
+    presetRoles: ["Claude Code", "Codex"],
+  });
+  await button("新建群聊").click();
+  await dialog.getByLabel("群类型").selectOption("chat");
+  await dialog.getByLabel("群名称").fill("聊天测试");
+  await formButton("创建聊天群").click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(createdGroups.length, 3);
+  assert.equal(createdGroups[2].groupKind, "chat");
+  assert.equal(createdGroups[2].workspacePath, "");
+  assert.equal(createdGroups[2].presetRoles, undefined);
+  assert.equal(calls.filter(name => name === "send_message").length, sent);
+
   // Legacy installations return no guideAccess and must bypass the new empty state.
   state = { step: "ready", username: null };
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat");
 } finally {
   await browser.close();
 }

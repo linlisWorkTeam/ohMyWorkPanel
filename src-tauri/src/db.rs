@@ -411,9 +411,10 @@ pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) ->
     // Default preset roles (always refresh known-good defaults for ohMyWorkPanel)
     let default_roles = serde_json::json!([
         {"name":"Codex","adapter":"codex","roleDescription":"项目开发主力（Codex CLI）","avatarColor":"#2b6cb0"},
-        {"name":"linlis-super-harness","adapter":"dsh","roleDescription":"ohMyWorkPanel 自举引导器（系统预制，DSH 无头执行）","avatarColor":"#7c3aed"},
-        {"name":"OpenClaw","adapter":"openclaw","roleDescription":"产品设计、拉通对齐与运维","avatarColor":"#d69e2e"},
-        {"name":"Cursor Agent","adapter":"cursor","roleDescription":"Cursor CLI（agent / cursor-agent）","avatarColor":"#38a169"}
+        {"name":"Claude Code","adapter":"claude-code","roleDescription":"项目实现与代码审查（Claude Code CLI）","avatarColor":"#d69e2e"},
+        {"name":"OpenCode","adapter":"opencode","roleDescription":"项目实现与验证（OpenCode CLI）","avatarColor":"#7c3aed"},
+        {"name":"Cursor Agent","adapter":"cursor","roleDescription":"Cursor CLI（agent / cursor-agent）","avatarColor":"#38a169"},
+        {"name":"DeepSeek Harness","adapter":"dsh","roleDescription":"项目开发（DeepSeek Harness）","avatarColor":"#6d28d9"}
     ]);
     connection
         .execute(
@@ -464,7 +465,14 @@ pub fn ensure_default_seed(connection: &Connection) -> AppResult<()> {
             |r| r.get(0),
         )
         .unwrap_or(0);
-    if crate::groups::guide::access(connection)?.is_some() {
+    if let Some(access) = crate::groups::guide::access(connection)? {
+        if access == crate::groups::guide::Access::Chat {
+            // Older desktop guides stored the default bot in the admin field.
+            connection.execute(
+                "UPDATE groups SET admin_member_id=NULL WHERE id=?1 AND admin_member_id IS NOT NULL",
+                [GROUP_ID],
+            ).map_err(|e| e.to_string())?;
+        }
         // Never restore the development harness in an initialized tutorial group.
         return Ok(());
     }
@@ -1334,7 +1342,7 @@ pub fn get_members(connection: &Connection, group_id: &str) -> AppResult<Vec<Mem
     crate::groups::guide_access::require_visible(connection, group_id)?;
     let mut stmt = connection
         .prepare(&format!(
-            "{MEMBER_SELECT} WHERE m.group_id=?1 AND COALESCE(m.roster_hidden,0)=0 ORDER BY m.created_at"
+            "{MEMBER_SELECT} WHERE m.group_id=?1 AND COALESCE(m.roster_hidden,0)=0 ORDER BY m.created_at,m.rowid"
         ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -1536,33 +1544,15 @@ pub fn hard_delete_member(
     group_id: &str,
     member_id: &str,
 ) -> AppResult<()> {
-    crate::groups::guide_access::require_mutable(connection, group_id)?;
-    let group = get_group(connection, group_id)?;
-    if group.owner_member_id == member_id {
-        return Err("不能删除群主".into());
-    }
-    let exists: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM members WHERE id=?1 AND group_id=?2 AND COALESCE(roster_hidden,0)=0",
-            params![member_id, group_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if exists == 0 {
-        return Err("找不到成员".into());
-    }
+    let tx =
+        rusqlite::Transaction::new_unchecked(connection, rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+    crate::groups::admin::prepare_removal(&tx, group_id, member_id)?;
+    let connection = &tx;
     let _ = connection.execute(
         "DELETE FROM group_invites WHERE member_id=?1",
         params![member_id],
     );
-    if group.admin_member_id.as_deref() == Some(member_id) {
-        connection
-            .execute(
-                "UPDATE groups SET admin_member_id=NULL WHERE id=?1",
-                params![group_id],
-            )
-            .map_err(|e| e.to_string())?;
-    }
     let msg_refs: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM messages WHERE sender_member_id=?1",
@@ -1596,7 +1586,7 @@ pub fn hard_delete_member(
             )
             .map_err(|e| e.to_string())?;
     }
-    Ok(())
+    tx.commit().map_err(|e| e.to_string())
 }
 
 /// Default hot window for group_state (older rows stay in DB, loaded via before-cursor).
@@ -2041,6 +2031,20 @@ pub fn resolve_target_agent_ids(
             if member_is_default_responder_candidate(conn, group_id, admin)? {
                 agents.push(admin.to_string());
             }
+        } else if group_id == crate::groups::guide::GROUP
+            && crate::groups::guide::access(conn)? == Some(crate::groups::guide::Access::Chat)
+        {
+            // A ChatBot can reply in the guide without gaining admin privileges.
+            let default_bot = conn
+                .query_row(
+                    "SELECT id FROM members WHERE group_id=?1 AND kind='chatbot' AND is_active=1
+                 AND roster_hidden=0 ORDER BY created_at,id LIMIT 1",
+                    [group_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            agents.extend(default_bot);
         }
     }
     Ok(agents)

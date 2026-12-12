@@ -1,11 +1,12 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api } from "../api";
+import { api, requiresAuth } from "../api";
 import type { DirListing } from "../types";
 
 interface Props {
   value: string;
   onChange: (path: string) => void;
+  onBrowse?: () => void;
   onError?: (msg: string) => void;
   /** 允许相对路径（按群工作区解析）；为 true 时只对绝对路径做目录浏览。 */
   allowRelative?: boolean;
@@ -44,48 +45,69 @@ function platformCrumbs(path: string | undefined): Crumb[] {
   return crumbs;
 }
 
+function selectable(path: string) {
+  return looksAbsolute(path) && !/^(?:[A-Za-z]:)?[\\/]+$/.test(path);
+}
+
 const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
 
-export function ServerPathPicker({ value, onChange, onError, allowRelative = false }: Props) {
+export function ServerPathPicker({ value, onChange, onBrowse, onError, allowRelative = false }: Props) {
   const [listing, setListing] = useState<DirListing | null>(null);
   const [loading, setLoading] = useState(false);
   const [manual, setManual] = useState(value);
   const [newFolder, setNewFolder] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const load = useCallback(async (path: string) => {
+  const request = useRef(0);
+
+  async function load(path: string, select = false) {
+    const id = ++request.current;
     setLoading(true);
+    onBrowse?.();
     try {
       const result = await api.listServerDir(path || "/");
+      if (id !== request.current) return;
       setListing(result);
       setManual(result.path);
+      if (select && selectable(result.path)) onChange(result.path);
     } catch (e: unknown) {
-      onError?.(e instanceof Error ? e.message : String(e));
+      if (id === request.current) onError?.(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (id === request.current) setLoading(false);
     }
-  }, [onError]);
+  }
+
+  function openManual() {
+    const next = manual.trim();
+    if (!looksAbsolute(next)) {
+      if (allowRelative && next) onChange(next);
+      else onError?.("请输入工作目录的绝对路径。");
+      return;
+    }
+    void load(next, true);
+  }
 
   useEffect(() => {
     if (!allowRelative || looksAbsolute(value)) void load(value || "/");
+    return () => { request.current++; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- initial browse only
 
   const crumbs = platformCrumbs(listing?.path);
 
   const pickNativeDir = async () => {
+    const id = request.current;
     try {
       const picked = await open({ directory: true, multiple: false, title: "选择本机工作目录" });
+      if (id !== request.current) return;
       if (typeof picked === "string" && picked.trim()) {
-        onChange(picked.trim());
-        void load(picked.trim());
+        void load(picked.trim(), true);
       }
     } catch {
-      onError?.("本机目录选择仅桌面版可用；请在上方输入框手动填写绝对路径。");
+      onError?.("无法打开系统目录选择器，请手动填写绝对路径。");
     }
   };
 
-  const createFolder = async (event?: FormEvent) => {
-    event?.preventDefault();
+  const createFolder = async () => {
     const parent = (listing?.path ?? manual).trim();
     const name = newFolder.trim();
     if (!parent || parent === "/") {
@@ -96,14 +118,16 @@ export function ServerPathPicker({ value, onChange, onError, allowRelative = fal
       onError?.("请输入文件夹名称。");
       return;
     }
+    const id = ++request.current;
     setCreating(true);
+    onBrowse?.();
     try {
       const { path } = await api.createServerDir(parent, name);
+      if (request.current !== id) return;
       setNewFolder("");
-      onChange(path);
-      await load(path);
+      await load(path, true);
     } catch (e: unknown) {
-      onError?.(e instanceof Error ? e.message : String(e));
+      if (id === request.current) onError?.(e instanceof Error ? e.message : String(e));
     } finally {
       setCreating(false);
     }
@@ -114,23 +138,28 @@ export function ServerPathPicker({ value, onChange, onError, allowRelative = fal
       <div className="path-input">
         <input
           value={manual}
-          onChange={(e) => setManual(e.target.value)}
-          placeholder={isWindows ? "本机绝对路径，例如 D:\\workspace\\ohMyWorkPanel" : "服务器绝对路径，例如 /AI/ohMyWorkPanel"}
+          aria-label={allowRelative ? "Agent 工作目录" : "工作目录绝对路径"}
+          onChange={event => {
+            // Editing invalidates both the current selection and outstanding directory reads.
+            request.current++;
+            setLoading(false);
+            setManual(event.target.value);
+            setListing(null);
+            onBrowse?.();
+          }}
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              openManual();
+            }
+          }}
+          placeholder={!requiresAuth && isWindows ? "本机绝对路径，例如 D:\\workspace\\ohMyWorkPanel" : "绝对路径，例如 /workspace/project"}
           required
         />
-        <button type="button" className="pm-btn sm" onClick={pickNativeDir} title="通过系统对话框选择本机目录（桌面版）">
+        {!requiresAuth && <button type="button" className="pm-btn sm" onClick={pickNativeDir} title="通过系统对话框选择本机目录">
           本机选择…
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const next = manual.trim();
-            onChange(next);
-            if (!allowRelative || looksAbsolute(next)) void load(next || "/");
-          }}
-        >
-          打开
-        </button>
+        </button>}
+        <button type="button" onClick={openManual} disabled={loading}>打开</button>
       </div>
       <div className="path-crumbs">
         {crumbs.map((c, i) => (
@@ -152,39 +181,48 @@ export function ServerPathPicker({ value, onChange, onError, allowRelative = fal
             type="button"
             className="path-entry"
             onClick={() => void load(entry.path)}
-            onDoubleClick={() => { onChange(entry.path); void load(entry.path); }}
+            onDoubleClick={() => void load(entry.path, true)}
           >
             📁 {entry.name}
           </button>
         ))}
       </div>
-      <form className="path-mkdir" onSubmit={(e) => void createFolder(e)}>
+      <div className="path-mkdir">
         <input
           value={newFolder}
           onChange={(e) => setNewFolder(e.target.value)}
           placeholder="新建文件夹名称"
-          disabled={creating || !listing?.path || listing.path === "/"}
+          aria-label="新建文件夹名称"
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (newFolder.trim()) void createFolder();
+            }
+          }}
+          disabled={creating || loading || !listing || !selectable(listing.path)}
           maxLength={200}
         />
         <button
-          type="submit"
+          type="button"
+          onClick={() => void createFolder()}
           className="pm-btn sm"
-          disabled={creating || !newFolder.trim() || !listing?.path || listing.path === "/"}
+          disabled={creating || loading || !newFolder.trim() || !listing || !selectable(listing.path)}
         >
           {creating ? "创建中…" : "新建文件夹"}
         </button>
-      </form>
+      </div>
       <div className="path-confirm">
         <code>{listing?.path ?? manual}</code>
         <button
           type="button"
           className="pm-btn primary sm"
-          onClick={() => onChange((listing?.path ?? manual).trim())}
+          disabled={loading || creating || !listing || !selectable(listing.path)}
+          onClick={() => listing && onChange(listing.path)}
         >
           使用此目录
         </button>
       </div>
-      <p className="form-hint">可浏览服务器目录，或在当前目录下新建文件夹后选用（Agent 在该机器上执行）。</p>
+      <p className="form-hint">{requiresAuth ? "目录位于服务器上。" : "目录位于本机。"}可浏览后选择目录，也可输入绝对路径后点击「打开」。</p>
     </div>
   );
 }
