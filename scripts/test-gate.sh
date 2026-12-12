@@ -21,6 +21,9 @@ if command -v cygpath >/dev/null 2>&1; then
 else
   export GIT_CEILING_DIRECTORIES="$gate_temp"
 fi
+# Match run-isolation.sh. Avoid generating full debug symbols within the
+# Rust subprocess memory budget. Test assertions and release builds are unchanged.
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}"
 # Keep Node heap modest on 2GB hosts. Never ulimit -v the whole script (Vitest Wasm needs headroom).
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=768}"

@@ -2,6 +2,8 @@
 # One process per ignored test. A filter matching zero tests exits successfully in libtest.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# Reuse the exact test profile from the mandatory project gate.
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 bin="$(cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib --no-run --message-format=json |
   jq -ser '[.[] | select(.profile.test == true and .executable != null) | .executable] | if length == 1 then .[0] else error("expected one library test executable") end')"
 mkdir -p output/ci
