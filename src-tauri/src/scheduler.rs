@@ -1,7 +1,7 @@
 use crate::adapters::{self, chatbot, runner::RunnerWorkspace, AdapterKind};
 use crate::db::{
-    create_task_run, get_agent_api_key, get_group, get_members, get_settings_from, id,
-    insert_run_event, member_from_row, now, open_db, run_from_row, set_run_phase, AppResult,
+    get_agent_api_key, get_group, get_members, get_settings_from, id, insert_run_event,
+    member_from_row, now, open_db, run_from_row, set_run_phase, AppResult,
 };
 use crate::event_sender::EventSender;
 use crate::groups::conversation;
@@ -163,6 +163,7 @@ fn claim_next_run(
     if updated != 1 {
         return Err("任务状态已变化，无法启动。".into());
     }
+    crate::groups::handoff::receive(&tx, &run_id)?;
     insert_run_event(&tx, &run_id, "started", "{}")?;
     set_run_phase(&tx, &run_id, "starting")?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -591,8 +592,18 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     let root_raw = conversation::input(&conn, &run)?;
     // Self-Marketing keeps the visible root message compact and expands its frozen,
     // evidence-bounded prompt only inside the scheduler.
-    let root = crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
+    let mut root = crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
         .unwrap_or_else(|| truncate_chars(&root_raw, 8_000));
+    let collaboration_instructions = if group.group_kind == "project" {
+        conversation::instructions(&conn, &run, &members)?
+    } else {
+        String::new()
+    };
+    let handoff = crate::groups::handoff::input(&conn, &run)?;
+    if let Some(text) = &handoff {
+        root.push_str("\n\n");
+        root.push_str(text);
+    }
 
     // Only the recipient and users can contribute experience to an independent task.
     let experiences = (|| -> AppResult<Vec<Experience>> {
@@ -649,12 +660,16 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             params![parent_id,group.id,run.root_message_id,agent.id],
             |r|r.get::<_,String>(0)
         ).optional().map_err(|e|e.to_string())?.map(|name|format!(
-            "\n\n❗ 当前任务是审查 @{name} 的工作成果。请仔细审查任务根消息，判断是否通过。\n- 如果通过，在回复中包含「**APPROVED**」\n- 如果需要修改，在回复中包含「CHANGES_REQUESTED: <修改建议>」"
+            "\n\n❗ 当前任务是审查 @{name} 的工作成果。请仔细审查任务根消息，判断是否通过。\n- 如果通过，在回复中单独一行写「**APPROVED**」\n- 如果需要修改，在回复中包含「CHANGES_REQUESTED: <修改建议>」"
         ))
     } else {
         None
     };
 
+    let collaboration_instructions = match review_block.as_deref() {
+        Some(review) if agent.kind == "chatbot" => review.to_string(),
+        _ => collaboration_instructions,
+    };
     let announcement_block = format_announcement_block(&group.announcement, 4096);
     // An empty path must never resolve repository files relative to the desktop process.
     let unbound = group.workspace_path.is_empty();
@@ -727,7 +742,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         &group.workspace_path
     };
     let prompt = format!(
-        "你是群聊中的 Agent「{}」。职责：{}。\n工作目录：{}{}{}{}{}{}\n请只完成当前任务，明确说明结果与风险。需要其他 Agent 协作时，使用 @成员名 提及。\n任务根消息：{}\n最近群聊：{}\n你可以将重要经验通过 `!保存经验 <标题>: <内容> #标签` 保存。{}{}{}",
+        "你是群聊中的 Agent「{}」。职责：{}。\n工作目录：{}{}{}{}{}{}\n请只完成当前任务，明确说明结果与风险。{}\n任务根消息：{}\n最近群聊：{}\n你可以将重要经验通过 `!保存经验 <标题>: <内容> #标签` 保存。{}{}{}",
         agent.display_name,
         agent.role_description,
         workspace_label,
@@ -736,6 +751,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         live_block,
         memory_block,
         wiki_block,
+        collaboration_instructions,
         root,
         lines,
         experience_block,
@@ -750,6 +766,8 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         settings,
         recent_chat: lines,
         root_task: root,
+        collaboration_instructions,
+        has_handoff: handoff.is_some(),
         context_ledger,
     })
 }
@@ -823,7 +841,6 @@ async fn execute_run(state: SchedulerState, run_id: String, token: Arc<AtomicBoo
     } else {
         emit_phase(&state, &context.group.id, &run_id, "finalizing");
         finish_completed(&state, &context).await;
-        emit_phase(&state, &context.group.id, &run_id, "completed");
     }
 }
 
@@ -919,7 +936,7 @@ async fn run_agent(
         );
         // 人设（role_description）必须进 system：否则 chatbot 只剩空壳昵称，无法做剧本/NPC。
         let system = format!(
-            "你是群聊机器人「{}」。不要调用工具、不要改代码/文件。结合下方群聊上下文（最近原文 + 必要时的历史摘要）理解指代与话题；不要编造摘要里没有的事实。{}{}{}",
+            "你是群聊机器人「{}」。不要调用工具、不要改代码/文件。结合下方群聊上下文（最近原文 + 必要时的历史摘要）理解指代与话题；不要编造摘要里没有的事实。{}{}{}{}",
             context.agent.display_name,
             if role.is_empty() {
                 "\n只做轻量对话，回答简洁。".to_string()
@@ -931,7 +948,8 @@ async fn run_agent(
             } else {
                 format!("\n群公告：{ann}")
             },
-            live_block
+            live_block,
+            context.collaboration_instructions
         );
         let model = context.agent.model.as_deref();
         let api_url = crate::db::get_agent_api_url(&conn, &context.agent.id)?;
@@ -1070,7 +1088,8 @@ async fn run_agent(
             context.agent.workspace_path.as_deref(),
         )?
     };
-    let persists_session = directory.can_resume()
+    let persists_session = !context.has_handoff
+        && directory.can_resume()
         && spec.persists_session()
         && conversation::can_resume(&context.run, &context.root_task);
     let mut session_id = if persists_session {
@@ -1227,13 +1246,14 @@ fn short_resume_prompt(context: &ExecutionContext) -> String {
         format!("\n{}", context.context_ledger)
     };
     format!(
-        "你是群聊中的 Agent「{}」。职责：{}。\n工作目录：{}{}{}{}\n请只完成当前任务，明确说明结果与风险。需要其他 Agent 协作时，使用 @成员名 提及。\n任务根消息：{}\n（续接同一 CLI session，无需重复历史。）\n你可以将重要经验通过 `!保存经验 <标题>: <内容> #标签` 保存。{}",
+        "你是群聊中的 Agent「{}」。职责：{}。\n工作目录：{}{}{}{}\n请只完成当前任务，明确说明结果与风险。{}\n任务根消息：{}\n（续接同一 CLI session，无需重复历史。）\n你可以将重要经验通过 `!保存经验 <标题>: <内容> #标签` 保存。{}",
         context.agent.display_name,
         context.agent.role_description,
         context.group.workspace_path,
         announcement_block,
         epitaph_block,
         live_block,
+        context.collaboration_instructions,
         task,
         ledger
     )
@@ -1487,155 +1507,23 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
 }
 
 async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
-    // G2: Check if this run is a review response for a parent task
-    if let Some(ref parent_run_id) = context.run.parent_run_id {
-        if let Some(ref _reviewer_id) = context.run.reviewer_member_id {
-            // This IS the review run - check if parent needs review result
-        } else {
-            // Check if parent is awaiting review
-            let check_parent_review = (|| -> AppResult<Option<String>> {
-                let conn = open_db(&state.db_path)?;
-                let parent: TaskRun = conn.query_row(
-                    "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM task_runs WHERE id=?1",
-                    params![parent_run_id],
-                    run_from_row,
-                ).map_err(|e| e.to_string())?;
-                if parent.review_status.as_deref() == Some("pending")
-                    && parent.reviewer_member_id.as_deref() == Some(&context.agent.id)
-                {
-                    let output_id = context
-                        .run
-                        .output_message_id
-                        .as_ref()
-                        .ok_or_else(|| "缺少输出".to_string())?;
-                    let output_content: String = conn
-                        .query_row(
-                            "SELECT content FROM messages WHERE id=?1",
-                            params![output_id],
-                            |r| r.get::<_, String>(0),
-                        )
-                        .map_err(|e| e.to_string())?;
-                    let approved = parts_to_plain_text(&output_content)
-                        .to_uppercase()
-                        .contains("APPROVED");
-                    let new_status = if approved {
-                        "completed"
-                    } else {
-                        "changes_requested"
-                    };
-                    let new_review = if approved { "approved" } else { "rejected" };
-                    conn.execute(
-                        "UPDATE task_runs SET review_status=?1,status=?2 WHERE id=?3",
-                        params![new_review, new_status, parent_run_id],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    insert_run_event(
-                        &conn,
-                        parent_run_id,
-                        &format!("review_{}", new_review),
-                        &format!(
-                            r#"{{"reviewer":"{}","output":"{}"}}"#,
-                            context.agent.id, output_content
-                        ),
-                    )?;
-                    logger::info(
-                        &conn,
-                        "review",
-                        &format!(
-                            "review {} by {} for run {}",
-                            new_review, context.agent.display_name, parent_run_id
-                        ),
-                        None,
-                    );
-                    return Ok(Some(new_status.into()));
-                }
-                Ok(None)
-            })();
-            let _ = check_parent_review;
-        }
+    let result = open_db(&state.db_path)
+        .and_then(|mut conn| crate::groups::completion::finish(&mut conn, &context.run.id));
+    if let Err(error) = &result {
+        finish_failed(state, &context.run.id, error).await;
+        return;
     }
-    let result = (|| -> AppResult<Option<(String, bool)>> {
-        let conn = open_db(&state.db_path)?;
-        let output_id = context
-            .run
-            .output_message_id
-            .as_ref()
-            .ok_or_else(|| "任务缺少输出消息。".to_string())?;
-        let content_raw: String = conn
-            .query_row(
-                "SELECT content FROM messages WHERE id=?1",
-                params![output_id],
-                |r| r.get::<_, String>(0),
-            )
-            .map_err(|e| e.to_string())?;
-        let content = parts_to_plain_text(&content_raw);
-        // G2: Check for review request via !review @AgentName
-        let members = get_members(&conn, &context.group.id)?;
-        let mut reviewer_id = None;
-        for m in &members {
-            if m.kind == "agent"
-                && m.is_active
-                && m.id != context.agent.id
-                && content.contains(&format!("!review @{}", m.display_name))
-            {
-                reviewer_id = Some(m.id.clone());
-                break;
-            }
-        }
-        if let Some(ref rev_id) = reviewer_id {
-            // Task goes to "awaiting_review" instead of "completed"
-            conn.execute(
-                "UPDATE task_runs SET status='awaiting_review',review_status='pending',reviewer_member_id=?1,completed_at=?2 WHERE id=?3 AND status='running'",
-                params![rev_id, now(), context.run.id],
-            ).map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE messages SET content=CASE WHEN length(content)=0 THEN '已完成。' ELSE content END,status='completed' WHERE id=?1",
-                params![output_id],
-            ).map_err(|e| e.to_string())?;
-            insert_run_event(
-                &conn,
-                &context.run.id,
-                "awaiting_review",
-                &format!(r#"{{"reviewer":"{}"}}"#, rev_id),
-            )?;
-            // Create review run for the reviewer
-            let review_run_id = create_task_run(
-                &conn,
-                &context.group.id,
-                output_id,
-                rev_id,
-                Some(&context.run.id),
-                context.run.depth + 1,
-            )?;
-            logger::info(
-                &conn,
-                "review",
-                &format!(
-                    "review requested by {}: run {} → {}",
-                    context.agent.display_name, context.run.id, review_run_id
-                ),
-                None,
-            );
-            return Ok(Some((output_id.clone(), true)));
-        }
-        // No review: normal completion
-        let changed = conn
-            .execute(
-                "UPDATE task_runs SET status='completed',completed_at=?1 WHERE id=?2 AND status='running'",
-                params![now(), context.run.id],
-            )
-            .map_err(|e| e.to_string())?;
-        if changed == 0 {
-            return Ok(None);
-        }
-        conn.execute(
-            "UPDATE messages SET content=CASE WHEN length(content)=0 THEN '已完成。' ELSE content END,status='completed' WHERE id=?1",
-            params![output_id],
-        ).map_err(|e| e.to_string())?;
-        insert_run_event(&conn, &context.run.id, "completed", "{}")?;
-        Ok(Some((output_id.clone(), false)))
-    })();
     if let Ok(Some((message_id, is_review))) = result {
+        emit_phase(
+            state,
+            &context.group.id,
+            &context.run.id,
+            if is_review {
+                "awaiting_review"
+            } else {
+                "completed"
+            },
+        );
         let status = if is_review {
             "awaiting_review"
         } else {
@@ -1673,67 +1561,6 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
                 );
             }
             crate::marketing::on_run_terminal(state, &context.run.id, true, None);
-        }
-        delegate_from_admin(state, context, &message_id).await;
-    }
-}
-
-async fn delegate_from_admin(
-    state: &SchedulerState,
-    context: &ExecutionContext,
-    output_message_id: &str,
-) {
-    let created = (|| -> AppResult<Vec<String>> {
-        let conn = open_db(&state.db_path)?;
-        let group = get_group(&conn, &context.group.id)?;
-        // Don't delegate further from review runs
-        if context.run.reviewer_member_id.is_some()
-            || context.run.review_status.as_deref() == Some("pending")
-        {
-            return Ok(vec![]);
-        }
-        if context.run.depth >= context.settings.max_delegation_depth {
-            return Ok(vec![]);
-        }
-        let content = conn
-            .query_row(
-                "SELECT content FROM messages WHERE id=?1",
-                params![output_message_id],
-                |r| r.get::<_, String>(0),
-            )
-            .map_err(|e| e.to_string())?;
-        let members = get_members(&conn, &group.id)?;
-        let target_ids = members
-            .iter()
-            .filter(|m| {
-                if m.kind != "agent" || !m.is_active || m.id == context.agent.id {
-                    return false;
-                }
-                // Check for @mention (A2A) or !review @mention (review request)
-                content.contains(&format!("@{}", m.display_name))
-            })
-            .map(|m| m.id.clone())
-            .collect::<Vec<_>>();
-        let mut runs = Vec::new();
-        for target in target_ids {
-            let _ = conn.execute(
-                "INSERT OR IGNORE INTO mentions(message_id,member_id) VALUES(?1,?2)",
-                params![output_message_id, target],
-            );
-            runs.push(create_task_run(
-                &conn,
-                &group.id,
-                output_message_id,
-                &target,
-                Some(&context.run.id),
-                context.run.depth + 1,
-            )?);
-        }
-        Ok(runs)
-    })();
-    if let Ok(run_ids) = created {
-        if !run_ids.is_empty() {
-            schedule_group(state.clone(), context.group.id.clone());
         }
     }
 }
@@ -1790,6 +1617,174 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    fn prepared_reply(
+        text: &str,
+        multiple: bool,
+    ) -> (
+        tempfile::NamedTempFile,
+        super::SchedulerState,
+        rusqlite::Connection,
+        super::ExecutionContext,
+    ) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let mut conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "DELETE FROM task_runs; UPDATE groups SET admin_member_id='a' WHERE id='g'",
+        )
+        .unwrap();
+        let ids = if multiple {
+            vec!["a".into(), "b".into()]
+        } else {
+            vec![]
+        };
+        crate::groups::dispatch::send(&mut conn, "g", "u", "check release".into(), &ids, None)
+            .unwrap();
+        let (run, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        conn.execute(
+            "UPDATE messages SET content=?1 WHERE id=?2",
+            params![text, output],
+        )
+        .unwrap();
+        let state = super::SchedulerState {
+            db_path: file.path().to_owned(),
+            event_sender: super::EventSender::Web(tokio::sync::broadcast::channel(1).0),
+            cancellations: Default::default(),
+            scheduling_groups: Default::default(),
+            live_sessions: Default::default(),
+        };
+        state.scheduling_groups.lock().unwrap().insert("g".into());
+        let ctx = super::get_execution_context(&state, &run).unwrap();
+        (file, state, conn, ctx)
+    }
+
+    #[tokio::test]
+    async fn collaboration_ignores_mentions_inside_thoughts_and_normal_prose() {
+        let raw = super::apply_channel_delta("", "thinking", "!delegate @AgentB", false);
+        let text = super::apply_channel_delta(&raw, "final", "问候 @AgentB，无需执行。", false);
+        let (_file, state, conn, ctx) = prepared_reply(&text, false);
+        super::finish_completed(&state, &ctx).await;
+        let runs = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, "completed");
+    }
+
+    #[tokio::test]
+    async fn collaboration_review_creates_only_one_reviewer_task() {
+        let (_file, state, conn, ctx) = prepared_reply("work\n!review @AgentB", false);
+        super::finish_completed(&state, &ctx).await;
+        let runs = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].status, "awaiting_review");
+        assert_eq!(runs[1].agent_member_id, "b");
+    }
+
+    #[tokio::test]
+    async fn collaboration_handoff_reaches_only_the_next_run_and_survives_reopen() {
+        let text = r#"public-reply
+!handoff {"target":"AgentB","required":true,"fields":{"objective":"audit","completed":"handoff-only-value","paths":"无","decisions":"无","verification":"ci passed","openIssues":"无","nextSteps":"review now"}}"#;
+        let (_file, state, conn, ctx) = prepared_reply(text, true);
+        super::finish_completed(&state, &ctx).await;
+        drop(conn);
+        let mut conn = open_db(&state.db_path).unwrap();
+        let (target, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let receiver = super::get_execution_context(&state, &target).unwrap();
+        assert!(
+            receiver.root_task.contains("handoff-only-value"),
+            "{}",
+            receiver.root_task
+        );
+        assert!(!receiver.prompt.contains("public-reply"));
+        assert!(receiver.has_handoff);
+        let view = crate::db::group_state(&conn, "g").unwrap();
+        assert_eq!(view.handoffs.len(), 1);
+        let card = &view.handoffs[0];
+        assert_eq!(card.status, "delivered");
+        assert_eq!(card.target_member_id, "b");
+        let source = view
+            .messages
+            .iter()
+            .find(|m| m.id == card.source_message_id)
+            .unwrap();
+        assert_eq!(source.content.trim(), "public-reply");
+        assert_eq!(crate::db::get_runs(&conn, "g").unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn collaboration_retries_preserve_assignment_and_admin_receives_one_summary() {
+        let (_file, state, mut conn, ctx) =
+            prepared_reply("please verify\n!delegate @AgentB", false);
+        super::finish_completed(&state, &ctx).await;
+        let (first, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let assignment = super::get_execution_context(&state, &first).unwrap();
+        assert_eq!(assignment.agent.id, "b");
+        assert!(assignment.root_task.contains("please verify"));
+        crate::db::cancel_run(&conn, &first).unwrap().unwrap();
+        let (next, _) = crate::db::retry_run(&conn, &first).unwrap().unwrap();
+        let (retry, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        assert_eq!(retry, next);
+        let task = super::get_execution_context(&state, &retry).unwrap();
+        conn.execute(
+            "UPDATE messages SET content='reviewed output' WHERE id=?1",
+            [output],
+        )
+        .unwrap();
+        super::finish_completed(&state, &task).await;
+        super::finish_completed(&state, &task).await;
+        let (summary, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let admin = super::get_execution_context(&state, &summary).unwrap();
+        assert_eq!(admin.agent.id, "a");
+        assert!(admin.root_task.contains("reviewed output"));
+        assert!(admin.root_task.contains("汇总"));
+        assert_eq!(crate::db::get_runs(&conn, "g").unwrap().len(), 4);
+    }
+
+    #[test]
+    fn collaboration_failed_delegation_rolls_back_parent_and_response() {
+        let (_file, _state, mut conn, ctx) = prepared_reply("ready\n!delegate @AgentB", false);
+        conn.execute_batch(
+            "CREATE TRIGGER reject_delegate BEFORE INSERT ON run_events WHEN NEW.kind='delegated'
+            BEGIN SELECT RAISE(ABORT,'no delegate event'); END;",
+        )
+        .unwrap();
+        let result = crate::groups::completion::finish(&mut conn, &ctx.run.id);
+        assert!(result.unwrap_err().contains("no delegate event"));
+        let runs = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, "running");
+        let output: String = conn
+            .query_row(
+                "SELECT status FROM messages WHERE id=?1",
+                [ctx.run.output_message_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(output, "streaming");
+    }
+
+    #[test]
+    fn collaboration_negative_review_does_not_release_a_parent() {
+        let (_file, _state, mut conn, ctx) = prepared_reply("ready\n!review @AgentB", false);
+        crate::groups::completion::finish(&mut conn, &ctx.run.id).unwrap();
+        let (reviewer, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+        let content = super::apply_channel_delta("", "thinking", "APPROVED", false);
+        let content = super::apply_channel_delta(
+            &content,
+            "final",
+            "NOT APPROVED\n```text\nAPPROVED\n```",
+            false,
+        );
+        conn.execute(
+            "UPDATE messages SET content=?1 WHERE id=?2",
+            params![content, output],
+        )
+        .unwrap();
+        crate::groups::completion::finish(&mut conn, &reviewer).unwrap();
+        let runs = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(runs[0].status, "changes_requested");
+        assert_eq!(runs[0].review_status.as_deref(), Some("rejected"));
     }
 
     #[test]

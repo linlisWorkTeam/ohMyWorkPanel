@@ -132,6 +132,10 @@ try {
   origin = await start(false);
   const saved = await api(group, { token: await login() });
   assert.deepEqual(saved.runs.filter((r) => runIds.includes(r.id)).map((r) => r.id), runIds);
+  const missing = saved.handoffs?.find((card) => card.sourceMessageId === replies[0]);
+  assert.equal(missing?.status, "missing", "mock provides no explicit A2A handoff");
+  assert.equal(missing.targetMemberId, saved.runs.find((r) => r.id === runIds[1]).agentMemberId);
+  assert.equal(missing.fields, undefined);
   for (const reply of replies) {
     assert.ok(saved.messages.some((m) => m.id === reply && m.status === "completed"));
   }
@@ -164,6 +168,7 @@ try {
   await page.locator('.auth-form button[type="submit"]').click();
   await page.locator(".pv-root #app #content").first().waitFor();
   await page.getByText(/本地模拟 Agent/).first().waitFor();
+  await page.getByRole("group", { name: "交接卡片" }).filter({ hasText: "未交接" }).first().waitFor();
   assert.deepEqual(errors, []);
   assert.ok(assets.has("script") && assets.has("stylesheet"));
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");

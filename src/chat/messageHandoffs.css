@@ -1,0 +1,51 @@
+.chat-handoff {
+  max-width: 660px;
+  margin-top: 8px;
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  background: var(--lp-bg-panel);
+  color: var(--lp-text-primary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.chat-handoff summary,
+.chat-handoff-notice {
+  padding: 12px;
+}
+
+.chat-handoff summary {
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.chat-handoff summary:focus-visible {
+  outline: 2px solid var(--lp-accent);
+  border-radius: var(--lp-radius-md);
+}
+
+.chat-handoff strong {
+  color: var(--lp-success);
+  margin-inline-end: 10px;
+}
+
+.chat-handoff-notice strong { color: var(--lp-warn); }
+.chat-handoff-notice div { margin-top: 4px; color: var(--lp-text-secondary); }
+
+.chat-handoff dl {
+  display: grid;
+  grid-template-columns: minmax(0, 7em) minmax(0, 1fr);
+  gap: 6px 10px;
+  padding: 12px;
+  margin: 0;
+  border-top: 1px solid var(--lp-border-l1);
+}
+
+.chat-handoff dt { color: var(--lp-text-secondary); }
+.chat-handoff dd { margin: 0; white-space: pre-wrap; }
+
+@media (max-width: 720px) {
+  .chat-handoff dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .chat-handoff dd + dt { margin-top: 6px; }
+}

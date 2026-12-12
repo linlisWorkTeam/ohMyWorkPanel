@@ -123,10 +123,12 @@ pub(crate) fn send(
             if workflow::ask_allows_agent_run(&tx, group_id, sender, &agent_id, mentions, false)
                 .map_err(Storage)?
             {
-                run_ids.push(
-                    db::create_task_run(&tx, group_id, &message.id, &agent_id, None, 0)
-                        .map_err(Storage)?,
-                );
+                let run = db::create_task_run(&tx, group_id, &message.id, &agent_id, None, 0)
+                    .map_err(Storage)?;
+                if sender_kind == "user" && group.group_kind == "project" {
+                    db::insert_run_event(&tx, &run, "user_dispatch", "{}").map_err(Storage)?;
+                }
+                run_ids.push(run);
             }
         }
     }

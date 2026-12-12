@@ -1156,11 +1156,28 @@ async fn list_runs_web(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
+fn require_run_access(
+    conn: &rusqlite::Connection,
+    user: &str,
+    run_id: &str,
+) -> Result<(), (StatusCode, String)> {
+    let group_id: String = conn
+        .query_row(
+            "SELECT group_id FROM task_runs WHERE id=?1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| (StatusCode::NOT_FOUND, "run not found".to_string()))?;
+    require_group_access(conn, user, &group_id).map_err(map_acl_err)
+}
+
 async fn cancel_run_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(run_id): Path<String>,
 ) -> Result<Json<()>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_run_access(&conn, &claims.sub, &run_id)?;
     let Some(info) = crate::db::cancel_run(&conn, &run_id)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     else {
@@ -1204,10 +1221,12 @@ async fn cancel_run_web(
 
 async fn retry_run_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(run_id): Path<String>,
 ) -> Result<Json<String>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let Some((new_id, _group_id)) =
+    require_run_access(&conn, &claims.sub, &run_id)?;
+    let Some((new_id, group_id)) =
         crate::db::retry_run(&conn, &run_id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     else {
         return Err((StatusCode::NOT_FOUND, "run not found".into()));
@@ -1218,6 +1237,7 @@ async fn retry_run_web(
         &format!("run {} retried as {}", run_id, new_id),
         None,
     );
+    scheduler::schedule_group(state.sched.clone(), group_id);
     Ok(Json(new_id))
 }
 
@@ -1228,7 +1248,7 @@ struct SetRunReviewBody {
 
 async fn set_run_review_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(_claims): ClaimsExtractor,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(run_id): Path<String>,
     Json(body): Json<SetRunReviewBody>,
 ) -> Result<Json<(String, String)>, (StatusCode, String)> {
@@ -1254,19 +1274,23 @@ async fn set_run_review_web(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|e| (StatusCode::NOT_FOUND, format!("run not found: {e}")))?;
+    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
     if current_status != "awaiting_review" {
         return Err((
             StatusCode::CONFLICT,
             format!("run {} 不在待审批状态", run_id),
         ));
     }
-    if !crate::db::set_run_review(&conn, &run_id, &review, status)
+    if !crate::groups::completion::human_review(&conn, &run_id, &review)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     {
         return Err((
             StatusCode::CONFLICT,
             "该任务不在待审批状态（可能已被处理）".into(),
         ));
+    }
+    if review == "approved" {
+        scheduler::schedule_group(state.sched.clone(), group_id.clone());
     }
     web_emit(
         &state.tx,
@@ -1337,10 +1361,11 @@ async fn get_message_feedback_web(
 
 async fn get_run_phases_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(_claims): ClaimsExtractor,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(run_id): Path<String>,
 ) -> Result<Json<Vec<crate::models::RunPhaseEntry>>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_run_access(&conn, &claims.sub, &run_id)?;
     crate::db::list_run_phases(&conn, &run_id)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -3688,6 +3713,60 @@ mod acl_tests {
             )
             .unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[tokio::test]
+    async fn collaboration_run_controls_require_access_to_owning_group() {
+        let (_file, state) = test_state().await;
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO messages VALUES('task','g','sm',NULL,'work','completed',1);
+             INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,review_status,created_at)
+             VALUES('to-review','g','task','am',0,'awaiting_review','pending',1);"
+        ).unwrap();
+        let denied = || claims("u-alone", "outsider");
+        let id = || Path("to-review".to_string());
+        let review = || {
+            Json(SetRunReviewBody {
+                decision: "approved".into(),
+            })
+        };
+        assert_eq!(
+            set_run_review_web(State(state.clone()), denied(), id(), review())
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            cancel_run_web(State(state.clone()), denied(), id())
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            retry_run_web(State(state.clone()), denied(), id())
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            get_run_phases_web(State(state.clone()), denied(), id())
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        let runs = crate::db::get_runs(&conn, "g").unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].status, "awaiting_review");
+        let Json((_, status)) =
+            set_run_review_web(State(state), claims("u-admin", "admin_u"), id(), review())
+                .await
+                .unwrap();
+        assert_eq!(status, "completed");
     }
 
     #[tokio::test]

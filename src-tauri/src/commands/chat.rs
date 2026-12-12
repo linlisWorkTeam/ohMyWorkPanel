@@ -200,15 +200,12 @@ pub async fn set_run_review(
             run_id, run.status
         ));
     }
-    if !crate::db::set_run_review(&conn, &run_id, review, status)? {
+    if !crate::groups::completion::human_review(&conn, &run_id, review)? {
         return Err("该任务不在待审批状态（可能已被处理）".to_string());
     }
-    insert_run_event(
-        &conn,
-        &run_id,
-        &format!("review_{}", review),
-        &format!(r#"{{"reviewer":"human","decision":"{}"}}"#, review),
-    )?;
+    if review == "approved" {
+        schedule_group(to_scheduler(&state, &app), run.group_id.clone());
+    }
     let _ = app.emit(
         "chat-event",
         ChatEvent {

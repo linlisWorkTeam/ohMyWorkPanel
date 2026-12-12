@@ -160,11 +160,28 @@ export interface RunPhaseEntry {
   createdAt: number;
 }
 
+export interface HandoffCard {
+  sourceMessageId: string;
+  sourceMemberId: string;
+  targetMemberId: string;
+  status: "delivered" | "declined" | "invalid" | "missing";
+  fields?: {
+    objective: string;
+    completed: string;
+    paths: string;
+    decisions: string;
+    verification: string;
+    openIssues: string;
+    nextSteps: string;
+  } | null;
+}
+
 export interface GroupState {
   group: Group;
   members: Member[];
   messages: Message[];
   runs: TaskRun[];
+  handoffs?: HandoffCard[];
   /** Older than hot window (default 100) still in DB */
   messagesHasMore?: boolean;
   messagesTotal?: number;

@@ -10,6 +10,7 @@ import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsP
 import { DesktopGuide } from "../accounts/desktopSetup";
 import { GuideNextStep } from "../accounts/AgentSetup";
 import { api } from "../api";
+import { MessageHandoffs } from "../chat/MessageHandoffs";
 import { findMentions } from "../chat/mentions";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
@@ -423,6 +424,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                               </div>
                             )}
                           </div>
+                          <MessageHandoffs message={message} members={members} handoffs={current?.handoffs} />
                           {!own && !streaming && (
                             <div className="messageTools">
                               <button type="button" onClick={() => { if (run) onReview(run, "approved"); }}>✓ 通过审阅</button>
