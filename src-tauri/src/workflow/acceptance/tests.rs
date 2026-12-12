@@ -87,8 +87,11 @@ fn respond(c: &mut Connection, id: &str, text: &str) {
 pub(crate) fn approve_fixture(c: &mut Connection, version_id: &str, sender: &str) {
     let v = wf::get_version(c, version_id).unwrap();
     let group = db::get_group(c, &v.group_id).unwrap();
-    let checking =
-        wf::versions::write(c, |c| decide(c, &group, &v, sender, "recheck", None, None)).unwrap();
+    let previous = load(c, &v).unwrap().map(|s| s.result.report_id);
+    let checking = wf::versions::write(c, |c| {
+        decide(c, &group, &v, sender, "recheck", previous.as_deref(), None)
+    })
+    .unwrap();
     respond(c, checking.run_id.as_deref().expect("precheck task"), PASS);
     let accepted = wf::versions::write(c, |c| {
         decide(

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api } from "../api";
 import { FormField, UiButton } from "../components/ui";
-import type { Acceptance, Member, ProjectVersion, VersionAcceptanceInput, VersionEvidence, VersionReport } from "../types";
+import { VersionGitRelease } from "./VersionGitRelease";
+import type { Acceptance, GitReleaseReceipt, Member, ProjectVersion, VersionAcceptanceInput, VersionEvidence, VersionGitBinding, VersionReport } from "../types";
 
 const labels: Record<Acceptance["status"], string> = {
   checking: "管理员预验收中",
@@ -69,6 +70,8 @@ function Report({ report }: { report: VersionReport }) {
 type Props = {
   version: ProjectVersion;
   record?: Acceptance;
+  binding?: VersionGitBinding;
+  receipt?: GitReleaseReceipt;
   members: Member[];
   canManage: boolean;
   complete: boolean;
@@ -78,13 +81,16 @@ type Props = {
   run: (key: string, work: () => Promise<void>, report?: (message: string) => void) => Promise<void>;
 };
 
-export function VersionAcceptance({ version, record, members, canManage, senderMemberId, complete, busy, dirty, run }: Props) {
+export function VersionAcceptance({
+  version, record, binding, receipt, members, canManage, senderMemberId, complete, busy, dirty, run,
+}: Props) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [releasing, setReleasing] = useState(false);
   const [error, setError] = useState("");
   const eligible = version.status === "awaiting_acceptance" || version.status === "awaiting_release";
-  if (!record && !eligible) return null;
+  const publication = receipt?.versionId === version.id ? receipt : undefined;
+  if (!record && !eligible && !publication) return null;
   const memberName = (id: string) => members.find(m => m.id === id)?.displayName ?? "未知成员";
   const blocked = busy || dirty;
   const authorized = canManage && eligible && complete && (!record || (record.versionId === version.id && !!record.reportId));
@@ -148,7 +154,7 @@ export function VersionAcceptance({ version, record, members, canManage, senderM
             </div>
           )}
         </>}
-        {mayRelease && (releasing ? (
+        {mayRelease && !binding && publication?.status !== "pending" && (releasing ? (
           <div className="version-release" role="group" aria-label="发布确认">
             <p>发布后，{version.name} 将永久锁定。历史保留，下一版本需要手动创建。本操作只记录发布状态。</p>
             <UiButton type="button" disabled={busy} onClick={() => setReleasing(false)}>取消</UiButton>
@@ -161,6 +167,11 @@ export function VersionAcceptance({ version, record, members, canManage, senderM
           <UiButton type="button" disabled={blocked} onClick={() => setReleasing(true)}>标记已发布</UiButton>
         ))}
       </>}
+      {(publication || (mayRelease && binding)) && (
+        <VersionGitRelease key={JSON.stringify([dirty, publication])}
+          version={version} binding={binding} receipt={publication} canManage={canManage}
+          mayRelease={mayRelease} blocked={blocked} run={run} />
+      )}
     </section>
   );
 }

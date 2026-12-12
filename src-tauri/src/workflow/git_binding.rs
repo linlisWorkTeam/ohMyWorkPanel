@@ -27,11 +27,11 @@ pub struct Binding {
 const INVALID: &str = "请输入真实标签、分支短名或完整提交 SHA。";
 const UNAVAILABLE: &str = "无法读取当前工作区的本地 Git 仓库，或引用不对应有效提交。";
 
-fn sha(value: &str) -> bool {
+pub(super) fn sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn valid(kind: &str, value: &str) -> bool {
+pub(super) fn valid(kind: &str, value: &str) -> bool {
     match kind {
         "commit" => sha(value),
         "tag" | "branch" => {
@@ -137,13 +137,13 @@ pub(crate) fn save(
     })
 }
 
-enum Reader<'a> {
+pub(super) enum Reader<'a> {
     Desktop(&'a Path, std::path::PathBuf),
     Web(RunnerWorkspace),
 }
 
 impl<'a> Reader<'a> {
-    fn open(group: &'a Group, db_path: &Path, web: bool) -> AppResult<Self> {
+    pub(super) fn open(group: &'a Group, db_path: &Path, web: bool) -> AppResult<Self> {
         let path = Path::new(&group.workspace_path);
         if !path.is_absolute()
             || path.parent().is_none()
@@ -159,7 +159,7 @@ impl<'a> Reader<'a> {
         Ok(Self::Desktop(path, desktop_repository(path)?))
     }
 
-    fn command(&self) -> AppResult<Command> {
+    pub(super) fn command(&self) -> AppResult<Command> {
         match self {
             Self::Web(runner) => runner.git_command(),
             Self::Desktop(path, _) => {
@@ -183,10 +183,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    async fn read(&self, args: &[&str], limit: usize) -> AppResult<String> {
-        let mut cmd = self.command()?;
-        let mut child = cmd
-            .kill_on_drop(true)
+    pub(super) fn offline(cmd: &mut Command, dir: &str) {
+        cmd.kill_on_drop(true)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env(
                 "GIT_CONFIG_GLOBAL",
@@ -199,17 +197,26 @@ impl<'a> Reader<'a> {
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("LC_ALL", "C")
             .args([
-                if matches!(self, Self::Web(_)) {
-                    "--git-dir=.git/"
-                } else {
-                    "--git-dir=.git"
-                },
+                dir,
                 "--work-tree=.",
                 "-c",
                 "protocol.allow=never",
                 "-c",
                 "core.fsmonitor=false",
-            ])
+            ]);
+    }
+
+    async fn read(&self, args: &[&str], limit: usize) -> AppResult<String> {
+        let mut cmd = self.command()?;
+        Self::offline(
+            &mut cmd,
+            if matches!(self, Self::Web(_)) {
+                "--git-dir=.git/"
+            } else {
+                "--git-dir=.git"
+            },
+        );
+        let mut child = cmd
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

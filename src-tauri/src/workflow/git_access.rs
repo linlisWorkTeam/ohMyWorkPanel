@@ -124,6 +124,8 @@ impl Versions<'_> {
             if let Some(p) = &preview {
                 self.verify_preview(conn, version, current, p)?;
             }
+            super::git_release::ensure_clear(conn, version)?;
+            super::git_release::discard(conn, version)?;
             git_binding::save(conn, version, preview.as_ref().map(|p| &p.binding))?;
             discard(conn, version)?;
             super::get_version(conn, version)

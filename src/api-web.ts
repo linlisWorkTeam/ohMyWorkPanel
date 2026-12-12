@@ -1,6 +1,6 @@
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
-import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
+import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
   RoadmapItem, Feature, FeatureTask, RoadmapState, RoadmapOrchestration,
@@ -492,6 +492,18 @@ export const api = {
   setVersionGit: (versionId: string, binding: VersionGitPreview | null) =>
     apiFetch<ProjectVersion>(`/api/project-versions/${encodeURIComponent(versionId)}/git`, {
       method: "POST", body: JSON.stringify({ binding }),
+    }),
+  previewGitRelease: (versionId: string, mode: GitReleaseMode) =>
+    apiFetch<GitReleasePreview>(`/api/project-versions/${encodeURIComponent(versionId)}/git-release/preview`, {
+      method: "POST", body: JSON.stringify({ mode }),
+    }),
+  confirmGitRelease: (versionId: string, previewId: string) =>
+    apiFetch<ProjectVersion>(`/api/project-versions/${encodeURIComponent(versionId)}/git-release/confirm`, {
+      method: "POST", body: JSON.stringify({ previewId }),
+    }),
+  recoverGitRelease: (versionId: string) =>
+    apiFetch<ProjectVersion>(`/api/project-versions/${encodeURIComponent(versionId)}/git-release/recover`, {
+      method: "POST", body: JSON.stringify({}),
     }),
   decideVersionAcceptance: (versionId: string, input: VersionAcceptanceInput) =>
     apiFetch<Acceptance>(`/api/project-versions/${encodeURIComponent(versionId)}/acceptance`, {
