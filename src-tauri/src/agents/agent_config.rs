@@ -1044,15 +1044,15 @@ pub async fn run_command(command: &[String], timeout_secs: u64) -> (bool, String
     let err = child.stderr.take();
     let read_task = tokio::spawn(async move {
         use tokio::io::AsyncReadExt;
-        let mut so = String::new();
-        let mut se = String::new();
-        if let Some(mut o) = out {
-            let _ = o.read_to_string(&mut so).await;
+        async fn drain<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>) -> String {
+            let mut text = String::new();
+            if let Some(mut stream) = stream {
+                let _ = stream.read_to_string(&mut text).await;
+            }
+            text
         }
-        if let Some(mut e) = err {
-            let _ = e.read_to_string(&mut se).await;
-        }
-        (so, se)
+        // Installers can fill either pipe before closing the other.
+        tokio::join!(drain(out), drain(err))
     });
     let waited = tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait()).await;
     let (ok, tail) = match waited {
@@ -1112,7 +1112,7 @@ pub(crate) fn cli_presence() -> Vec<CliPresence> {
             cli: "cursor".into(),
             present: cursor_executable_found().is_some(),
             path: cursor_executable_found(),
-            label: "Cursor CLI（agent)）".into(),
+            label: "Cursor CLI（agent）".into(),
         },
         CliPresence {
             cli: "claude".into(),

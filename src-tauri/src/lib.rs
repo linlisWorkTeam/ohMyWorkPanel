@@ -91,6 +91,7 @@ pub fn run() {
                 sched,
                 std::time::Duration::from_secs(10),
             ));
+            app.manage(agents::desktop_setup::Pending::default());
             app.manage(state);
             Ok(())
         })
@@ -98,6 +99,10 @@ pub fn run() {
             commands::desktop::desktop_startup,
             commands::desktop::create_desktop_admin,
             commands::desktop::desktop_environment,
+            commands::desktop::desktop_install_cli,
+            commands::desktop::desktop_preview_config,
+            commands::desktop::desktop_cancel_config,
+            commands::desktop::desktop_confirm_config,
             commands::desktop::finish_desktop_setup,
             commands::bootstrap,
             commands::get_group_state,

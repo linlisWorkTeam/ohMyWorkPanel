@@ -1,6 +1,7 @@
 //! Desktop-only first run. No Web route, password or configuration bundle in responses.
 use crate::accounts::desktop::{self, Startup};
 use crate::agent_config::{self, CliPresence};
+use crate::agents::desktop_setup as setup;
 use crate::db::{open_db, AppResult};
 use crate::AppState;
 use serde::Serialize;
@@ -34,9 +35,7 @@ pub struct DesktopEnvironment {
 
 #[tauri::command]
 pub async fn desktop_environment(state: State<'_, AppState>) -> AppResult<DesktopEnvironment> {
-    if !matches!(desktop_startup(state)?, Startup::Environment { .. }) {
-        return Err("当前不在环境初始化步骤。".into());
-    }
+    setup::require_environment(&open_db(&state.db_path)?)?;
     tauri::async_runtime::spawn_blocking(|| DesktopEnvironment {
         node_path: crate::adapters::find_executable_on_path("node"),
         clis: agent_config::cli_presence(),
@@ -48,4 +47,44 @@ pub async fn desktop_environment(state: State<'_, AppState>) -> AppResult<Deskto
 #[tauri::command]
 pub fn finish_desktop_setup(state: State<'_, AppState>) -> AppResult<Startup> {
     desktop::finish(&open_db(&state.db_path)?)
+}
+
+#[tauri::command]
+pub async fn desktop_install_cli(state: State<'_, AppState>, cli: String) -> AppResult<()> {
+    static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = INSTALL
+        .try_lock()
+        .map_err(|_| "已有安装任务正在运行。".to_string())?;
+    setup::check_install(&open_db(&state.db_path)?, &cli)?;
+    let (ok, _) = agent_config::run_install(&cli).await;
+    if !ok {
+        return Err("安装失败。请检查网络、安装权限及所需工具，然后重试。".into());
+    }
+    if !agent_config::cli_present(&cli) {
+        return Err("安装命令已结束，但仍未找到工具。请检查 PATH 或重启面板后重新检测。".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_preview_config(
+    state: State<'_, AppState>,
+    pending: State<'_, setup::Pending>,
+    raw: String,
+) -> AppResult<setup::Preview> {
+    pending.preview(&open_db(&state.db_path)?, &raw)
+}
+
+#[tauri::command]
+pub fn desktop_cancel_config(pending: State<'_, setup::Pending>) {
+    pending.clear();
+}
+
+#[tauri::command]
+pub fn desktop_confirm_config(
+    state: State<'_, AppState>,
+    pending: State<'_, setup::Pending>,
+    token: uuid::Uuid,
+) -> AppResult<()> {
+    pending.confirm(&mut open_db(&state.db_path)?, token)
 }

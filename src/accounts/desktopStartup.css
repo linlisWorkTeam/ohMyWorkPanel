@@ -36,8 +36,20 @@
 .desktop-setup input, .desktop-setup .ui-button { min-height: 44px; }
 .desktop-setup .desktop-setup-error { color: var(--lp-error); }
 .desktop-setup-tools { list-style: none; padding: 0; margin: 0 0 20px; }
-.desktop-setup-tools li { padding: 12px 0; border-bottom: 1px solid var(--lp-border-l1); }
+.desktop-setup-tools li { flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid var(--lp-border-l1); }
 .desktop-setup-tools .ui-badge { flex-shrink: 0; }
+.desktop-setup-tools li > span:first-child { flex: 1 1 132px; }
+.desktop-setup-guide { flex-basis: 100%; padding: 12px; background: var(--lp-bg-app); }
+.desktop-setup-guide code { user-select: text; }
+.desktop-setup-note, .desktop-setup-guide { color: var(--lp-text-secondary); font-size: 13px; line-height: 1.6; }
+.desktop-setup-config { margin: 20px 0; padding-block: 18px; border-block: 1px solid var(--lp-border-l1); }
+.desktop-setup-config form { margin-top: 14px; }
+.desktop-setup-config select { min-height: 44px; max-width: 100%; }
+.desktop-setup-config input[hidden] { display: none; }
+@media (max-width: 720px), (pointer: coarse) {
+  .desktop-setup-tools li { gap: 8px; }
+  .desktop-setup .ui-button { min-width: 44px; }
+}
 @container (max-width: 420px) {
   .desktop-setup .ui-button-group { flex-direction: column; align-items: stretch; }
 }

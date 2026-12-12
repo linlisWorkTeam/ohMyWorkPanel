@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-12 · [三条入口的门禁和桌面 Agent 设置](./2026-12-12-desktop-agent-setup.md)
+
 - 2026-12-12 · [桌面管理员及首次环境自检](./2026-12-12-desktop-first-run.md)
 - 2026-12-12 · [业务验收基线及实现差距](./2026-12-12-business-baseline.md)
 - 2026-12-12 · [确定性 CI 与构建复测](./2026-12-12-deterministic-ci.md)
