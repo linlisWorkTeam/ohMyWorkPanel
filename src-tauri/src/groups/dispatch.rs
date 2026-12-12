@@ -66,15 +66,30 @@ pub(crate) fn send(
     mentions: &[String],
     web_user: Option<&str>,
 ) -> Result<Dispatch, SendError> {
+    // Serialize writers before reading membership, the default responder or
+    // queue state. Concurrent messages can never interleave their run rows.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let sent = send_in_tx(&tx, group_id, sender, content, mentions, web_user)?;
+    tx.commit()?;
+    Ok(sent)
+}
+
+// Resuming a private request must remove the saved copy at the exact
+// same commit point as the message, mentions and all ordered tasks.
+pub(super) fn send_in_tx(
+    tx: &Transaction<'_>,
+    group_id: &str,
+    sender: &str,
+    content: String,
+    mentions: &[String],
+    web_user: Option<&str>,
+) -> Result<Dispatch, SendError> {
     use SendError::{Denied, Invalid, Missing, Storage};
     if content.trim().is_empty() {
         return Err(Invalid("消息不能为空。".into()));
     }
-    // Serialize writers before reading membership, the default responder or
-    // queue state. Concurrent messages can never interleave their run rows.
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(user) = web_user {
-        db::require_group_access(&tx, user, group_id).map_err(Denied)?;
+        db::require_group_access(tx, user, group_id).map_err(Denied)?;
     }
     let (sender_kind, auth_user): (String, Option<String>) = tx
         .query_row(
@@ -85,11 +100,11 @@ pub(crate) fn send(
         .optional()?
         .ok_or_else(|| Denied("发送者不属于该群或已被移除。".into()))?;
     if let Some(user) = web_user {
-        if auth_user.as_deref() != Some(user) && !db::is_admin_user(&tx, user).map_err(Storage)? {
+        if auth_user.as_deref() != Some(user) && !db::is_admin_user(tx, user).map_err(Storage)? {
             return Err(Denied("只能以本人成员身份发言".into()));
         }
     }
-    let group = db::get_group(&tx, group_id).map_err(Missing)?;
+    let group = db::get_group(tx, group_id).map_err(Missing)?;
     let actor = web_user.unwrap_or("seed-user-root");
     // Existing Web administrators may relay a member's ordinary message.
     // Only the authenticated speaker can open or advance a clarification.
@@ -102,7 +117,7 @@ pub(crate) fn send(
     {
         return Err(Denied("只能以本人成员身份发言".into()));
     }
-    let message = insert_message(&tx, group_id, sender, content)?;
+    let message = insert_message(tx, group_id, sender, content)?;
     for mentioned in mentions {
         tx.execute(
             "INSERT INTO mentions(message_id,member_id)
@@ -112,12 +127,12 @@ pub(crate) fn send(
         )?;
     }
 
-    let drain_active = release_drain::is_enabled(&tx).map_err(Storage)?;
+    let drain_active = release_drain::is_enabled(tx).map_err(Storage)?;
     let mut slash_reply_id = None;
     let mut run_ids = Vec::new();
     let admin = group.admin_member_id.as_deref();
     if let Some(text) = workflow::try_slash_command(
-        &tx,
+        tx,
         group_id,
         &group.group_kind,
         &sender_kind,
@@ -127,48 +142,47 @@ pub(crate) fn send(
     )
     .map_err(Invalid)?
     {
-        slash_reply_id = Some(insert_message(&tx, group_id, admin.unwrap_or(sender), text)?.id);
+        slash_reply_id = Some(insert_message(tx, group_id, admin.unwrap_or(sender), text)?.id);
     } else if !drain_active {
         // Keep the original mentions. Explicit mentions of only humans (or
         // inactive members) must not fall back to the administrator.
         let targets =
-            db::resolve_target_agent_ids(&tx, group_id, admin, mentions).map_err(Storage)?;
+            db::resolve_target_agent_ids(tx, group_id, admin, mentions).map_err(Storage)?;
         let planning = targets.len() == 1
             && admin == Some(&targets[0])
             && auth_user.as_deref() == Some(actor)
             && mentions.iter().all(|id| Some(id.as_str()) == admin);
         let mut version = None;
         for agent_id in targets {
-            if workflow::ask_allows_agent_run(&tx, group_id, sender, &agent_id, mentions, false)
+            if workflow::ask_allows_agent_run(tx, group_id, sender, &agent_id, mentions, false)
                 .map_err(Storage)?
             {
                 // Only actual runs need a version. Human-only messages, Ask
                 // suppression, slash replies and release drain keep working.
                 if group.group_kind == "project" && !group.is_system && version.is_none() {
-                    workflow::versions::ensure_initial(&tx, group_id).map_err(Storage)?;
-                    let current = workflow::versions::current(&tx, group_id)
+                    workflow::versions::ensure_initial(tx, group_id).map_err(Storage)?;
+                    let current = workflow::versions::current(tx, group_id)
                         .map_err(Invalid)?
                         .ok_or_else(|| {
                             Invalid("当前项目没有活动版本，请先创建新版本，再发送需求。".into())
                         })?;
                     version = Some(current);
                 }
-                let run = db::create_task_run(&tx, group_id, &message.id, &agent_id, None, 0)
+                let run = db::create_task_run(tx, group_id, &message.id, &agent_id, None, 0)
                     .map_err(Storage)?;
                 if let Some(version_id) = &version {
-                    super::version_binding::bind(&tx, &run, version_id).map_err(Storage)?;
+                    super::version_binding::bind(tx, &run, version_id).map_err(Storage)?;
                 }
                 if sender_kind == "user" && group.group_kind == "project" {
-                    db::insert_run_event(&tx, &run, "user_dispatch", "{}").map_err(Storage)?;
+                    db::insert_run_event(tx, &run, "user_dispatch", "{}").map_err(Storage)?;
                     if planning && version.is_some() {
-                        workflow::ask::pin(&tx, &run).map_err(Storage)?;
+                        workflow::ask::pin(tx, &run).map_err(Storage)?;
                     }
                 }
                 run_ids.push(run);
             }
         }
     }
-    tx.commit()?;
     Ok(Dispatch {
         result: SendResult { message, run_ids },
         slash_reply_id,

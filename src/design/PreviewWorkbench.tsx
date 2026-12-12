@@ -59,7 +59,7 @@ export type PreviewWorkbenchProps = {
   onMember: (member: Member) => void;
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
   queuePanel: React.ReactNode;
-  versionNotice: React.ReactNode;
+  versionNotice: (text: string, clear: () => void) => React.ReactNode;
   versionMemberId: string | null;
   canChangeRun: (run: TaskRun) => boolean;
   onCancelRun: (run: TaskRun) => void;
@@ -232,8 +232,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const filteredGroups = groups.filter((g) => g.name.toLowerCase().includes(search.toLowerCase()));
 
   const send = async () => {
-    const text = draft.trim();
-    if (!group || !text || sending) return;
+    const text = draft;
+    if (!group || !text.trim() || sending) return;
     setSending(true);
     try {
       await onSend(text);
@@ -473,7 +473,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   )}
                 </div>
                 <div className="composerWrap">
-                  {props.versionNotice}
+                  {props.versionNotice(draft, () => setDraft(value => value === draft ? "" : value))}
                   {quote && (
                     <div className="chat-reply-preview">
                       <span>引用 {quote.author}：{quote.excerpt}</span>

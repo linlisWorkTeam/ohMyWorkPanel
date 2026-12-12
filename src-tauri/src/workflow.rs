@@ -6,6 +6,7 @@ pub(crate) mod approval;
 pub(crate) mod ask;
 pub(crate) mod git_access;
 pub(crate) mod git_binding;
+pub(crate) mod inheritance;
 pub(crate) mod precheck;
 pub(crate) mod report;
 pub(crate) mod suggestions;
@@ -112,6 +113,7 @@ pub struct VersionBoard {
     pub waves: Vec<Wave>,
     pub wave_progress: Vec<wave::WaveProgress>,
     pub acceptance: Vec<acceptance::Acceptance>,
+    pub inheritances: Vec<inheritance::Inheritance>,
     pub asking_version_id: Option<String>,
     pub clarification: Option<ask::Clarification>,
     pub admin_member_id: Option<String>,
@@ -280,6 +282,7 @@ pub(crate) fn board_with_git(
     let waves = list_waves_for_group(&tx, &group.id)?;
     let wave_progress = wave::progress(&tx, &waves)?;
     let acceptance = acceptance::board(&tx, &versions)?;
+    let inheritances = inheritance::board(&tx, &versions)?;
     let mut conflict_version_ids = versions::candidates(&tx, &group.id)?;
     let active_version_id = if conflict_version_ids.len() == 1 {
         conflict_version_ids.pop()
@@ -307,6 +310,7 @@ pub(crate) fn board_with_git(
         next_suggestion,
         versions,
         waves,
+        inheritances,
         wave_progress,
         acceptance,
         asking_version_id: asking,
@@ -346,6 +350,16 @@ pub(crate) fn create_with_git(
     group: &Group,
     input: &CreateVersionInput,
     git: Option<&GitSnapshot>,
+) -> AppResult<ProjectVersion> {
+    create_from(conn, group, input, git, None)
+}
+
+fn create_from(
+    conn: &Connection,
+    group: &Group,
+    input: &CreateVersionInput,
+    git: Option<&GitSnapshot>,
+    advice: Option<&suggestions::Suggestion>,
 ) -> AppResult<ProjectVersion> {
     versions::write(conn, |conn| {
         ensure_workflow_tables(conn)?;
@@ -458,7 +472,9 @@ pub(crate) fn create_with_git(
             ],
         )
         .map_err(|e| e.to_string())?;
-        get_version(conn, &vid)
+        let new = get_version(conn, &vid)?;
+        inheritance::freeze(conn, &new, advice)?;
+        Ok(new)
     })
 }
 

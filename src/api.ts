@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
+import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
@@ -73,6 +73,11 @@ export const api = {
   removeMember: (groupId: string, memberId: string) => invoke<void>("remove_member", { groupId, memberId }),
   purgeMember: (groupId: string, memberId: string) => invoke<void>("remove_member", { groupId, memberId }),
   setAdmin: (groupId: string, memberId: string | null) => invoke<GroupState>("set_admin", { groupId, memberId }),
+  listWaitingRequests: (groupId: string) => invoke<Waiting[]>("list_waiting_requests", { groupId }),
+  saveWaitingRequest: (groupId: string, input: WaitingInput) => invoke<Waiting>("save_waiting_request", { groupId, input }),
+  removeWaitingRequest: (groupId: string, id: string) => invoke<null>("remove_waiting_request", { groupId, id }),
+  sendWaitingRequest: (groupId: string, id: string, versionId: string) =>
+    invoke<SendResult>("send_waiting_request", { groupId, id, versionId }),
   sendMessage: (groupId: string, senderMemberId: string, content: string, mentionMemberIds: string[]) =>
     invoke("send_message", { groupId, senderMemberId, content, mentionMemberIds }),
   createMarketingCampaign: (input: CreateCampaignInput) =>

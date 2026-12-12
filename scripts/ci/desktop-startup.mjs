@@ -45,6 +45,8 @@ try {
   const gitCalls = [];
   const roadmapCalls = [];
   const acceptanceCalls = [];
+  const privateRequests = [];
+  const waitingCalls = [];
   let failAcceptance = false;
   const acceptanceRecord = (version, reportId, status) => ({
     versionId: version.id, reportId, status, adminMemberId: "Claude Code", reason: "", issues: [], risks: [],
@@ -417,6 +419,37 @@ try {
         versionBoard.versions.unshift(created);
         versionBoard.activeVersionId = created.id;
         return created;
+      }
+      case "list_waiting_requests": {
+        if (!reopenedProject || args.groupId !== reopenedProject.group.id || !privateRequests.length) return [];
+        // Make accidental disclosure of a mixed response visible in either renderer.
+        return [...privateRequests,
+          { ...privateRequests[0], id: "foreign", groupId: "other", content: "另一个群的私有内容" },
+          { ...privateRequests[0], id: "hidden", senderMemberId: "another", content: "其他人的私有内容" }];
+      }
+      case "save_waiting_request": {
+        assert.equal(args.groupId, reopenedProject.group.id);
+        assert.equal(versionBoard.activeVersionId, null);
+        assert.equal(versionBoard.conflictVersionIds.length, 0);
+        waitingCalls.push({ name, args });
+        const entry = { ...args.input, id: "wait-" + waitingCalls.length, groupId: args.groupId, createdAt: 42,
+          targetMemberIds: args.input.mentionMemberIds.length ? args.input.mentionMemberIds : ["Codex"] };
+        privateRequests.push(entry);
+        return entry;
+      }
+      case "remove_waiting_request":
+      case "send_waiting_request": {
+        waitingCalls.push({ name, args });
+        const entry = privateRequests.find(req => req.groupId === args.groupId && req.id === args.id);
+        assert.ok(entry);
+        if (name === "send_waiting_request" && args.versionId !== versionBoard.activeVersionId) {
+          throw new Error("当前版本已变更，请刷新后再确认。");
+        }
+        privateRequests.splice(privateRequests.indexOf(entry), 1);
+        if (name === "remove_waiting_request") return null;
+        const message = { ...entry, id: "waiting-sent", createdAt: 51, status: "completed" };
+        reopenedProject.messages.push(message);
+        return { message, runIds: ["first", "second"] };
       }
       case "send_message":
         if (reopenedProject && versionBoard && args.groupId === reopenedProject.group.id) {
@@ -1370,7 +1403,8 @@ try {
       await composer.press("Enter");
       await page.getByRole("alert").filter({ hasText: reason }).waitFor();
       assert.equal(await composer.inputValue(), draft);
-      await button("前往交付").click();
+      assert.equal(await button("暂存需求").count(), reason === "没有活动版本" ? 1 : 0, "Saving a private waiting request requires an empty post-release gap");
+      await button("前往版本").click();
       await ownership.waitFor();
     };
     await goDelivery();
@@ -1780,6 +1814,140 @@ try {
     assert.equal(await acceptance.getByRole("button").count(), 0, "Published reports are read-only");
     await goChat();
     await composer.waitFor();
+    // A private request keeps the exact rejected input, including its reference and ordered mentions.
+    reopenedProject.runs = [];
+    reopenedProject.messages = [{ id: sourceId, groupId, senderMemberId: "Codex", content: "已核对上一版本", createdAt: 1, status: "completed" }];
+    versionBoard.canManage = false;
+    await page.reload();
+    await reply.click();
+    const heldText = "@Claude Code @Codex  为下一版补全检查";
+    const waitingAt = waitingCalls.length;
+    const savePrivate = button("暂存需求");
+    const waitingTrigger = page.getByRole("button", { name: /待发送需求 ·/ });
+    const privateDialog = page.getByRole("dialog", { name: "待发送需求" });
+    const waitingButton = name => privateDialog.getByRole("button", { name, exact: true });
+    const stage = async content => {
+      await composer.fill(content);
+      await composer.press("Enter");
+      await savePrivate.waitFor();
+      await savePrivate.click();
+    };
+    await holdResponse("save_waiting_request", groupId);
+    await stage(heldText);
+    await waitForHeldResponse();
+    await composer.fill("暂存期间的新草稿");
+    await releaseResponse();
+    await waitingTrigger.waitFor();
+    assert.equal(await composer.inputValue(), "暂存期间的新草稿");
+    assert.deepEqual(waitingCalls[waitingAt].args, { groupId, input: {
+      senderMemberId: "owner", content: "[引用消息 " + sourceId + "]\n" + heldText, mentionMemberIds: ["Claude Code", "Codex"],
+    } });
+    assert.equal(reopenedProject.messages.length, 1, "Saving does not send to the group");
+    if (await button("取消引用").count()) await button("取消引用").click();
+    if (legacy) await page.evaluate(id => globalThis.localStorage.setItem("lp.composer." + id, "准备撤销的需求"), groupId);
+    await stage("准备撤销的需求");
+    await page.getByRole("button", { name: "待发送需求 · 2" }).waitFor();
+    assert.equal(await composer.inputValue(), "");
+    await page.reload();
+    await waitingTrigger.waitFor();
+    assert.equal(await composer.inputValue(), "", "The saved request must not reappear as an unsent draft");
+    await waitingTrigger.click();
+    await privateDialog.getByText(/准备撤销的需求/).waitFor();
+    assert.doesNotMatch(await privateDialog.innerText(), /另一个群的私有内容|其他人的私有内容|source-reply/);
+    assert.match(await privateDialog.innerText(), /引用 Codex 的消息/);
+    assert.match(await privateDialog.innerText(), /Claude Code → Codex/);
+    assert.equal(await waitingButton("确认发送").count(), 0);
+    assert.ok(await privateDialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await privateDialog.getByRole("article").filter({ hasText: "准备撤销的需求" }).getByRole("button", { name: "撤销暂存" }).click();
+    await waitingButton("确认撤销").click();
+    await privateDialog.getByText(/准备撤销的需求/).waitFor({ state: "hidden" });
+    assert.equal(privateRequests.length, 1);
+    assert.equal(reopenedProject.messages.length, 1);
+    await waitingButton("关闭弹窗").click();
+    // An unlinked platform administrator cannot impersonate the group owner.
+    const author = reopenedProject.members.find(m => m.id === "owner");
+    author.authUserId = "other-user";
+    const listsBefore = calls.filter(name => name === "list_waiting_requests").length;
+    await page.reload();
+    await composer.fill("无本人身份");
+    await composer.press("Enter");
+    await page.getByRole("alert").filter({ hasText: "没有活动版本" }).waitFor();
+    assert.equal(await waitingTrigger.count(), 0);
+    assert.equal(await savePrivate.count(), 0);
+    assert.equal(calls.filter(name => name === "list_waiting_requests").length, listsBefore);
+    author.authUserId = "seed-user-root";
+    await page.reload();
+    await waitingTrigger.waitFor();
+    // A late list response for A cannot appear in B.
+    await page.setViewportSize({ width: 1800, height: 980 });
+    await holdResponse("list_waiting_requests", groupId);
+    await waitingTrigger.click();
+    await waitForHeldResponse();
+    await waitingButton("关闭弹窗").click();
+    destination.members[0].authUserId = "seed-user-root";
+    await groupButton(destination.group.name).click();
+    await inDestination.waitFor();
+    await releaseResponse();
+    assert.equal(await waitingTrigger.count(), 0);
+    assert.equal(await privateDialog.count(), 0);
+    await groupButton(reopenedProject.group.name).click();
+    await waitingTrigger.waitFor();
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    const nextVersion = (id, name) => {
+      versionBoard.versions.unshift(projectVersion(id, name));
+      versionBoard.activeVersionId = id;
+    };
+    nextVersion("new-1", "v0.6.0");
+    versionBoard.versions[0].status = "asking";
+    await waitingTrigger.click();
+    await privateDialog.getByText(/目标版本.*v0.6.0/).waitFor();
+    assert.equal(await waitingButton("确认发送").count(), 0, "An active clarification session cannot receive a waiting request");
+    versionBoard.versions[0].status = "planning";
+    await waitingButton("刷新版本").click();
+    await waitingButton("确认发送").waitFor();
+    assert.equal(privateRequests.length, 1);
+    versionBoard.versions[0].status = "released";
+    nextVersion("new-2", "v0.7.0");
+    const confirmSend = waitingButton("确认发送");
+    await confirmSend.click();
+    await privateDialog.getByRole("alert").filter({ hasText: "当前版本已变更" }).waitFor();
+    assert.equal(privateRequests.length, 1);
+    await waitingButton("刷新版本").click();
+    await privateDialog.getByText(/目标版本.*v0.7.0/).waitFor();
+    const waitingId = privateRequests[0].id;
+    if (!legacy) assert.ok(await confirmSend.evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    await holdResponse("send_waiting_request", groupId);
+    await confirmSend.evaluate(el => { el.click(); el.click(); });
+    await waitForHeldResponse();
+    await releaseResponse();
+    await privateDialog.waitFor({ state: "hidden" });
+    await bubbles.filter({ hasText: "为下一版补全检查" }).waitFor();
+    assert.deepEqual(waitingCalls.slice(waitingAt).map(call => call.name), [
+      "save_waiting_request", "save_waiting_request", "remove_waiting_request", "send_waiting_request", "send_waiting_request",
+    ]);
+    assert.deepEqual(waitingCalls.at(-1).args, { id: waitingId, groupId, versionId: "new-2" });
+    assert.equal(privateRequests.length, 0);
+    assert.equal(reopenedProject.messages.length, 2);
+    versionBoard.inheritances = [
+      { versionId: "new-1", sourceVersionId: "adopted", sourceName: "v0.5.0", decisions: ["旧版决策"], openIssues: [], nextSteps: [], handoffs: [] },
+      { versionId: "new-2", sourceVersionId: "new-1", sourceName: "v0.6.0", decisions: ["离线优先"], openIssues: [],
+        nextSteps: ["测试断网重连"], handoffs: [{ sourceMessageId: sourceId, sourceMemberId: "Codex",
+          targetMemberId: "Claude Code", objective: "核验离线读写" }] },
+    ];
+    await goDelivery();
+    const inherited = ownership.getByRole("region", { name: "版本移交" });
+    await inherited.getByText("移交来源 · v0.6.0", { exact: true }).waitFor();
+    const inheritedText = await inherited.innerText();
+    for (const text of ["离线优先", "未提供", "测试断网重连", "Codex → Claude Code", "核验离线读写"]) {
+      assert.ok(inheritedText.includes(text));
+    }
+    assert.doesNotMatch(inheritedText, /旧版决策|source-reply/);
+    assert.ok(await inherited.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await versionButton("查看版本 v0.6.0").click();
+    await inherited.getByText("旧版决策", { exact: true }).waitFor();
+    assert.equal(await inherited.getByRole("button").count(), 0);
+    assert.equal(await inherited.getByText("离线优先", { exact: true }).count(), 0);
+    await goChat();
     versionBoard = undefined;
     delete reopenedProject.versionBindings;
     reopenedProject.runs = [];
@@ -1805,7 +1973,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests and inheritance in both layouts");
 } finally {
   await browser.close();
 }

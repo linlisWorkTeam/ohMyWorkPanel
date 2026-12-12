@@ -7,7 +7,7 @@ use crate::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
-fn quote_id(text: &str) -> Option<&str> {
+pub(super) fn quote_id(text: &str) -> Option<&str> {
     let (line, _) = text.split_once('\n')?;
     let id = line
         .trim_end_matches('\r')
@@ -162,11 +162,24 @@ pub(crate) fn user_history(
          WHERE m.group_id=?1 AND s.kind='user' AND m.status='completed' AND m.parent_run_id IS NULL
            AND m.rowid <= (SELECT rowid FROM messages WHERE group_id=?1 AND id=?2)
            AND m.rowid > COALESCE((SELECT rowid FROM messages WHERE group_id=?1 AND id=?3),0)
+           AND NOT EXISTS (SELECT 1 FROM task_runs t JOIN run_events e
+              ON e.run_id=t.id AND e.kind='version_binding'
+              WHERE t.root_message_id=m.id AND t.group_id=m.group_id
+              AND CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.versionId') END IS NOT ?5)
+           AND (?5 IS NULL OR EXISTS (SELECT 1 FROM task_runs t JOIN run_events e
+              ON e.run_id=t.id AND e.kind='version_binding'
+              WHERE t.root_message_id=m.id AND t.group_id=m.group_id))
          ORDER BY m.rowid DESC LIMIT ?4",
     ).map_err(|e|e.to_string())?;
     let mut history = stmt
         .query_map(
-            params![run.group_id, run.root_message_id, after, limit],
+            params![
+                run.group_id,
+                run.root_message_id,
+                after,
+                limit,
+                version(conn, &run.group_id, &run.id)?
+            ],
             db::message_from_row,
         )
         .map_err(|e| e.to_string())?
@@ -185,6 +198,8 @@ pub(crate) fn user_history(
 // but only resume explicitly scoped folds whose final message predates this root.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct UserSummary {
+    #[serde(default)]
+    version: Option<String>,
     agent: String,
     through_user_message: String,
     text: String,
@@ -195,9 +210,10 @@ pub(crate) fn chatbot_window(
     run: &TaskRun,
     limit: i64,
 ) -> AppResult<(String, Vec<Message>)> {
+    let scope = version(conn, &run.group_id, &run.id)?;
     let summary = db::get_chat_context_summary(conn, &run.group_id)?
         .and_then(|row| serde_json::from_str::<UserSummary>(&row.summary_text).ok())
-        .filter(|s| s.agent == run.agent_member_id);
+        .filter(|s| s.agent == run.agent_member_id && s.version == scope);
     if let Some(s) = summary {
         let earlier: bool = conn
             .query_row(
@@ -223,6 +239,7 @@ pub(crate) fn save_summary(
 ) -> AppResult<()> {
     let summary = UserSummary {
         agent: run.agent_member_id.clone(),
+        version: version(conn, &run.group_id, &run.id)?,
         through_user_message: through.id.clone(),
         text: text.to_owned(),
     };
@@ -240,12 +257,31 @@ pub(crate) fn can_resume(run: &TaskRun, root: &str) -> bool {
     run.parent_run_id.is_none() && quote_id(root).is_none()
 }
 
-fn session_key(run: &TaskRun) -> String {
-    format!("conversation.users.v1.session.{}", run.agent_member_id)
+// Keep truly unversioned records usable together. A broken, foreign or
+// duplicate binding must never fall back to that legacy scope.
+pub(crate) fn version(c: &Connection, group: &str, id: &str) -> AppResult<Option<String>> {
+    let (n,version):(i64,Option<String>)=c.query_row(
+        "SELECT COUNT(*),MAX(v.id) FROM run_events e LEFT JOIN project_versions v
+           ON v.group_id=?2 AND v.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.versionId') END
+         WHERE e.run_id=?1 AND e.kind='version_binding'",
+        params![id,group],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
+    match (n, version) {
+        (0, None) => Ok(None),
+        (1, Some(value)) => Ok(Some(value)),
+        _ => Err("任务的版本归属无效，无法继续旧会话。".into()),
+    }
+}
+
+fn session_key(conn: &Connection, run: &TaskRun) -> AppResult<String> {
+    let scope = version(conn, &run.group_id, &run.id)?;
+    Ok(format!(
+        "conversation.users.v2.session.{}",
+        serde_json::json!([run.group_id, run.agent_member_id, scope])
+    ))
 }
 
 pub(crate) fn session(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
-    let key = session_key(run);
+    let key = session_key(conn, run)?;
     let trusted = db::get_setting_str(conn, &key)?;
     // The CLI retains its previous system instructions on resume.
     if db::get_setting_str(conn, &format!("{key}.rules"))? != Some(super::rules::prompt(conn, run)?)
@@ -257,7 +293,7 @@ pub(crate) fn session(conn: &Connection, run: &TaskRun) -> AppResult<Option<Stri
 }
 
 pub(crate) fn save_session(conn: &Connection, run: &TaskRun, id: Option<&str>) -> AppResult<()> {
-    let key = session_key(run);
+    let key = session_key(conn, run)?;
     let rules = super::rules::prompt(conn, run)?;
     db::set_cli_session_id(conn, &run.agent_member_id, id)?;
     db::set_setting_str(conn, &format!("{key}.rules"), &rules)?;

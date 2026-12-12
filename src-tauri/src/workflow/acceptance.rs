@@ -97,6 +97,28 @@ fn fresh(c: &Connection, v: &ProjectVersion, s: &Snapshot) -> AppResult<bool> {
         && report::build(c, v)?.fingerprint == a.report.fingerprint)
 }
 
+// User approval survives later changes of administrator. Reusing a release
+// for a successor still requires the exact, completed precheck it approved.
+pub(super) fn released_for_transfer(
+    c: &Connection,
+    v: &ProjectVersion,
+) -> AppResult<Option<Acceptance>> {
+    if v.status != "released" || v.released_at.is_none() {
+        return Ok(None);
+    }
+    let Some(s) = load(c, v)? else {
+        return Ok(None);
+    };
+    if s.result.status != "approved"
+        || s.result.decided_by.is_none()
+        || s.verdict_digest.is_none()
+        || verdict_digest(c, &s)? != s.verdict_digest
+    {
+        return Ok(None);
+    }
+    Ok(Some(s.result))
+}
+
 pub(super) fn board(c: &Connection, versions: &[ProjectVersion]) -> AppResult<Vec<Acceptance>> {
     let mut result = Vec::new();
     for v in versions {

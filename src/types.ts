@@ -487,7 +487,36 @@ export interface VersionAcceptanceInput {
   reason?: string;
 }
 
+export interface WaitingInput {
+  senderMemberId: string;
+  content: string;
+  mentionMemberIds: string[];
+}
+
+export interface Waiting extends WaitingInput {
+  id: string;
+  groupId: string;
+  targetMemberIds: string[];
+  createdAt: number;
+}
+
+export interface SendResult {
+  message: Message;
+  runIds: string[];
+}
+
+export interface Inheritance {
+  versionId: string;
+  sourceVersionId: string;
+  sourceName: string;
+  decisions: string[];
+  openIssues: string[];
+  nextSteps: string[];
+  handoffs: { sourceMessageId: string; sourceMemberId: string; targetMemberId: string; objective: string }[];
+}
+
 export interface VersionBoard {
+  inheritances?: Inheritance[];
   acceptance?: Acceptance[];
   waveProgress?: WaveProgress[];
   clarification?: Clarification | null;

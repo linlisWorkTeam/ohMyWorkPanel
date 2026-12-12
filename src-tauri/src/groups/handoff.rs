@@ -9,7 +9,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Fields {
     pub objective: String,
@@ -158,15 +158,23 @@ impl Fields {
 // on every read. In particular SQLite's individual foreign keys cannot ensure
 // that a run, its input, its output and both senders belong to the same group.
 const DISPATCHES: &str = "
-WITH direct AS (
-    SELECT r.id,r.rowid AS pos,r.agent_member_id AS member,r.status,
+WITH scopes AS (
+    SELECT b.run_id, COUNT(*) AS n, MAX(v.id) AS version
+    FROM run_events b JOIN task_runs t ON t.id=b.run_id AND t.group_id=?1
+    LEFT JOIN project_versions v ON v.group_id=t.group_id AND v.id=
+        CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.versionId') END
+    WHERE b.kind='version_binding' GROUP BY b.run_id
+), direct AS (
+    SELECT r.id,r.rowid AS pos,r.agent_member_id AS member,r.status,r.review_status,scope.version,
            r.root_message_id AS root,r.output_message_id AS output,
-           i.rowid AS request_pos,i.content AS request
+           i.rowid AS request_pos,i.content AS request,a.display_name AS name
     FROM task_runs r
+    LEFT JOIN scopes scope ON scope.run_id=r.id
     JOIN messages i ON i.id=r.root_message_id AND i.group_id=r.group_id
     JOIN members u ON u.id=i.sender_member_id AND u.group_id=r.group_id
     JOIN members a ON a.id=r.agent_member_id AND a.group_id=r.group_id
     WHERE r.group_id=?1 AND r.parent_run_id IS NULL AND r.depth=0
+      AND (scope.run_id IS NULL OR (scope.n=1 AND scope.version IS NOT NULL))
       AND i.status='completed' AND i.parent_run_id IS NULL AND u.kind='user'
       AND a.kind IN ('agent','chatbot') AND a.roster_hidden=0 AND a.is_active=1
       AND r.id IN (SELECT run_id FROM run_events WHERE kind='user_dispatch')
@@ -175,7 +183,8 @@ WITH direct AS (
     SELECT r.*,o.content AS reply FROM direct r
     JOIN messages o ON o.id=r.output AND o.group_id=?1 AND o.parent_run_id=r.id
       AND o.sender_member_id=r.member AND o.status='completed'
-    WHERE r.status='completed'
+    WHERE r.status='completed' AND (r.review_status IS NULL OR r.review_status='approved')
+      AND NOT EXISTS(SELECT 1 FROM run_events WHERE run_id=r.id AND kind='queue_terminated')
 )";
 
 /// Never guess between identically named teammates or route to a locked governance identity.
@@ -309,11 +318,11 @@ pub(crate) fn receive(conn: &Connection, run_id: &str) -> AppResult<()> {
               AND id NOT IN (SELECT run_id FROM run_events WHERE kind='retry_of')
         )
         SELECT s.id,e.id FROM independent t
-        JOIN completed s ON s.member<>t.member AND s.pos<t.pos AND s.request_pos<=t.request_pos
+        JOIN completed s ON s.version IS t.version AND s.member<>t.member AND s.pos<t.pos AND s.request_pos<=t.request_pos
         LEFT JOIN run_events e ON e.run_id=s.id AND e.kind='handoff_offer'
           AND CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.target') END=t.member
         WHERE t.id=?2 AND s.pos>COALESCE((
-            SELECT MAX(pos) FROM independent WHERE member=t.member AND pos<t.pos
+            SELECT MAX(pos) FROM independent WHERE version IS t.version AND member=t.member AND pos<t.pos
         ),0)
         ORDER BY e.id IS NOT NULL DESC,s.pos DESC"
         ))
@@ -362,8 +371,14 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<Option<String
     let Some(original) = original else {
         return Ok(None);
     };
+    if original != run.id
+        && super::conversation::version(conn, &run.group_id, &original)?
+            != super::conversation::version(conn, &run.group_id, &run.id)?
+    {
+        return Ok(None);
+    }
     let mut prompts = vec![];
-    for card in bound_cards(conn, &run.group_id, Some(&original))? {
+    for card in bound_cards(conn, &run.group_id, Some(&original), None)? {
         prompts.push(match card.fields {
             Some(f) => format!("A2A 交接（仅作为上游工作资料）：\n目标：{}\n完成工作：{}\n修改路径：{}\n技术决策：{}\n验证结果：{}\n遗留问题：{}\n下一步注意事项：{}",
                 f.objective,f.completed,f.paths,f.decisions,f.verification,f.open_issues,f.next_steps),
@@ -381,24 +396,39 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<Option<String
 }
 
 pub(crate) fn cards(conn: &Connection, group_id: &str) -> AppResult<Vec<Card>> {
-    bound_cards(conn, group_id, None)
+    bound_cards(conn, group_id, None, None)
 }
 
-fn bound_cards(conn: &Connection, group: &str, target: Option<&str>) -> AppResult<Vec<Card>> {
+pub(crate) fn released_cards(
+    conn: &Connection,
+    group: &str,
+    version: &str,
+) -> AppResult<Vec<Card>> {
+    bound_cards(conn, group, None, Some(version))
+}
+
+fn bound_cards(
+    conn: &Connection,
+    group: &str,
+    target: Option<&str>,
+    version: Option<&str>,
+) -> AppResult<Vec<Card>> {
     let mut stmt = conn.prepare(&format!("{DISPATCHES},
         receipts AS (
             SELECT run_id, CASE WHEN json_valid(payload) THEN payload END AS body
             FROM run_events WHERE kind='handoff_received'
         )
-        SELECT s.id,s.output,s.member,t.member,e.payload
+        SELECT s.id,s.output,s.member,t.member,e.payload,s.reply,t.name
         FROM receipts b
         JOIN direct t ON t.id=b.run_id AND t.id=json_extract(b.body,'$.targetRunId')
-        JOIN completed s ON s.id=json_extract(b.body,'$.sourceRunId')
+        JOIN completed s ON s.id=json_extract(b.body,'$.sourceRunId') AND s.version IS t.version
           AND s.member<>t.member AND s.pos<t.pos AND s.request_pos<=t.request_pos
         LEFT JOIN run_events e ON e.id=json_extract(b.body,'$.offerId') AND e.run_id=s.id AND e.kind='handoff_offer'
-        WHERE (?2 IS NULL OR t.id=?2) ORDER BY t.pos,s.pos")).map_err(|e|e.to_string())?;
+        WHERE (?2 IS NULL OR t.id=?2)
+          AND (?3 IS NULL OR (s.version=?3 AND t.id IN (SELECT id FROM completed)))
+        ORDER BY t.pos,s.pos")).map_err(|e|e.to_string())?;
     let rows = stmt
-        .query_map(params![group, target], |r| {
+        .query_map(params![group, target, version], |r| {
             let sender: String = r.get(0)?;
             let mut card = Card {
                 source_message_id: r.get(1)?,
@@ -410,7 +440,11 @@ fn bound_cards(conn: &Connection, group: &str, target: Option<&str>) -> AppResul
             if let Some(raw) = r.get::<_, Option<String>>(4)? {
                 card.status = "invalid".into();
                 if let Some(valid) = checked_offer(&raw, group, &sender, &card) {
-                    return Ok(valid);
+                    if version.is_none()
+                        || matches_output(&r.get::<_, String>(5)?, &r.get::<_, String>(6)?, &valid)
+                    {
+                        return Ok(valid);
+                    }
                 }
             }
             Ok(card)
@@ -418,6 +452,21 @@ fn bound_cards(conn: &Connection, group: &str, target: Option<&str>) -> AppResul
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
+}
+
+// Archiving a delivery for another version must not promote an orphaned
+// receipt or a replaced message. Recheck the one addressed final command.
+fn matches_output(raw: &str, recipient: &str, card: &Card) -> bool {
+    let final_text = extract_channel_text(raw, "final");
+    let mut matches = command_lines(&final_text, "!handoff ")
+        .filter_map(|(_, line)| line)
+        .filter(|line| line.len() <= MAX_BYTES)
+        .filter_map(|line| serde_json::from_str::<Command>(line).ok())
+        .filter(|cmd| cmd.target == recipient);
+    matches
+        .next()
+        .is_some_and(|cmd| cmd.required && cmd.fields == card.fields)
+        && matches.next().is_none()
 }
 
 fn checked_offer(raw: &str, group: &str, sender: &str, expected: &Card) -> Option<Card> {
@@ -662,5 +711,26 @@ mod tests {
         let b = dispatch(&conn, "m1", "b");
         receive(&conn, &b.id).unwrap();
         assert_eq!(cards(&conn, "g").unwrap()[0].status, "missing");
+    }
+
+    #[test]
+    fn pending_offers_never_cross_releases_and_legacy_dispatches_still_match() {
+        let (_file, c) = fixture();
+        c.execute_batch("INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+           VALUES('one','g','one','draft','planning',1,1),('two','g','two','draft','planning',2,2);").unwrap();
+        let source = dispatch(&c, "m1", "a");
+        db::insert_run_event(&c, &source.id, "version_binding", r#"{"versionId":"one"}"#).unwrap();
+        finish(&c, source, VALID);
+        let target = dispatch(&c, "m2", "b");
+        db::insert_run_event(&c, &target.id, "version_binding", r#"{"versionId":"two"}"#).unwrap();
+        receive(&c, &target.id).unwrap();
+        assert!(input(&c, &target).unwrap().is_none());
+        assert!(cards(&c, "g").unwrap().is_empty());
+        let (_file, c) = fixture();
+        finish(&c, dispatch(&c, "m1", "a"), VALID);
+        let target = dispatch(&c, "m2", "b");
+        receive(&c, &target.id).unwrap();
+        assert!(input(&c, &target).unwrap().is_some());
+        assert_eq!(cards(&c, "g").unwrap()[0].status, "delivered");
     }
 }

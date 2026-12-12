@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Group, VersionBoard } from "../types";
 import { currentVersion } from "../workflow/versionOwnership";
@@ -33,16 +33,24 @@ function summary(board: VersionBoard, groupId: string): GoalBarState {
 
 /** Resolve only this group's version names. Switching back from delivery reloads its current version. */
 export function useGoalBar(group: Group | undefined, view: string, bindings?: Record<string, string>) {
+  const request = useRef<symbol | null>(null);
   const [value, setValue] = useState<GoalBarState | null>(null);
   const id = group?.groupKind !== "chat" ? group?.id : undefined;
   const ids = JSON.stringify([...new Set(Object.values(bindings ?? {}))].sort());
   useEffect(() => {
     if (!id || view === "versions") return;
-    let cancelled = false;
+    const token = Symbol();
+    request.current = token;
     api.getVersionBoard(id)
-      .then(board => { if (!cancelled) setValue(summary(board, id)); })
-      .catch(() => { if (!cancelled) setValue(null); });
-    return () => { cancelled = true; };
+      .then(board => { if (token === request.current) setValue(summary(board, id)); })
+      .catch(() => { if (token === request.current) setValue(null); });
+    return () => { request.current = null; };
   }, [id, view, ids]);
-  return value?.groupId === id ? value : null;
+  // A manual version check from the waiting list supersedes in-flight summaries.
+  const acceptBoard = (board: VersionBoard) => {
+    if (!id) return;
+    request.current = null;
+    setValue(summary(board, id));
+  };
+  return [value?.groupId === id ? value : null, acceptBoard] as const;
 }

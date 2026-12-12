@@ -300,6 +300,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                   waves={waves}
                   progress={board.waveProgress}
                   acceptance={board.acceptance?.find(item => item.versionId === selected.id)}
+                  inheritance={board.inheritances?.find(item => item.versionId === selected.id)}
                   members={members}
                   canManage={canManage}
                   senderMemberId={senderMemberId}

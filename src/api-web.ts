@@ -1,6 +1,6 @@
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
-import type { Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
+import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
   RoadmapItem, Feature, FeatureTask, RoadmapState, RoadmapOrchestration,
@@ -235,6 +235,18 @@ export const api = {
       body: JSON.stringify({ memberId }),
     }),
 
+  listWaitingRequests: (groupId: string) =>
+    apiFetch<Waiting[]>(`/api/groups/${encodeURIComponent(groupId)}/waiting-requests`),
+  saveWaitingRequest: (groupId: string, input: WaitingInput) =>
+    apiFetch<Waiting>(`/api/groups/${encodeURIComponent(groupId)}/waiting-requests`, {
+      method: "POST", body: JSON.stringify(input),
+    }),
+  removeWaitingRequest: (groupId: string, id: string) =>
+    apiFetch<null>(`/api/groups/${encodeURIComponent(groupId)}/waiting-requests/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  sendWaitingRequest: (groupId: string, id: string, versionId: string) =>
+    apiFetch<SendResult>(`/api/groups/${encodeURIComponent(groupId)}/waiting-requests/${encodeURIComponent(id)}/send`, {
+      method: "POST", body: JSON.stringify({ versionId }),
+    }),
   sendMessage: (
     groupId: string,
     senderMemberId: string,
