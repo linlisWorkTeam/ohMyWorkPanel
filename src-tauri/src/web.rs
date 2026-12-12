@@ -2696,6 +2696,18 @@ struct ReleaseBody {
     git_tag: Option<String>,
 }
 
+async fn decide_version_acceptance_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(version_id): Path<String>,
+    Json(input): Json<crate::workflow::access::AcceptanceInput>,
+) -> Result<Json<crate::workflow::acceptance::Acceptance>, (StatusCode, String)> {
+    versions(&state, &claims)
+        .accept(&state.sched, &version_id, &input)
+        .map(Json)
+        .map_err(version_error)
+}
+
 async fn release_version_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
@@ -3168,6 +3180,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(pause_version_web),
         )
         .route(
+            "/api/project-versions/{version_id}/acceptance",
+            post(decide_version_acceptance_web),
+        )
+        .route(
             "/api/project-versions/{version_id}/release",
             post(release_version_web),
         )
@@ -3550,7 +3566,7 @@ mod acl_tests {
 
     #[tokio::test]
     async fn version_preview_requires_authority_and_an_explicit_confirmation() {
-        let (_file, state, conn) = version_fixture().await;
+        let (_file, state, mut conn) = version_fixture().await;
         let _repo = git_fixture(&conn);
         let invite = || claims("u-scoped", "guest");
         let git = || {
@@ -3626,6 +3642,8 @@ mod acl_tests {
         let unlinked = desktop.set_git("v", None).await.unwrap();
         assert!(unlinked.git_sha.is_none());
         assert!(desktop.board("g").await.unwrap().git_bindings.is_empty());
+        assert!(desktop.release("v", None, None).is_err());
+        crate::workflow::acceptance::approve_fixture(&mut conn, "v", "om");
         let pending = desktop.preview_git("v", "branch", "main").await.unwrap();
         desktop.release("v", None, None).unwrap();
         assert!(desktop.set_git("v", Some(pending)).await.is_err());
@@ -3963,6 +3981,134 @@ mod acl_tests {
             crate::workflow::list_waves(&conn, "v").unwrap()[0].id,
             first
         );
+    }
+
+    #[tokio::test]
+    async fn version_acceptance_rejects_impersonation_and_invalidates_on_git_changes() {
+        let (_file, state, mut conn) = version_fixture().await;
+        conn.execute(
+            "UPDATE project_versions SET status='awaiting_release' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        let request = |user: &'static str, member: &'static str| {
+            decide_version_acceptance_web(
+                State(state.clone()),
+                claims(user, user),
+                Path("v".into()),
+                Json(crate::workflow::access::AcceptanceInput {
+                    action: "recheck".into(),
+                    sender_member_id: member.into(),
+                    report_id: None,
+                    reason: None,
+                }),
+            )
+        };
+        for (user, member) in [("u-scoped", "sm"), ("u-admin", "om"), ("u-owner", "am")] {
+            assert_eq!(
+                request(user, member).await.unwrap_err().0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        let owner = crate::workflow::access::Versions {
+            path: &state.db_path,
+            user: Some("u-owner"),
+        };
+        assert!(owner.board("g").await.unwrap().acceptance.is_empty());
+        assert!(owner.release("v", Some("om"), None).is_err());
+        crate::workflow::acceptance::approve_fixture(&mut conn, "v", "om");
+        let before = owner.board("g").await.unwrap().acceptance;
+        assert_eq!(before[0].status, "approved");
+        conn.execute(
+            "UPDATE project_versions SET git_sha='changed' WHERE id='v'",
+            [],
+        )
+        .unwrap();
+        let after = owner.board("g").await.unwrap().acceptance;
+        assert_eq!(after[0].status, "stale");
+        assert_eq!(after[0].report_id, before[0].report_id);
+        assert!(owner.release("v", Some("om"), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn version_planning_obeys_pause_and_cannot_be_reassigned_or_advanced_by_hand() {
+        use crate::groups::queue;
+        let (_file, state, conn) = version_fixture().await;
+        let actor = || claims("u-owner", "owner");
+        let id = || Path("v".to_string());
+        conn.execute_batch(
+            "DELETE FROM task_runs; UPDATE project_versions SET what='test plan' WHERE id='v';",
+        )
+        .unwrap();
+        let approved = approve_waves_web(
+            State(state.clone()),
+            actor(),
+            id(),
+            Json(crate::workflow::ApproveWavesInput { waves: vec![] }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let wave = approved["waves"][0]["id"].as_str().unwrap();
+        let play = || {
+            play_version_web(
+                State(state.clone()),
+                actor(),
+                id(),
+                Json(WavePlayBody {
+                    sender_member_id: "om".into(),
+                }),
+            )
+        };
+        let run = play().await.unwrap().0["runId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(play().await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            advance_wave_web(State(state.clone()), actor(), Path(wave.to_string()))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(queue::requester(&conn, &run).unwrap(), "om");
+        assert_eq!(queue::next(&conn, "g").unwrap().unwrap().0, run);
+        let _ = pause_version_web(State(state.clone()), actor(), id())
+            .await
+            .unwrap();
+        assert!(queue::next(&conn, "g").unwrap().is_none());
+        let other = crate::db::create_task_run(&conn, "g", "mine", "b", None, 0).unwrap();
+        crate::db::insert_run_event(&conn, &other, "user_dispatch", "{}").unwrap();
+        assert_eq!(queue::next(&conn, "g").unwrap().unwrap().0, other);
+        assert_eq!(play().await.unwrap().0["runId"], run);
+        assert_eq!(queue::next(&conn, "g").unwrap().unwrap().0, run);
+        assert_eq!(queue::snapshot(&conn, "g").unwrap().waiting.len(), 2);
+        conn.execute("UPDATE task_runs SET status='failed' WHERE id=?1", [&run])
+            .unwrap();
+        crate::db::insert_run_event(&conn, &run, "queue_pending", "{}").unwrap();
+        let retry = queue::QueueAction {
+            action: "retry".into(),
+            group_id: "g".into(),
+            run_id: Some(run.clone()),
+            agent_member_id: Some("b".into()),
+            ..Default::default()
+        };
+        assert!(queue::apply(&conn, &retry).is_err());
+        let _ = queue::apply(
+            &conn,
+            &queue::QueueAction {
+                action: "skip".into(),
+                agent_member_id: None,
+                ..retry
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            crate::workflow::get_wave(&conn, wave).unwrap().play_state,
+            "paused"
+        );
+        assert_eq!(queue::next(&conn, "g").unwrap().unwrap().0, other);
     }
 
     #[tokio::test]

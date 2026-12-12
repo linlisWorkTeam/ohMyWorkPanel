@@ -38,7 +38,7 @@ pub(crate) fn approved(conn: &Connection, version_id: &str) -> AppResult<bool> {
     if v.released_at.is_some()
         || !matches!(
             v.status.as_str(),
-            "ready" | "wave_running" | "awaiting_release"
+            "ready" | "wave_running" | "awaiting_acceptance" | "awaiting_release"
         )
     {
         return Ok(false);
@@ -73,4 +73,12 @@ pub(super) fn require_planning(conn: &Connection, v: &ProjectVersion) -> AppResu
         return Err("请先处理当前澄清或初稿。".into());
     }
     Ok(())
+}
+
+// A member ID alone cannot detect a replacement followed by a switch back.
+pub(crate) fn manager_changed(conn: &Connection, group: &str) -> AppResult<()> {
+    db::set_setting_str(conn, &format!("version.manager.{group}"), &db::id())
+}
+pub(super) fn generation(conn: &Connection, group: &str) -> AppResult<String> {
+    Ok(db::get_setting_str(conn, &format!("version.manager.{group}"))?.unwrap_or_default())
 }

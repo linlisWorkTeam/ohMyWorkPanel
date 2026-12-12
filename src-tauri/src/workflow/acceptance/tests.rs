@@ -1,0 +1,174 @@
+use super::*;
+use crate::{db, groups::admin, workflow as wf};
+
+fn fixture() -> (tempfile::NamedTempFile, Connection, Group) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    db::init_db(file.path()).unwrap();
+    let c = db::open_db(file.path()).unwrap();
+    c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at)
+      VALUES('g','group','fixture','u','a',1);
+      INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id) VALUES
+         ('u','g','user','Creator','','',1,'seed-user-root'),('a','g','agent','Admin','','',1,NULL),
+         ('b','g','agent','Other','','',1,NULL);
+      INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+          VALUES('a','codex','ready',1),('b','codex','ready',1);
+      INSERT INTO project_versions(id,group_id,name,kind,status,what,created_at,updated_at)
+          VALUES('v','g','v1','draft','awaiting_release','offline',1,1);").unwrap();
+    let g = db::get_group(&c, "g").unwrap();
+    (file, c, g)
+}
+
+fn status(c: &Connection, g: &Group) -> Acceptance {
+    board(c, &wf::list_versions(c, &g.id).unwrap())
+        .unwrap()
+        .remove(0)
+}
+fn act(
+    c: &Connection,
+    g: &Group,
+    action: &str,
+    id: Option<&str>,
+    reason: Option<&str>,
+) -> AppResult<Acceptance> {
+    wf::versions::write(c, |c| {
+        decide(c, g, &wf::get_version(c, "v")?, "u", action, id, reason)
+    })
+}
+
+#[test]
+fn release_needs_real_precheck_and_user_approval_not_only_a_status() {
+    let (_file, c, g) = fixture();
+    assert!(wf::mark_released(&c, "v", None).is_err());
+    let current = act(&c, &g, "recheck", None, None).unwrap();
+    assert_eq!(current.status, "checking");
+    assert!(act(&c, &g, "approve", Some(&current.report_id), None).is_err());
+    assert!(act(&c, &g, "recheck", Some(&current.report_id), None).is_err());
+    assert!(wf::mark_released(&c, "v", None).is_err());
+}
+
+#[test]
+fn legacy_release_with_pending_wave_cannot_start_precheck() {
+    let (_file, c, g) = fixture();
+    c.execute(
+        "INSERT INTO waves(id,version_id,group_id,idx,title,status,created_at,updated_at)
+      VALUES('w','v','g',1,'test','pending',1,1)",
+        [],
+    )
+    .unwrap();
+    assert!(act(&c, &g, "recheck", None, None).is_err());
+    assert!(wf::mark_released(&c, "v", None).is_err());
+}
+
+#[test]
+fn manager_replacement_and_return_cannot_reactivate_a_previous_report() {
+    let (_file, c, g) = fixture();
+    let current = act(&c, &g, "recheck", None, None).unwrap();
+    admin::set(&c, "g", Some("b")).unwrap();
+    admin::set(&c, "g", Some("a")).unwrap();
+    assert!(active(&c, current.run_id.as_ref().unwrap())
+        .unwrap()
+        .is_none());
+    assert_eq!(status(&c, &g).status, "stale");
+}
+
+const PASS: &str = r#"!precheck {"decision":"pass","reason":"ready","issues":[],"risks":[]}"#;
+fn respond(c: &mut Connection, id: &str, text: &str) {
+    let message = db::id();
+    c.execute("INSERT INTO messages SELECT ?1,group_id,agent_member_id,id,?2,'streaming',2 FROM task_runs WHERE id=?3",
+        rusqlite::params![message,text,id]).unwrap();
+    c.execute(
+        "UPDATE task_runs SET status='running',output_message_id=?1 WHERE id=?2",
+        rusqlite::params![message, id],
+    )
+    .unwrap();
+    crate::groups::completion::finish(c, id).unwrap().unwrap();
+}
+
+pub(crate) fn approve_fixture(c: &mut Connection, version_id: &str, sender: &str) {
+    let v = wf::get_version(c, version_id).unwrap();
+    let group = db::get_group(c, &v.group_id).unwrap();
+    let checking =
+        wf::versions::write(c, |c| decide(c, &group, &v, sender, "recheck", None, None)).unwrap();
+    respond(c, checking.run_id.as_deref().expect("precheck task"), PASS);
+    let accepted = wf::versions::write(c, |c| {
+        decide(
+            c,
+            &group,
+            &v,
+            sender,
+            "approve",
+            Some(&checking.report_id),
+            None,
+        )
+    })
+    .unwrap();
+    assert_eq!(accepted.status, "approved");
+}
+
+#[test]
+fn rejection_recheck_approval_and_release_are_distinct_and_bound_to_one_report() {
+    let (file, mut c, g) = fixture();
+    let first = act(&c, &g, "recheck", None, None).unwrap();
+    respond(
+        &mut c,
+        first.run_id.as_deref().unwrap(),
+        &PASS.replace("pass", "reject"),
+    );
+    assert_eq!(status(&c, &g).status, "blocked");
+    assert!(act(&c, &g, "approve", Some(&first.report_id), None).is_err());
+    let second = act(&c, &g, "recheck", Some(&first.report_id), None).unwrap();
+    respond(&mut c, second.run_id.as_deref().unwrap(), PASS);
+    assert_eq!(status(&c, &g).status, "pending");
+    assert!(act(&c, &g, "approve", Some(&first.report_id), None).is_err());
+    assert!(act(&c, &g, "reject", Some(&second.report_id), Some("  ")).is_err());
+    let denied = act(
+        &c,
+        &g,
+        "reject",
+        Some(&second.report_id),
+        Some("missing docs"),
+    )
+    .unwrap();
+    assert_eq!(denied.reason, "missing docs");
+    assert_eq!(denied.status, "rejected");
+    assert_eq!(denied.decided_by.as_deref(), Some("u"));
+    assert!(wf::mark_released(&c, "v", None).is_err());
+    let third = act(&c, &g, "recheck", Some(&second.report_id), None).unwrap();
+    respond(&mut c, third.run_id.as_deref().unwrap(), PASS);
+    let accepted = act(&c, &g, "approve", Some(&third.report_id), None).unwrap();
+    assert_eq!(accepted.status, "approved");
+    assert!(act(&c, &g, "approve", Some(&third.report_id), None).is_err());
+    assert_eq!(wf::get_version(&c, "v").unwrap().status, "awaiting_release");
+    drop(c);
+    let c = db::open_db(file.path()).unwrap();
+    wf::mark_released(&c, "v", None).unwrap();
+    admin::set(&c, "g", Some("b")).unwrap();
+    assert_eq!(status(&c, &g).status, "approved");
+    assert!(act(&c, &g, "recheck", Some(&third.report_id), None).is_err());
+    assert!(wf::versions::current(&c, "g").unwrap().is_none());
+}
+
+#[test]
+fn changed_roadmap_or_replaced_precheck_invalidates_final_user_authority() {
+    let (_file, mut c, g) = fixture();
+    approve_fixture(&mut c, "v", "u");
+    let old = status(&c, &g);
+    wf::update_roadmap(
+        &c,
+        "v",
+        &serde_json::from_value(serde_json::json!({"how":"new process"})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(status(&c, &g).status, "stale");
+    assert!(wf::mark_released(&c, "v", None).is_err());
+    let next = act(&c, &g, "recheck", Some(&old.report_id), None).unwrap();
+    respond(&mut c, next.run_id.as_deref().unwrap(), PASS);
+    act(&c, &g, "approve", Some(&next.report_id), None).unwrap();
+    c.execute(
+        "UPDATE messages SET content='replaced' WHERE parent_run_id=?1",
+        [next.run_id.unwrap()],
+    )
+    .unwrap();
+    assert_eq!(status(&c, &g).status, "stale");
+    assert!(wf::mark_released(&c, "v", None).is_err());
+}

@@ -39,6 +39,14 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     if terminated(conn, run)? {
         return Ok(());
     }
+    // Both direct success and later human/Agent approval enter here. A
+    // workflow owns its downstream actions, including stale or invalid replies.
+    if crate::workflow::precheck::publish(conn, run, output)?
+        || crate::workflow::wave::publish(conn, run, output)?
+        || handoff::workflow_control(output)
+    {
+        return Ok(());
+    }
     if crate::workflow::ask::publish(conn, run, output)? {
         return Ok(());
     }
@@ -72,8 +80,18 @@ pub(super) fn decide(
         &format!("review_{decision}"),
         &serde_json::json!({"reviewer":reviewer,"decision":decision}).to_string(),
     )?;
+    if decision == "rejected" && reviewer == "human" {
+        let reason = "人工审查未通过，请处理后继续。";
+        crate::workflow::wave::abandon(conn, id, reason)?;
+        crate::workflow::precheck::abandon(conn, id, reason)?;
+    }
     if decision == "approved" || reviewer == "human" {
         super::review_context::release(conn, id)?;
+    }
+    // Snapshot a final Wave only after retiring the superseded review.
+    // Otherwise its later cancellation instantly invalidates the new report.
+    if reviewer == "human" {
+        retire_reviews(conn, id)?;
     }
     if decision == "approved" {
         let run = run_by_id(conn, id)?;
@@ -94,10 +112,10 @@ pub(crate) fn human_review(conn: &Connection, id: &str, decision: &str) -> AppRe
 }
 
 pub(super) fn human_review_in_tx(conn: &Connection, id: &str, decision: &str) -> AppResult<bool> {
-    if !decide(conn, id, decision, "human")? {
-        return Ok(false);
-    }
+    decide(conn, id, decision, "human")
+}
 
+fn retire_reviews(conn: &Connection, id: &str) -> AppResult<()> {
     // Retire only review requests, never a delegation assigned to the same
     // person. An in-flight reviewer keeps its execution slot until it exits.
     // Resolving it now prevents a late failure or restart from pausing the group.
@@ -132,7 +150,7 @@ pub(super) fn human_review_in_tx(conn: &Connection, id: &str, decision: &str) ->
             r#"{"action":"human_review"}"#,
         )?;
     }
-    Ok(true)
+    Ok(())
 }
 
 pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(String, bool)>> {
@@ -148,6 +166,8 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     let stopped = terminated(&tx, &run)?;
     let decision = db::is_review_decision(&tx, id)?;
     let planning = crate::workflow::ask::reserved(&tx, &run, &output)?;
+    let step = super::conversation::workflow_step(&tx, id)?;
+    let workflow_command = handoff::workflow_control(&output);
     if decision {
         if !stopped {
             rework::finish_decision(&tx, &run, &output)?;
@@ -157,18 +177,27 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
             params![output_id, rework::PUBLIC_DECISION],
         )
         .map_err(|e| e.to_string())?;
-    } else if !planning {
+    } else if !planning && !workflow_command && !crate::workflow::precheck::marked(&tx, id)? {
         super::delivery::report(&tx, &run, &output)?;
     }
     let continuing = !decision && !stopped && super::continuation::needs_next(&tx, id)?;
-    let is_review =
-        decision || (!stopped && !continuing && rework::review_parent(&tx, &run, &output)?);
+    let is_review = decision || (!stopped && !continuing && rework::is_review(&tx, id)?);
     let mut manual = None;
     let reviewer = if is_review || stopped || continuing {
         None
     } else {
         match super::rules::review(&tx, &run)? {
-            super::rules::Review::None => delegation::reviewer(&tx, &run, &output)?,
+            super::rules::Review::None if workflow_command && !step => None,
+            super::rules::Review::None => {
+                let reviewer = delegation::reviewer(&tx, &run, &output)?;
+                if step
+                    && reviewer.is_none()
+                    && handoff::command_lines(&output, "!review @").any(|(_, name)| name.is_some())
+                {
+                    manual = Some("没有可独立审查本轮任务的指定成员，请人工处理。".to_string());
+                }
+                reviewer
+            }
             super::rules::Review::Agent(id) => Some(id),
             super::rules::Review::Human(reason) => {
                 manual = Some(reason);
@@ -185,15 +214,17 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     } else {
         "completed"
     };
+    // Never convert an empty workflow delivery to a display placeholder. A
+    // later review reloads this very row and must still see an empty result.
     tx.execute(
-        "UPDATE messages SET content=CASE WHEN length(content)=0 THEN '已完成。' ELSE content END,status='completed' WHERE id=?1",
-        [&output_id],
+        "UPDATE messages SET content=CASE WHEN NOT ?2 AND length(content)=0 THEN '已完成。' ELSE content END,status='completed' WHERE id=?1",
+        params![output_id,step],
     ).map_err(|e|e.to_string())?;
     tx.execute(
         "UPDATE task_runs SET status=?1,completed_at=?2,review_status=?3,reviewer_member_id=?4,error_message=?6 WHERE id=?5",
         params![status,now(),pending.then_some("pending"),reviewer,id,manual],
     ).map_err(|e|e.to_string())?;
-    if !is_review && !continuing && !stopped && !planning {
+    if !is_review && !continuing && !stopped && !planning && !step && !workflow_command {
         crate::workflow::suggestions::record(&tx, &run, &output)?;
     }
     if let Some(reason) = manual {
@@ -223,6 +254,10 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
         insert_run_event(&tx, id, status, "{}")?;
         if continuing {
             super::continuation::enqueue(&tx, &run)?;
+        } else if is_review && !decision {
+            // The review must be final before its parent's approval may
+            // take a delivery snapshot in the same transaction.
+            rework::review_parent(&tx, &run, &output)?;
         } else if !is_review {
             run.status = status.into();
             let stored = if output.is_empty() {

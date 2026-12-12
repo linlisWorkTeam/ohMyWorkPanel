@@ -1,6 +1,6 @@
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
-import type { ProjectVersion, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
+import type { Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, MetricsSample, PresetRole, RuntimeSettings, Message, TaskRun,
   RoadmapItem, Feature, FeatureTask, RoadmapState, RoadmapOrchestration,
@@ -480,6 +480,10 @@ export const api = {
   setVersionGit: (versionId: string, binding: VersionGitPreview | null) =>
     apiFetch<ProjectVersion>(`/api/project-versions/${encodeURIComponent(versionId)}/git`, {
       method: "POST", body: JSON.stringify({ binding }),
+    }),
+  decideVersionAcceptance: (versionId: string, input: VersionAcceptanceInput) =>
+    apiFetch<Acceptance>(`/api/project-versions/${encodeURIComponent(versionId)}/acceptance`, {
+      method: "POST", body: JSON.stringify(input),
     }),
   selectCurrentVersion: (groupId: string, versionId: string) =>
     apiFetch<import("./types").ProjectVersion>(`/api/groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/select`, { method: "POST" }),

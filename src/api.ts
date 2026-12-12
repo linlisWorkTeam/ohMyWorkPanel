@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ProjectVersion, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
+import type { Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview } from "./types";
 import type {
   AddMemberResult, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
   RoadmapItem, Feature, FeatureTask, RoadmapState,
@@ -182,6 +182,8 @@ export const api = {
     invoke<VersionGitPreview>("preview_version_git", { versionId, kind, value }),
   setVersionGit: (versionId: string, binding: VersionGitPreview | null) =>
     invoke<ProjectVersion>("set_version_git", { versionId, binding }),
+  decideVersionAcceptance: (versionId: string, input: VersionAcceptanceInput) =>
+    invoke<Acceptance>("decide_version_acceptance", { versionId, input }),
   selectCurrentVersion: (groupId: string, versionId: string) =>
     invoke<import("./types").ProjectVersion>("select_current_version", { groupId, versionId }),
   getVersionBoard: (groupId: string) => invoke<import("./types").VersionBoard>("get_version_board", { groupId }),

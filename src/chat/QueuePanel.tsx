@@ -91,8 +91,9 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
         </ButtonGroup>
       );
     }
+    const administratorOnly = item.waveStage === "plan" || item.waveStage === "check" || item.waveStage === "precheck";
     const alternatives = agents.filter(agent => agent.id !== item.agentMemberId);
-    if (editor?.runId !== runId) return (
+    if (editor?.runId !== runId || (administratorOnly && editor.mode === "agent")) return (
       <ButtonGroup align="start">
         {failed ? <>
           {item.resumable ? (
@@ -100,7 +101,7 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
           ) : <>
             <UiButton variant="primary" onClick={() => submit({ action: "retry", runId })}>直接重试</UiButton>
             <UiButton onClick={() => begin("append")}>补充指令后重试</UiButton>
-            <UiButton disabled={!alternatives.length} onClick={() => begin("agent")}>更换 Agent</UiButton>
+            {!administratorOnly && <UiButton disabled={!alternatives.length} onClick={() => begin("agent")}>更换 Agent</UiButton>}
           </>}
           <UiButton onClick={() => submit({ action: "skip", runId })}>跳过</UiButton>
           <UiButton onClick={() => begin("terminate")}>终止本次需求</UiButton>
@@ -166,6 +167,8 @@ export function QueueBoard({ state, queue: { pending, waiting, running }, member
           <span>{name(item.requesterMemberId)} 发起</span>
           {priority && <Badge tone="accent">手动插队</Badge>}
           {item.reviewDecision && <Badge tone="accent">管理员决策</Badge>}
+          {item.waveStage && <Badge tone="accent">{item.waveStage === "plan" ? "管理员规划" :
+            item.waveStage === "check" ? "管理员验收" : item.waveStage === "precheck" ? "版本预验收" : "Wave 任务"}</Badge>}
           {item.reviewRework && <Badge tone="accent">自动返工</Badge>}
           {sortable && waiting.length > 1 && (
             <span draggable className="queue-handle" onDragStart={event => {

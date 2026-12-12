@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn old_candidates_require_an_explicit_choice_and_history_stays_read_only() {
-        let (file, conn) = fixture();
+        let (file, mut conn) = fixture();
         version(&conn, "one", "asking");
         version(&conn, "two", "awaiting_release");
         backfill(&conn).unwrap();
@@ -211,6 +211,7 @@ mod tests {
         assert!(wf::cancel_ask(&conn, "one").is_err());
         assert_eq!(wf::get_version(&conn, "one").unwrap().status, "asking");
         assert!(wf::asking_version_id(&conn, "g").unwrap().is_none());
+        wf::acceptance::approve_fixture(&mut conn, "two", "owner");
         wf::mark_released(&conn, "two", None).unwrap();
         drop(conn);
         db::init_db(file.path()).unwrap();
@@ -268,7 +269,7 @@ mod tests {
 
     #[test]
     fn released_version_and_its_waves_cannot_be_reopened() {
-        let (_file, conn) = fixture();
+        let (_file, mut conn) = fixture();
         let group = db::get_group(&conn, "g").unwrap();
         version(&conn, "old", "planning");
         assert!(wf::mark_released(&conn, "old", None).is_err());
@@ -276,9 +277,14 @@ mod tests {
         let (_, list) = wf::approve_waves(&conn, "old", &waves()).unwrap();
         let wave = &list[0].id;
         wf::play_wave(&conn, wave).unwrap();
-        for _ in wf::WAVE_PHASES {
-            wf::advance_wave_phase(&conn, wave).unwrap();
-        }
+        assert!(wf::advance_wave_phase(&conn, wave).is_err());
+        assert!(wf::mark_released(&conn, "old", None).is_err());
+        // A legacy project that had already reached release before Wave execution.
+        conn.execute_batch(
+            "UPDATE waves SET status='done',play_state='paused' WHERE version_id='old';
+            UPDATE project_versions SET status='awaiting_release' WHERE id='old';",
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
             VALUES('request','g','owner','urgent fix','completed',3)",
@@ -289,6 +295,7 @@ mod tests {
         crate::groups::version_binding::bind(&conn, &run, "old").unwrap();
         assert!(wf::mark_released(&conn, "old", None).is_err());
         db::cancel_run_in_tx(&conn, &run).unwrap();
+        wf::acceptance::approve_fixture(&mut conn, "old", "owner");
         wf::mark_released(&conn, "old", None).unwrap();
         for cmd in ["/wave next", "/approve"] {
             wf::try_slash_command(&conn, "g", "project", "user", cmd, "owner", None).unwrap();
@@ -459,7 +466,7 @@ mod tests {
         assert!(!wf::approval::approved(&conn, "v").unwrap());
         assert!(wf::list_waves(&conn, "v").unwrap().is_empty());
         let (ready, planned) = wf::approve_waves(&conn, "v", &empty).unwrap();
-        assert_eq!(planned.len(), 2);
+        assert_eq!(planned.len(), 1);
         assert_eq!(ready.status, "ready");
         let id = &planned[0].id;
         assert_eq!(planned[0].play_state, "paused");
@@ -468,7 +475,7 @@ mod tests {
         let conn = db::open_db(file.path()).unwrap();
         assert!(wf::approval::approved(&conn, "v").unwrap());
         wf::play_wave(&conn, id).unwrap();
-        wf::advance_wave_phase(&conn, id).unwrap();
+        assert!(wf::advance_wave_phase(&conn, id).is_err());
         assert!(wf::play_version_roadmap(&conn, "v").is_err());
         let changed = wf::update_roadmap(&conn, "v", &edits("new scope")).unwrap();
         assert_eq!(changed.status, "wave_running");
@@ -477,7 +484,7 @@ mod tests {
         assert!(wf::start_ask(&conn, &group, "v").is_err());
         assert!(wf::cancel_ask(&conn, "v").is_err());
         let w = wf::get_wave(&conn, id).unwrap();
-        assert_eq!(w.phase, "clarify");
+        assert_eq!(w.phase, "assign");
         assert_eq!(w.play_state, "playing");
         assert!(wf::approval::approved(&conn, "v").unwrap());
         one_wave(&conn, "v");
@@ -502,11 +509,11 @@ mod tests {
         wf::update_roadmap(&conn, "v", &edits("reviewed scope")).unwrap();
         cmd("/approve").unwrap();
         let before = wf::list_waves(&conn, "v").unwrap();
-        assert_eq!(before.len(), 2);
+        assert_eq!(before.len(), 1);
         let _ = cmd("/wave bypass");
         let _ = cmd("/approve");
         let after = wf::list_waves(&conn, "v").unwrap();
-        assert_eq!(after.len(), 2);
+        assert_eq!(after.len(), 1);
         assert_eq!(before[0].id, after[0].id);
     }
 

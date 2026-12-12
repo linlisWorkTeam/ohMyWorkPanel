@@ -65,10 +65,43 @@ pub(crate) fn command_lines<'a>(
     })
 }
 
+fn workflow_line(command: &str) -> bool {
+    matches!(
+        command.split_whitespace().next(),
+        Some("wave-plan" | "wave-check" | "precheck")
+    )
+}
+
+pub(crate) fn workflow_control(text: &str) -> bool {
+    (text.contains("!wave-") || text.contains("!precheck"))
+        && command_lines(text, "!").any(|(_, cmd)| cmd.is_some_and(workflow_line))
+}
+
+// A reviewer needs the actual proposal even when the public chat hides
+// its protocol line. Expose the arguments as data, never as commands.
+pub(super) fn workflow_review(text: &str) -> Option<String> {
+    let mut details = String::new();
+    for command in command_lines(text, "!")
+        .filter_map(|(_, line)| line)
+        .filter(|line| workflow_line(line))
+    {
+        let (label, body) = if let Some(body) = command.strip_prefix("wave-plan") {
+            ("Wave 规划", body)
+        } else if let Some(body) = command.strip_prefix("precheck") {
+            ("版本预验收", body)
+        } else {
+            ("Wave 验收", command.strip_prefix("wave-check")?)
+        };
+        details.push_str(&format!("{label}待审内容：{}\n", body.trim()));
+    }
+    (!details.is_empty()).then_some(details)
+}
+
 pub(crate) fn visible_text(text: &str) -> String {
     let mut visible = String::new();
     let mut last_was_command = false;
     let planning = crate::workflow::ask::contains_control(text);
+    let workflow = workflow_control(text);
     for (raw, command) in command_lines(text, "!") {
         last_was_command = command.is_some_and(|line| {
             line.starts_with("handoff ")
@@ -76,7 +109,9 @@ pub(crate) fn visible_text(text: &str) -> String {
                 || line.starts_with("version ")
                 || line.starts_with("ask ")
                 || line.starts_with("roadmap ")
-                || (planning && (line.starts_with("review @") || line.starts_with("delegate @")))
+                || (workflow && workflow_line(line))
+                || ((planning || workflow)
+                    && (line.starts_with("review @") || line.starts_with("delegate @")))
                 || line.starts_with("rework ")
         });
         if !last_was_command {
@@ -86,7 +121,7 @@ pub(crate) fn visible_text(text: &str) -> String {
     if last_was_command {
         visible.truncate(visible.trim_end_matches(['\r', '\n']).len());
     }
-    if planning && visible.trim().is_empty() {
+    if planning && !workflow && visible.trim().is_empty() {
         return crate::workflow::ask::fallback(text);
     }
     visible
@@ -135,6 +170,7 @@ WITH direct AS (
       AND i.status='completed' AND i.parent_run_id IS NULL AND u.kind='user'
       AND a.kind IN ('agent','chatbot') AND a.roster_hidden=0 AND a.is_active=1
       AND r.id IN (SELECT run_id FROM run_events WHERE kind='user_dispatch')
+      AND r.id NOT IN (SELECT run_id FROM run_events WHERE kind IN ('wave_step','version_precheck'))
 ), completed AS (
     SELECT r.*,o.content AS reply FROM direct r
     JOIN messages o ON o.id=r.output AND o.group_id=?1 AND o.parent_run_id=r.id

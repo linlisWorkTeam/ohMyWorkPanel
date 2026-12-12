@@ -188,6 +188,18 @@ pub async fn pause_version(
 }
 
 #[tauri::command]
+pub async fn decide_version_acceptance(
+    version_id: String,
+    input: crate::workflow::access::AcceptanceInput,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<crate::workflow::acceptance::Acceptance> {
+    versions(&state)
+        .accept(&super::to_scheduler(&state, &app), &version_id, &input)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn release_version(
     version_id: String,
     git_tag: Option<String>,

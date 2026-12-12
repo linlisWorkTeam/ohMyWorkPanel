@@ -108,9 +108,14 @@
 | POST | `/api/project-versions/{version_id}/waves/approve` | 审批当前保存的路线图。需已结束澄清，且已填写 What 或一句话 |
 | POST | `/api/project-versions/{version_id}/play` | 显式执行已批准的路线图，传 `senderMemberId` |
 | POST | `/api/project-versions/{version_id}/pause` | 暂停当前版本的执行 |
-| POST | `/api/project-versions/{version_id}/release` | 标记发布，之后锁定。不会自动创建下一版 |
+| POST | `/api/project-versions/{version_id}/acceptance` | 发起预验收或提交终验决定。传 `senderMemberId`、`action` 和对应报告的 `reportId` |
+| POST | `/api/project-versions/{version_id}/release` | 用户终验通过后手动标记发布，之后锁定。不会自动创建下一版 |
 
 群状态的 `versionBindings` 按近期运行 ID 列出已知版本 ID，空时省略。缺失值代表没有已知归属。版本管理仅开放给该群创建者和平台管理员。
+
+版本板的 `waveProgress` 按 Wave 展示管理员规划、逐项执行与验收。用户点击开始后首次派发，验收通过才自动进入下一轮。暂停不会中断已发出的请求。继续时沿用已结算的结果。原有手动推进接口不再允许跳过验收。
+
+最后一轮完成后，版本进入 `awaiting_acceptance`。看板的 `acceptance` 按版本列出报告及预验收结论。`checking` 表示预验收正在进行。`pending` 时有权限的本人可传 `action=approve` 通过终验，或传 `action=reject` 和 1 至 2000 字的 `reason` 退回。`blocked`、`rejected` 或 `stale` 时传 `action=recheck` 重新预验收。旧待发布版本首次补验没有报告时省略 `reportId`。只有匹配当前交付的 `approved` 报告可用于手动发布。
 
 版本板的 `clarification` 包含当前问答的发起人、管理员、提问列表和待审初稿。用户可以载入初稿后编辑，也可以保留原文。两种选择都要以当前初稿的 `runId` 确认保存。初稿已失效或换版时请重新读取看板。批准与启动分开，批准后编辑不会重置 Wave。
 

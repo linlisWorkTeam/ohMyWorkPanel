@@ -220,6 +220,7 @@ export interface QueueItem {
   resumable?: boolean;
   conflictKeywords?: string[];
   reviewDecision?: boolean;
+  waveStage?: "plan" | "work" | "check" | "precheck";
   reviewRework?: boolean;
   appended?: string[];
 }
@@ -434,7 +435,61 @@ export interface Clarification {
   draft?: (RoadmapText & { runId: string }) | null;
 }
 
+export interface WaveProgress {
+  waveId: string;
+  stage: "plan" | "work" | "check" | "done";
+  reason: string;
+  runId?: string | null;
+  tasks: { memberId: string; instruction: string; runId?: string | null; status: string }[];
+}
+
+export interface VersionEvidence {
+  files: string[];
+  tests: string[];
+  artifacts: string[];
+  diffs: number;
+}
+
+export interface VersionReport {
+  fingerprint: string;
+  roadmap: Pick<ProjectVersion, "name"> & RoadmapText;
+  waves: Pick<Wave, "idx" | "title" | "status" | "summary">[];
+  requirements: number;
+  completed: number;
+  runs: number;
+  elapsedMs: number | null;
+  missingElapsed: number;
+  tokens: number | null;
+  missingTokens: number;
+  adapter: VersionEvidence;
+  reported: VersionEvidence;
+  problems: string[];
+  truncated: boolean;
+}
+
+export interface Acceptance {
+  versionId: string;
+  reportId: string;
+  status: "checking" | "blocked" | "pending" | "approved" | "rejected" | "stale";
+  adminMemberId: string;
+  runId?: string | null;
+  reason: string;
+  issues: string[];
+  risks: string[];
+  decidedBy?: string | null;
+  report: VersionReport;
+}
+
+export interface VersionAcceptanceInput {
+  action: "recheck" | "approve" | "reject";
+  senderMemberId: string;
+  reportId?: string;
+  reason?: string;
+}
+
 export interface VersionBoard {
+  acceptance?: Acceptance[];
+  waveProgress?: WaveProgress[];
   clarification?: Clarification | null;
   gitBindings?: Record<string, VersionGitBinding>;
   nextSuggestion?: { versionId: string; runId: string; name: string; reason: string } | null;

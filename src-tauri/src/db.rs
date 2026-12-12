@@ -701,6 +701,8 @@ pub fn project_message_for_client(mut message: Message) -> Message {
             || message.content.contains("!version")
             || message.content.contains("!ask ")
             || message.content.contains("!roadmap ")
+            || message.content.contains("!wave-")
+            || message.content.contains("!precheck")
             || message.content.contains("!rework"))
     {
         let text = crate::message_content::extract_channel_text(&message.content, "final");
@@ -708,6 +710,8 @@ pub fn project_message_for_client(mut message: Message) -> Message {
         if visible != text {
             message.content = if !visible.trim().is_empty() {
                 visible
+            } else if crate::groups::handoff::workflow_control(&text) {
+                "已收到版本任务答复，请在版本页查看进度。".into()
             } else if text.contains("!rework") {
                 "管理员已提交审查处理决定。".into()
             } else if text.contains("!delivery") || text.contains("!version") {
@@ -722,15 +726,66 @@ pub fn project_message_for_client(mut message: Message) -> Message {
     message
 }
 
+// A stream may split a control into arbitrary fragments, even before
+// the first word is recognizable. Ordinary work remains live.
+pub(crate) fn holds_workflow_output(conn: &Connection, id: &str) -> AppResult<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND
+             (kind='version_precheck' OR (kind='wave_step' AND
+              CASE WHEN json_valid(payload) THEN json_extract(payload,'$.stage') END IN ('plan','check'))))",
+        [id],|r|r.get(0)).map_err(|e|e.to_string())
+}
+
 pub fn project_messages_for_client(
     conn: &Connection,
     mut messages: Vec<Message>,
 ) -> AppResult<Vec<Message>> {
     crate::groups::review_cards::conceal(conn, &mut messages)?;
-    Ok(messages
+    messages
         .into_iter()
-        .map(project_message_for_client)
-        .collect())
+        .map(|mut message| {
+            if let Some(id) = message
+                .parent_run_id
+                .as_deref()
+                .filter(|_| message.status != "completed")
+            {
+                if holds_workflow_output(conn, id)? {
+                    message.content = if message.status == "streaming" {
+                        "管理员正在处理版本任务。"
+                    } else {
+                        "管理员尚未完成版本任务。"
+                    }
+                    .into();
+                }
+            }
+            let preview = if let Some(id) = message.parent_run_id.as_deref().filter(|_| {
+                message.status == "completed"
+                    && (message.content.contains("!wave-") || message.content.contains("!precheck"))
+            }) {
+                let text = crate::message_content::extract_channel_text(&message.content, "final");
+                let details = if crate::workflow::precheck::marked(conn, id)? {
+                    crate::workflow::precheck::review_preview(conn, id, &text)?
+                } else {
+                    crate::workflow::wave::review_preview(conn, id, &text)?
+                };
+                details.map(|details| {
+                    let visible = crate::groups::handoff::visible_text(&text);
+                    if visible.trim().is_empty() {
+                        details
+                    } else {
+                        format!("{visible}\n\n{details}")
+                    }
+                })
+            } else {
+                None
+            };
+            let mut projected = project_message_for_client(message);
+            if let Some(preview) = preview {
+                projected.content = preview;
+            }
+            Ok(projected)
+        })
+        .collect()
 }
 
 pub fn get_message_channel_text(
@@ -740,18 +795,27 @@ pub fn get_message_channel_text(
     channel: &str,
 ) -> AppResult<String> {
     crate::groups::guide_access::require_visible(connection, group_id)?;
-    let (content, from_run): (String, bool) = connection
+    let (content, parent, completed): (String, Option<String>, bool) = connection
         .query_row(
-            "SELECT content,parent_run_id IS NOT NULL FROM messages WHERE id=?1 AND group_id=?2
+            "SELECT content,parent_run_id,status='completed' FROM messages WHERE id=?1 AND group_id=?2
               AND NOT EXISTS(SELECT 1 FROM run_events WHERE run_id=messages.parent_run_id AND kind='review_decision')",
             params![message_id, group_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|_| "消息不存在。".to_string())?;
+    if let Some(id) = parent.as_deref().filter(|_| !completed) {
+        if holds_workflow_output(connection, id)? {
+            return Ok(String::new());
+        }
+    }
     let text = crate::message_content::extract_channel_text(&content, channel);
-    if from_run
+    if parent.is_some()
         && crate::message_content::normalize_channel(channel) == "final"
-        && (text.contains("!version ") || text.contains("!ask ") || text.contains("!roadmap "))
+        && (text.contains("!version ")
+            || text.contains("!ask ")
+            || text.contains("!roadmap ")
+            || text.contains("!wave-")
+            || text.contains("!precheck"))
     {
         return Ok(crate::groups::handoff::visible_text(&text));
     }
@@ -2071,6 +2135,7 @@ pub(crate) fn retry_run_in_tx(
         "delegation_summary",
         "review_request",
         "ask_turn",
+        "version_precheck",
     ] {
         let payload: Option<String> = conn
             .query_row(
@@ -2091,6 +2156,10 @@ pub(crate) fn retry_run_in_tx(
         &serde_json::json!({"runId":run.id}).to_string(),
     )?;
 
+    crate::workflow::wave::transfer(conn, run_id, &new_id)?;
+    if crate::workflow::precheck::marked(conn, run_id)? {
+        crate::workflow::acceptance::transfer(conn, run_id, &new_id)?;
+    }
     Ok(Some((new_id, run.group_id)))
 }
 

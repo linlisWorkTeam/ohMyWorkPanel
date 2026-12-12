@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn service_marks_a_version_released() {
         let (file, mut group) = group_db();
-        let conn = open_db(file.path()).unwrap();
+        let mut conn = open_db(file.path()).unwrap();
         group.admin_member_id = Some("m-agent".into());
         let mut registry = PluginRegistry::new();
         register(&mut registry);
@@ -390,6 +390,10 @@ mod tests {
             [&version.id],
         )
         .unwrap();
+        conn.execute_batch("UPDATE groups SET admin_member_id='admin' WHERE id='g';
+            INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+            VALUES ('m-owner','g','user','Owner','','',1,'seed-user-root'),('admin','g','agent','Agent','','',1,NULL);").unwrap();
+        crate::workflow::acceptance::approve_fixture(&mut conn, &version.id, "m-owner");
         let released = service
             .mark_released(&conn, &version.id, Some("v9.9.9".into()))
             .unwrap();

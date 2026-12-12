@@ -30,6 +30,8 @@ pub struct QueueItem {
     pub review_decision: bool,
     #[serde(default)]
     pub review_rework: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave_stage: Option<String>,
     pub resumable: bool,
     #[serde(default)]
     pub conflict_keywords: Vec<String>,
@@ -65,7 +67,7 @@ impl QueueItem {
 // An output is a valid parent link only if its author, message and run
 // agree on the group and run IDs. All siblings share the original user
 // message, even when a review or delegate has a different immediate root.
-pub(super) const REQUESTS: &str = "
+pub(crate) const REQUESTS: &str = "
 WITH RECURSIVE requests(id,root,sender,agent,output,depth) AS (
     SELECT t.id,m.id,u.id,t.agent_member_id,t.output_message_id,t.depth
     FROM task_runs t
@@ -102,7 +104,7 @@ pub(crate) fn requester(conn: &Connection, run_id: &str) -> AppResult<String> {
 
 pub(crate) fn instruction(conn: &Connection, run_id: &str) -> AppResult<Option<String>> {
     conn.query_row(
-        "SELECT json_extract(payload,'$.instruction') FROM run_events
+        "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.instruction') END FROM run_events
          WHERE run_id=?1 AND kind='queue_instruction' ORDER BY rowid DESC LIMIT 1",
         [run_id],
         |r| r.get(0),
@@ -138,7 +140,7 @@ pub(crate) fn snapshot(conn: &Connection, group_id: &str) -> AppResult<QueueStat
     // user message is older than the visible message window.
     let mut stmt = conn
         .prepare(
-            "SELECT run_id,json_extract(payload,'$.instruction') FROM run_events
+            "SELECT run_id,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.instruction') END FROM run_events
          WHERE kind='run_append' AND run_id IN (
            SELECT id FROM task_runs WHERE group_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT ?2
          ) ORDER BY rowid",
@@ -179,15 +181,17 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
             MAX(kind IN ('queue_resolved','queue_terminated')) AS resolved,
             MAX(kind='review_decision') AS decision,
             MAX(kind='review_rework') AS rework,
+            MAX(CASE WHEN kind='wave_step' AND json_valid(payload) THEN json_extract(payload,'$.stage')
+                     WHEN kind='version_precheck' THEN 'precheck' END) AS wave_stage,
             MAX(CASE WHEN kind='retry_of' AND json_valid(payload) THEN json_extract(payload,'$.runId') END) AS retry,
             MAX(CASE WHEN kind='queue_instruction' THEN rowid END) AS edit
           FROM run_events
-          WHERE kind IN ('queue_pending','queue_resolved','queue_terminated','queue_instruction','review_decision','review_rework','retry_of')
+          WHERE kind IN ('queue_pending','queue_resolved','queue_terminated','queue_instruction','review_decision','review_rework','retry_of','wave_step','version_precheck')
           GROUP BY run_id
         )
         SELECT t.id,t.agent_member_id,r.sender,t.error_message,t.status='queued',
                CASE WHEN ?2 THEN m.content ELSE '' END,m.parent_run_id IS NOT NULL,
-               CASE WHEN ?2 THEN json_extract(e.payload,'$.instruction') END,t.status='interrupted',
+               CASE WHEN ?2 AND json_valid(e.payload) THEN json_extract(e.payload,'$.instruction') END,t.status='interrupted',
                COALESCE(marks.decision,0),
                -- Inherit scheduling order without recording a new rework round.
                -- A retry may change the assignee but never the group or origin.
@@ -202,7 +206,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                      AND p.parent_run_id IS t.parent_run_id AND p.depth=t.depth AND p.rowid<a.pos
                  )
                  SELECT 1 FROM attempts a JOIN marks mark ON mark.run_id=a.id WHERE mark.rework=1
-               ) END
+               ) END,marks.wave_stage
         FROM requests r JOIN task_runs t ON t.id=r.id
         JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
         LEFT JOIN marks ON marks.run_id=t.id LEFT JOIN run_events e ON marks.edit=e.rowid
@@ -237,6 +241,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                     resumable: r.get(8)?,
                     review_decision: r.get(9)?,
                     review_rework: r.get(10)?,
+                    wave_stage: r.get(11)?,
                     conflict_keywords: Vec::new(),
                     appended: vec![],
                     instruction,
@@ -274,10 +279,17 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
 }
 
 pub(crate) fn next(conn: &Connection, group_id: &str) -> AppResult<Option<(String, String)>> {
+    // A paused Wave stays visible and editable. Apply the same predicate
+    // to ordinary FIFO and priority jumps, without blocking the rest of the group.
+    const RUNNABLE: &str = "FROM task_runs t WHERE t.group_id=?1 AND t.status='queued'
+         AND NOT EXISTS (SELECT 1 FROM run_events e JOIN waves w
+           ON w.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.waveId') END
+           WHERE e.run_id=t.id AND e.kind='wave_step' AND w.group_id=t.group_id AND w.play_state='paused')";
     let fifo: Option<(String, String)> = conn
         .query_row(
-            "SELECT id,agent_member_id FROM task_runs WHERE group_id=?1 AND status='queued'
-         ORDER BY created_at,rowid LIMIT 1",
+            &format!(
+                "SELECT t.id,t.agent_member_id {RUNNABLE} ORDER BY t.created_at,t.rowid LIMIT 1"
+            ),
             [group_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -287,7 +299,23 @@ pub(crate) fn next(conn: &Connection, group_id: &str) -> AppResult<Option<(Strin
         return Ok(None);
     };
     let state = load(conn, group_id, false)?;
-    let first = state.waiting.first();
+    let mut first = None;
+    for item in &state.waiting {
+        if item.wave_stage.is_some() && item.run_id != id {
+            let active: bool = conn
+                .query_row(
+                    &format!("SELECT EXISTS(SELECT 1 {RUNNABLE} AND t.id=?2)"),
+                    params![group_id, item.run_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !active {
+                continue;
+            }
+        }
+        first = Some(item);
+        break;
+    }
     if !state.pending.is_empty() && !first.is_some_and(|item| item.priority) {
         return Ok(None);
     }
@@ -304,7 +332,7 @@ pub(crate) fn next(conn: &Connection, group_id: &str) -> AppResult<Option<(Strin
     Ok(Some((id, agent)))
 }
 
-pub(super) fn write_instruction(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
+pub(crate) fn write_instruction(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
     if text.trim().is_empty() || text.contains('\0') {
         return Err("任务指令不能为空或包含空字符。".into());
     }
@@ -316,8 +344,14 @@ pub(super) fn write_instruction(conn: &Connection, id: &str, text: &str) -> AppR
     )
 }
 
+pub(super) fn abandon_workflow(conn: &Connection, id: &str, reason: &str) -> AppResult<()> {
+    crate::workflow::wave::abandon(conn, id, reason)?;
+    crate::workflow::precheck::abandon(conn, id, reason)
+}
+
 fn cancel_waiting(conn: &Connection, id: &str) -> AppResult<()> {
     db::cancel_run_in_tx(conn, id)?.ok_or("等待任务已发生变化。")?;
+    abandon_workflow(conn, id, "本轮等待任务已取消。")?;
     Ok(())
 }
 
@@ -353,6 +387,7 @@ fn terminate(conn: &Connection, group: &str, id: &str, state: &QueueState) -> Ap
         // A running sibling may finish later. Its output is retained but
         // completion must not publish another delegation for this request.
         db::insert_run_event(conn, &run_id, "queue_terminated", "{}")?;
+        abandon_workflow(conn, &run_id, "当前需求已终止。")?;
     }
     Ok(())
 }
@@ -382,6 +417,14 @@ fn retry(conn: &Connection, action: &QueueAction, item: &QueueItem) -> AppResult
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
+    if agent != item.agent_member_id
+        && item
+            .wave_stage
+            .as_deref()
+            .is_some_and(|stage| stage != "work")
+    {
+        return Err("本轮规划和验收必须由管理员执行。".into());
+    }
     if role == "delegation_summary" && agent != item.agent_member_id {
         return Err("委派汇总需由群管理员执行。".into());
     }
@@ -520,6 +563,7 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
                 "skip" => {
                     super::review_context::release(conn, id)?;
                     resolve(conn, id, "skip", None)?;
+                    abandon_workflow(conn, id, "本轮任务已跳过，尚未通过验收。")?;
                 }
                 "terminate" => terminate(conn, group, id, &state)?,
                 _ => {
@@ -628,6 +672,41 @@ mod tests {
         let result = apply(&tx, &request)?;
         tx.commit().unwrap();
         Ok(result)
+    }
+
+    #[test]
+    fn paused_wave_waits_across_restart_even_when_prioritized() {
+        let (file, conn) = fixture();
+        let paused = enqueue(&conn, "m1", "a");
+        let other = enqueue(&conn, "m2", "b");
+        conn.execute_batch(
+            "INSERT INTO waves(id,version_id,group_id,idx,title,status,play_state,created_at,updated_at)
+             VALUES('w','v','g',1,'First','paused','paused',1,1);",
+        ).unwrap();
+        db::insert_run_event(
+            &conn,
+            &paused,
+            "wave_step",
+            r#"{"stage":"check","waveId":"w"}"#,
+        )
+        .unwrap();
+        act(&conn, action("jump", &paused)).unwrap();
+        drop(conn);
+        let conn = db::open_db(file.path()).unwrap();
+        let waiting = snapshot(&conn, "g").unwrap().waiting;
+        assert!(waiting[0].priority);
+        assert_eq!(waiting[0].wave_stage.as_deref(), Some("check"));
+        assert_eq!(next(&conn, "g").unwrap().unwrap().0, other);
+        fail(&conn, &other);
+        assert_eq!(next(&conn, "g").unwrap(), None);
+        conn.execute("UPDATE waves SET play_state='playing' WHERE id='w'", [])
+            .unwrap();
+        assert_eq!(next(&conn, "g").unwrap().unwrap().0, paused);
+        fail(&conn, &paused);
+        let mut retry = action("retry", &paused);
+        retry.agent_member_id = Some("c".into());
+        assert!(act(&conn, retry).unwrap_err().contains("管理员"));
+        assert_eq!(snapshot(&conn, "g").unwrap().pending.len(), 2);
     }
 
     #[test]

@@ -44,6 +44,19 @@ try {
   const commitSha = "0123456789abcdef".repeat(4);
   const gitCalls = [];
   const roadmapCalls = [];
+  const acceptanceCalls = [];
+  let failAcceptance = false;
+  const acceptanceRecord = (version, reportId, status) => ({
+    versionId: version.id, reportId, status, adminMemberId: "Claude Code", reason: "", issues: [], risks: [],
+    report: {
+      fingerprint: "server-only-id", roadmap: { name: version.name, what: version.what, who: "桌面组", how: "回环验证", oneLiner: "汇总交付" },
+      waves: versionBoard.waves.filter(w => w.versionId === version.id).map(w => ({ ...w, summary: "本轮已交付" })),
+      requirements: 3, completed: 2, runs: 5, elapsedMs: 0, missingElapsed: 1, tokens: null, missingTokens: 5,
+      adapter: { files: ["src/native.ts"], tests: ["单测通过"], artifacts: ["native.zip"], diffs: 1 },
+      reported: { files: ["<strong>agent</strong>" + "a".repeat(150)], tests: ["手工验证"], artifacts: ["agent.zip"], diffs: 0 },
+      problems: ["仍有未完成需求"], truncated: true,
+    },
+  });
   let failRoadmap = false;
   const projectVersion = (id, name, status = "planning") => ({
     id, name, status, groupId: reopenedProject.group.id, kind: "virtual", oneLiner: "", what: "计划 " + name, who: "", how: "",
@@ -260,6 +273,7 @@ try {
       case "cancel_version_ask":
       case "update_version_roadmap":
       case "approve_version_waves":
+      case "pause_version":
       case "play_version": {
         assert.equal(versionBoard.canManage, true);
         assert.equal(args.versionId, versionBoard.activeVersionId);
@@ -284,6 +298,8 @@ try {
           if (failRoadmap) throw new Error("保存失败，请重试");
           const { what, who, how, oneLiner, name: title } = args.input;
           Object.assign(version, { what, who, how, oneLiner, name: title });
+          const report = versionBoard.acceptance?.find(item => item.versionId === version.id);
+          if (report) Object.assign(report, { status: "stale", reason: "路线图发生变化" });
           if (version.status === "asking") version.status = "planning";
           versionBoard.clarification = null;
           return version;
@@ -296,10 +312,20 @@ try {
             title: "已批准的执行计划", status: "pending", phase: "assign", playState: "paused" }];
           return { version, waves: versionBoard.waves };
         }
-        assert.equal(version.status, "ready");
+        const wave = versionBoard.waves.find(w => w.status !== "done");
+        assert.ok(wave);
+        if (name === "pause_version") {
+          assert.equal(wave.playState, "playing");
+          Object.assign(wave, { status: "paused", playState: "paused" });
+          return { ok: true };
+        }
+        assert.ok(["ready", "wave_running"].includes(version.status));
+        assert.equal(wave.playState, "paused");
         assert.equal(args.senderMemberId, "owner");
         version.status = "wave_running";
-        return { status: "running", runId: "wave1", wave: versionBoard.waves[0] };
+        Object.assign(wave, { status: "running", playState: "playing" });
+        versionBoard.waveProgress ??= [{ waveId: wave.id, stage: "plan", reason: "", runId: "wave1", tasks: [] }];
+        return { status: "running", runId: "wave1", wave };
       }
       case "preview_version_git": {
         assert.equal(versionBoard.canManage && versionBoard.git.isGitRepo, true);
@@ -341,10 +367,41 @@ try {
         versionBoard.activeVersionId = args.versionId;
         return versionBoard.versions.find(v => v.id === args.versionId);
       }
+      case "decide_version_acceptance": {
+        assert.equal(versionBoard.canManage, true);
+        assert.equal(args.versionId, versionBoard.activeVersionId);
+        const version = versionBoard.versions.find(v => v.id === args.versionId);
+        const current = versionBoard.acceptance?.find(row => row.versionId === version.id);
+        assert.equal(args.input.senderMemberId, "owner");
+        assert.equal(args.input.reportId, current?.reportId);
+        acceptanceCalls.push(args);
+        if (failAcceptance) throw new Error("预验收请求失败，请重试");
+        const { action, reason } = args.input;
+        if (action === "recheck") {
+          assert.ok(!current || ["blocked", "rejected", "stale"].includes(current.status));
+          const next = acceptanceRecord(version, "report-" + acceptanceCalls.length, "checking");
+          versionBoard.acceptance = [...(versionBoard.acceptance ?? []).filter(r => r !== current), next];
+          version.status = "awaiting_acceptance";
+          return next;
+        }
+        assert.equal(current.status, "pending");
+        current.decidedBy = "owner";
+        if (action === "reject") {
+          assert.ok(reason?.trim());
+          current.reason = reason;
+          current.status = "rejected";
+        } else {
+          assert.equal(action, "approve");
+          current.status = "approved";
+          version.status = "awaiting_release";
+        }
+        return current;
+      }
       case "release_version": {
         assert.equal(versionBoard.activeVersionId, args.versionId);
         const current = versionBoard.versions.find(v => v.id === args.versionId);
         assert.equal(current.status, "awaiting_release");
+        assert.equal(versionBoard.acceptance?.find(row => row.versionId === current.id)?.status, "approved");
         assert.ok(!args.gitTag);
         versionActions.push({ name, args });
         current.status = "released";
@@ -946,10 +1003,10 @@ try {
     assert.ok(await bubbles.filter({ hasText: "当前进度 active" }).isVisible(), "Show the running task in chat");
     await page.evaluate(groupId => window.emitChat({
       groupId, kind: "message_delta", runId: "active", messageId: "output-active", channel: "final",
-      delta: '，已校验\n!delivery {"files":["not-for-chat"]}\n!version {"name":"next","reason":"hidden"}\n!ask {"question":"hidden"}\n!roadmap {"what":"hidden"}',
+      delta: '，已校验\n!delivery {"files":["not-for-chat"]}\n!version {"name":"next","reason":"hidden"}\n!ask {"question":"hidden"}\n!roadmap {"what":"hidden"}\n!wave-plan {"title":"hidden"}\n!wave-check {"decision":"hidden"}\n!precheck {"decision":"hidden"}',
     }), groupId);
     await bubbles.filter({ hasText: "当前进度 active，已校验" }).waitFor();
-    assert.doesNotMatch(await page.locator("body").innerText(), /!(delivery|version|ask|roadmap)/);
+    assert.doesNotMatch(await page.locator("body").innerText(), /!(delivery|version|ask|roadmap|wave-plan|wave-check|precheck)/);
     reopenedProject.messages.at(-1).content += "，已校验";
     assert.equal(await bar.getByRole("alert").count(), 0);
     const warn = async id => {
@@ -1354,7 +1411,24 @@ try {
     // The release is irreversible. A fresh version only appears after an explicit creation.
     versionBoard.versions.find(v => v.id === "kept").status = "awaiting_release";
     await goDelivery();
-    await versionButton("标记已发布").click();
+    await ownership.getByText("待发布", { exact: true }).first().waitFor();
+    await versionButton("保存 Roadmap").waitFor();
+    assert.equal(await versionButton("标记已发布").count(), 0, "Legacy release status alone never authorizes publishing");
+    const acceptance = ownership.getByRole("region", { name: "版本验收" });
+    const approveRelease = versionButton("通过终验");
+    const rejectRelease = versionButton("驳回终验");
+    const recheckRelease = versionButton("重新预验收");
+    const release = versionButton("标记已发布");
+    await versionButton("发起预验收").click();
+    await acceptance.getByText("管理员预验收中", { exact: true }).waitFor();
+    assert.deepEqual(acceptanceCalls.at(-1), { versionId: "kept", input: { action: "recheck", senderMemberId: "owner" } });
+    assert.equal(await approveRelease.count(), 0);
+    Object.assign(versionBoard.acceptance.at(-1), { status: "pending", reason: "旧版复核通过" });
+    await versionButton("刷新进度").click();
+    await approveRelease.click();
+    await release.waitFor();
+    assert.equal(versionActions.length, ownershipStart + 1, "Final acceptance must not publish a version");
+    await release.click();
     await ownership.getByText(/发布后.*永久锁定/).waitFor();
     assert.equal(versionActions.length, ownershipStart + 1);
     await versionButton("确认发布").click();
@@ -1536,16 +1610,176 @@ try {
     assert.equal((await page.getByText(/保存失败，请重试/).count()), 0, "Clear the prior error after a successful retry");
     await approve.click();
     await play.waitFor();
+    assert.equal(await versionButton("下一阶段").count(), 0, "Wave acceptance belongs to the administrator, never to a manual advance button");
+    assert.equal(await ownership.getByTitle("播放", { exact: true }).count(), 0, "Only the complete plan can be started");
     assert.equal(await approve.count(), 0);
     await what.fill("已批准后调整");
     assert.ok(await play.isDisabled());
     await save.click();
     await play.click();
-    await composer.waitFor();
+    const progress = ownership.getByRole("region", { name: "Wave 进度" });
+    const pauseWave = versionButton("暂停执行");
+    const resumeWave = versionButton("继续执行");
+    await progress.getByText("管理员规划中", { exact: true }).waitFor();
+    assert.equal(await play.count(), 0);
     assert.deepEqual(roadmapCalls.slice(reviewStart).map(item => item.name), [
       "start_version_ask", "cancel_version_ask", "start_version_ask", "update_version_roadmap",
       "update_version_roadmap", "approve_version_waves", "update_version_roadmap", "play_version",
     ]);
+    // B17: all task and acceptance data is server-projected; never advance a Wave from the UI.
+    const waveStart = roadmapCalls.length;
+    const firstWave = versionBoard.waves[0];
+    const firstPlan = versionBoard.waveProgress[0];
+    const firstRound = progress.getByRole("article", { name: "第 1 轮", exact: true });
+    const syncWave = async id => {
+      reopenedProject.runs.push({ ...reopenedProject.runs[0], id, groupId, status: "completed",
+        agentMemberId: "Claude Code", reviewStatus: null, outputMessageId: null });
+      await page.evaluate(groupId => globalThis.emitChat({ groupId, kind: "refresh" }), groupId);
+    };
+    await what.fill("保留执行期间的本地修改");
+    Object.assign(firstPlan, {
+      stage: "work", runId: "task-2", tasks: [
+        { memberId: "Codex", instruction: "实现离线缓存", status: "completed", runId: "task-1" },
+        { memberId: "Claude Code", instruction: "测试离线缓存" + "a".repeat(110), status: "awaiting_review", runId: "task-2" },
+      ],
+    });
+    firstWave.title = "离线可用";
+    await syncWave("wave-work");
+    await firstRound.getByText("已完成 1 / 2 项", { exact: true }).waitFor();
+    assert.match(await firstRound.innerText(), /Codex.*已完成[\s\S]*实现离线缓存[\s\S]*Claude Code.*待审查[\s\S]*测试离线缓存/);
+    assert.equal(await what.inputValue(), "保留执行期间的本地修改");
+    assert.equal(await versionButton("下一阶段").count(), 0);
+    if (!legacy) {
+      assert.ok(await firstRound.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await pauseWave.evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+    }
+    await pauseWave.click();
+    await resumeWave.waitFor();
+    assert.ok(await resumeWave.isDisabled(), "Require saving the edited roadmap before resuming");
+    firstPlan.tasks[1].status = "completed";
+    firstPlan.stage = "check";
+    firstPlan.reason = "等待核对缓存范围";
+    await syncWave("wave-on-hold");
+    await firstRound.getByText("已完成 2 / 2 项", { exact: true }).waitFor();
+    assert.ok(await resumeWave.isVisible());
+    await save.click();
+    await resumeWave.click();
+    await firstRound.getByText("管理员验收中", { exact: true }).waitFor();
+    firstPlan.reason = "验收驳回，请补充缺少的断言";
+    firstPlan.stage = "plan";
+    Object.assign(firstWave, { status: "paused", playState: "paused" });
+    await syncWave("wave-rejected");
+    await firstRound.getByText(firstPlan.reason, { exact: true }).waitFor();
+    await resumeWave.click();
+    await pauseWave.waitFor();
+    assert.deepEqual(roadmapCalls.slice(waveStart).map(item => item.name), [
+      "pause_version", "update_version_roadmap", "play_version", "play_version",
+    ]);
+    Object.assign(firstWave, { status: "done", playState: "paused" });
+    Object.assign(firstPlan, { stage: "done", reason: "离线验收通过" });
+    versionBoard.waves.push({ ...firstWave, id: "wave-two", title: "独立核验", idx: 2, playState: "playing", status: "running" });
+    versionBoard.waveProgress.push({ waveId: "wave-two", stage: "plan", tasks: [], reason: "", runId: "plan-two" });
+    await syncWave("wave-next");
+    const secondRound = progress.getByRole("article", { name: "第 2 轮", exact: true });
+    await secondRound.getByText("管理员规划中", { exact: true }).waitFor();
+    await versionButton("定位当前轮").click();
+    assert.ok(await secondRound.evaluate(el => document.activeElement === el));
+    assert.ok(await firstRound.getByText("离线验收通过", { exact: true }).isVisible());
+    await versionButton("查看版本 v0.1.0").click();
+    assert.equal(await secondRound.count(), 0);
+    assert.equal(await pauseWave.count(), 0);
+    await versionButton("查看版本 v0.5.0").click();
+    assert.ok(await pauseWave.isVisible());
+    versionBoard.canManage = false;
+    await versionButton("刷新进度").click();
+    await pauseWave.waitFor({ state: "hidden" });
+    assert.ok(await secondRound.isVisible());
+    versionBoard.canManage = true;
+    versionBoard.versions[0].status = "awaiting_acceptance";
+    Object.assign(versionBoard.waves[1], { status: "done", playState: "paused" });
+    Object.assign(versionBoard.waveProgress[1], { stage: "done", reason: "全部通过" });
+    const precheck = acceptanceRecord(versionBoard.versions[0], "auto-report", "checking");
+    versionBoard.acceptance.push(precheck);
+    await syncWave("wave-complete");
+    await secondRound.getByText("全部通过", { exact: true }).waitFor();
+    await ownership.getByText("待版本验收", { exact: true }).first().waitFor();
+    assert.equal(await ownership.getByRole("button", { name: /标记已发布|开始执行|暂停执行|继续执行|下一阶段/ }).count(), 0);
+    assert.equal(roadmapCalls.length, waveStart + 4, "No execution, release or approval on refresh");
+    await versionButton("返回协作").click();
+    await composer.waitFor();
+    await goDelivery();
+    // B18: the server issues each report. Final decisions are scoped to that report, not just its version.
+    await acceptance.getByText("管理员预验收中", { exact: true }).waitFor();
+    assert.equal(await approveRelease.count(), 0);
+    assert.equal(await release.count(), 0);
+    await acceptance.getByText("仍有未完成需求", { exact: true }).waitFor();
+    assert.match(await acceptance.innerText(), /需求完成.*2 \/ 3/);
+    assert.match(await acceptance.innerText(), /已知耗时.*0 毫秒.*1 次未提供/);
+    assert.match(await acceptance.innerText(), /Token.*未提供.*5 次未提供/);
+    assert.match(await acceptance.innerText(), /已截断/);
+    await acceptance.getByText("交付证据", { exact: true }).click();
+    await acceptance.getByText("src/native.ts", { exact: true }).waitFor();
+    const reportText = await acceptance.innerText();
+    assert.match(reportText, /执行器采集[\s\S]*native.zip[\s\S]*Agent 自报[\s\S]*<strong>agent<\/strong>[\s\S]*agent.zip/);
+    assert.doesNotMatch(reportText, /server-only-id|auto-report/);
+    assert.ok(await acceptance.evaluate(el => el.scrollWidth <= el.clientWidth));
+    Object.assign(precheck, { status: "blocked", reason: "离线测试失败" });
+    await syncWave("blocked-precheck");
+    await acceptance.getByText("离线测试失败", { exact: true }).waitFor();
+    assert.equal(await approveRelease.count(), 0);
+    failAcceptance = true;
+    await recheckRelease.click();
+    await acceptance.getByRole("alert").filter({ hasText: "预验收请求失败" }).waitFor();
+    failAcceptance = false;
+    await recheckRelease.click();
+    await acceptance.getByText("管理员预验收中", { exact: true }).waitFor();
+    assert.equal(acceptanceCalls.at(-1).input.reportId, "auto-report");
+    const prechecked = versionBoard.acceptance.at(-1);
+    Object.assign(prechecked, { status: "pending", reason: "管理员预验收通过", issues: ["有一项遗留"], risks: ["建议手动验证"] });
+    versionBoard.canManage = false;
+    await syncWave("member-view");
+    await acceptance.getByText("有一项遗留", { exact: true }).waitFor();
+    assert.equal(await approveRelease.count(), 0);
+    assert.equal(await rejectRelease.count(), 0);
+    versionBoard.canManage = true;
+    await versionButton("刷新进度").click();
+    await rejectRelease.click();
+    const rejectReason = acceptance.getByLabel("驳回原因", { exact: true });
+    const confirmRejection = versionButton("确认驳回");
+    await rejectReason.fill("   ");
+    assert.ok(await confirmRejection.isDisabled());
+    await rejectReason.fill("必须补测离线");
+    await confirmRejection.click();
+    await acceptance.getByText("必须补测离线", { exact: true }).waitFor();
+    assert.equal(await release.count(), 0);
+    assert.equal(acceptanceCalls.at(-1).input.reportId, prechecked.reportId);
+    await recheckRelease.click();
+    await acceptance.getByText("管理员预验收中", { exact: true }).waitFor();
+    Object.assign(versionBoard.acceptance.at(-1), { status: "pending", reason: "补测通过" });
+    await syncWave("precheck-again");
+    await approveRelease.click();
+    await release.waitFor();
+    await what.fill("终验后的路线图修改");
+    assert.ok(await release.isDisabled());
+    await save.click();
+    await acceptance.getByText("路线图发生变化", { exact: true }).waitFor();
+    assert.equal(await release.count(), 0);
+    assert.equal(await approve.count(), 0);
+    await recheckRelease.click();
+    await acceptance.getByText("管理员预验收中", { exact: true }).waitFor();
+    Object.assign(versionBoard.acceptance.at(-1), { status: "pending", reason: "最新报告复核通过" });
+    await syncWave("precheck-latest");
+    await approveRelease.waitFor();
+    if (!legacy) assert.ok(await approveRelease.evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+    await approveRelease.click();
+    await release.click();
+    await versionButton("确认发布").click();
+    await ownership.getByText("暂无活动版本", { exact: true }).waitFor();
+    await versionButton("查看版本 v0.5.0").click();
+    await acceptance.getByText("最新报告复核通过", { exact: true }).waitFor();
+    assert.equal(await acceptance.getByRole("button").count(), 0, "Published reports are read-only");
+    await goChat();
+    await composer.waitFor();
     versionBoard = undefined;
     delete reopenedProject.versionBindings;
     reopenedProject.runs = [];
@@ -1571,7 +1805,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review and separate execution in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release in both layouts");
 } finally {
   await browser.close();
 }

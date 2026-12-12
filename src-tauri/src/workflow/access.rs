@@ -72,6 +72,15 @@ pub(super) enum Target<'a> {
     Wave(&'a str),
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AcceptanceInput {
+    pub action: String,
+    pub sender_member_id: String,
+    pub report_id: Option<String>,
+    pub reason: Option<String>,
+}
+
 pub(crate) struct Versions<'a> {
     pub path: &'a Path,
     pub user: Option<&'a str>,
@@ -235,6 +244,32 @@ impl Versions<'_> {
             Ok(json!({"ok":true}))
         })
     }
+    pub fn accept(
+        &self,
+        sched: &SchedulerState,
+        id: &str,
+        input: &AcceptanceInput,
+    ) -> Result<flow::acceptance::Acceptance, Error> {
+        let sender = &input.sender_member_id;
+        let (result, group) = self.change(Target::Version(id), Some(sender), |_, c, g| {
+            let v = flow::versions::require_current(c, id)?;
+            let result = flow::acceptance::decide(
+                c,
+                g,
+                &v,
+                sender,
+                &input.action,
+                input.report_id.as_deref(),
+                input.reason.as_deref(),
+            )?;
+            Ok((result, g.id.clone()))
+        })?;
+        scheduler::emit(sched, ChatEvent::bare("group_updated", &group));
+        if input.action == "recheck" {
+            scheduler::schedule_group(sched.clone(), group);
+        }
+        Ok(result)
+    }
     pub fn release(
         &self,
         id: &str,
@@ -257,42 +292,36 @@ impl Versions<'_> {
             Kickoff::Wave(id) => Target::Wave(id),
         };
         let (response, event) = self.change(target, Some(sender), |service, conn, group| {
-            let for_wave = |wave: Wave| -> AppResult<_> {
-                let v = flow::versions::require_current(conn, &wave.version_id)?;
-                if v.group_id != group.id {
-                    return Err("版本不属于本群。".into());
-                }
-                let prompt = flow::build_wave_kickoff_prompt(&v, &wave);
-                Ok((v.id, prompt, json!({"wave":wave})))
-            };
-            let (version, prompt, mut response) = match action {
+            let wave = match action {
                 Kickoff::Ask(id) => {
                     let v = service.start_ask(conn, group, id)?;
-                    let prompt = flow::build_ask_kickoff_prompt(&v);
-                    let response = json!({"version":v});
-                    (v.id, prompt, response)
+                    let (run, event) = enqueue(
+                        conn,
+                        group,
+                        sender,
+                        &v.id,
+                        &flow::build_ask_kickoff_prompt(&v),
+                    )?;
+                    flow::ask::kickoff(conn, &run)?;
+                    return Ok((json!({"version":v,"runId":run}), event));
                 }
-                Kickoff::Wave(id) => for_wave(service.play_wave(conn, id)?)?,
+                Kickoff::Wave(id) => service.play_wave(conn, id)?,
                 Kickoff::Play(id) => {
-                    let Some(wave) = flow::play_version_roadmap(conn, id)? else {
-                        return Ok((json!({"wave":null,"status":"awaiting_release"}), None));
-                    };
-                    for_wave(wave)?
+                    flow::play_version_roadmap(conn, id)?.ok_or("当前版本没有待执行的 Wave。")?
                 }
             };
-            let (run, event) = enqueue(conn, group, sender, &version, &prompt)?;
-            if matches!(action, Kickoff::Ask(_)) {
-                flow::ask::kickoff(conn, &run)?;
+            if wave.group_id != group.id {
+                return Err("版本不属于本群。".into());
             }
-            response["runId"] = json!(run);
-            Ok((response, Some(event)))
+            let run = flow::wave::start(conn, group, sender, &wave)?;
+            let wave = flow::get_wave(conn, &wave.id)?;
+            let event = ChatEvent::bare("group_updated", &group.id);
+            Ok((json!({"wave":wave,"runId":run}), event))
         })?;
         // Only notify either UI and wake the worker after a successful commit.
-        if let Some(event) = event {
-            let group = event.group_id.clone();
-            scheduler::emit(sched, event);
-            scheduler::schedule_group(sched.clone(), group);
-        }
+        let group = event.group_id.clone();
+        scheduler::emit(sched, event);
+        scheduler::schedule_group(sched.clone(), group);
         Ok(response)
     }
 }
@@ -350,4 +379,89 @@ fn enqueue(
         ..ChatEvent::bare("message_created", &group.id)
     };
     Ok((run, event))
+}
+
+pub(super) fn require_step_owner(conn: &Connection, group: &Group, sender: &str) -> AppResult<()> {
+    use rusqlite::OptionalExtension;
+    let user: String = conn
+        .query_row(
+            "SELECT m.auth_user_id FROM members m JOIN users u ON u.id=m.auth_user_id
+         WHERE m.group_id=?1 AND m.id=?2 AND m.kind='user' AND m.is_active=1 AND m.roster_hidden=0",
+            params![group.id, sender],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("Wave 发起人已不在当前群。")?;
+    require_manager(conn, group, Some(&user), Some(sender))
+}
+
+// All steps in a play session share one authenticated user root, so a
+// termination cannot cancel unrelated requests or miss later assignments.
+pub(super) fn enqueue_step(
+    conn: &Connection,
+    group: &Group,
+    sender: &str,
+    version: &str,
+    member: &str,
+    instruction: &str,
+    root: Option<&str>,
+) -> AppResult<String> {
+    require_step_owner(conn, group, sender)?;
+    let current = flow::versions::require_current(conn, version)?;
+    if current.group_id != group.id || !flow::approval::approved(conn, version)? {
+        return Err("当前路线图未经授权。".into());
+    }
+    if !rules::available(conn, &group.id, member)? {
+        return Err("本轮执行者已不可用。".into());
+    }
+    let run = if let Some(root) = root {
+        let owned: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages m JOIN task_runs r ON r.root_message_id=m.id
+             JOIN run_events e ON e.run_id=r.id AND e.kind='wave_step'
+             JOIN run_events v ON v.run_id=r.id AND v.kind='version_binding'
+             WHERE m.id=?1 AND m.sender_member_id=?2 AND m.group_id=?3 AND r.group_id=?3
+              AND m.parent_run_id IS NULL AND m.status='completed' AND
+              CASE WHEN json_valid(v.payload) THEN json_extract(v.payload,'$.versionId') END=?4
+              AND NOT EXISTS(SELECT 1 FROM run_events t WHERE t.run_id=r.id AND t.kind='queue_terminated'))",
+            params![root,sender,group.id,version], |r|r.get(0),
+        ).map_err(|e|e.to_string())?;
+        if !owned {
+            return Err("Wave 的原始需求已失效。".into());
+        }
+        let id = db::create_task_run(conn, &group.id, root, member, None, 0)?;
+        version_binding::bind(conn, &id, version)?;
+        id
+    } else {
+        if group.admin_member_id.as_deref() != Some(member) {
+            return Err("Wave 需要由本群管理员规划。".into());
+        }
+        enqueue(conn, group, sender, version, instruction)?.0
+    };
+    db::insert_run_event(conn, &run, "user_dispatch", "{}")?;
+    crate::groups::queue::write_instruction(conn, &run, instruction)?;
+    Ok(run)
+}
+
+pub(super) fn enqueue_precheck(
+    conn: &Connection,
+    g: &Group,
+    sender: &str,
+    version: &str,
+) -> AppResult<String> {
+    require_step_owner(conn, g, sender)?;
+    let v = flow::versions::require_current(conn, version)?;
+    if v.group_id != g.id
+        || !matches!(
+            v.status.as_str(),
+            "awaiting_acceptance" | "awaiting_release"
+        )
+    {
+        return Err("当前版本尚未完成全部 Wave。".into());
+    }
+    let prompt = format!("请预验收版本 {} 的完整交付报告。", v.name);
+    let (id, _) = enqueue(conn, g, sender, version, &prompt)?;
+    db::insert_run_event(conn, &id, "user_dispatch", "{}")?;
+    crate::groups::queue::write_instruction(conn, &id, &prompt)?;
+    Ok(id)
 }

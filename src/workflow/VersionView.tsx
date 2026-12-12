@@ -20,6 +20,7 @@ const STATUS_LABEL: Record<string, string> = {
   ready: "待执行",
   wave_running: "执行中",
   paused: "已暂停",
+  awaiting_acceptance: "待版本验收",
   awaiting_release: "待发布",
   released: "已发布",
 };
@@ -297,6 +298,9 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                   clarification={selected.id === active?.id && board.clarification?.versionId === selected.id &&
                     board.clarification.adminMemberId === board.adminMemberId ? board.clarification : null}
                   waves={waves}
+                  progress={board.waveProgress}
+                  acceptance={board.acceptance?.find(item => item.versionId === selected.id)}
+                  members={members}
                   canManage={canManage}
                   senderMemberId={senderMemberId}
                   busy={!!busy}
