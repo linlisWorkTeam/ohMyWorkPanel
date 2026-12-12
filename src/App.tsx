@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FormEvent, KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api, getAuthToken, onUnauthorized, requiresAuth, setAuthToken } from "./api";
 import {
   BOTTOM_THRESHOLD_PX,
@@ -9,6 +9,7 @@ import {
   formatQuotePrefix,
   isNearBottom,
 } from "./chat/chatUi";
+import { DesktopUsername } from "./accounts/desktopSetup";
 import { bootSession } from "./shell/bootSession";
 import { PreviewWorkbench } from "./design/PreviewWorkbench";
 import { dispatchChatEvent, type ChatEventBridgeDeps } from "./chat/chatEventBridge";
@@ -179,6 +180,7 @@ function SceneSlot({ groupId, ...props }: SceneViewProps & { groupId: string }) 
 }
 
 export function App() {
+  const desktopUsername = useContext(DesktopUsername);
   const inviteToken =
     typeof window !== "undefined" ? parseInviteTokenFromPath(window.location.pathname) : null;
   // Web: never enter main UI until bootstrap succeeds; stale localStorage token → login.
@@ -1291,7 +1293,7 @@ export function App() {
         view={mainView}
         goalBar={goalBar}
         senderMemberId={senderMemberId}
-        userName={authUser?.username ?? "root"}
+        userName={desktopUsername ?? authUser?.username ?? "root"}
         isAdmin={isAdmin}
         onSelectGroup={selectGroup}
         onGroupCreated={(group) => {
@@ -2071,7 +2073,7 @@ export function App() {
             </select>
           </label>
           <label>群名称<input name="name" required placeholder={createGroupKind === "chat" ? "例如：日常闲聊" : "例如：官网改版"} /></label>
-          <label>群主名称<input name="ownerName" required defaultValue="我" /></label>
+          <label>群主名称<input name="ownerName" required defaultValue={desktopUsername ?? "我"} /></label>
           {createGroupKind === "project" && (
             <label>服务器工作目录
               <ServerPathPicker value={workspacePath} onChange={setWorkspacePath} onError={setError} />

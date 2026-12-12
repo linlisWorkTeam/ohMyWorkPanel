@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-const LOCKED_PASSWORD: &str = "!";
+pub(super) const LOCKED_PASSWORD: &str = "!";
 const JWT_KEY_SETTING: &str = "web_jwt_signing_key";
 static JWT_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 
@@ -46,9 +46,10 @@ pub(crate) fn ensure_seed_admin(conn: &Connection, password: Option<&str>) -> Re
             params![new_hash, old_hash],
         )
     } else {
+        // A desktop administrator can rename the original seed identity.
         conn.execute(
             "INSERT INTO users(id,username,password_hash,created_at,is_admin)
-             VALUES('seed-user-root','root',?1,?2,1) ON CONFLICT(username) DO NOTHING",
+             VALUES('seed-user-root','root',?1,?2,1) ON CONFLICT(username) DO NOTHING ON CONFLICT(id) DO NOTHING",
             params![new_hash, crate::db::now()],
         )
     }

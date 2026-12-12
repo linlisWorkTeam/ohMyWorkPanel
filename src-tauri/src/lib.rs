@@ -38,9 +38,9 @@ pub mod web;
 pub mod wiki_context;
 pub mod workflow;
 
-pub use adapters::manifest::reload_manifests as reload_cli_adapter_manifests;
 #[cfg(feature = "gui")]
-use db::init_db;
+use accounts::desktop::initialize as init_desktop_db;
+pub use adapters::manifest::reload_manifests as reload_cli_adapter_manifests;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -71,7 +71,7 @@ pub fn run() {
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
             fs::create_dir_all(&dir)?;
             let db_path = dir.join("ohmyworkpanel.sqlite3");
-            init_db(&db_path).map_err(std::io::Error::other)?;
+            init_desktop_db(&db_path).map_err(std::io::Error::other)?;
             let state = AppState {
                 db_path,
                 cancellations: Arc::new(Mutex::new(HashMap::new())),
@@ -95,6 +95,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::desktop::desktop_startup,
+            commands::desktop::create_desktop_admin,
+            commands::desktop::desktop_environment,
+            commands::desktop::finish_desktop_setup,
             commands::bootstrap,
             commands::get_group_state,
             commands::list_messages_before,

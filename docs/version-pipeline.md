@@ -187,6 +187,8 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
+**首个目标行为测试与修复** 从桌面首次启动开始，覆盖 BR-002、003、004、007、012。新桌面空库先创建本地管理员，再进入可跳过的环境自检。重启继续上次进度。已有数据库和网页沿用原入口。详见[桌面启动测试边界](testing-strategy.md#desktop-first-run)。
+
 [PR #28](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/28) 已合入 main。[四项检查](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/48981656197)覆盖下表范围。后续按业务链路设计目标行为测试。
 
 **业务验收基线（2026-12-12）** 已登记 B01～B47、BR-001～392。见[业务规格及实现对照](reference/business-baseline/README.md)与[一致性审查](reference/business-baseline/review.md)。本轮只登记目标和差距。下方历史阶段中的传播功能按 B38 退出产品，扩展及 Live 按 B45 暂不公开，七主题按 B46 收敛。历史实现记录仍保留。

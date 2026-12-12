@@ -18,6 +18,7 @@ use crate::models::{
 };
 use crate::scheduler::{schedule_group, SchedulerState};
 use crate::AppState;
+pub mod desktop;
 pub mod goals;
 pub use goals::*;
 pub mod workflow;
@@ -81,8 +82,15 @@ fn assert_member_mutable(conn: &rusqlite::Connection, member_id: &str) -> AppRes
 
 #[tauri::command]
 pub fn bootstrap(state: State<'_, AppState>) -> AppResult<Bootstrap> {
+    let conn = open_db(&state.db_path)?;
+    if !matches!(
+        crate::accounts::desktop::startup(&conn)?,
+        crate::accounts::desktop::Startup::Ready { .. }
+    ) {
+        return Err("请先完成本地管理员设置及初始化。".into());
+    }
     Ok(Bootstrap {
-        groups: get_groups(&open_db(&state.db_path)?)?,
+        groups: get_groups(&conn)?,
     })
 }
 

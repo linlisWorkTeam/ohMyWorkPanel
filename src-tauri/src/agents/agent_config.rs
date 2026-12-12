@@ -1100,15 +1100,8 @@ fn codex_resolved_key(explicit: Option<&str>) -> Option<String> {
     crate::adapters::codex::resolve_api_key(explicit)
 }
 
-pub fn status(db_path: &Path) -> AgentEnvStatus {
-    let home = home_dir();
-    let node_path = crate::adapters::find_executable_on_path("node");
-    let shim_port = std::env::var("OHMYWORKPANEL_CODEX_PROXY_PORT")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(18888);
-
-    let clis = vec![
+pub(crate) fn cli_presence() -> Vec<CliPresence> {
+    vec![
         CliPresence {
             cli: "codex".into(),
             present: crate::adapters::find_executable_on_path("codex").is_some(),
@@ -1139,7 +1132,18 @@ pub fn status(db_path: &Path) -> AgentEnvStatus {
             path: crate::adapters::find_executable_on_path("dsh"),
             label: "DeepSeek Harness（dsh）".into(),
         },
-    ];
+    ]
+}
+
+pub fn status(db_path: &Path) -> AgentEnvStatus {
+    let home = home_dir();
+    let node_path = crate::adapters::find_executable_on_path("node");
+    let shim_port = std::env::var("OHMYWORKPANEL_CODEX_PROXY_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(18888);
+
+    let clis = cli_presence();
 
     let (bundle_imported_at, auto_apply, persisted_bundle) =
         if let Ok(conn) = crate::db::open_db(db_path) {
