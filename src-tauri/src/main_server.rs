@@ -38,6 +38,10 @@ async fn html_no_cache(req: Request<axum::body::Body>, next: Next) -> Response {
 
 #[tokio::main]
 async fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--dk-lookup") {
+        ohmyworkpanel_lib::operations::dk_eval::serve_lookup().expect("DK lookup failed");
+        return;
+    }
     // Data directory: OHMYWORKPANEL_DATA_DIR > XDG/platform default
     let data_dir: PathBuf = if let Ok(dir) = env::var("OHMYWORKPANEL_DATA_DIR") {
         PathBuf::from(dir)
@@ -49,7 +53,25 @@ async fn main() {
         let home = env::var("HOME").unwrap_or_else(|_| "/root".into());
         PathBuf::from(home).join(".local/share/ohmyworkpanel")
     };
-    let db_path = data_dir.join("ohmyworkpanel.sqlite3");
+    let lab_token = env::var_os("OHMYWORKPANEL_BOT_LAB_TOKEN_FILE").map(|file| {
+        assert!(
+            env::var_os("OHMYWORKPANEL_DATA_DIR").is_some(),
+            "lab requires a dedicated data directory"
+        );
+        let token = std::fs::read_to_string(file).expect("read local ohMyBot token");
+        let secret = token.trim();
+        assert!(
+            secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit()),
+            "lab token must be 32 random bytes as hex"
+        );
+        secret.to_owned()
+    });
+    let lab = lab_token.is_some();
+    let db_path = data_dir.join(if lab {
+        "ohmybot-lab.sqlite3"
+    } else {
+        "ohmyworkpanel.sqlite3"
+    });
 
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent).expect("create db data dir");
@@ -75,10 +97,12 @@ async fn main() {
     println!("DB: {}", db_path.display());
 
     // 启动时幂等重放已导入的 Agent 配置（开箱即用：缺失配置自动补写）。
-    if let Err(e) = ohmyworkpanel_lib::agent_config::auto_apply_on_startup(&db_path) {
-        eprintln!("Agent config auto-apply: {e}");
+    if !lab {
+        if let Err(e) = ohmyworkpanel_lib::agent_config::auto_apply_on_startup(&db_path) {
+            eprintln!("Agent config auto-apply: {e}");
+        }
+        ohmyworkpanel_lib::reload_cli_adapter_manifests();
     }
-    ohmyworkpanel_lib::reload_cli_adapter_manifests();
 
     let (tx, _) = broadcast::channel::<String>(256);
 
@@ -98,38 +122,52 @@ async fn main() {
         presence: Arc::new(ohmyworkpanel_lib::presence::PresenceRegistry::default()),
     });
 
-    // Start background scheduler for agent runs
-    web::start_scheduler_background(sched.clone());
-    // Goal 自动推进：无 auto_advance 目标时为空转。
-    tokio::spawn(ohmyworkpanel_lib::goals::autopilot_loop::run_forever(
-        db_path.clone(),
-        sched.clone(),
-        std::time::Duration::from_secs(10),
-    ));
-    ohmyworkpanel_lib::keepalive::start_keepalive_loop(sched);
-    ohmyworkpanel_lib::metrics::start_perf_loop(db_path.clone());
+    let _codex_proxy = if !lab {
+        // Start background scheduler for agent runs
+        web::start_scheduler_background(sched.clone());
+        // Goal 自动推进：无 auto_advance 目标时为空转。
+        tokio::spawn(ohmyworkpanel_lib::goals::autopilot_loop::run_forever(
+            db_path.clone(),
+            sched.clone(),
+            std::time::Duration::from_secs(10),
+        ));
+        ohmyworkpanel_lib::keepalive::start_keepalive_loop(sched);
+        ohmyworkpanel_lib::metrics::start_perf_loop(db_path.clone());
 
-    // Codex Responses shim on :18888 — owned by this process (or reuse if already bound).
-    let _codex_proxy = ohmyworkpanel_lib::codex_proxy::start_embedded().await;
-    println!(
-        "Codex proxy: port={} managed_sidecar={}",
-        _codex_proxy.port(),
-        _codex_proxy.managed_child()
-    );
+        // Codex Responses shim on :18888 — owned by this process (or reuse if already bound).
+        let _codex_proxy = ohmyworkpanel_lib::codex_proxy::start_embedded().await;
+        println!(
+            "Codex proxy: port={} managed_sidecar={}",
+            _codex_proxy.port(),
+            _codex_proxy.managed_child()
+        );
 
+        Some(_codex_proxy)
+    } else {
+        None
+    };
     let dist_dir = env::var("OHMYWORKPANEL_WEB_DIST").unwrap_or_else(|_| "../dist".to_string());
     println!("Static: {}", dist_dir);
 
     let index = format!("{}/index.html", dist_dir.trim_end_matches('/'));
-    let app = web::build_router(state)
-        .layer(CorsLayer::permissive())
-        // SPA: unknown paths (e.g. /invite/{token}) serve index.html with 200
-        // (not_found_service would force status 404 and break deep links)
-        .fallback_service(ServeDir::new(&dist_dir).fallback(ServeFile::new(index)))
-        .layer(middleware::from_fn(html_no_cache));
+    let app = match lab_token {
+        Some(token) => web::build_lab_router(state, token),
+        None => web::build_router(state).layer(CorsLayer::permissive()),
+    }
+    // SPA: unknown paths (e.g. /invite/{token}) serve index.html with 200
+    // (not_found_service would force status 404 and break deep links)
+    .fallback_service(ServeDir::new(&dist_dir).fallback(ServeFile::new(index)))
+    .layer(middleware::from_fn(html_no_cache));
 
     let port = env::var("OHMYWORKPANEL_PORT").unwrap_or_else(|_| "8080".into());
-    let addr = format!("0.0.0.0:{port}");
+    let addr = if lab {
+        format!(
+            "127.0.0.1:{}",
+            port.parse::<u16>().expect("invalid lab port")
+        )
+    } else {
+        format!("0.0.0.0:{port}")
+    };
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .unwrap_or_else(|e| panic!("bind to {addr}: {e}"));

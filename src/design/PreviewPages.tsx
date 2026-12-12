@@ -4,7 +4,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { api } from "../api";
+import { api, requiresAuth } from "../api";
+import { OhMyBotSettings } from "../settings/OhMyBotSettings";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
   ExtensionStatus, Goal, Group, LogEntry, Member, RuntimeSettings, TaskRun, VersionBoard,
@@ -617,6 +618,7 @@ export function SettingsPage(props: PreviewPageProps) {
           {saved && <span className="small muted">已保存</span>}
         </div>
       </div>
+      {requiresAuth && <OhMyBotSettings />}
       <div className="panel">
         <h3>关于此设计</h3>
         <p className="small muted">UI / UX Design 01 · 2026.11<br />群即工作空间 · Agent 是同事 · 人在关键节点拍板</p>

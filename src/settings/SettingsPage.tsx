@@ -4,7 +4,8 @@
 
 import { useEffect, useState } from "react";
 
-import { api } from "../api";
+import { api, requiresAuth } from "../api";
+import { OhMyBotSettings } from "./OhMyBotSettings";
 import { PageHeader, PageSection, PageShell } from "../components/ui";
 import { sendKeyHint, type SendKeyMode } from "../chat/sendKey";
 import { THEMES, useTheme } from "../theme";
@@ -53,6 +54,8 @@ export function SettingsPage({ sendKeyMode, onSendKeyModeChange, onError }: Sett
       <PageSection title="运行时" description="仅展示后端 RuntimeSettings 支持的字段；保存失败会保留输入。">
         <RuntimeSection onError={onError} />
       </PageSection>
+
+      {requiresAuth && !isDesktopRuntime() && <OhMyBotSettings />}
 
       {isDesktopRuntime() ? (
         <PageSection title="桌面更新" description="仅在桌面端展示；Web 端不提供安装入口。">

@@ -3162,6 +3162,41 @@ async fn export_marketing_campaign_web(
     exported.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
+/// Separate allowlist for the loopback lab. Never mount the general mutation,
+/// extension proxy or deployment routes, even for authenticated owners.
+pub fn build_lab_router(state: Arc<AppState>, token: String) -> Router {
+    let views = Router::new()
+        .route("/api/auth/verify", get(verify))
+        .route("/api/groups", get(list_groups))
+        .route("/api/groups/{id}", get(get_group))
+        .route("/api/groups/{id}/read", put(mark_group_read_web))
+        .route(
+            "/api/groups/{id}/extensions",
+            get(list_group_extensions_web),
+        )
+        .route("/api/groups/{group_id}/runs", get(list_runs_web))
+        .route(
+            "/api/groups/{group_id}/runs/active",
+            get(list_active_runs_web),
+        )
+        .route("/api/groups/{group_id}/messages", get(list_messages_web))
+        .route("/api/presence", get(list_presence_web))
+        .route("/api/presence/heartbeat", post(heartbeat_presence_web))
+        .route("/api/settings", get(get_settings_web))
+        .route("/api/agent-models", get(get_agent_models_web))
+        .route("/api/preset-roles", get(get_preset_roles_web))
+        .route("/ws", get(ws_handler))
+        .route_layer(middleware::from_fn(auth_middleware));
+    Router::new()
+        .route("/api/auth/login", post(login))
+        .route("/api/health", get(health_web))
+        .merge(views)
+        .merge(crate::operations::ohmybot::routes(state.clone(), token))
+        .route("/api/{*path}", any(|| async { StatusCode::NOT_FOUND }))
+        .layer(middleware::from_fn(request_id_middleware))
+        .with_state(state)
+}
+
 pub fn build_router(state: Arc<AppState>) -> Router {
     let auth_routes = Router::new()
         .route("/api/auth/register", post(register))

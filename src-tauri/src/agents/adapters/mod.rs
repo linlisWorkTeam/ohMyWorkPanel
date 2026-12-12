@@ -31,6 +31,7 @@ use tokio::{
 };
 
 pub use mock::STREAM_EVENTS;
+pub(crate) use mock::evaluate_fixture;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdapterKind {

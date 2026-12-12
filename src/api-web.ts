@@ -1,3 +1,4 @@
+import type { OhMyBotDraft, OhMyBotEvaluationReceipt, OhMyBotGroupReceipt, OhMyBotProfile, OhMyBotReceipt } from "./settings/ohMyBotChannel";
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
 import type {
@@ -85,6 +86,7 @@ function friendlyError(status: number, body: string): string {
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
+  optional = false,
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -92,6 +94,10 @@ async function apiFetch<T>(
   };
   if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (
+    optional &&
+    (res.status === 403 || res.status === 404 || (res.ok && res.headers.get("content-type")?.includes("text/html")))
+  ) return null as T;
   if (!res.ok) {
     const text = await res.text();
     if (res.status === 401 && !isAuthPath(path)) {
@@ -103,6 +109,26 @@ async function apiFetch<T>(
 }
 
 export const api = {
+  createOhMyBotGroup: (name: string, requestId: string) =>
+    apiFetch<OhMyBotGroupReceipt>("/api/ohmybot/groups", {
+      method: "POST", body: JSON.stringify({ requestId, name }),
+    }),
+  startOhMyBotEvaluation: (groupId: string, requestId: string) =>
+    apiFetch<OhMyBotEvaluationReceipt>(`/api/ohmybot/groups/${encodeURIComponent(groupId)}/evaluations`, {
+      method: "POST", body: JSON.stringify({ requestId, fixture: "pass" }),
+    }),
+  readOhMyBotEvaluation: (groupId: string, requestId: string) =>
+    apiFetch<OhMyBotEvaluationReceipt>(`/api/ohmybot/groups/${encodeURIComponent(groupId)}/receipts/${encodeURIComponent(requestId)}`),
+  getOhMyBot: (signal?: AbortSignal) =>
+    apiFetch<OhMyBotProfile | null>("/api/ohmybot", { signal }, true),
+  saveOhMyBot: (draft: OhMyBotDraft) =>
+    apiFetch<OhMyBotProfile>("/api/ohmybot", { method: "PUT", body: JSON.stringify(draft) }),
+  sendOhMyBotProbe: (groupId: string, requestId: string) =>
+    apiFetch<OhMyBotReceipt>(`/api/ohmybot/groups/${encodeURIComponent(groupId)}/probe`, {
+      method: "POST", body: JSON.stringify({ requestId }),
+    }),
+  readOhMyBotReceipt: (groupId: string, requestId: string) =>
+    apiFetch<OhMyBotReceipt>(`/api/ohmybot/groups/${encodeURIComponent(groupId)}/receipts/${encodeURIComponent(requestId)}`),
   // Auth
   register: (username: string, password: string) =>
     apiFetch<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>(

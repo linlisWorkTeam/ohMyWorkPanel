@@ -1,3 +1,4 @@
+import type { OhMyBotDraft, OhMyBotEvaluationReceipt, OhMyBotGroupReceipt, OhMyBotProfile, OhMyBotReceipt } from "./settings/ohMyBotChannel";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AddMemberResult, GroupState, Member, MessageChannelPart, MessagePage, PresetRole, RuntimeSettings,
@@ -22,6 +23,19 @@ export function onUnauthorized(_listener: () => void): () => void {
 }
 
 export const api = {
+  createOhMyBotGroup: (_name: string, _requestId: string): Promise<OhMyBotGroupReceipt> =>
+    Promise.reject(new Error("ohMyBot test channel is Web-only")),
+  startOhMyBotEvaluation: (_groupId: string, _requestId: string): Promise<OhMyBotEvaluationReceipt> =>
+    Promise.reject(new Error("ohMyBot test channel is Web-only")),
+  readOhMyBotEvaluation: (_groupId: string, _requestId: string): Promise<OhMyBotEvaluationReceipt> =>
+    Promise.reject(new Error("ohMyBot test channel is Web-only")),
+  getOhMyBot: (_signal?: AbortSignal): Promise<OhMyBotProfile | null> => Promise.resolve(null),
+  saveOhMyBot: (_draft: OhMyBotDraft): Promise<OhMyBotProfile> =>
+    Promise.reject(new Error("ohMyBot test channel is Web-only")),
+  sendOhMyBotProbe: (_groupId: string, _requestId: string): Promise<OhMyBotReceipt> =>
+    Promise.reject(new Error("ohMyBot test channel is Web-only")),
+  readOhMyBotReceipt: (_groupId: string, _requestId: string): Promise<OhMyBotReceipt> =>
+    Promise.reject(new Error("ohMyBot test channel is Web-only")),
   login: (_username: string, _password: string) =>
     Promise.reject(new Error("Desktop mode does not use web login")) as Promise<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>,
   register: (_username: string, _password: string) =>
