@@ -232,12 +232,21 @@ pub fn get_connecter_cancel_target(
     )))
 }
 
+pub(crate) fn ensure_settings_table(connection: &Connection) -> AppResult<()> {
+    connection
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )
+        .map_err(|e| e.to_string())
+}
+
 pub fn init_db(path: &Path) -> AppResult<()> {
     init_db_with_admin_password(path, None)
 }
 
 pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) -> AppResult<()> {
     let connection = open_db(path)?;
+    ensure_settings_table(&connection)?;
     // Initialize logs table
     crate::logger::init_logs_table(&connection)?;
     connection
@@ -280,7 +289,7 @@ pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) ->
           id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES task_runs(id) ON DELETE CASCADE,
           kind TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
         CREATE TABLE IF NOT EXISTS users (
           id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
           password_hash TEXT NOT NULL, created_at INTEGER NOT NULL

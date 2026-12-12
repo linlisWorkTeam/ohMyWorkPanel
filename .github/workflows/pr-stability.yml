@@ -115,6 +115,10 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install pinned Chromium shell
         run: pnpm exec playwright-core install --with-deps chromium --only-shell
+      - name: Verify desktop startup with a controlled Tauri transport
+        run: |
+          pnpm run build
+          node scripts/ci/desktop-startup.mjs
       - name: Rebuild twice, verify archives and exercise packaged chat
         env:
           BUILD_COMMIT: ${{ github.sha }}
