@@ -1,18 +1,6 @@
-import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Badge, ButtonGroup, FormField, UiButton } from "../components/ui";
-import { DesktopGuide, desktopSetup, type ConfigPreview, type DesktopEnvironment } from "./desktopSetup";
-
-export function GuideNextStep({ onCreate }: { onCreate: () => void }) {
-  const guide = useContext(DesktopGuide);
-  if (!guide) return null;
-  return <div className="desktop-guide-next">
-    <span>用 @ 提及成员开始对话。{guide.access === "chat" ? "配置可用的 CLI 后即可创建项目群。" : "要在本地目录协作，请创建项目群。"}</span>
-    {guide.access === "chat"
-      ? <UiButton disabled={guide.saving} onClick={guide.resume}>继续配置</UiButton>
-      : <UiButton onClick={onCreate}>创建项目群</UiButton>}
-    {guide.error && <span role="alert">{guide.error}</span>}
-  </div>;
-}
+import { desktopSetup, type ConfigPreview, type DesktopEnvironment } from "./desktopSetup";
 
 const instructions: Record<string, [string, string]> = {
   codex: ["codex login", "按提示完成浏览器登录。未配置面板密钥时，确认已登录后将使用 Codex 原生登录。"],

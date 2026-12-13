@@ -20,7 +20,7 @@ import { useTheme } from "../theme";
 import { AgentsPage, DeliveryPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { DesktopGuide } from "../accounts/desktopSetup";
-import { GuideNextStep } from "../accounts/AgentSetup";
+import { GuideNextStep } from "../accounts/GuideNextStep";
 import { LazyChannelPart, MarkdownBlock } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
@@ -427,7 +427,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             {view !== "chat" && executing?.warningId && queuePanel}
             {props.emptyHome && view !== "settings" ? props.emptyHome : view === "chat" ? (
               <>
-                {isGuideGroup && isAdmin && <GuideNextStep onCreate={onCreateGroup} />}
+                {isGuideGroup && isAdmin && <GuideNextStep members={activeMembers} adminId={group?.adminMemberId}
+                  allowDraft={!draft && !quote && !sending} fill={value => setDraft(prev => prev || value)}
+                  onCreate={onCreateGroup} />}
                 {!isChatGroup && (
                   <div className="summary">
                     <span style={{ color: "var(--accent)" }}>◉</span>
