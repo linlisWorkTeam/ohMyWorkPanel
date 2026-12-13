@@ -122,7 +122,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     current,
     onlineUserIds,
     connected,
-    view,
     goalBar,
     senderMemberId,
     isAdmin,
@@ -141,6 +140,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     onRefresh,
   } = props;
 
+  const view = !isAdmin && props.view === "observability" ? "chat" : props.view;
   const guide = useContext(DesktopGuide);
   const [light, setLight] = useState(false);
   const [phone, setPhone] = useState(false);
@@ -276,7 +276,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div className="logo">w<span>•</span></div>
           <button type="button" className={`railItem${view === "chat" ? " selected" : ""}`} title="工作台" onClick={() => onView("chat")}>▦</button>
           <button type="button" className={`railItem${view === "agent-config" ? " selected" : ""}`} title="Agent 环境" onClick={() => onView("agent-config")}>♧</button>
-          <button type="button" className={`railItem${view === "observability" ? " selected" : ""}`} title="可观测" onClick={() => onView("observability")}>▥</button>
+          {isAdmin && <button type="button" className={`railItem${view === "observability" ? " selected" : ""}`} title="可观测" onClick={() => onView("observability")}>▥</button>}
           <div className="railBottom">
             <button type="button" className={`railItem${view === "settings" ? " selected" : ""}`} title="设置" onClick={onOpenSettings}>⚙</button>
             <div className="avatar you">L</div>
@@ -307,7 +307,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </div>
           <div className="sideHeading sub">工作台</div>
           <button type="button" className="sideLink" onClick={() => onView("agent-config")}>♧ Agent 环境 <em>{agents.length}</em></button>
-          <button type="button" className="sideLink" onClick={() => onView("observability")}>▥ 日志与经验</button>
+          {isAdmin && <button type="button" className="sideLink" onClick={() => onView("observability")}>▥ 平台日志</button>}
           <div className="sidebarFooter">
             <div className="server"><span className="dot" /> 本地服务运行中 <small>v2.1.2</small></div>
             <div className="profile">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GroupState, QueueItem, TaskRun } from "../types";
-import { canDecide, mayManageQueue, moveWaiting, runRoute } from "./queueAccess";
+import { canDecide, mayManageQueue, moveWaiting, runRoute, waitingPriority } from "./queueAccess";
 
 const row = (runId: string, priority = false): QueueItem => ({
   runId, requesterMemberId: "alice", agentMemberId: "bot", instruction: runId, priority, error: null,
@@ -40,6 +40,18 @@ describe("queue operations", () => {
       expect(moveWaiting(waiting, item.runId, waiting[i].runId)).toBeNull();
     }
     expect(moveWaiting([...waiting, row("ordinary")], "ordinary", "normal")).toBeTruthy();
+  });
+
+  it("orders Goal steps relative to ordinary work, below jumps, decisions and resumed collaboration", () => {
+    const waiting: QueueItem[] = [
+      row("jump", true), { ...row("review"), reviewDecision: true }, { ...row("resume"), collaborationPriority: "resume" },
+      { ...row("next"), goalPriority: "high" }, { ...row("urgent"), collaborationPriority: "high" },
+      row("ordinary"), { ...row("normal"), goalPriority: "normal" }, { ...row("later"), goalPriority: "low" },
+    ];
+    expect(waiting.map(waitingPriority)).toEqual([5, 4, 3, 2, 2, 1, 1, 0]);
+    expect(moveWaiting(waiting, "next", "ordinary")).toBeNull();
+    expect(moveWaiting(waiting, "next", "urgent")).toBeTruthy();
+    expect(moveWaiting(waiting, "later", "normal")).toBeNull();
   });
 
   it("routes legacy controls through the same ownership and current-state checks", () => {

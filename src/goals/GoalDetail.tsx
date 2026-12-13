@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api } from "../api";
 import { Badge, ButtonGroup, PageSection, UiButton } from "../components/ui";
-import type { Goal } from "../types";
+import type { Goal, Member } from "../types";
+import { GoalPlan } from "./GoalPlan";
 import { acceptanceReady, validEvidence, type GoalVersions } from "./goalState";
 import { GOAL_STATUS_LABEL, GOAL_STOP_LABEL, VERDICT_LABEL, formatTime } from "./labels";
 import { summarizeRounds } from "./ledger";
@@ -21,11 +22,11 @@ export function AutoAdvance({ enabled, onChange, disabled }: {
 }
 
 type Props = {
-  goal: Goal; versions?: GoalVersions; occupied: boolean; project: boolean;
+  goal: Goal; members?: Member[]; versions?: GoalVersions; occupied: boolean; project: boolean;
   canManage: boolean; busy: boolean; act: GoalAction;
 };
 
-export function GoalDetail({ goal, versions, occupied, project, canManage, busy, act }: Props) {
+export function GoalDetail({ goal, members, versions, occupied, project, canManage, busy, act }: Props) {
   const [confirm, setConfirm] = useState(false);
   const { id, versionId, status, acceptance, pauseReason, stopReason } = goal;
   const closed = status === "completed" || status === "aborted";
@@ -54,7 +55,8 @@ export function GoalDetail({ goal, versions, occupied, project, canManage, busy,
       {project && !closed && stale && <p className="goal-note">
         {versions ? "绑定版本已失效，不能继续推进。" : "正在核对绑定版本，暂时无法推进。"}
       </p>}
-      {goal.inFlightRunId && <p role="status">本轮执行中，等待管理员 Agent 返回结果。</p>}
+      <GoalPlan goal={goal} members={members} canAdvance={actionable && !stale} />
+      {goal.inFlightRunId && <p role="status">本轮执行中，关闭自动推进不会中断本轮委派或复查。</p>}
       {project && startable && occupied && <p className="goal-note">同群已有目标正在推进或等待确认，请先处理该目标。</p>}
       {acceptance && validEvidence(acceptance.evidence) &&
         <div className="goal-receipt">

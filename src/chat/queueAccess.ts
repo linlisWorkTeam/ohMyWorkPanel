@@ -26,7 +26,7 @@ export function activeRequests(state?: GroupState) {
 export function waitingPriority(item: QueueItem) {
   if (item.priority) return 5;
   if (item.reviewDecision || item.reviewRework) return 4;
-  switch (item.collaborationPriority) {
+  switch (item.collaborationPriority ?? item.goalPriority) {
     case "resume": return 3;
     case "high": return 2;
     case "low": return 0;

@@ -137,6 +137,7 @@ async function mockRoundTrip(token) {
 // Fail through the real HTTP adapter on loopback. No API key or provider is needed.
 const requests = [];
 const repliesForReview = [];
+const failAssignment = Symbol("fail one goal assignment");
 const holdCollaboration = Symbol("hold a collaboration decision");
 let blocked;
 const seen = new Set();
@@ -155,6 +156,11 @@ const provider = createServer(async (req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "application/json" });
+  if (repliesForReview[0] === failAssignment) {
+    repliesForReview.shift();
+    res.end(JSON.stringify({ error: { message: "ci-assignment-error" } }));
+    return;
+  }
   if (repliesForReview[0] === holdCollaboration) {
     repliesForReview.shift();
     blocked = { name: "ci-a2a", response: res, reply: (content) => {
@@ -914,6 +920,7 @@ try {
     providerUrl: "http://127.0.0.1:" + provider.address().port + "/v1",
     replies: repliesForReview,
     hold: holdCollaboration,
+    failure: failAssignment,
     waiting: () => blocked?.name === "ci-a2a",
     takeReply: () => {
       assert.equal(blocked?.name, "ci-a2a");

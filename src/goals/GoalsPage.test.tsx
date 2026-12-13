@@ -54,6 +54,40 @@ describe("goal lifecycle", () => {
     }
   });
 
+  it("shows public plan history without commands, internal ids or active HTML", () => {
+    const sample = {
+      roundIndex: 0, priority: "normal" as const, plan: "<img>重新测试", action: "assign" as const,
+      memberId: "private-id", status: "failed" as const, summary: "<b>重试失败</b>",
+      instruction: "private-input", runId: "private-run",
+    };
+    const html = view({ ...goal, status: "paused", work: { plan: sample.plan, priority: "normal", history: [
+      sample, { ...sample, status: "cancelled", action: "retry", summary: null },
+    ] } }, false);
+    expect(html).toContain("管理员计划");
+    expect(html).toContain("普通优先级");
+    expect(html).toContain("已移除成员");
+    expect(html).toContain("&lt;img&gt;重新测试");
+    expect(html).toContain("&lt;b&gt;重试失败&lt;/b&gt;");
+    expect(html).toContain("已取消");
+    expect(html).not.toMatch(/private-|<img>|<b>|通过终验/);
+    expect(view(goal, true)).not.toContain("计划与委派记录");
+  });
+
+  it("distinguishes a proposed delegation from approved manual or automatic dispatch", () => {
+    const proposed: Goal = {
+      ...goal, status: "active", requireApprovalEachRound: true,
+      work: { plan: "执行测试", priority: "normal", history: [{
+        roundIndex: 1, plan: "执行测试", priority: "normal", action: "reassign",
+        memberId: "next", status: "planned",
+      }] },
+    };
+    expect(view(proposed, false)).not.toContain("点击“推进一轮”");
+    expect(view(proposed, true)).toContain("点击“推进一轮”");
+    expect(view({ ...proposed, autoAdvance: true }, true)).toContain("等待自动派发");
+    expect(view({ ...proposed, status: "awaiting_approval" }, true)).toContain("批准本轮后");
+    expect(view({ ...proposed, status: "paused" }, true)).not.toContain("派发任务");
+  });
+
   it("protects the active slot while a goal is running, awaiting approval or awaiting acceptance", () => {
     for (const status of ["active", "awaiting_approval", "awaiting_acceptance"] as const) {
       const active = { ...goal, id: "active", status };

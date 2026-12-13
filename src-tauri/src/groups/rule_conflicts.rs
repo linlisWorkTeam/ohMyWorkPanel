@@ -74,17 +74,24 @@ pub(crate) fn prepare(conn: &Connection, group: &str, id: &str) -> AppResult<boo
         )
         .map_err(|e| e.to_string())?;
     let config = rules::read(conn, group)?;
-    let text = if config.review_rules.is_empty() && config.conflict_keywords.is_empty() {
+    let matched = !config.review_rules.is_empty() || !config.conflict_keywords.is_empty();
+    let goal = if matched {
+        crate::goals::scheduler_adapter::instruction(conn, id)?
+    } else {
+        None
+    };
+    let text = if !matched || goal.is_some() {
         String::new()
     } else {
         instruction(conn, &run)?
     };
     // A quoted message identifier and the quoted reply are not user directions.
-    let body = text
-        .split_once('\n')
-        .filter(|(l, _)| l.starts_with("[引用消息 ") && l.trim_end().ends_with(']'))
-        .map(|(_, rest)| rest)
-        .unwrap_or(&text);
+    let body = goal.as_deref().unwrap_or_else(|| {
+        text.split_once('\n')
+            .filter(|(l, _)| l.starts_with("[引用消息 ") && l.trim_end().ends_with(']'))
+            .map(|(_, rest)| rest)
+            .unwrap_or(&text)
+    });
     let keys = rules::conflicts(&config, body);
     if !keys.is_empty() && db::is_ordinary_run(conn, id)? {
         let user: bool=conn.query_row(
@@ -100,10 +107,14 @@ pub(crate) fn prepare(conn: &Connection, group: &str, id: &str) -> AppResult<boo
                 keywords: keys,
             };
             if event(conn, id, "rule_permit")?.as_ref() != Some(&issue) {
-                let reason = format!(
-                    "指令与群规则冲突，命中「{}」。请修改、取消或由创建者单次放行。",
-                    issue.keywords.join("、")
-                );
+                let reason = if goal.is_some() {
+                    "目标任务与群规则冲突。".to_string()
+                } else {
+                    format!(
+                        "指令与群规则冲突，命中「{}」。请修改、取消或由创建者单次放行。",
+                        issue.keywords.join("、")
+                    )
+                };
                 conn.execute(
                     "UPDATE task_runs SET status='failed', phase='rule_conflict',phase_updated_at=?1,completed_at=?1,
                        error_message=?2 WHERE id=?3 AND status='queued'",params![db::now(),reason,id],

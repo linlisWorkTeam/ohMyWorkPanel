@@ -32,6 +32,8 @@ pub struct QueueItem {
     pub priority: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collaboration_priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_priority: Option<String>,
     #[serde(default)]
     pub review_decision: bool,
     #[serde(default)]
@@ -68,7 +70,11 @@ impl QueueItem {
         } else if self.review_rework || self.review_decision {
             1
         } else {
-            match self.collaboration_priority.as_deref() {
+            match self
+                .collaboration_priority
+                .as_deref()
+                .or(self.goal_priority.as_deref())
+            {
                 Some("resume") => 2,
                 Some("high") => 3,
                 Some("low") => 5,
@@ -198,13 +204,18 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
             MAX(CASE WHEN kind='queue_pending' THEN rowid ELSE 0 END) AS failure,
             MAX(kind IN ('queue_resolved','queue_terminated')) AS resolved,
             MAX(kind='review_decision') AS decision,
+            MAX(CASE WHEN kind='goal_round' AND json_valid(payload) THEN
+                CASE json_extract(payload,'$.priority')
+                    WHEN 'high' THEN 'high' WHEN 'normal' THEN 'normal' WHEN 'low' THEN 'low'
+                END
+            END) AS goal_priority,
             MAX(kind='review_rework') AS rework,
             MAX(CASE WHEN kind='wave_step' AND json_valid(payload) THEN json_extract(payload,'$.stage')
                      WHEN kind='version_precheck' THEN 'precheck' END) AS wave_stage,
             MAX(CASE WHEN kind='retry_of' AND json_valid(payload) THEN json_extract(payload,'$.runId') END) AS retry,
             MAX(CASE WHEN kind='queue_instruction' THEN rowid END) AS edit
           FROM run_events
-          WHERE kind IN ('queue_pending','queue_resolved','queue_terminated','queue_instruction','review_decision','review_rework','retry_of','wave_step','version_precheck')
+          WHERE kind IN ('queue_pending','queue_resolved','queue_terminated','queue_instruction','review_decision','review_rework','retry_of','wave_step','version_precheck','goal_round')
           GROUP BY run_id
         )
         SELECT t.id,t.agent_member_id,r.sender,t.error_message,t.status='queued',
@@ -225,7 +236,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                  )
                  SELECT 1 FROM attempts a JOIN marks mark ON mark.run_id=a.id WHERE mark.rework=1
                ) END,marks.wave_stage,
-               EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind IN ('collab_request','collab_result'))
+               EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind IN ('collab_request','collab_result')),marks.goal_priority
         FROM requests r JOIN task_runs t ON t.id=r.id
         JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
         LEFT JOIN marks ON marks.run_id=t.id LEFT JOIN run_events e ON marks.edit=e.rowid
@@ -260,6 +271,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                     error: r.get(3)?,
                     resumable: r.get(8)?,
                     collaboration_priority: None,
+                    goal_priority: r.get(13)?,
                     review_decision: r.get(9)?,
                     review_rework: r.get(10)?,
                     wave_stage: r.get(11)?,
@@ -275,6 +287,15 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
         let (queued, direct, mut item) = row.map_err(|e| e.to_string())?;
         if queued && direct {
             item.collaboration_priority = super::collaboration::priority(conn, &item.run_id)?;
+        }
+        if with_text {
+            if let Some(visible) = crate::goals::scheduler_adapter::review_input(
+                conn,
+                &item.run_id,
+                &item.instruction,
+            )? {
+                item.instruction = visible;
+            }
         }
         if with_text && super::collaboration::isolated(conn, &item.run_id)? {
             item.instruction = "跨群协作的独立任务，内容请查看协作卡片。".into();

@@ -71,6 +71,9 @@ pub fn apply(path: &Path, goal_id: &str, user: Option<&str>, action: Action) -> 
         if !matches!(action, Action::Auto(_)) {
             g.generation = id();
         }
+        if matches!(action, Action::Pause | Action::Abort) {
+            super::super::work::cancel(&mut g);
+        }
         store::save_goal_conn(c, &g)?;
         if matches!(action, Action::Pause | Action::Abort) {
             scheduler_adapter::retire(c, goal_id)?;

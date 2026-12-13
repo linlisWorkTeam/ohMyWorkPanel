@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ButtonGroup, FormField, PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
-import type { Group } from "../types";
+import type { Group, Member } from "../types";
 import { GoalDetail, AutoAdvance, type GoalAction } from "./GoalDetail";
 import { goalVersions, occupiesSlot, projectGoals, selectedGoal, type GoalVersions } from "./goalState";
 import { formatTime, GOAL_STATUS_LABEL } from "./labels";
 import type { GoalList } from "./useGoalList";
 import "./goals.css";
 
-type Props = { group: Group; feed: GoalList; canManage: boolean };
+type Props = { group: Group; members?: Member[]; feed: GoalList; canManage: boolean };
 
-export function GoalsPage({ group, feed, canManage }: Props) {
+export function GoalsPage({ group, members, feed, canManage }: Props) {
   const project = projectGoals(group);
   const [selectedId, select] = useState<string>();
   const [creating, setCreating] = useState(false);
@@ -99,7 +99,7 @@ export function GoalsPage({ group, feed, canManage }: Props) {
           </aside>
           {open && canManage && creating
             ? <CreateGoal groupId={groupId} versions={versions} busy={busy || !!feed.error} act={act} cancel={() => setCreating(false)} />
-            : selected ? <GoalDetail key={selected.id} goal={selected} project={open} versions={versions}
+            : selected ? <GoalDetail key={selected.id} goal={selected} members={members} project={open} versions={versions}
               canManage={canManage} busy={busy} act={act} occupied={items.some(g => g.id !== selected.id && occupiesSlot(g))} />
             : !feed.error && <PageSection title="这个群还没有目标">
               <p>{canCreate ? "创建草稿，核对设置后再启动。" : "请联系群创建者或平台管理员。"}</p>

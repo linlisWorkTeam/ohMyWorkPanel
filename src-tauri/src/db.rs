@@ -747,7 +747,9 @@ pub fn project_messages_for_client(
         .map(|mut message| {
             if let Some(id) = message.parent_run_id.as_deref() {
                 let text = crate::message_content::extract_channel_text(&message.content, "final");
-                if let Some(visible) = crate::groups::collaboration::public(conn, id, &text)? {
+                if let Some(visible) = crate::groups::collaboration::public(conn, id, &text)?
+                    .or(crate::goals::scheduler_adapter::public(conn, id, &text)?)
+                {
                     message.content = visible;
                     message.has_artifact = false;
                     message.has_thinking = false;
@@ -815,7 +817,9 @@ pub fn get_message_channel_text(
         .map_err(|_| "消息不存在。".to_string())?;
     if let Some(id) = parent.as_deref() {
         let text = crate::message_content::extract_channel_text(&content, "final");
-        if let Some(visible) = crate::groups::collaboration::public(connection, id, &text)? {
+        if let Some(visible) = crate::groups::collaboration::public(connection, id, &text)?.or(
+            crate::goals::scheduler_adapter::public(connection, id, &text)?,
+        ) {
             return Ok(
                 if crate::message_content::normalize_channel(channel) == "final" {
                     visible

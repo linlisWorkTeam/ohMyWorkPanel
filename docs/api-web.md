@@ -103,7 +103,7 @@
 | --- | --- |
 | `GET /api/groups/{group_id}/goals` | 列出本群目标。 |
 | `POST /api/groups/{group_id}/goals` | 创建草稿。传 `groupId` 和 `objective`，可选 `versionId`、`autoAdvance`、`requireApprovalEachRound` 和旧版 `budget`。 |
-| `GET /api/goals/{goal_id}` | 查询状态、轮次、`inFlightRunId`、`pauseReason` 和 `acceptance`。 |
+| `GET /api/goals/{goal_id}` | 查询状态、轮次、计划与委派历史 `work`、`inFlightRunId`、`pauseReason` 和 `acceptance`。 |
 | `POST /api/goals/{goal_id}/start` | 启动草稿或恢复暂停的目标。 |
 | `POST /api/goals/{goal_id}/advance` | 请求推进一轮。入队后返回，查询目标获取后续结果。 |
 | `POST /api/goals/{goal_id}/auto-advance` | 传 `enabled` 切换自动推进。 |
@@ -178,6 +178,8 @@
 | GET | `/api/groups/{group_id}/roadmap-state` |
 
 ## 日志 / 经验 / Ops
+
+全局日志的读取、计数与清空仅限当前平台管理员，普通成员返回 403。
 
 | 方法 | 路径 |
 |---|---|

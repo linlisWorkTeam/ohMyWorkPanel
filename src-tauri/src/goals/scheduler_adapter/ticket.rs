@@ -1,5 +1,5 @@
 //! The scheduler creates these internal events, never the Agent or client.
-use super::{clear, service, Goal, GoalStatus};
+use super::{assignment::Stage, clear, service, work, Goal, GoalStatus};
 use crate::db::{self, AppResult};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,10 @@ struct Ticket {
     admin: String,
     root: String,
     version: Option<String>,
+    #[serde(default)]
+    stage: Stage,
+    #[serde(default)]
+    priority: String,
 }
 
 pub(super) fn record(
@@ -25,6 +29,7 @@ pub(super) fn record(
     actor: service::GoalActor,
     root: &str,
     run: &str,
+    stage: Stage,
 ) -> AppResult<()> {
     let ticket = Ticket {
         goal: g.id.clone(),
@@ -38,6 +43,8 @@ pub(super) fn record(
         admin: actor.driver_member_id,
         root: root.into(),
         version: g.version_id.clone(),
+        stage,
+        priority: work::priority(g).into(),
     };
     db::insert_run_event(
         c,
@@ -99,6 +106,18 @@ pub(super) fn read(c: &Connection, id: &str) -> AppResult<Option<Attempt>> {
 }
 
 impl Attempt {
+    pub(super) fn worker(&self) -> bool {
+        self.record
+            .as_ref()
+            .is_some_and(|t| t.stage == Stage::Worker)
+    }
+    pub(super) fn executable(&self, c: &Connection, g: &Goal) -> AppResult<bool> {
+        if !self.worker() {
+            return Ok(true);
+        }
+        let (worker, _) = Stage::Worker.expected(g, &self.run, "")?;
+        work::can_assign(c, g, worker)
+    }
     pub(super) fn environment(&self) -> Option<bool> {
         self.record.as_ref().map(|r| r.web)
     }
@@ -115,11 +134,13 @@ impl Attempt {
             || t.admin != actor.driver_member_id
             || t.sender != actor.sender_member_id
             || t.admin_generation != crate::workflow::approval::generation(c, &g.group_id)?
+            || (!t.priority.is_empty() && t.priority != work::priority(&g))
             || t.version != g.version_id
             || t.version != crate::groups::conversation::version(c, &g.group_id, &t.run)?
         {
             return Err("目标、版本或执行身份已变化。".into());
         }
+        let (member, content) = t.stage.expected(&g, &t.run, &t.admin)?;
         let valid = c
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM task_runs t JOIN messages m
@@ -127,14 +148,7 @@ impl Attempt {
          WHERE t.id=?1 AND t.group_id=?2 AND m.id=?3 AND m.sender_member_id=?4
            AND t.agent_member_id=?5 AND t.parent_run_id IS NULL AND m.parent_run_id IS NULL
            AND m.status='completed' AND m.content=?6)",
-                params![
-                    t.run,
-                    t.group,
-                    t.root,
-                    t.sender,
-                    t.admin,
-                    super::message(&g)
-                ],
+                params![t.run, t.group, t.root, t.sender, member, content],
                 |r| r.get::<_, bool>(0),
             )
             .map_err(|e| e.to_string())?;

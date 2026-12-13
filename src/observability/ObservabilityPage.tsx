@@ -42,16 +42,17 @@ interface ObservabilityPageProps {
 }
 
 export function ObservabilityPage({ groupId, members, ownerId, isAdmin, onError }: ObservabilityPageProps) {
-  const [tab, setTab] = useState<ObservabilityTab>("logs");
+  const [selection, setTab] = useState<ObservabilityTab>("logs");
+  const tab = selection === "logs" && !isAdmin ? "experiences" : selection;
 
   return (
     <PageShell className="observability-page">
       <PageHeader
         title="可观测"
-        description="日志、经验、指标与运维操作；写操作按权限展示。"
+        description={isAdmin ? "平台日志覆盖所有群，仅平台管理员可读取与清理。" : "查看本群经验、指标与运维状态。"}
         actions={
           <nav className="obs-tabs" aria-label="可观测分区">
-            {TABS.map((item) => (
+            {TABS.filter(item => isAdmin || item.id !== "logs").map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -68,7 +69,7 @@ export function ObservabilityPage({ groupId, members, ownerId, isAdmin, onError 
 
       {tab === "logs" && (
         <PageSection title="日志" description="按级别与来源过滤；总数与当前已加载条数分开统计。">
-          <LogsPanel onError={onError} />
+          <LogsPanel isAdmin={isAdmin} onError={onError} />
         </PageSection>
       )}
 

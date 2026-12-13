@@ -127,7 +127,7 @@ describe("queue controls", () => {
 
   it("protects Goal runs from edits while retaining cancellation and manual priority", () => {
     const queue = {
-      pending: [], waiting: [item("next", "owner")], goalRunIds: ["live", "next"],
+      pending: [], waiting: [{ ...item("next", "owner"), goalPriority: "high" as const }], goalRunIds: ["live", "next"],
       running: { runId: "live", agentMemberId: "bot", requesterMemberId: "owner", appended: [], warningId: "warning" },
     };
     const html = renderToStaticMarkup(
@@ -136,7 +136,7 @@ describe("queue controls", () => {
         messages: [], members: [], runs: [], queue,
       }} queue={queue} members={[]} manager viewerId="owner" onAction={async () => {}} />,
     );
-    expect(html).toContain("目标任务");
+    expect(html).toContain("目标任务 · 高优先级");
     expect(html).not.toMatch(/修改指令|编辑任务|暂停任务|追加指令/);
     for (const label of ["继续等待", "立即停止", "取消任务", "插队"]) expect(html).toContain(`>${label}</button>`);
   });

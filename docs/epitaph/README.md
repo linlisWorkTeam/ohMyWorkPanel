@@ -8,6 +8,7 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [目标计划与委派](./2026-12-13-goal-assignments.md)
 - 2026-12-13 · [项目目标与用户终验](./2026-12-13-goal-lifecycle.md)
 - 2026-12-13 · [三层跨群协作](./2026-12-13-collaboration-depth.md)
 - 2026-12-13 · [跨群等待、优先级和人工决策](./2026-12-13-collaboration-queue.md)

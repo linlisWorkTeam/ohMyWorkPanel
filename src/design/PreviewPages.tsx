@@ -342,7 +342,7 @@ export function LogsPage({ runs }: PreviewPageProps) {
       <Heading
         over="OBSERVABILITY"
         title="运行的每一步，都可追溯"
-        sub="日志、经验与运维状态，帮助你从结果回到过程。"
+        sub="平台日志覆盖所有群，仅平台管理员可查看。"
         action={<button type="button" className="secondary" disabled={busy} onClick={() => { setBusy(true); void load().finally(() => setBusy(false)); }}>↻ 刷新日志</button>}
       />
       <Stats items={[["服务状态", "正常", "运行中"], ["活动任务", String(active), "项"], ["最新错误", String(errors), "条"]]} />

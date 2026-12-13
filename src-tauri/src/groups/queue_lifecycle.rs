@@ -24,7 +24,9 @@ pub(crate) fn fail(
     }
     let ordinary = is_ordinary_run(&tx, run_id)?;
     let isolated = super::collaboration::isolated(&tx, run_id)?;
-    let error = if isolated {
+    let error = if crate::goals::scheduler_adapter::related(&tx, run_id)? {
+        crate::goals::scheduler_adapter::public_error(error)
+    } else if isolated {
         "跨群协作未完成。"
     } else {
         error
@@ -46,7 +48,7 @@ pub(crate) fn fail(
     if isolated {
         close_private(&tx, &run)?;
     } else if ordinary
-        && !crate::goals::scheduler_adapter::fail(&tx, run_id, "本轮执行失败，请核实后继续。")?
+        && !crate::goals::scheduler_adapter::fail(&tx, run_id, error)?
         && !super::rework::fallback(&tx, run_id, "管理员决策执行失败。")?
     {
         insert_run_event(&tx, run_id, "queue_pending", "{}")?;

@@ -1,3 +1,4 @@
+mod delegation;
 use super::{get_execution_context, try_claim_next};
 use crate::db::{self, open_db};
 use crate::goals::{

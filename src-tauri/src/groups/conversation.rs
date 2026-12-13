@@ -76,6 +76,13 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
             "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind='review_request')",
             [&run.id], |r|r.get::<_,bool>(0)
         ).map_err(|e|e.to_string())?;
+        if review {
+            if let Some(visible) =
+                crate::goals::scheduler_adapter::review_input(conn, &run.id, &text)?
+            {
+                return Ok(visible);
+            }
+        }
         let details = if review && workflow_context(conn, run)? {
             super::handoff::workflow_review(&text)
         } else if review {
