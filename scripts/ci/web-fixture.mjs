@@ -14,7 +14,7 @@ export async function withWebServer(test) {
   const passwordFile = join(dir, "bootstrap");
   let child, closed, origin;
 
-  async function start({ password, directPassword, expectInvalidPassword = false, expectInvalidConfig = false } = {}) {
+  async function start({ password, directPassword, adapterFixture = false, expectInvalidPassword = false, expectInvalidConfig = false } = {}) {
     assert.ok(!child, "Stop the current server before restarting");
     const env = {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -27,6 +27,10 @@ export async function withWebServer(test) {
       OHMYWORKPANEL_WEB_DIST: dist,
       OHMYWORKPANEL_DATA_DIR: join(dir, "data"),
     };
+    if (adapterFixture) {
+      env.OHMYWORKPANEL_ROOT = dir;
+      env.OHMYWORKPANEL_ADAPTER_ROOTS = "adapters";
+    }
     if (directPassword !== undefined) env.OHMYWORKPANEL_ADMIN_PASSWORD = directPassword;
     const invalid = expectInvalidPassword || expectInvalidConfig;
     if (password !== undefined) {

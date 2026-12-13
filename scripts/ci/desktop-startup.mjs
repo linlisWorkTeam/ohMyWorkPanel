@@ -339,7 +339,10 @@ try {
         const result = {
           group: { id, name, groupKind, workspacePath, ownerMemberId: "owner", adminMemberId: presetRoles[0] ?? null },
           members: [{ id: "owner", groupId: id, kind: "user", isActive: true, displayName: "alice" },
-            ...presetRoles.map(name => ({ id: name, groupId: id, kind: "agent", displayName: name, isActive: true }))],
+            ...presetRoles.map(name => ({
+              id: name, groupId: id, kind: "agent", displayName: name, isActive: true,
+              adapter: roles.find(role => role.name === name).adapter,
+            }))],
           messages: [], runs: [],
         };
         createdStates.set(id, result);
@@ -351,6 +354,7 @@ try {
         const chatbot = state.guideAccess === "chat";
         const responder = {
           id: "responder", kind: chatbot ? "chatbot" : "agent", isActive: true,
+          adapter: chatbot ? "chatbot-deepseek" : codexKeySet ? "codex" : "claude-code",
           displayName: chatbot ? "DeepSeek ChatBot" : codexKeySet ? "Codex" : "Claude",
         };
         return {

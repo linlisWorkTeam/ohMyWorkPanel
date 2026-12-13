@@ -15,22 +15,19 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
     if invite_mode && input.kind != "user" {
         return Err("仅用户成员支持邀请链接。".into());
     }
-    let requested_adapter = input.adapter.as_deref().unwrap_or("mock");
-    let connecter_profile = if input.kind == "agent"
-        && crate::agents::adapters::connecter_remote::is_connecter_remote(requested_adapter)
-    {
-        Some(
-            crate::agents::adapters::connecter_remote::validate_profile_input(
-                input.connecter_base_url.as_deref(),
-                input.connecter_bearer.as_deref(),
-                input.connecter_group_ref.as_deref(),
-                input.connecter_target_subject_id.as_deref(),
-                input.connecter_env.as_deref(),
-            )?,
-        )
-    } else {
-        None
-    };
+    let executable_path = crate::db::validate_member_adapter(
+        &input.kind,
+        input.adapter.as_deref(),
+        [
+            input.connecter_base_url.as_deref(),
+            input.connecter_bearer.as_deref(),
+            input.connecter_group_ref.as_deref(),
+            input.connecter_target_subject_id.as_deref(),
+            input.connecter_env.as_deref(),
+        ],
+        input.executable_path.as_deref(),
+        false,
+    )?;
     let mut database = open_db(&state.db_path)?;
     let conn = database
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -84,9 +81,6 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
     .map_err(|e| e.to_string())?;
     if input.kind == "agent" {
         let adapter = input.adapter.unwrap_or_else(|| "mock".into());
-        if !crate::agents::adapters::connecter_remote::is_connecter_remote(&adapter) {
-            crate::adapters::manifest::resolve_adapter(&adapter)?;
-        }
         let default_ws = if group.workspace_path.trim().is_empty() {
             None
         } else {
@@ -109,26 +103,13 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
             params![
                 member_id,
                 adapter,
-                input.executable_path.filter(|p| !p.trim().is_empty()),
+                executable_path,
                 created_at,
                 default_ws,
                 model
             ],
         )
         .map_err(|e| e.to_string())?;
-        if let Some(profile) = connecter_profile {
-            crate::db::insert_connecter_provider_profile(
-                &conn,
-                &crate::db::ConnecterProviderProfile {
-                    member_id: member_id.clone(),
-                    base_url: profile.base_url,
-                    bearer_token: profile.bearer_token,
-                    group_ref: profile.group_ref,
-                    target_subject_id: profile.target_subject_id,
-                    env: profile.env,
-                },
-            )?;
-        }
     } else if input.kind == "chatbot" {
         let provider = input.chatbot_provider.as_deref().unwrap_or("opencode-go");
         let adapter = crate::adapters::chatbot::normalize_adapter(provider)?;

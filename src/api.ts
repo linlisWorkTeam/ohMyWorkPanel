@@ -1,3 +1,4 @@
+import { memberInput, type AddMemberInput } from "./members/addMember";
 import type { DeletionPreview } from "./groups/groupDeletion";
 import type { ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
@@ -58,15 +59,8 @@ export const api = {
     groupKind?: "project" | "chat";
   }) =>
     invoke<GroupState>("create_group", { input }),
-  addMember: (input: {
-    groupId: string; kind: "user" | "agent" | "chatbot"; displayName: string; roleDescription: string;
-    avatarColor?: string; adapter?: string; executablePath?: string;
-    chatbotProvider?: "opencode-go" | "deepseek" | "custom"; apiKey?: string; apiUrl?: string; model?: string;
-    connecterBaseUrl?: string; connecterEnv?: string; connecterGroupRef?: string;
-    connecterTargetSubjectId?: string; connecterBearer?: string;
-    loginUsername?: string; loginPassword?: string; existingAuthUserId?: string;
-    invite?: boolean;
-  }) => invoke<AddMemberResult>("add_member", { input }),
+  addMember: async (input: AddMemberInput) =>
+    invoke<AddMemberResult>("add_member", { input: memberInput(input) }),
   listJoinableUsers: (groupId: string) =>
     invoke<{ id: string; username: string }[]>("list_joinable_users", { groupId }),
   revokeInvite: (_groupId: string, _memberId: string) =>

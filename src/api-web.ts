@@ -1,3 +1,5 @@
+import { mergeCliAdapters } from "./agents/adaptersCatalog";
+import { memberInput, type AddMemberInput } from "./members/addMember";
 import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
 import { cliLimitsClient, cliLimitsChanged } from "./members/cliLimits";
@@ -231,30 +233,10 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  addMember: (input: {
-    groupId: string;
-    kind: "user" | "agent" | "chatbot";
-    displayName: string;
-    roleDescription: string;
-    avatarColor?: string;
-    adapter?: string;
-    executablePath?: string;
-    chatbotProvider?: "opencode-go" | "deepseek";
-    apiKey?: string;
-    model?: string;
-    connecterBaseUrl?: string;
-    connecterEnv?: string;
-    connecterGroupRef?: string;
-    connecterTargetSubjectId?: string;
-    connecterBearer?: string;
-    loginUsername?: string;
-    loginPassword?: string;
-    existingAuthUserId?: string;
-    invite?: boolean;
-  }) =>
-    apiFetch<AddMemberResult>(`/api/groups/${input.groupId}/members`, {
+  addMember: async (input: AddMemberInput) =>
+    apiFetch<AddMemberResult>(`/api/groups/${encodeURIComponent(input.groupId)}/members`, {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify(memberInput(input, "web")),
     }),
 
   listJoinableUsers: (groupId: string) =>
@@ -389,7 +371,7 @@ export const api = {
       todos?: string[];
     }>("/api/agent-models"),
   listCliAdapters: () =>
-    apiFetch<{ id: string; displayName: string; source?: string }[]>("/api/adapters"),
+    apiFetch<{ id: string; displayName: string; source?: string }[]>("/api/adapters").then(mergeCliAdapters),
   refreshAgentModels: () =>
     apiFetch<{
       adapters: Record<string, string[]>;

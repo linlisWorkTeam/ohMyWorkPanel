@@ -7,7 +7,7 @@ import { modelsForAdapter } from "../agents/agentModels";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { ProfileAvatar } from "../accounts/MemberProfile";
-import { availableMember, memberRosterAction } from "../members/memberForm";
+import { unsupportedWorker, availableMember, memberRosterAction } from "../members/memberForm";
 import { PHASE_LABEL, time, readError } from "./uiShared";
 import { applySelfDetailsToggle } from "../chat/detailsToggle";
 import type { Group, GroupState, Member, RunPhaseEntry, TaskRun } from "../types";
@@ -426,8 +426,8 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
         : member.roleDescription || "本地成员";
   const stateLabel = member.kind === "user"
     ? (online ? "在线" : member.invitePending ? "等待" : "离线")
-    : member.runtimeStatus === "retiring" ? "待移除" : !member.isActive ? "已停用" : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
-  const stateKind = detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
+    : member.runtimeStatus === "retiring" ? "待移除" : !member.isActive ? "已停用" : unsupportedWorker(member) ? "接入已停用" : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
+  const stateKind = unsupportedWorker(member) ? "bad" : detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
   const rosterAction = memberRosterAction(member);
   const items: ActionItem[] = [];
   if (availableMember(member) && member.kind === "agent") {

@@ -130,7 +130,7 @@ export function RoadmapView({ canManage, groupId, items, features, tasks, member
     setSeedingId(item.id);
     try {
       const seed = seedChecklistTitles(item.title);
-      const assignee = pickDefaultAssigneeId(members, adminMemberId);
+      const assignee = pickDefaultAssigneeId(members.filter(availableMember), adminMemberId);
       let featureId: string;
       if (work.features.length > 0) {
         featureId = work.features[0].id;

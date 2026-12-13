@@ -27,7 +27,7 @@ describe("liveBridge", () => {
     const members = [
       member({ id: "u", kind: "user", isActive: true, displayName: "Alice" }),
       member({ id: "bot", kind: "chatbot", isActive: true, displayName: "Bot" }),
-      member({ id: "a", kind: "agent", isActive: true, displayName: "Cursor" }),
+      member({ id: "a", kind: "agent", adapter: "cursor", isActive: true, displayName: "Cursor" }),
     ];
     const group: Group = {
       id: "g",
@@ -40,6 +40,8 @@ describe("liveBridge", () => {
       archived: false,
     };
     expect(resolveLiveResponder(group, members)?.id).toBe("a");
+    const retired = members.map(m => m.id === "a" ? { ...m, adapter: "connecter-remote" } : m);
+    expect(resolveLiveResponder(group, retired)?.id).toBe("bot");
     const msgs: Message[] = [
       {
         id: "m1",

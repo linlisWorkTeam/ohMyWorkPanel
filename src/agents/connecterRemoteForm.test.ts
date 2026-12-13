@@ -1,33 +1,79 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { api as desktop } from "../api";
+import { api as alternate } from "../api-tauri";
+import { api as web } from "../api-web";
 
-describe("connecter-remote member form", () => {
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+afterEach(() => { invoke.mockReset(); vi.unstubAllGlobals(); });
+
+const base = { groupId: "g", displayName: "成员", roleDescription: "" };
+const agent = { ...base, kind: "agent" as const, adapter: "codex", executablePath: "codex" };
+const legacy = { ...agent, adapter: "connecter-remote", connecterBaseUrl: "https://example.invalid",
+  connecterEnv: "canary", connecterGroupRef: "old", connecterTargetSubjectId: "old", connecterBearer: "test-only" };
+
+it("renders no remote setup or credential fields and retains the local and API-key forms", () => {
+  for (const file of ["src/App.tsx", "src/design/PreviewWorkbench.tsx"]) {
+    const source = readFileSync(file, "utf8");
+    expect(source).not.toMatch(/connecter|Directory groupRef|远程 Agent/i);
+  }
   const app = readFileSync("src/App.tsx", "utf8");
+  for (const field of ["buildAgentAdapterPayload({", "newMember.executablePath", "newMember.apiKey",
+    "chatbotAdapterFor(newMember.chatbotProvider)", "newMember.apiUrl.trim()"]) expect(app).toContain(field);
+});
 
-  it("shows remote settings instead of CLI executable and model controls", () => {
-    expect(app).toContain("const isConnecterRemote =");
-    expect(app).toContain("!isConnecterRemote && modelsForAdapter(newMember.adapter).length > 0");
-    expect(app).toContain("{isConnecterRemote ? <>");
-    expect(app).toMatch(/isConnecterRemote \? <>[\s\S]*connecterBaseUrl[\s\S]*connecterEnv[\s\S]*connecterGroupRef[\s\S]*connecterTargetSubjectId[\s\S]*connecterBearer[\s\S]*: \([\s\S]*executablePath/);
-  });
+it("blocks unsupported and mixed legacy submissions before HTTP or either IPC wrapper", async () => {
+  invoke.mockResolvedValue({});
+  const fetch = vi.fn(async () => Response.json({}));
+  vi.stubGlobal("fetch", fetch);
+  for (const api of [desktop, alternate, web]) {
+    for (const draft of [legacy, { ...legacy, adapter: "codex" }, { ...agent, adapter: "custom" },
+      { ...agent, adapter: "third-party" }, { ...legacy, kind: "chatbot" as const }]) {
+      await expect(api.addMember(draft)).rejects.toThrow();
+    }
+  }
+  expect(invoke).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
 
-  it("shows the canonical Directory groupRef shape", () => {
-    expect(app).toContain("wp:ecs-canary:seed-group-ohmyworkpanel");
-  });
+it("continues to send built-in CLI, ChatBot and invite payloads without changing the command", async () => {
+  const fetch = vi.fn().mockImplementation(async () => Response.json({}));
+  vi.stubGlobal("fetch", fetch);
+  const bot = { ...base, kind: "chatbot" as const, chatbotProvider: "custom" as const,
+    apiUrl: "https://example.invalid/v1", apiKey: "test-only" };
+  const invite = { ...base, kind: "user" as const, invite: true };
+  for (const input of [agent, bot, invite]) {
+    await desktop.addMember(input);
+    await alternate.addMember(input);
+    const webInput = input.kind === "agent" ? { ...base, kind: input.kind, adapter: input.adapter } : input;
+    await web.addMember(webInput);
+    expect(invoke).toHaveBeenLastCalledWith("add_member", { input });
+    expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/groups/g/members");
+    expect(JSON.parse(fetch.mock.calls.at(-1)?.[1].body)).toEqual(webInput);
+  }
+  expect(invoke).toHaveBeenCalledTimes(6);
+});
 
-  it("uses a non-autofilled password input for the dedicated bearer", () => {
-    expect(app).toMatch(/type="password"[\s\S]{0,160}autoComplete="new-password"[\s\S]{0,160}value=\{newMember\.connecterBearer\}/);
-    expect(app).not.toContain("apiKey: newMember.connecterBearer");
-  });
+it("does not expose manifests through the Web adapter API", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+    { id: "codex", displayName: "External", source: "manifest" },
+    { id: "connecter-remote", displayName: "Legacy" },
+    { id: "custom", displayName: "Other" },
+  ])));
+  const catalog = await web.listCliAdapters();
+  expect(catalog.find(option => option.id === "codex")).toEqual({ id: "codex", displayName: "Codex CLI" });
+  expect(catalog.some(option => ["connecter-remote", "custom"].includes(option.id))).toBe(false);
+});
 
-  it("preserves custom chatbot URL/model handling separately", () => {
-    expect(app).toContain('chatbotProvider: "opencode-go" | "deepseek" | "custom"');
-    expect(app).toContain("apiUrl: newMember.apiUrl.trim() || undefined");
-    expect(app).toContain("chatbotAdapterFor(newMember.chatbotProvider)");
-  });
-
-  it("builds agent adapter fields through the mutually exclusive payload helper", () => {
-    expect(app).toContain("buildAgentAdapterPayload({");
-    expect(app).toContain("connecterBearer: newMember.connecterBearer");
-  });
+it("keeps a selected executable local to the desktop and does not forward blank paths on Web", async () => {
+  const fetch = vi.fn().mockImplementation(async () => Response.json({}));
+  vi.stubGlobal("fetch", fetch);
+  await expect(web.addMember(agent)).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+  await web.addMember({ ...agent, executablePath: "" });
+  expect(JSON.parse(fetch.mock.calls.at(-1)?.[1].body)).not.toHaveProperty("executablePath");
+  const app = readFileSync("src/App.tsx", "utf8");
+  expect(app).toContain('!requiresAuth && newMember.adapter !== "mock"');
+  expect(app).toContain("需与所选工具匹配");
 });

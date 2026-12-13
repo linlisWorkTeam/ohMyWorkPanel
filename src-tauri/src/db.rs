@@ -164,91 +164,6 @@ fn decrypt_with_key(stored: &str, key: &[u8; 32]) -> AppResult<String> {
     String::from_utf8(pt).map_err(|e| e.to_string())
 }
 
-#[derive(Debug, Clone)]
-pub struct ConnecterProviderProfile {
-    pub member_id: String,
-    pub base_url: String,
-    pub bearer_token: String,
-    pub group_ref: String,
-    pub target_subject_id: String,
-    pub env: String,
-}
-
-pub fn insert_connecter_provider_profile(
-    connection: &Connection,
-    profile: &ConnecterProviderProfile,
-) -> AppResult<()> {
-    let encrypted = encrypt_secret(profile.bearer_token.trim())?;
-    let ts = now();
-    connection
-        .execute(
-            "INSERT INTO connecter_provider_profiles(member_id,base_url,bearer_token,group_ref,target_subject_id,env,created_at,updated_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?7)
-             ON CONFLICT(member_id) DO UPDATE SET base_url=excluded.base_url,bearer_token=excluded.bearer_token,
-               group_ref=excluded.group_ref,target_subject_id=excluded.target_subject_id,env=excluded.env,updated_at=excluded.updated_at",
-            params![
-                profile.member_id,
-                profile.base_url,
-                encrypted,
-                profile.group_ref,
-                profile.target_subject_id,
-                profile.env,
-                ts
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-pub fn get_connecter_provider_profile(
-    connection: &Connection,
-    member_id: &str,
-) -> AppResult<ConnecterProviderProfile> {
-    let raw = connection
-        .query_row(
-            "SELECT member_id,base_url,bearer_token,group_ref,target_subject_id,env FROM connecter_provider_profiles WHERE member_id=?1",
-            params![member_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Connecter 远程 Agent 未配置 provider。".to_string())?;
-    Ok(ConnecterProviderProfile {
-        member_id: raw.0,
-        base_url: raw.1,
-        bearer_token: decrypt_secret(&raw.2)?,
-        group_ref: raw.3,
-        target_subject_id: raw.4,
-        env: raw.5,
-    })
-}
-
-pub fn set_task_run_provider_dispatch_id(
-    connection: &Connection,
-    run_id: &str,
-    dispatch_id: &str,
-) -> AppResult<()> {
-    let changed = connection
-        .execute(
-            "UPDATE task_runs SET provider_dispatch_id=?1 WHERE id=?2 AND (provider_dispatch_id IS NULL OR provider_dispatch_id=?1)",
-            params![dispatch_id, run_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if changed == 0 {
-        return Err("任务已绑定另一个 Connecter dispatch。".into());
-    }
-    Ok(())
-}
-
 pub fn get_task_run_provider_dispatch_id(
     connection: &Connection,
     run_id: &str,
@@ -262,38 +177,6 @@ pub fn get_task_run_provider_dispatch_id(
         .optional()
         .map(|value| value.flatten())
         .map_err(|e| e.to_string())
-}
-
-pub fn get_connecter_cancel_target(
-    connection: &Connection,
-    run_id: &str,
-) -> AppResult<Option<(ConnecterProviderProfile, String)>> {
-    let row: Option<(String, Option<String>)> = connection
-        .query_row(
-            "SELECT agent_member_id,provider_dispatch_id FROM task_runs WHERE id=?1",
-            params![run_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let Some((member_id, Some(dispatch_id))) = row else {
-        return Ok(None);
-    };
-    let adapter: Option<String> = connection
-        .query_row(
-            "SELECT adapter FROM agent_profiles WHERE member_id=?1",
-            params![member_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    if adapter.as_deref() != Some(crate::agents::adapters::connecter_remote::ADAPTER_ID) {
-        return Ok(None);
-    }
-    Ok(Some((
-        get_connecter_provider_profile(connection, &member_id)?,
-        dispatch_id,
-    )))
 }
 
 pub(crate) fn ensure_settings_table(connection: &Connection) -> AppResult<()> {
@@ -2224,6 +2107,7 @@ pub fn create_task_run(
     if group_archived(conn, group_id)? {
         return Err("群已归档，无法创建任务。".into());
     }
+    require_supported_executor(conn, agent_member_id)?;
     if crate::groups::retirement::unavailable(conn, group_id, agent_member_id)? {
         return Err("执行成员已移除或正在等待移除，请更换成员。".into());
     }
@@ -2412,6 +2296,10 @@ pub(crate) fn retry_run_as_in_tx(
         return Ok(None);
     };
 
+    if get_task_run_provider_dispatch_id(conn, run_id)?.is_some() {
+        return Err(crate::adapters::RETIRED.into());
+    }
+    require_supported_executor(conn, &run.agent_member_id)?;
     if crate::marketing::retirement::registered(conn, run_id)? {
         return Err(crate::marketing::RETIRED.into());
     }
@@ -2469,6 +2357,116 @@ pub(crate) fn retry_run_as_in_tx(
     Ok(Some((new_id, run.group_id)))
 }
 
+/// Keep decoding retired fields for older clients, but never persist them.
+/// Only the built-in agent list is eligible, regardless of a host manifest.
+pub(crate) fn validate_member_adapter(
+    kind: &str,
+    adapter: Option<&str>,
+    legacy: [Option<&str>; 5],
+    path: Option<&str>,
+    web: bool,
+) -> AppResult<Option<String>> {
+    if legacy.iter().any(Option::is_some)
+        || adapter.is_some_and(|name| {
+            crate::adapters::AdapterKind::parse(name).is_err()
+                && !(kind == "chatbot" && crate::adapters::chatbot::is_chatbot_adapter(name))
+        })
+    {
+        return Err(crate::adapters::RETIRED.into());
+    }
+    let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) else {
+        return Ok(None);
+    };
+    if web {
+        return Err("网页添加成员不能指定服务器可执行文件路径。".into());
+    }
+    let tool = crate::adapters::AdapterKind::parse(adapter.unwrap_or("mock"))?;
+    if kind != "agent" || !matches_local_executable(path, tool) {
+        return Err("请选择与本地 CLI 对应的可执行文件。".into());
+    }
+    Ok(Some(path.to_owned()))
+}
+
+// Creation only. Previously saved paths and local configuration imports
+// have their own compatibility rules. Do not probe a path during validation.
+fn matches_local_executable(path: &str, tool: crate::adapters::AdapterKind) -> bool {
+    if path.chars().any(char::is_control)
+        || path.ends_with(['/', '\\'])
+        || ["//", "\\\\", "\\/", "/\\"]
+            .iter()
+            .any(|prefix| path.starts_with(prefix))
+    {
+        return false;
+    }
+    if let Some((drive, rest)) = path.split_once(':') {
+        if !cfg!(windows)
+            || drive.len() != 1
+            || !drive.as_bytes()[0].is_ascii_alphabetic()
+            || !rest.starts_with(['/', '\\'])
+            || rest.contains(':')
+            || rest.starts_with("//")
+        {
+            return false;
+        }
+    }
+    let Some(name) = std::path::Path::new(path)
+        .file_name()
+        .and_then(|s| s.to_str())
+    else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        let stem = match name.rsplit_once('.') {
+            Some((stem, ext))
+                if ["exe", "cmd", "bat", "ps1"]
+                    .iter()
+                    .any(|s| ext.eq_ignore_ascii_case(s)) =>
+            {
+                stem
+            }
+            _ => name,
+        };
+        tool.candidate_executables()
+            .iter()
+            .any(|s| stem.eq_ignore_ascii_case(s))
+    }
+    #[cfg(not(windows))]
+    {
+        tool.candidate_executables().contains(&name)
+    }
+}
+
+/// Existing remote profiles must stay readable and removable. Never read
+/// their credentials, even if an old row now claims a built-in adapter.
+pub(crate) fn require_supported_executor(conn: &Connection, member: &str) -> AppResult<()> {
+    let record: Option<(String, Option<String>, bool)> = conn
+        .query_row(
+            "SELECT m.kind,p.adapter,EXISTS(
+                 SELECT 1 FROM connecter_provider_profiles WHERE member_id=m.id)
+             FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1",
+            [member],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some((kind, adapter, remote)) = record {
+        if remote
+            || adapter.is_some_and(|name| match kind.as_str() {
+                "agent" => crate::adapters::AdapterKind::parse(&name).is_err(),
+                "chatbot" => {
+                    !matches!(name.as_str(), "chatbot" | "mock")
+                        && !crate::adapters::chatbot::is_chatbot_adapter(&name)
+                }
+                _ => false,
+            })
+        {
+            return Err(crate::adapters::RETIRED.into());
+        }
+    }
+    Ok(())
+}
+
 pub fn active_agent_ids(
     conn: &Connection,
     group_id: &str,
@@ -2504,8 +2502,11 @@ pub fn member_is_default_responder_candidate(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    Ok(matches!(kind.as_deref(), Some("agent") | Some("chatbot"))
-        && !crate::groups::retirement::pending(conn, member_id)?)
+    if !matches!(kind.as_deref(), Some("agent") | Some("chatbot")) {
+        return Ok(false);
+    }
+    require_supported_executor(conn, member_id)?;
+    Ok(!crate::groups::retirement::pending(conn, member_id)?)
 }
 
 /// Who should run for a new message.
@@ -3245,16 +3246,17 @@ mod tests {
         conn.execute("INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES('m','g','u',NULL,'x','completed',1)", []).unwrap();
         conn.execute("INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at) VALUES('r','g','m','a',0,'running',1)", []).unwrap();
 
-        insert_connecter_provider_profile(
-            &conn,
-            &ConnecterProviderProfile {
-                member_id: "a".into(),
-                base_url: "https://connecter.example".into(),
-                bearer_token: "service-secret-123".into(),
-                group_ref: "wp:canary:g".into(),
-                target_subject_id: "runner:a".into(),
-                env: "canary".into(),
-            },
+        // Reproduce an existing installation without exposing a production
+        // endpoint for registering, loading or cancelling remote dispatches.
+        conn.execute(
+            "INSERT INTO connecter_provider_profiles VALUES
+             ('a','https://connecter.example',?1,'wp:canary:g','runner:a','canary',1,1)",
+            [encrypt_secret("service-secret-123").unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE task_runs SET provider_dispatch_id='dispatch-1' WHERE id='r'",
+            [],
         )
         .unwrap();
         let stored: String = conn
@@ -3266,22 +3268,15 @@ mod tests {
             .unwrap();
         assert!(stored.starts_with("v1:"));
         assert!(!stored.contains("service-secret-123"));
-        let profile = get_connecter_provider_profile(&conn, "a").unwrap();
-        assert_eq!(profile.bearer_token, "service-secret-123");
-
-        set_task_run_provider_dispatch_id(&conn, "r", "dispatch-1").unwrap();
-        set_task_run_provider_dispatch_id(&conn, "r", "dispatch-1").unwrap();
+        assert_eq!(decrypt_secret(&stored).unwrap(), "service-secret-123");
+        assert!(cancel_run_in_tx(&conn, "r").unwrap().is_some());
         assert_eq!(
             get_task_run_provider_dispatch_id(&conn, "r")
                 .unwrap()
                 .as_deref(),
             Some("dispatch-1")
         );
-        assert!(set_task_run_provider_dispatch_id(&conn, "r", "dispatch-2").is_err());
-        assert_eq!(
-            get_connecter_cancel_target(&conn, "r").unwrap().unwrap().1,
-            "dispatch-1"
-        );
+        assert!(require_supported_executor(&conn, "a").is_err());
 
         conn.execute("DELETE FROM task_runs WHERE id='r'", [])
             .unwrap();

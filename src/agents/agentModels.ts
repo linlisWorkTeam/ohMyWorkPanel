@@ -55,13 +55,13 @@ export function applyAgentModelsPayload(payload: AgentModelsPayload | null | und
   const adapters = payload?.adapters ?? {};
   // Only overlay adapters that returned a non-empty live list (Cursor).
   for (const [k, v] of Object.entries(adapters)) {
-    if (Array.isArray(v) && v.length > 0) next[k] = v;
+    if (Object.hasOwn(STATIC, k) && Array.isArray(v) && v.length > 0) next[k] = v;
   }
   liveOverlays = next;
 }
 
 export function modelsForAdapter(adapter: string | null | undefined): string[] {
-  if (!adapter) return [];
+  if (!adapter || !Object.hasOwn(STATIC, adapter)) return [];
   const live = liveOverlays[adapter];
   if (live && live.length > 0) return live;
   return STATIC[adapter] ?? [];

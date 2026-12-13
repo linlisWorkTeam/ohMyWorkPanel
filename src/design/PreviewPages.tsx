@@ -3,7 +3,7 @@
 //! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
 
 import { ProfileAvatar } from "../accounts/MemberProfile";
-import { availableMember } from "../members/memberForm";
+import { unsupportedWorker, availableMember } from "../members/memberForm";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
@@ -178,10 +178,6 @@ export function ExtensionsPage(props: PreviewPageProps) {
 
 /* ---------------------------------------------------------------- Agent 环境 */
 
-const ADAPTER_LABEL: Record<string, string> = {
-  "claude-code": "claude-code", dsh: "dsh", opencode: "opencode", codex: "codex", cursor: "cursor", mock: "mock", custom: "custom", chatbot: "chatbot",
-};
-
 export function AgentsPage(props: PreviewPageProps) {
   const { members, onMember, onRefresh } = props;
   const agents = members.filter((m) => m.isActive && m.kind === "agent");
@@ -221,9 +217,10 @@ export function AgentsPage(props: PreviewPageProps) {
           <div className="panel" key={agent.id}>
             <div className="panelHead">
               <div className={`avatar ${["a", "b", "c", ""][index % 4]}`}><ProfileAvatar member={agent} /></div>
-              <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : agent.runtimeStatus === "unavailable" ? "不可用" : "待检测"}</span>
+              {unsupportedWorker(agent) ? <span className="tag">接入已停用</span> :
+                <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : agent.runtimeStatus === "unavailable" ? "不可用" : "待检测"}</span>}
             </div>
-            <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{ADAPTER_LABEL[agent.adapter ?? ""] ?? agent.adapter ?? "未配置"}</span></h3>
+            <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{agent.adapter ?? "未配置"}</span></h3>
             <p className="muted small">{agent.roleDescription || "—"}<br />{agent.model || "默认模型"}</p>
             <button type="button" className="secondary" onClick={() => onMember(agent)}>{props.group?.archived || !availableMember(agent) ? "查看详情" : "配置与详情 ↗"}</button>
           </div>

@@ -24,11 +24,7 @@ pub async fn detect_agent(member_id: String, state: State<'_, AppState>) -> AppR
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "找不到 Agent 配置。".to_string())?;
     crate::db::require_config_writable(&conn, &record.2)?;
-    if crate::agents::adapters::connecter_remote::is_connecter_remote(&record.0) {
-        let profile = crate::db::get_connecter_provider_profile(&conn, &member_id)?;
-        crate::agents::adapters::connecter_remote::validate_stored_profile(&profile)?;
-        return save_detection(&conn, &member_id, &record, "ready");
-    }
+    crate::db::require_supported_executor(&conn, &member_id)?;
     let spec = crate::adapters::manifest::resolve_adapter(&record.0)?;
     if spec.builtin_kind() == Some(AdapterKind::Mock) {
         return save_detection(&conn, &member_id, &record, "ready");

@@ -202,27 +202,16 @@ pub async fn cancel_run(
     let Some(info) = queue_access::cancel(&mut conn, None, &run_id)? else {
         return Ok(());
     };
-    let remote_cancel = crate::db::get_connecter_cancel_target(&conn, &run_id)?;
-    let live_worker = {
+    {
         let tokens = state
             .cancellations
             .lock()
             .map_err(|_| "取消锁不可用".to_string())?;
         if let Some(token) = tokens.get(&run_id) {
             token.store(true, Ordering::SeqCst);
-            true
-        } else {
-            false
-        }
-    };
-    drop(conn);
-    if !live_worker {
-        if let Some((profile, dispatch_id)) = remote_cancel {
-            let _ =
-                crate::agents::adapters::connecter_remote::cancel_dispatch(&profile, &dispatch_id)
-                    .await;
         }
     }
+    drop(conn);
     let _ = app.emit(
         "chat-event",
         ChatEvent {

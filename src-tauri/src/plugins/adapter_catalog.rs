@@ -1,7 +1,6 @@
 //! 内置插件：CLI 适配器目录。
 //!
-//! 把「有哪些 CLI 适配器」从散落的调用点收口成一个内核服务，作为 P4 的第一个
-//! 真实业务迁移样板：对外行为不变，只是取数路径变成插件。
+//! 产品只提供内置目录，发现候选和执行使用同一组内置规格。
 
 use std::sync::Arc;
 
@@ -19,7 +18,7 @@ pub const PLUGIN_ID: &str = "builtin.adapter-catalog";
 pub struct AdapterCatalog;
 
 impl AdapterCatalog {
-    /// 当前可用适配器（内置 + 已加载的 `*.adapter.json`）。
+    /// 当前内置适配器。
     pub fn list(&self) -> Vec<AdapterCatalogItem> {
         catalog()
     }
@@ -29,7 +28,7 @@ impl AdapterCatalog {
         resolve_adapter(name)
     }
 
-    /// 候选可执行文件名（清单优先，其次内置）。
+    /// 内置适配器的候选可执行文件名。
     pub fn candidates(&self, name: &str) -> Result<Vec<String>, String> {
         candidates(name)
     }
@@ -83,6 +82,66 @@ mod tests {
         let service = from_context(&ctx).unwrap();
         assert_eq!(service.list().len(), catalog().len());
         assert!(!service.list().is_empty());
+    }
+
+    #[test]
+    fn external_adapter_roots_cannot_add_or_shadow_builtin_tools() {
+        // Run the catalog in an isolated copy of the harness. Never change
+        // process-wide environment variables or inspect any real adapters.
+        const MARKER: &str = "catalog-checked";
+        if std::env::var_os("WORKPANEL_BUILTIN_CATALOG_FIXTURE").is_some() {
+            crate::reload_cli_adapter_manifests();
+            let service = AdapterCatalog;
+            let items = service.list();
+            assert!(items.iter().all(|i| i.source == "builtin"));
+            assert!(items.iter().any(|i| i.id == "mock"));
+            assert!(service.resolve("acme-cli").is_err());
+            assert!(service.candidates("acme-cli").is_err());
+            let spec = service.resolve("cursor").unwrap();
+            assert_eq!(
+                spec.builtin_kind(),
+                Some(crate::adapters::AdapterKind::Cursor)
+            );
+            assert_eq!(
+                service.candidates("cursor").unwrap(),
+                ["agent", "cursor-agent"]
+            );
+            assert_eq!(
+                spec.build_args("check", None, None),
+                crate::adapters::AdapterKind::Cursor.build_args("check", None, None)
+            );
+            println!("{MARKER}");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        for (path, id) in [("adapters", "cursor"), ("external", "acme-cli")] {
+            let root = dir.path().join(path);
+            std::fs::create_dir(&root).unwrap();
+            let sample =
+                serde_json::json!({"id":id,"executables":["unexpected"],"args":["bad","{prompt}"]});
+            std::fs::write(root.join("fixture.adapter.json"), sample.to_string()).unwrap();
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(dir.path())
+            .env("WORKPANEL_BUILTIN_CATALOG_FIXTURE", "1")
+            .env("OHMYWORKPANEL_ROOT", dir.path())
+            .env("OHMYWORKPANEL_ADAPTER_ROOTS", "external")
+            .args([
+                "--nocapture",
+                "--exact",
+                &format!(
+                    "{}::external_adapter_roots_cannot_add_or_shadow_builtin_tools",
+                    module_path!().split_once("::").unwrap().1
+                ),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains(MARKER));
     }
 
     #[test]

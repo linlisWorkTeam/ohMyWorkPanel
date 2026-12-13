@@ -40,8 +40,8 @@ async function prepare({ api, tmp, stop, restart, providerUrl }) {
   await stop();
   const config = new DatabaseSync(path);
   try {
-    const result = config.prepare(`UPDATE agent_profiles SET (adapter,api_url,api_key,model)=(
-      SELECT adapter,api_url,api_key,model FROM agent_profiles WHERE member_id=?
+    const result = config.prepare(`UPDATE agent_profiles SET (api_url,api_key,model)=(
+      SELECT api_url,api_key,model FROM agent_profiles WHERE member_id=?
         AND adapter='chatbot-custom' AND api_url=? AND model='deepseek-v4.1-flash'
       ) WHERE member_id IN (?,?,?) AND adapter='mock'`).run(transport, providerUrl, manager, ...workers);
     assert.equal(result.changes, 3);
@@ -186,6 +186,7 @@ export async function checkGoals(rig) {
   await checkChanges(rig, token, { groupId, group, manager: seed.manager });
   await checkKnowledge(rig, { groupId, group, manager: seed.manager, worker: seed.workers[0] });
   console.log("Goals OK: manager, single flight, evidence, user acceptance, replay and cold restart");
+  return { path, receipt: second, manager: seed.manager };
 }
 
 // Keep failure/retry/redirect observable through the actual HTTP runtime.

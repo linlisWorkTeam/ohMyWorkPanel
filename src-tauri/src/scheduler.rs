@@ -210,6 +210,10 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         }
+        if crate::groups::queue_lifecycle::retire_unsupported(&tx, &run_id, &agent_id)? {
+            *blocked = true;
+            continue;
+        }
         if goal_round::ready(&tx, &run_id)?
             && !exchange::retire_invalid(&tx, &run_id, web.or(mode).unwrap_or(false))?
             && crate::workflow::wave::ready(&tx, &run_id)?
@@ -770,6 +774,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             run_from_row,
         )
         .map_err(|e| e.to_string())?;
+    crate::groups::queue_lifecycle::require_executor(&conn, &run.id, &run.agent_member_id)?;
     let mut group = get_group(&conn, &run.group_id)?;
     if goal_round::environment(&conn, run_id)?.is_some_and(|web| web != web_sender(state).is_some())
     {
@@ -783,6 +788,10 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             member_from_row,
         )
         .map_err(|e| e.to_string())?;
+    // Only test builds can script a mock transport. Authorization uses
+    // the persisted identity and adapter, including for later decisions.
+    #[cfg(test)]
+    let agent = crate::web::fixture_server::transport(&conn, agent)?;
     if !agent.is_active {
         return Err("该 Agent 已被移除。".into());
     }
@@ -1068,15 +1077,13 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     let adapter_name = agent.adapter.as_deref().unwrap_or("mock");
     let local_cli = adapter_name != "mock"
         && agent.kind != "chatbot"
-        && !chatbot::is_chatbot_adapter(adapter_name)
-        && !adapters::connecter_remote::is_connecter_remote(adapter_name);
+        && !chatbot::is_chatbot_adapter(adapter_name);
     // Use the same instruction boundary for fresh and resumed CLI turns
     // and the ChatBot system role. Private protocols bypass it entirely.
     if !omit_ambient
         && original.is_none()
         && review_block.is_none()
         && !git.as_ref().is_some_and(|(_, private)| *private)
-        && !adapters::connecter_remote::is_connecter_remote(adapter_name)
     {
         worker_prompt::prepend(&conn, &run, &mut collaboration_instructions)?;
     }
@@ -1244,6 +1251,7 @@ async fn run_agent(
     let adapter_name = context.agent.adapter.as_deref().unwrap_or("mock");
     let (isolated, goal, effort, restricted) = {
         let c = open_db(&state.db_path)?;
+        crate::groups::queue_lifecycle::require_executor(&c, &context.run.id, &context.agent.id)?;
         (
             exchange::isolated(&c, &context.run.id)?
                 || knowledge::marked(&c, &context.run.id)?
@@ -1260,67 +1268,6 @@ async fn run_agent(
         && (context.agent.kind != "agent" || !crate::agents::cli_limits::supported(adapter_name))
     {
         return Err("当前成员无法按原生受限模式执行，请先核对工具设置。".into());
-    }
-    if isolated && adapters::connecter_remote::is_connecter_remote(adapter_name) {
-        return Err("独立任务不支持远程执行器。".into());
-    }
-
-    // Non-CLI provider: WorkPanel owns the local run/message lifecycle while Connecter
-    // dispatches to a remote Runner with writeBack=false. A persisted dispatch id resumes
-    // polling after restart; the POST idempotency key covers the crash window before save.
-    if adapters::connecter_remote::is_connecter_remote(adapter_name) {
-        emit_phase(
-            state,
-            &context.group.id,
-            &context.run.id,
-            "provider_dispatch",
-        );
-        let (profile, existing_dispatch_id) = {
-            let conn = open_db(&state.db_path)?;
-            (
-                crate::db::get_connecter_provider_profile(&conn, &context.agent.id)?,
-                crate::db::get_task_run_provider_dispatch_id(&conn, &context.run.id)?,
-            )
-        };
-        let snapshot = if let Some(dispatch_id) = existing_dispatch_id {
-            adapters::connecter_remote::get_dispatch(&profile, &dispatch_id).await?
-        } else {
-            let created = adapters::connecter_remote::create_dispatch(
-                &profile,
-                &context.run.id,
-                &context.group.id,
-                &context.agent.id,
-                &context.group.name,
-                &context.prompt,
-            )
-            .await?;
-            let conn = open_db(&state.db_path)?;
-            crate::db::set_task_run_provider_dispatch_id(
-                &conn,
-                &context.run.id,
-                &created.dispatch_id,
-            )?;
-            created
-        };
-        emit_phase(
-            state,
-            &context.group.id,
-            &context.run.id,
-            "awaiting_remote_result",
-        );
-        let text = adapters::connecter_remote::poll_until_terminal(
-            &profile,
-            snapshot,
-            Duration::from_secs(context.settings.run_timeout_seconds.max(30) as u64),
-            Duration::from_secs(1),
-            token,
-        )
-        .await?;
-        if !token.load(Ordering::SeqCst) {
-            emit_phase(state, &context.group.id, &context.run.id, "streaming");
-            append_delta(state, &context.run, "final", &text, false)?;
-        }
-        return Ok(());
     }
 
     // Fast path: HTTP chatbot (no CLI / no tools)
@@ -2201,6 +2148,7 @@ mod wave_tests;
 #[cfg(test)]
 mod tests {
     use super::plan_queued_starts;
+    mod retired_executors;
     mod retirement;
     use crate::db::{init_db, open_db};
     use rusqlite::params;

@@ -15,7 +15,7 @@ import { CliSwitch } from "./CliSwitch";
 import { acceptsMemberKey, isLocalAgent, type SwitchCli } from "./memberCli";
 import { WorkerProfileEditor } from "./WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
-import { availableMember } from "./memberForm";
+import { unsupportedWorker, availableMember } from "./memberForm";
 import { WorkerRemoval, type RemoveMember } from "./WorkerRemoval";
 import { ProjectAdminAction, protectedAdmin } from "./projectAdmin";
 import { modelsForAdapter } from "../agents/agentModels";
@@ -133,7 +133,7 @@ export function MemberDetail({
             <p>
               {KIND_LABEL[member.kind] ?? member.kind}
               {member.adapter ? ` · ${member.adapter}` : ""}
-              {member.runtimeStatus ? ` · ${RUNTIME_LABEL[member.runtimeStatus] ?? member.runtimeStatus}` : ""}
+              {unsupportedWorker(member) ? " · 接入已停用" : member.runtimeStatus ? ` · ${RUNTIME_LABEL[member.runtimeStatus] ?? member.runtimeStatus}` : ""}
             </p>
           </div>
         </div>

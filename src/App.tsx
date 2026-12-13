@@ -28,11 +28,8 @@ import { dispatchChatEvent, type ChatEventBridgeDeps } from "./chat/chatEventBri
 import { checkWorkerMentions, currentMentionQuery, findMentionedMemberIds } from "./chat/mentions";
 import { defaultModelForAdapter, modelsForAdapter, applyAgentModelsPayload } from "./agents/agentModels";
 import {
-  CONNECTER_REMOTE_ADAPTER,
   FALLBACK_CLI_ADAPTERS,
   buildAgentAdapterPayload,
-  mergeCliAdapters,
-  type CliAdapterOption,
 } from "./agents/adaptersCatalog";
 import { editableCliLimits, type SetCliLimits } from "./members/cliLimits";
 import { checkedPanelToolInput, editablePanelTools, type SetPanelTools } from "./members/panelTools";
@@ -139,11 +136,6 @@ type NewMember = {
   apiKey: string;
   apiUrl: string;
   model: string;
-  connecterBaseUrl: string;
-  connecterEnv: string;
-  connecterGroupRef: string;
-  connecterTargetSubjectId: string;
-  connecterBearer: string;
   loginUsername: string;
   loginPassword: string;
   userAddMode: UserAddMode;
@@ -153,8 +145,6 @@ type Session = "checking" | "login" | "ready" | "retry";
 const emptyMember: NewMember = {
   kind: "agent", displayName: "", roleDescription: "", adapter: "mock", executablePath: "",
   chatbotProvider: "opencode-go", apiKey: "", apiUrl: "", model: "",
-  connecterBaseUrl: "", connecterEnv: "canary", connecterGroupRef: "",
-  connecterTargetSubjectId: "", connecterBearer: "",
   loginUsername: "", loginPassword: "",
   userAddMode: "create", existingAuthUserId: "",
 };
@@ -293,7 +283,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrPasting, setOcrPasting] = useState(false);
   const [presetRoles, setPresetRoles] = useState<PresetRole[]>([]);
-  const [cliAdapters, setCliAdapters] = useState<CliAdapterOption[]>(FALLBACK_CLI_ADAPTERS);
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
   const [manifestUrl, setManifestUrl] = useState(() => localStorage.getItem("updateManifestUrl") ?? "");
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
@@ -873,18 +862,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     return () => window.removeEventListener("resize", check);
   }, [dock, frame.rootRef]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void (api.listCliAdapters?.() ?? Promise.resolve(null))
-      .then((rows) => {
-        if (!cancelled) setCliAdapters(mergeCliAdapters(rows ?? undefined));
-      })
-      .catch(() => {
-        if (!cancelled) setCliAdapters(FALLBACK_CLI_ADAPTERS);
-      });
-    return () => { cancelled = true; };
-  }, []);
-
   const handleMessageScroll = () => {
     const node = messageListRef.current;
     if (!node) return;
@@ -1017,7 +994,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     .slice(0, 5)
     .join(" · ");
   const addMemberKind = chatbotTaken && newMember.kind === "chatbot" ? "agent" : newMember.kind;
-  const isConnecterRemote = addMemberKind === "agent" && newMember.adapter === CONNECTER_REMOTE_ADAPTER.id;
+
   const activeGroups = sortGroupsForSidebar(groups.filter((g) => !g.archived));
   const archivedGroups = groups.filter((g) => g.archived);
   const mentionSuggestions = mentionQuery === null ? [] : available.filter((member) => member.displayName.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 8);
@@ -1395,13 +1372,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         roleDescription: newMember.roleDescription,
         ...(newMember.kind === "agent" ? buildAgentAdapterPayload({
           adapter: newMember.adapter,
-          executablePath: newMember.executablePath,
+          executablePath: requiresAuth || newMember.adapter === "mock" ? "" : newMember.executablePath,
           model: newMember.model || defaultModelForAdapter(newMember.adapter) || undefined,
-          connecterBaseUrl: newMember.connecterBaseUrl,
-          connecterEnv: newMember.connecterEnv,
-          connecterGroupRef: newMember.connecterGroupRef,
-          connecterTargetSubjectId: newMember.connecterTargetSubjectId,
-          connecterBearer: newMember.connecterBearer,
         }) : {}),
         ...(newMember.kind === "chatbot" ? {
           chatbotProvider: newMember.chatbotProvider,
@@ -2147,57 +2119,24 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             <label className="member-field"><span>适配器</span>
             <select value={newMember.adapter} onChange={(event) => {
               const adapter = event.target.value;
-              setNewMember((value) => ({ ...value, adapter, model: defaultModelForAdapter(adapter) }));
+              setNewMember((value) => ({ ...value, adapter, executablePath: "", model: defaultModelForAdapter(adapter) }));
             }}>
-            {cliAdapters.map((a) => (
+            {FALLBACK_CLI_ADAPTERS.map((a) => (
               <option key={a.id} value={a.id}>{a.displayName}</option>
             ))}
             </select>
             </label>
-            {!isConnecterRemote && modelsForAdapter(newMember.adapter).length > 0 && (
+            {modelsForAdapter(newMember.adapter).length > 0 && (
               <label className="member-field"><span>模型</span>
                 <select value={newMember.model || defaultModelForAdapter(newMember.adapter)} onChange={(event) => setNewMember((value) => ({ ...value, model: event.target.value }))}>
                   {modelsForAdapter(newMember.adapter).map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </label>
             )}
-            {isConnecterRemote ? <>
-              <input
-                type="url"
-                value={newMember.connecterBaseUrl}
-                onChange={(event) => setNewMember((value) => ({ ...value, connecterBaseUrl: event.target.value }))}
-                placeholder="Connecter Base URL，例如 http://127.0.0.1:9080"
-                required
-              />
-              <input
-                value={newMember.connecterEnv}
-                onChange={(event) => setNewMember((value) => ({ ...value, connecterEnv: event.target.value }))}
-                placeholder="环境（env）"
-                required
-              />
-              <input
-                value={newMember.connecterGroupRef}
-                onChange={(event) => setNewMember((value) => ({ ...value, connecterGroupRef: event.target.value }))}
-                placeholder="Group Ref，例如 wp:ecs-canary:seed-group-ohmyworkpanel"
-                required
-              />
-              <input
-                value={newMember.connecterTargetSubjectId}
-                onChange={(event) => setNewMember((value) => ({ ...value, connecterTargetSubjectId: event.target.value }))}
-                placeholder="远端 Runner Subject ID"
-                required
-              />
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={newMember.connecterBearer}
-                onChange={(event) => setNewMember((value) => ({ ...value, connecterBearer: event.target.value }))}
-                placeholder="WorkPanel 专用 Connecter Bearer"
-                required
-              />
-              <p className="form-hint">Bearer 独立保存，不会当作普通 Agent API Key 使用或回显。</p>
-            </> : (
-              <input value={newMember.executablePath} onChange={(event) => setNewMember((value) => ({ ...value, executablePath: event.target.value }))} placeholder="可执行文件路径（可选）" />
+            {!requiresAuth && newMember.adapter !== "mock" && (
+              <label className="member-field"><span>本地可执行文件路径（可选，需与所选工具匹配）</span>
+                <input value={newMember.executablePath} onChange={(event) => setNewMember((value) => ({ ...value, executablePath: event.target.value }))} placeholder="可执行文件路径（可选）" />
+              </label>
             )}
           </>}
           {addMemberKind === "chatbot" && <>
