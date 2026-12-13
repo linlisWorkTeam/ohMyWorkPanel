@@ -242,7 +242,7 @@ export function App() {
   const [showArchived, setShowArchived] = useState(false);
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => loadAuthUser());
-  const isAdmin = !requiresAuth || authUser?.isAdmin === true;
+  const isAdmin = authUser ? authUser.isAdmin === true : !requiresAuth;
   const [showAddMember, setShowAddMember] = useState(false);
   const [newMember, setNewMember] = useState<NewMember>(emptyMember);
   const [joinableUsers, setJoinableUsers] = useState<{ id: string; username: string }[]>([]);
