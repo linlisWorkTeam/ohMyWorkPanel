@@ -1,0 +1,98 @@
+//! Retire queued work by its original human author. The caller holds the same
+//! SQLite transaction that removes the membership or claims the next task.
+use crate::db::AppResult;
+use rusqlite::Transaction;
+
+enum Scope<'a> {
+    Member(&'a str, &'a str),
+    Claim(&'a str, &'a str),
+    Recovery,
+}
+
+// As in queue::REQUESTS, a parent link counts only when its output message,
+// author, group and depth match. Walk up from queued rows so a single claim
+// never has to traverse the group's full task history.
+fn waiting(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<Vec<String>> {
+    let (candidates, author) = match scope {
+        Scope::Member(..) => ("t.group_id=?1", "u.id=?2"),
+        Scope::Claim(..) => (
+            "t.group_id=?1 AND t.id=?2",
+            "u.is_active=0 OR u.roster_hidden=1",
+        ),
+        Scope::Recovery => ("1", "u.is_active=0 OR u.roster_hidden=1"),
+    };
+    // Chat dispatches have no project marker. Exclude registered background
+    // jobs by their stored IDs, never by user-controlled message text.
+    // CASE is lazy in SQLite. Check event markers only for withdrawn authors,
+    // since legacy databases have no run_events(run_id) index.
+    let mut stmt = tx.prepare_cached(&format!(
+        "WITH RECURSIVE lineage(waiting,id) AS (
+            SELECT t.id,t.id FROM task_runs t WHERE t.status='queued' AND {candidates}
+            UNION
+            SELECT l.waiting,p.id FROM lineage l
+            JOIN task_runs child ON child.id=l.id
+            JOIN task_runs p ON p.id=child.parent_run_id AND p.group_id=child.group_id
+            JOIN messages out ON out.id=p.output_message_id AND out.group_id=p.group_id
+            WHERE child.depth=p.depth+1 AND child.root_message_id=out.id
+              AND out.parent_run_id=p.id AND out.sender_member_id=p.agent_member_id AND out.status='completed'
+         )
+         SELECT l.waiting FROM lineage l JOIN task_runs t ON t.id=l.id
+         JOIN groups g ON g.id=t.group_id
+         JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
+         JOIN members u ON u.id=m.sender_member_id AND u.group_id=t.group_id
+         JOIN members a ON a.id=t.agent_member_id AND a.group_id=t.group_id
+         WHERE t.parent_run_id IS NULL AND t.depth=0 AND m.parent_run_id IS NULL
+           AND m.status='completed' AND u.kind='user' AND a.kind IN ('agent','chatbot')
+           AND CASE WHEN ({author}) THEN
+             ((g.group_kind='chat'
+               AND NOT EXISTS(SELECT 1 FROM content_campaigns WHERE group_id=t.group_id
+                    AND (planner_run_id=t.id OR writer_run_id=t.id))
+               AND NOT EXISTS(SELECT 1 FROM roadmap_orchestrations WHERE group_id=t.group_id AND current_run_id=t.id))
+              OR EXISTS (SELECT 1 FROM run_events e WHERE e.run_id=t.id AND e.kind IN ('user_dispatch','goal_round')))
+             AND NOT EXISTS (
+               SELECT 1 FROM lineage child WHERE child.waiting=l.waiting AND child.id<>t.id
+                 AND NOT EXISTS (SELECT 1 FROM run_events e WHERE e.run_id=child.id
+                   AND e.kind IN ('delegated','delegation_summary','review_request','review_decision')))
+           ELSE 0 END"
+    )).map_err(|e|e.to_string())?;
+    let mut rows = match scope {
+        Scope::Member(group, id) | Scope::Claim(group, id) => stmt.query([group, id]),
+        Scope::Recovery => stmt.query([]),
+    }
+    .map_err(|e| e.to_string())?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        ids.push(row.get(0).map_err(|e| e.to_string())?);
+    }
+    Ok(ids)
+}
+
+fn cancel(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<bool> {
+    let ids = waiting(tx, scope)?;
+    for id in &ids {
+        // A previous cancellation may already have retired a related review.
+        let queued: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND status='queued')",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if queued {
+            super::cancel_waiting(tx, id)?;
+        }
+    }
+    Ok(!ids.is_empty())
+}
+
+pub(crate) fn cancel_member(tx: &Transaction<'_>, group: &str, member: &str) -> AppResult<()> {
+    cancel(tx, Scope::Member(group, member)).map(|_| ())
+}
+
+pub(crate) fn retire_unavailable(tx: &Transaction<'_>, group: &str, run: &str) -> AppResult<bool> {
+    cancel(tx, Scope::Claim(group, run))
+}
+
+pub(crate) fn recover(tx: &Transaction<'_>) -> AppResult<()> {
+    cancel(tx, Scope::Recovery).map(|_| ())
+}

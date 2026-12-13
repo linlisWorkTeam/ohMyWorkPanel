@@ -12,34 +12,102 @@ use crate::db::AppResult;
 
 pub const SCHEMA_VERSION: i64 = 10;
 
-/// 运行所有未执行的迁移，并把 `user_version` 升到 `SCHEMA_VERSION`。
-/// 幂等：已是最新版本时直接返回。
-pub fn migrate(connection: &Connection) -> AppResult<()> {
-    let current: i64 = connection
+fn schema_version(connection: &Connection) -> AppResult<i64> {
+    connection
         .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if current >= SCHEMA_VERSION {
+        .map_err(|e| e.to_string())
+}
+
+// A past v1 rebuild lost these two existing columns even on fully upgraded
+// databases. Missing account bindings must remain NULL, never inferred by name.
+fn member_columns(connection: &Connection) -> AppResult<(bool, bool)> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('members') WHERE name='auth_user_id' COLLATE NOCASE),
+                    EXISTS(SELECT 1 FROM pragma_table_info('members') WHERE name='roster_hidden' COLLATE NOCASE)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| e.to_string())
+}
+
+fn ensure_member_columns(connection: &Connection) -> AppResult<()> {
+    let (bound, hidden) = member_columns(connection)?;
+    if !bound {
+        connection
+            .execute("ALTER TABLE members ADD COLUMN auth_user_id TEXT", [])
+            .map_err(|e| e.to_string())?;
+    }
+    if !hidden {
+        connection
+            .execute(
+                "ALTER TABLE members ADD COLUMN roster_hidden INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Run pending migrations or repair an incomplete members table at the current version.
+pub fn migrate(connection: &Connection) -> AppResult<()> {
+    let current = schema_version(connection)?;
+    if current > SCHEMA_VERSION
+        || (current == SCHEMA_VERSION && member_columns(connection)? == (true, true))
+    {
         return Ok(());
+    }
+    // SQLite forbids toggling foreign_keys inside a transaction. Only v1 may
+    // replace members, and DROP must not cascade to its dependent rows.
+    let restore_fk = current == 0
+        && connection
+            .query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0))
+            .map_err(|e| e.to_string())?;
+    if restore_fk {
+        connection
+            .pragma_update(None, "foreign_keys", false)
+            .map_err(|e| e.to_string())?;
+    }
+    let result = migrate_atomic(connection);
+    if restore_fk {
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .map_err(|e| e.to_string())?;
+    }
+    result
+}
+
+fn migrate_atomic(connection: &Connection) -> AppResult<()> {
+    let tx =
+        rusqlite::Transaction::new_unchecked(connection, rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+    let current = schema_version(&tx)?;
+    if current > SCHEMA_VERSION {
+        return Ok(());
+    }
+    if current >= 1 {
+        ensure_member_columns(&tx)?;
     }
     for version in (current + 1)..=SCHEMA_VERSION {
         match version {
-            1 => migrate_v1(connection)?,
-            2 => migrate_v2(connection)?,
-            3 => migrate_v3(connection)?,
-            4 => migrate_v4(connection)?,
-            5 => migrate_v5(connection)?,
-            6 => migrate_v6(connection)?,
-            7 => migrate_v7(connection)?,
-            8 => migrate_v8(connection)?,
-            9 => migrate_v9(connection)?,
-            10 => migrate_v10(connection)?,
+            1 => migrate_v1(&tx)?,
+            2 => migrate_v2(&tx)?,
+            3 => migrate_v3(&tx)?,
+            4 => migrate_v4(&tx)?,
+            5 => migrate_v5(&tx)?,
+            6 => migrate_v6(&tx)?,
+            7 => migrate_v7(&tx)?,
+            8 => migrate_v8(&tx)?,
+            9 => migrate_v9(&tx)?,
+            10 => migrate_v10(&tx)?,
             _ => unreachable!("invalid schema version {}", version),
         }
     }
-    connection
-        .pragma_update(None, "user_version", SCHEMA_VERSION)
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    if current < SCHEMA_VERSION {
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
 }
 
 /// v1：从「schema 逐列打补丁」时代快照出的完整补丁集。
@@ -80,16 +148,11 @@ fn migrate_v1(connection: &Connection) -> AppResult<()> {
         "ALTER TABLE groups ADD COLUMN group_kind TEXT NOT NULL DEFAULT 'project'",
         "ALTER TABLE groups ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE groups ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0",
-        "ALTER TABLE members ADD COLUMN auth_user_id TEXT",
-        "ALTER TABLE members ADD COLUMN roster_hidden INTEGER NOT NULL DEFAULT 0",
     ] {
         let _ = connection.execute(col_sql, []);
     }
     // Only the pre-role schema can tell us that the seed has never been demoted.
-    let tx = connection
-        .unchecked_transaction()
-        .map_err(|e| e.to_string())?;
-    let has_admin: bool = tx
+    let has_admin: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='is_admin')",
             [],
@@ -97,13 +160,14 @@ fn migrate_v1(connection: &Connection) -> AppResult<()> {
         )
         .map_err(|e| e.to_string())?;
     if !has_admin {
-        tx.execute_batch(
-            "ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+        connection
+            .execute_batch(
+                "ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
              UPDATE users SET is_admin=1 WHERE id='seed-user-root' AND username='root';",
-        )
-        .map_err(|e| e.to_string())?;
+            )
+            .map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())?;
+    ensure_member_columns(connection)?;
     migrate_members_allow_chatbot(connection)?;
     Ok(())
 }
@@ -230,18 +294,14 @@ fn migrate_members_allow_chatbot(connection: &Connection) -> AppResult<()> {
             [],
             |r| r.get(0),
         )
-        .unwrap_or_default();
+        .map_err(|e| e.to_string())?;
     if ddl.contains("chatbot") {
         return Ok(());
     }
     connection
-        .execute_batch("PRAGMA foreign_keys=OFF;")
-        .map_err(|e| e.to_string())?;
-    let result = (|| -> AppResult<()> {
-        connection
-            .execute_batch(
-                r#"
-CREATE TABLE IF NOT EXISTS members_new (
+        .execute_batch(
+            r#"
+CREATE TABLE members_new (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK(kind IN ('user','agent','chatbot')),
@@ -250,19 +310,19 @@ CREATE TABLE IF NOT EXISTS members_new (
   role_description TEXT NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
-  tags TEXT NOT NULL DEFAULT ''
+  tags TEXT NOT NULL DEFAULT '',
+  auth_user_id TEXT,
+  roster_hidden INTEGER NOT NULL DEFAULT 0
 );
-INSERT INTO members_new(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,tags)
-SELECT id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,COALESCE(tags,'') FROM members;
+INSERT INTO members_new(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,
+                        tags,auth_user_id,roster_hidden)
+SELECT id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,
+       COALESCE(tags,''),auth_user_id,COALESCE(roster_hidden,0) FROM members;
 DROP TABLE members;
 ALTER TABLE members_new RENAME TO members;
 "#,
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    })();
-    let _ = connection.execute_batch("PRAGMA foreign_keys=ON;");
-    result
+        )
+        .map_err(|e| e.to_string())
 }
 
 /// v8：群组级 Goal（愿景程序 P3）——目标与轮次账本。
@@ -456,10 +516,108 @@ mod tests {
             })
             .unwrap();
         assert_eq!(names, "olo");
+        let defaults: (Option<String>, i64) = conn
+            .query_row(
+                "SELECT auth_user_id,roster_hidden FROM members WHERE id='m'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(defaults, (None, 0));
         let group: String = conn
             .query_row("SELECT name FROM groups WHERE id='g'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(group, "old");
+    }
+
+    #[test]
+    fn member_rebuild_is_atomic_and_keeps_bindings_visibility_and_references() {
+        let file = NamedTempFile::new().unwrap();
+        let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE users(id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,created_at INTEGER NOT NULL);
+             CREATE TABLE members(
+                id TEXT PRIMARY KEY,group_id TEXT NOT NULL,kind TEXT NOT NULL,
+                display_name TEXT NOT NULL,avatar_color TEXT NOT NULL,role_description TEXT NOT NULL,
+                is_active INTEGER NOT NULL,created_at INTEGER NOT NULL,
+                auth_user_id TEXT,roster_hidden INTEGER NOT NULL DEFAULT 0
+             );
+             INSERT INTO users VALUES('owner','old-owner','!',1);
+             INSERT INTO members VALUES('m','g','user','old','','',1,1,'owner',1),
+                                       ('bad','g','invalid','root','','',1,1,NULL,0);
+             CREATE TABLE history(member_id TEXT REFERENCES members(id) ON DELETE CASCADE);
+             INSERT INTO history VALUES('m');",
+        )
+        .unwrap();
+        // A rejected copy cannot leave a half-built table or disable foreign keys.
+        assert!(migrate(&conn).is_err());
+        assert_eq!(user_version(&conn), 0);
+        assert!(column_names(&conn, "members_new").is_empty());
+        assert!(!column_names(&conn, "members").contains(&"tags".to_string()));
+        assert!(!column_names(&conn, "users").contains(&"is_admin".to_string()));
+        assert_eq!(
+            conn.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        conn.execute("UPDATE members SET kind='user' WHERE id='bad'", [])
+            .unwrap();
+        drop(conn);
+        init_db(file.path()).unwrap();
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        assert_eq!(user_version(&conn), SCHEMA_VERSION);
+        let kept: (String, i64) = conn.query_row(
+            "SELECT m.auth_user_id,m.roster_hidden FROM members m JOIN history h ON h.member_id=m.id",
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!(kept, ("owner".to_string(), 1));
+        assert!(!crate::db::user_can_access_group(&conn, "owner", "g").unwrap());
+    }
+
+    #[test]
+    fn versioned_member_repairs_only_missing_columns_without_guessing_an_identity() {
+        for (auth, hidden) in [(false, false), (true, false), (false, true)] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE members(id TEXT PRIMARY KEY,display_name TEXT);
+                 INSERT INTO members VALUES('m','root');
+                 CREATE TABLE users(id TEXT PRIMARY KEY,username TEXT);
+                 INSERT INTO users VALUES('owner','root');",
+            )
+            .unwrap();
+            if auth {
+                conn.execute_batch(
+                    "ALTER TABLE members ADD COLUMN auth_user_id TEXT;
+                     UPDATE members SET auth_user_id='owner';",
+                )
+                .unwrap();
+            }
+            if hidden {
+                conn.execute_batch(
+                    "ALTER TABLE members ADD COLUMN roster_hidden INTEGER NOT NULL DEFAULT 0;
+                     UPDATE members SET roster_hidden=1;",
+                )
+                .unwrap();
+            }
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)
+                .unwrap();
+            for _ in 0..2 {
+                migrate(&conn).unwrap();
+                let saved: (Option<String>, i64) = conn
+                    .query_row(
+                        "SELECT auth_user_id,roster_hidden FROM members WHERE id='m'",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    saved,
+                    (auth.then(|| "owner".to_string()), i64::from(hidden))
+                );
+                assert_eq!(user_version(&conn), SCHEMA_VERSION);
+            }
+        }
     }
 
     #[test]

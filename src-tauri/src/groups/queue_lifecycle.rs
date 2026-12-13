@@ -122,6 +122,9 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
         [ts],
     )
     .map_err(|e| e.to_string())?;
+    // A chat that was running when a member left can become queued again
+    // through legacy recovery. Do not replay it on the member's behalf.
+    super::queue::withdrawal::recover(&tx)?;
     tx.commit().map_err(|e| e.to_string())
 }
 

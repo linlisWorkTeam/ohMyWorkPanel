@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [移出群后的任务处置](./2026-12-13-member-departure.md)
+
 - 2026-12-13 · [网页单会话](./2026-12-13-web-session.md)
 
 - 2026-12-13 · [旧项目管理权限](./2026-12-13-legacy-project-access.md)

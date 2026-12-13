@@ -920,6 +920,7 @@ async fn remove_member_web(
         None,
         None,
     );
+    scheduler::schedule_group(state.sched.clone(), group_id);
     Ok(Json(()))
 }
 
@@ -946,6 +947,7 @@ async fn purge_member_web(
         None,
         None,
     );
+    scheduler::schedule_group(state.sched.clone(), group_id);
     Ok(Json(()))
 }
 

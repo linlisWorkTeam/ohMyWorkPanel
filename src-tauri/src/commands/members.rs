@@ -215,6 +215,9 @@ pub async fn remove_member(
             token.store(true, Ordering::SeqCst);
         }
     }
+    if kind == "user" {
+        schedule_group(to_scheduler(&state, &app), group_id.clone());
+    }
     let _ = app.emit(
         "chat-event",
         ChatEvent {

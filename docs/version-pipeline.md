@@ -187,7 +187,9 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B31 网页单会话（进行中）** 同一账号成功登录后只保留最新会话。同库重启后继续核验，不得恢复旧连接的权限。
+**B31 移出群后的任务处置（进行中）** 保留正在执行的任务与历史，取消该成员在当前群发起的等待任务，复核重启及后续派发。
+
+**B31 网页单会话（[PR #65](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/65)）** 同一账号成功登录后只保留最新会话。同库重启后继续核验，不得恢复旧连接的权限。
 
 **B30 旧项目管理权限（[PR #64](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/64)）** 旧版路线图、功能、子任务及编排操作按所属项目校验，不能通过其他群的编号读写或越权执行。
 
@@ -195,7 +197,7 @@ status: active
 
 **B29–B30 服务器配置与成员权限（[PR #62](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/62)）** 限制模型、运行设置和服务器文件操作，验证受邀用户直接复用管理员配置。
 
-**确定性 CI · Git 锁释放** 复查远端推送结果未知时的启动恢复。项目操作完成后显式释放本次持有的锁，保留活跃写入时的互斥和未知推送不得自动重试的约束。
+**确定性 CI · Git 锁释放（[PR #61](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/61)）** 复查远端推送结果未知时的启动恢复。项目操作完成后显式释放本次持有的锁，保留活跃写入时的互斥和未知推送不得自动重试的约束。
 
 **B29–B30 受邀注册与撤销（[PR #60](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/60)）** 关闭自由注册，邀请码与链接共用一次性授权，支持撤销未使用邀请。
 

@@ -187,6 +187,12 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         };
+        // Approval, retry or completion can enqueue descendants after removal.
+        // Recheck before reserving output, applying rules or starting a worker.
+        if crate::groups::queue::withdrawal::retire_unavailable(&tx, group_id, &run_id)? {
+            *blocked = true;
+            continue;
+        }
         let mode = exchange::environment(&tx, &run_id)?.or(goal_round::environment(&tx, &run_id)?);
         if web
             .zip(mode)
@@ -2127,6 +2133,8 @@ mod cli_session_tests;
 mod collaboration_tests;
 #[cfg(test)]
 mod goal_tests;
+#[cfg(test)]
+mod member_removal_tests;
 #[cfg(test)]
 mod wave_tests;
 
