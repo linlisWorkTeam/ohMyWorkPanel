@@ -41,10 +41,7 @@ use super::{
     versions,
 };
 use crate::{db, models::Group};
-use std::{
-    fs::{File, OpenOptions},
-    path::Path,
-};
+use std::{fs::OpenOptions, path::Path};
 
 #[cfg(test)]
 mod tests;
@@ -264,7 +261,7 @@ pub(super) fn board(
 // SQLite protects each transition. This separate process lock prevents a
 // concurrent recovery mistaking "not yet applied" for "not applied". The OS
 // releases it on process exit. Never lock SQLite or Git's own files.
-fn acquire(path: &Path, version: &str) -> AppResult<File> {
+fn acquire(path: &Path, version: &str) -> AppResult<super::git_lock::GitLock> {
     use sha2::{Digest, Sha256};
     let mut name = path
         .canonicalize()
@@ -281,8 +278,7 @@ fn acquire(path: &Path, version: &str) -> AppResult<File> {
         .truncate(false)
         .open(name)
         .map_err(|_| "无法取得本地发布锁。")?;
-    guard.try_lock().map_err(|_| BUSY)?;
-    Ok(guard)
+    super::git_lock::GitLock::acquire(guard).map_err(|_| BUSY.into())
 }
 
 fn pending(c: &Connection, g: &Group, v: &str) -> AppResult<Operation> {
@@ -301,7 +297,7 @@ fn pending(c: &Connection, g: &Group, v: &str) -> AppResult<Operation> {
 }
 
 enum Claim {
-    Commit(Box<(Group, Operation)>, File),
+    Commit(Box<(Group, Operation)>, super::git_lock::GitLock),
     Published(Box<ProjectVersion>),
     Invalid(String),
 }

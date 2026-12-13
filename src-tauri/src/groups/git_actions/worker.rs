@@ -1,15 +1,23 @@
 //! One host operation owns the same group slot as the model. A restart
 //! may only reconcile a prepared write, never issue it again.
 use super::*;
+use crate::workflow::git_lock::GitLock;
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 
 pub(crate) struct Job {
     action: Operation,
-    _guard: File,
+    _guard: GitLock,
 }
 
-fn guard(c: &Connection, group: &str) -> AppResult<Option<File>> {
+#[cfg(test)]
+impl Job {
+    pub(super) fn duplicate_handle(&self) -> std::fs::File {
+        self._guard.duplicate_handle()
+    }
+}
+
+fn guard(c: &Connection, group: &str) -> AppResult<Option<GitLock>> {
     let mut name = Path::new(c.path().ok_or(INVALID)?)
         .canonicalize()
         .map_err(|_| INVALID)?
@@ -25,8 +33,8 @@ fn guard(c: &Connection, group: &str) -> AppResult<Option<File>> {
         .truncate(false)
         .open(name)
         .map_err(|_| "无法获取项目 Git 操作锁。")?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+    match GitLock::acquire(file) {
+        Ok(guard) => Ok(Some(guard)),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(_) => Err("无法获取项目 Git 操作锁。".into()),
     }

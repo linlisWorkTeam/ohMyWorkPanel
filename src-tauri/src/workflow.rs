@@ -7,6 +7,7 @@ pub(crate) mod ask;
 pub(crate) mod git_access;
 pub(crate) mod git_binding;
 pub(crate) mod git_local;
+pub(crate) mod git_lock;
 pub(crate) mod git_release;
 pub(crate) mod inheritance;
 pub(crate) mod precheck;
