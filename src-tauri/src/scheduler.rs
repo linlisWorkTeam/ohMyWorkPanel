@@ -1242,7 +1242,7 @@ async fn run_agent(
     token: &Arc<AtomicBool>,
 ) -> AppResult<()> {
     let adapter_name = context.agent.adapter.as_deref().unwrap_or("mock");
-    let (isolated, goal, effort) = {
+    let (isolated, goal, effort, restricted) = {
         let c = open_db(&state.db_path)?;
         (
             exchange::isolated(&c, &context.run.id)?
@@ -1253,8 +1253,14 @@ async fn run_agent(
                 },
             goal_round::before_execution(&c, &context.run.id)?,
             crate::agents::effort::load(&c, &context.agent.id, adapter_name)?,
+            crate::agents::cli_limits::restricted(&c, &context.agent.id)?,
         )
     };
+    if restricted
+        && (context.agent.kind != "agent" || !crate::agents::cli_limits::supported(adapter_name))
+    {
+        return Err("当前成员无法按原生受限模式执行，请先核对工具设置。".into());
+    }
     if isolated && adapters::connecter_remote::is_connecter_remote(adapter_name) {
         return Err("独立任务不支持远程执行器。".into());
     }
@@ -1447,7 +1453,10 @@ async fn run_agent(
     // 只走内核服务：插件内核未装载时执行失败并给出明确错误，不静默换实现。
     let spec = crate::plugins::require_adapter_catalog_service()?.resolve(adapter_name)?;
     let model = context.agent.model.as_deref();
-    adapters::validate_effort(&spec, model, effort.as_deref())?;
+    if restricted && spec.id() != adapter_name {
+        return Err("受限模式下不能更换执行工具。".into());
+    }
+    adapters::validate_options(&spec, model, effort.as_deref(), restricted)?;
     let is_web = matches!(&state.event_sender, EventSender::Web(_));
     let runner = if is_web && spec.builtin_kind() != Some(AdapterKind::Mock) {
         Some(RunnerWorkspace::open(
@@ -1526,7 +1535,7 @@ async fn run_agent(
     emit_phase(state, &context.group.id, &context.run.id, "cli_spawn");
     let configured = context.agent.executable_path.as_deref();
     let executable = if let Some(runner) = &runner {
-        runner.resolve_executable(adapters::manifest::candidates(spec.id())?, configured)?
+        runner.resolve_executable(spec.candidates(), configured)?
     } else {
         PathBuf::from(spec.resolve_executable(configured)?)
     };
@@ -1599,6 +1608,7 @@ async fn run_agent(
         runner: runner.as_ref(),
         model,
         effort: effort.as_deref(),
+        restricted,
         timeout_secs: timeout,
         auth: &auth,
     };
@@ -1844,7 +1854,7 @@ fn truncate_chars_end(input: &str, max_chars: usize) -> String {
 }
 
 // A missing session can change the prompt and session handle once. It must
-// never trigger another provider, model, or reasoning level.
+// never change provider, model, reasoning level or native restrictions.
 struct CliTurn<'a> {
     launch: adapters::Invocation<'a>,
     token: &'a Arc<AtomicBool>,

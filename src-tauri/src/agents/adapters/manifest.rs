@@ -308,16 +308,7 @@ pub fn resolve_adapter(name: &str) -> Result<SpawnSpec, String> {
 
 /// 某适配器的候选可执行文件名（清单优先，其次内置）。
 pub fn candidates(name: &str) -> Result<Vec<String>, String> {
-    let name = name.trim();
-    if let Some(manifest) = manifest_table().get(name) {
-        return Ok(manifest.executables.clone());
-    }
-    AdapterKind::parse(name).map(|kind| {
-        kind.candidate_executables()
-            .iter()
-            .map(|candidate| (*candidate).to_string())
-            .collect()
-    })
+    Ok(resolve_adapter(name)?.candidates())
 }
 
 pub fn resolve_adapter_with(
@@ -377,6 +368,19 @@ pub fn builtin_catalog() -> Vec<AdapterCatalogItem> {
 }
 
 impl SpawnSpec {
+    /// Resolve the executable from the same snapshot as the checked flags.
+    /// A manifest reload must not replace it between validation and launch.
+    pub(crate) fn candidates(&self) -> Vec<String> {
+        match self {
+            Self::Builtin(kind) => kind
+                .candidate_executables()
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+            Self::Manifest(m) => m.executables.clone(),
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             Self::Builtin(k) => k.as_str(),

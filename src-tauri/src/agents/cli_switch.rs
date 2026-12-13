@@ -27,6 +27,8 @@ pub(crate) enum Error {
     Busy,
     Stale,
     ToolsChanged,
+    LimitsChanged,
+    LimitsIncompatible,
     Storage,
 }
 
@@ -43,6 +45,8 @@ impl Error {
             Self::Invalid => "请检查 CLI 配置和所选工具。",
             Self::ClearEffort => "请先清除推理强度，再选择该模型。",
             Self::Busy => "该成员有正在运行或排队的任务，请等待任务结束。",
+            Self::LimitsChanged => "成员的 CLI 限制已变更，请刷新后重新确认。",
+            Self::LimitsIncompatible => "目标 CLI 不支持当前限制，请先明确解除 CLI 限制。",
             Self::ToolsChanged => "面板工具权限已变更，请刷新后重新确认。",
             Self::Stale => "成员的 CLI 已变更，请刷新后重新确认。",
             Self::Storage => "未能保存成员的 CLI 配置。",
@@ -127,6 +131,11 @@ pub(crate) fn apply(
         return Err(Error::Invalid);
     }
     if input.adapter != input.expected_adapter {
+        if super::cli_limits::restricted(tx, member).map_err(|_| Error::Storage)?
+            && !super::cli_limits::supported(&input.adapter)
+        {
+            return Err(Error::LimitsIncompatible);
+        }
         session::forget_member(tx, group, member).map_err(|_| Error::Storage)?;
         super::effort::clear(tx, member).map_err(|_| Error::Storage)?;
         let changed = tx.execute(

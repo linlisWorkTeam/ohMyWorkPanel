@@ -33,6 +33,7 @@ try {
   const workerPrompts = new Map();
   const efforts = new Map();
   const panelTools = new Map();
+  const cliLimits = new Map();
   let reopenedProject;
   const projectRequests = [];
   const queueActions = [];
@@ -256,6 +257,19 @@ try {
         const selected = createdStates.get(args.groupId).group;
         selected.archived = args.archived;
         return selected;
+      }
+      case "get_member_cli_limits":
+      case "set_member_cli_limits": {
+        const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
+        if (args.input) {
+          assert.deepEqual(args.input, {
+            expectedAdapter: member.adapter,
+            expectedRestricted: cliLimits.get(member) ?? false,
+            restricted: true,
+          });
+          cliLimits.set(member, args.input.restricted);
+        }
+        return { memberId: member.id, adapter: member.adapter, restricted: cliLimits.get(member) ?? false };
       }
       case "get_member_panel_tools":
       case "set_member_panel_tools": {
@@ -1543,6 +1557,15 @@ try {
     await toolForm.getByRole("button", { name: "保存面板工具权限" }).click();
     await memberInfo.getByText("面板工具权限已保存。", { exact: true }).waitFor();
     assert.deepEqual(panelTools.get(sessionWorker), { contextLookup: true, gitActions: true, crossGroup: false });
+    const configureLimits = memberInfo.getByRole("button", { name: "配置 CLI 限制", exact: true });
+    const limitsForm = memberInfo.getByRole("form", { name: "CLI 限制" });
+    const limitSwitch = limitsForm.getByRole("checkbox", { name: "启用原生限制" });
+    await configureLimits.click();
+    assert.equal(await limitSwitch.isChecked(), false);
+    await limitSwitch.check();
+    await limitsForm.getByRole("button", { name: "保存 CLI 限制" }).click();
+    await memberInfo.getByText("CLI 限制已保存。", { exact: true }).waitFor();
+    assert.equal(cliLimits.get(sessionWorker), true);
     // BR-280: the choice belongs to this member and is loaded only on demand.
     const chooseEffort = memberInfo.getByRole("button", { name: "配置推理强度", exact: true });
     const level = memberInfo.getByRole("combobox", { name: "推理强度", exact: true });
@@ -1574,6 +1597,10 @@ try {
     await configureTools.click();
     assert.equal(await toolForm.getByRole("checkbox", { name: "跨群协作" }).isChecked(), false);
     await toolForm.getByRole("button", { name: "取消", exact: true }).click();
+    await configureLimits.click();
+    assert.equal(await limitSwitch.isChecked(), true);
+    await limitsForm.getByRole("button", { name: "取消", exact: true }).click();
+    cliLimits.delete(sessionWorker);
     panelTools.delete(sessionWorker);
     sessionWorker.adapter = "mock";
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);

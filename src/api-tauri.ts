@@ -1,5 +1,6 @@
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
+import { desktopCliLimits } from "./members/cliLimits";
 import { desktopPanelTools } from "./members/panelTools";
 import { desktopEffort } from "./members/effort";
 import { desktopMemberCli } from "./members/memberCli";
@@ -20,6 +21,7 @@ export const api = {
   ...desktopWorkerProfiles(invoke),
   ...desktopMemberCli(invoke),
   ...desktopEffort(invoke),
+  ...desktopCliLimits(invoke),
   ...desktopPanelTools(invoke),
   bootstrap: () => invoke<{ groups: GroupState["group"][] }>("bootstrap"),
   getGroupState: (groupId: string) => invoke<GroupState>("get_group_state", { groupId }),

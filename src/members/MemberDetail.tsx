@@ -5,6 +5,8 @@
 import { useState } from "react";
 
 import { ProfileAvatar } from "../accounts/MemberProfile";
+import { MemberCliLimits } from "./MemberCliLimits";
+import type { SetCliLimits } from "./cliLimits";
 import { MemberPanelTools } from "./MemberPanelTools";
 import type { SetPanelTools } from "./panelTools";
 import { MemberEffort } from "./MemberEffort";
@@ -50,6 +52,7 @@ interface MemberDetailProps {
   onlineUserIds?: ReadonlySet<string>;
   onClose: () => void;
   onDetect: (member: Member) => void;
+  onSetCliLimits?: SetCliLimits;
   onSetPanelTools?: SetPanelTools;
   onSetEffort?: SetEffort;
   onSwitchCli?: SwitchCli;
@@ -74,6 +77,7 @@ export function MemberDetail({
   onlineUserIds,
   onClose,
   onDetect,
+  onSetCliLimits,
   onSetPanelTools,
   onSetEffort,
   onSwitchCli,
@@ -176,6 +180,8 @@ export function MemberDetail({
       </dl>
 
       <CliSessionHint member={member} />
+      <MemberCliLimits group={group} member={member} runs={runs} isAdmin={isAdmin}
+        busy={configBusy || keyBusy || detecting} onSetCliLimits={onSetCliLimits} />
       <MemberPanelTools group={group} member={member} runs={runs} isAdmin={isAdmin}
         busy={configBusy || keyBusy || detecting} onSetPanelTools={onSetPanelTools} />
       <MemberEffort group={group} member={member} runs={runs} isAdmin={isAdmin}

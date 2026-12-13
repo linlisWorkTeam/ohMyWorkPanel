@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { FormField, UiButton } from "../components/ui";
 import type { Group, Member, TaskRun } from "../types";
 import { cliChoices, confirmCliChange, editableCli, hasActiveWork, localCli, memberConfigKey, type SwitchCli } from "./memberCli";
+import { unsupportedCliLimit } from "./cliLimits";
 import "./cliSwitch.css";
 
 type Props = {
@@ -38,8 +39,10 @@ function Chooser({ group, member, busy, blocked, change }: {
     setError("");
     try {
       await confirmCliChange(group, member, target, question => window.confirm(question), change);
-    } catch {
-      setError("未能确认切换结果。请刷新并检查当前 CLI、任务状态和权限，再决定是否重试。");
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      setError(message.includes(unsupportedCliLimit) ? unsupportedCliLimit :
+        "未能确认切换结果。请刷新并检查当前 CLI、任务状态和权限，再决定是否重试。");
     } finally {
       submitting.current = false;
     }

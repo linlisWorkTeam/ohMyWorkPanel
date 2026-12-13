@@ -1,6 +1,6 @@
 //! The initial attempt and a verified missing-session rebuild share the
-//! same provider, model, authentication and reasoning settings.
-use super::{codex, runner::RunnerWorkspace, AdapterKind, SpawnSpec};
+//! same provider, model, authentication, reasoning level and CLI restrictions.
+use super::{codex, cursor, runner::RunnerWorkspace, AdapterKind, SpawnSpec};
 use crate::{agents::effort, db::AppResult};
 use std::path::Path;
 
@@ -12,17 +12,31 @@ pub(crate) struct Invocation<'a> {
     pub runner: Option<&'a RunnerWorkspace>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    pub restricted: bool,
     pub timeout_secs: Option<u64>,
     pub auth: &'a codex::Auth,
 }
 
 /// Resolve by built-in kind. A manifest may use the same ID but has no
 /// contract for these flags. Validate before opening a persistent session.
-pub(crate) fn validate_effort(
+pub(crate) fn validate_options(
     spec: &SpawnSpec,
     model: Option<&str>,
     level: Option<&str>,
+    restricted: bool,
 ) -> AppResult<()> {
+    if restricted {
+        if !matches!(
+            spec.builtin_kind(),
+            Some(AdapterKind::Codex | AdapterKind::ClaudeCode | AdapterKind::Cursor)
+        ) {
+            return Err("当前执行工具不能启用原生受限模式，请使用支持的内置 CLI。".into());
+        }
+        // Never let an option masquerade as a model on a restricted launch.
+        if model.is_some_and(|m| m.trim_start().starts_with('-') || m.contains(char::is_control)) {
+            return Err("受限模式下的模型名称无效。".into());
+        }
+    }
     let Some(level) = level else { return Ok(()) };
     if !matches!(level, "low" | "medium" | "high") {
         return Err("成员推理强度无效，请重新设置。".into());
@@ -39,7 +53,7 @@ pub(crate) fn validate_effort(
 
 impl Invocation<'_> {
     pub(super) fn args(&self, prompt: &str, session: Option<&str>) -> AppResult<Vec<String>> {
-        validate_effort(self.spec, self.model, self.effort)?;
+        validate_options(self.spec, self.model, self.effort, self.restricted)?;
         match (self.spec.builtin_kind(), self.effort) {
             (Some(AdapterKind::Codex), level) => {
                 // All three authentication modes put the prompt last.
@@ -54,13 +68,41 @@ impl Invocation<'_> {
                         ["-c".into(), format!(r#"model_reasoning_effort="{level}""#)],
                     );
                 }
+                if self.restricted {
+                    let pos = args.len() - 1;
+                    args.splice(
+                        pos..pos,
+                        [
+                            "-c".into(),
+                            r#"sandbox_mode="read-only""#.into(),
+                            "-c".into(),
+                            r#"approval_policy="never""#.into(),
+                        ],
+                    );
+                }
                 Ok(codex::resume(args, session))
             }
-            (Some(AdapterKind::ClaudeCode), Some(level)) => {
+            (Some(AdapterKind::ClaudeCode), level) => {
                 let mut args = self.spec.build_args(prompt, session, self.model);
-                let pos = args.len() - 1;
-                args.splice(pos..pos, ["--effort".into(), level.into()]);
+                if let Some(level) = level {
+                    let pos = args.len() - 1;
+                    args.splice(pos..pos, ["--effort".into(), level.into()]);
+                }
+                if self.restricted {
+                    let pos = args.len() - 1;
+                    args.splice(
+                        pos..pos,
+                        [
+                            "--tools".into(),
+                            "Read,Glob,Grep".into(),
+                            "--strict-mcp-config".into(),
+                        ],
+                    );
+                }
                 Ok(args)
+            }
+            (Some(AdapterKind::Cursor), _) => {
+                Ok(cursor::args(prompt, session, self.model, self.restricted))
             }
             (Some(AdapterKind::OpenCode), Some(level)) => {
                 let model = self.model.ok_or("请先选择 OpenCode 模型。")?;

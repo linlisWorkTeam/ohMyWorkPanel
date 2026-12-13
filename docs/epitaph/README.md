@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [成员原生 CLI 限制](./2026-12-13-cli-permissions.md)
+
 - 2026-12-13 · [成员面板工具权限](./2026-12-13-panel-tools.md)
 
 - 2026-12-13 · [成员推理强度](./2026-12-13-member-effort.md)

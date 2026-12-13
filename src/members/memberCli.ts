@@ -37,6 +37,7 @@ export async function confirmCliChange(group: Group, member: Member, adapter: st
   const question = [
     `将「${group.name}」中「${member.displayName}」的 CLI 从 ${member.adapter} 切换为 ${adapter}？`,
     "将清除该成员所有版本的旧会话、成员级密钥、接口地址、模型、推理强度和启动路径。切回原工具也无法恢复。",
+    "在 Codex、Claude Code、Cursor 之间切换会保留原生限制。切换到其他工具前须先手动解除已启用的限制。",
     "保留角色、工作区和历史，不修改本机共享登录文件。切换后需要重新检测。",
   ].join("\n");
   if (confirm(question)) await submit(member, { expectedAdapter: member.adapter, adapter });
