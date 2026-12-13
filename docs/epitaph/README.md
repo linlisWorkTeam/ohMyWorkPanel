@@ -8,6 +8,10 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [Agent 提问通知](./2026-12-14-notice-question.md)
+- 2026-12-14 · [版本终验通知](./2026-12-14-notice-version.md)
+- 2026-12-14 · [目标验收通知](./2026-12-14-notice-goal.md)
+- 2026-12-14 · [通知人工审批](./2026-12-14-notice-review.md)
 - 2026-12-14 · [通知定位](./2026-12-14-notice-target.md)
 - 2026-12-14 · [个人提及](./2026-12-14-personal-mentions.md)
 - 2026-12-14 · [个人通知中心](./2026-12-14-notification-center.md)

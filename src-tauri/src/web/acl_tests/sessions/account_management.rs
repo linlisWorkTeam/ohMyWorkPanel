@@ -88,6 +88,7 @@ pub(super) async fn request_method(
             && path != "/api/presence/heartbeat"
             && path != "/api/logs/search"
             && path != "/api/notifications/read"
+            && !(path.starts_with("/api/runs/") && path.ends_with("/review"))
             && !path.ends_with("/model-catalog")
             && !path.ends_with("/detect")
         {

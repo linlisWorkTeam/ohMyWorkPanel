@@ -43,6 +43,13 @@ export async function verifyPlatformMonitor() {
     try {
       const open = accountPages({ browser, origin, errors, marker, groupId });
       for (const legacy of [false, true]) {
+        const approvalId = "human-" + (legacy ? "reject" : "approve");
+        const seed = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"));
+        try {
+          seed.exec("PRAGMA busy_timeout=5000");
+          seed.prepare(`INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,review_status,created_at,completed_at)
+            VALUES(?,'report-b','root-report-b','report-b-agent',0,'awaiting_review','pending',1,2)`).run(approvalId);
+        } finally { seed.close(); }
         const page = await open(admin, legacy);
         await button(page, "通知中心").click();
         const inbox = page.getByRole("dialog", { name: "通知中心" });
@@ -55,6 +62,20 @@ export async function verifyPlatformMonitor() {
         await inbox.getByText("Private mention body", { exact: true }).waitFor();
         await button(inbox, "返回通知列表").click();
         assert.equal(await inbox.getByText("Private mention body").count(), 0);
+        await button(inbox, "查看审批").click();
+        await button(inbox, "批准").click();
+        await button(inbox, "取消").click();
+        const verb = legacy ? "拒绝" : "批准";
+        await button(inbox, verb).click();
+        await button(inbox, "确认" + verb).click();
+        await inbox.getByText("审批决定已提交。", { exact: true }).waitFor();
+        await inbox.getByText("任务已完成", { exact: true }).waitFor();
+        await button(inbox, "查看审批").waitFor({ state: "detached" });
+        const verify = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"), { readOnly: true });
+        try {
+          assert.equal(verify.prepare("SELECT status FROM task_runs WHERE id=?").get(approvalId).status,
+            legacy ? "changes_requested" : "completed");
+        } finally { verify.close(); }
         if (!legacy) await button(inbox, "全部已读").click();
         await inbox.getByText("0 条未读 · 最近 3 条").waitFor();
         assert.equal(await inbox.getByRole("button", { name: /重试/ }).count(), 0);

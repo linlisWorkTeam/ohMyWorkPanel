@@ -127,6 +127,15 @@ export async function checkGoals(rig) {
   const met = "[EVIDENCE] ci-build-ok\n[GOAL:MET]";
   const first = (await round(met, "awaiting_acceptance")).acceptance;
   assert.deepEqual(first.evidence, ["ci-build-ok"]);
+  const goalNotice = async (id, kind) => {
+    const list = await api("/api/notifications", { token });
+    const item = list.find(event => event.objectId === id && event.kind === kind);
+    assert.ok(item, "Missing notification " + kind);
+    assert.equal(JSON.stringify(item).includes("ci-build-ok"), false);
+    return "/api/notifications/" + item.id + "/target";
+  };
+  const receiptPath = await goalNotice(draft.id, "goal_acceptance");
+  assert.equal((await api(receiptPath, { token })).decisionId, first.decisionId);
   assert.equal(first.roundIndex, 1);
   assert.ok(first.decisionId);
   await checkReadOnlyMember(api, token, draft.id, first);
@@ -139,6 +148,7 @@ export async function checkGoals(rig) {
   token = await restart();
   assert.deepEqual((await read()).acceptance, first);
   assert.equal((await decide(first, "return")).status, "paused");
+  await api(receiptPath, { token, status: 404 });
   await decide(first, "accept", 400);
   const resumed = await post("start");
   assert.equal(resumed.acceptance, null);
@@ -151,9 +161,14 @@ export async function checkGoals(rig) {
   }
   const second = (await round(met, "awaiting_acceptance")).acceptance;
   assert.notEqual(second.decisionId, first.decisionId);
+  const nextNotice = await goalNotice(draft.id, "goal_acceptance");
+  assert.notEqual(nextNotice, receiptPath);
+  assert.equal((await api(nextNotice, { token })).decisionId, second.decisionId);
   await decide(first, "accept", 400);
   assert.equal((await decide(second, "accept")).status, "completed");
   await decide(second, "accept", 400);
+  await api(nextNotice, { token, status: 404 });
+  const finishedNotice = await goalNotice(draft.id, "goal_completed");
   // Crash while the first automatically scheduled round has an open
   // provider request. Recovery must not replay it or lose the binding.
   replies.push(hold);
@@ -175,12 +190,14 @@ export async function checkGoals(rig) {
   assert.equal(recovered.versionId, versionId);
   const complete = await read();
   assert.equal(complete.status, "completed");
+  assert.equal(await goalNotice(draft.id, "goal_completed"), finishedNotice);
   assert.deepEqual(complete.acceptance, second);
   assert.deepEqual(complete.rounds[first.roundIndex].evidence, first.evidence);
   assert.equal(requests.length, total);
   await post("auto-advance", 200, { enabled: false }, other.id);
   await post("start", 200, {}, other.id);
   assert.equal((await post("abort", 200, {}, other.id)).status, "aborted");
+  await goalNotice(other.id, "goal_aborted");
   await post("start", 400, {}, other.id);
   await checkAssignments(rig, token, seed.workers);
   await checkChanges(rig, token, { groupId, group, manager: seed.manager });

@@ -9,6 +9,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 740 } });
   page.setDefaultTimeout(7000);
   let fixtureRead = false;
+  let noticeDecision = "";
+  let goalDecision = "";
+  let versionDecision = "";
   const calls = [];
   const errors = [];
   let state = { step: "admin" };
@@ -96,11 +99,11 @@ try {
   const privateRequests = [];
   const waitingCalls = [];
   let failAcceptance = false;
-  const acceptanceRecord = (version, reportId, status) => ({
+  const acceptanceRecord = (version, reportId, status, waves = versionBoard.waves) => ({
     versionId: version.id, reportId, status, adminMemberId: "Claude Code", reason: "", issues: [], risks: [],
     report: {
       fingerprint: "server-only-id", roadmap: { name: version.name, what: version.what, who: "桌面组", how: "回环验证", oneLiner: "汇总交付" },
-      waves: versionBoard.waves.filter(w => w.versionId === version.id).map(w => ({ ...w, summary: "本轮已交付" })),
+      waves: waves.filter(w => w.versionId === version.id).map(w => ({ ...w, summary: "本轮已交付" })),
       requirements: 3, completed: 2, runs: 5, elapsedMs: 0, missingElapsed: 1, tokens: null, missingTokens: 5,
       adapter: { files: ["src/native.ts"], tests: ["单测通过"], artifacts: ["native.zip"], diffs: 1 },
       reported: { files: ["<strong>agent</strong>" + "a".repeat(150)], tests: ["手工验证"], artifacts: ["agent.zip"], diffs: 0 },
@@ -234,6 +237,16 @@ try {
         return { ts: Date.now(), cpuPct: 12.5, memory: { available: 1024, total: 4096 },
           disk: null, receivedPerSec: 0, sentPerSec: 2048 };
       case "notification_target":
+        if (args.id === "ask-note") return { id: args.id, groupId: "offline", objectId: "ask-version",
+          runId: "ask-turn", actor: "离线成员", body: "哪些平台需要支持？", status: "question", createdAt: 80 };
+        if (args.id === "version-note") return { id: args.id, groupId: "offline", objectId: "notice-version",
+          actor: "版本终验", status: "version_acceptance", createdAt: 93,
+          version: { senderMemberId: "owner",
+            record: acceptanceRecord({ id: "notice-version", name: "版本通知验收" }, "report-inbox", "pending", []) } };
+        if (args.id === "goal-note") return { id: args.id, groupId: "offline", objectId: "notice-goal",
+          decisionId: "notice-evidence", actor: "项目目标", body: "目标证据已准备", status: "goal_acceptance", createdAt: 92 };
+        if (args.id === "review-note") return { id: args.id, groupId: "offline", messageId: null,
+          runId: "desktop-review", actor: "离线成员", body: "审批内容", status: "awaiting_review", createdAt: 95 };
         assert.equal(args.id, "notice-1");
         return { id: args.id, groupId: "offline", messageId: null, runId: "notification-task",
           actor: "离线成员", body: "这次运行的公开答复", status: "completed", createdAt: 100 };
@@ -245,6 +258,14 @@ try {
       case "list_notifications":
         return [{ id: "notice-1", kind: "completed", groupName: "离线项目", groupId: "offline",
           runId: "notification-task", createdAt: 100, read: fixtureRead },
+          ...noticeDecision ? [] : [{ id: "review-note", kind: "review", groupId: "offline",
+            groupName: "离线项目", runId: "desktop-review", createdAt: 95, read: true }],
+          ...goalDecision ? [] : [{ id: "goal-note", kind: "goal_acceptance", groupId: "offline",
+            groupName: "离线项目", objectId: "notice-goal", createdAt: 92, read: true }],
+          ...versionDecision ? [] : [{ id: "version-note", kind: "version_acceptance", groupId: "offline",
+            groupName: "离线项目", objectId: "notice-version", createdAt: 93, read: true }],
+          { id: "ask-note", kind: "question", groupId: "offline", runId: "ask-turn",
+            groupName: "离线项目", objectId: "ask-version", createdAt: 80, read: true },
           { id: "notice-mention", kind: "mention", groupName: "离线项目", groupId: "offline",
             messageId: "mentioned-message", createdAt: 90, read: true }];
       case "monitor_trace":
@@ -443,6 +464,11 @@ try {
         };
       }
       case "set_run_review": {
+        if (args.runId === "desktop-review") {
+          assert.equal(noticeDecision, "");
+          noticeDecision = args.decision;
+          return;
+        }
         const run = reopenedProject.runs.find(run => run.id === args.runId);
         assert.equal(run.reviewStatus, "pending");
         humanReviews.push(args);
@@ -646,6 +672,12 @@ try {
         return versionBoard.versions.find(v => v.id === args.versionId);
       }
       case "decide_version_acceptance": {
+        if (args.versionId === "notice-version") {
+          assert.equal(versionDecision, "");
+          assert.deepEqual(args.input, { action: "reject", senderMemberId: "owner", reportId: "report-inbox", reason: "补充证据" });
+          versionDecision = args.input.action;
+          return { status: "rejected" };
+        }
         assert.equal(versionBoard.canManage, true);
         assert.equal(args.versionId, versionBoard.activeVersionId);
         const version = versionBoard.versions.find(v => v.id === args.versionId);
@@ -839,6 +871,12 @@ try {
       case "advance_goal":
       case "set_goal_auto_advance":
       case "decide_goal_acceptance": {
+        if (name === "decide_goal_acceptance" && args.input.goalId === "notice-goal") {
+          assert.equal(goalDecision, "");
+          assert.equal(args.input.decisionId, "notice-evidence");
+          goalDecision = args.input.decision;
+          return { status: "completed" };
+        }
         goalActions.push({ name, args });
         const goal = goalRows.find(row => row.id === (args.goalId ?? args.input?.goalId));
         assert.ok(goal);
@@ -1218,6 +1256,9 @@ try {
     // BR-215: group access, including queue management, never grants global logs.
     if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
     fixtureRead = false;
+    noticeDecision = "";
+    goalDecision = "";
+    versionDecision = "";
     await page.getByRole("button", { name: "通知中心", exact: true }).click();
     const notices = page.getByRole("dialog", { name: "通知中心" });
     await notices.getByText("任务已完成", { exact: true }).waitFor();
@@ -1225,6 +1266,37 @@ try {
     await notices.getByRole("button", { name: "查看运行" }).click();
     await notices.getByText("这次运行的公开答复", { exact: true }).waitFor();
     await notices.getByRole("button", { name: "返回通知列表" }).click();
+    await notices.getByRole("button", { name: "查看问题" }).click();
+    await notices.getByText("哪些平台需要支持？", { exact: true }).waitFor();
+    assert.equal(await notices.getByRole("button", { name: "批准" }).count(), 0);
+    await notices.getByRole("button", { name: "返回通知列表" }).click();
+    await notices.getByRole("button", { name: "查看审批" }).click();
+    await notices.getByRole("button", { name: "批准", exact: true }).click();
+    await notices.getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(noticeDecision, "");
+    await notices.getByRole("button", { name: "拒绝", exact: true }).click();
+    await notices.getByRole("button", { name: "确认拒绝", exact: true }).click();
+    await notices.getByText("审批决定已提交。", { exact: true }).waitFor();
+    assert.equal(noticeDecision, "rejected");
+    await notices.getByRole("button", { name: "查看目标" }).click();
+    await notices.getByText("目标证据已准备", { exact: true }).waitFor();
+    await notices.getByRole("button", { name: "批准", exact: true }).click();
+    await notices.getByText("通过后目标将完成。").waitFor();
+    await notices.getByRole("button", { name: "确认批准" }).click();
+    await notices.getByText("审批决定已提交。", { exact: true }).waitFor();
+    assert.equal(goalDecision, "accept");
+    await notices.getByRole("button", { name: "查看版本" }).click();
+    await notices.getByText("版本交付报告 · 版本通知验收", { exact: true }).waitFor();
+    await notices.getByRole("button", { name: "批准", exact: true }).click();
+    await notices.getByText("通过终验后仍需手动发布。").waitFor();
+    await notices.getByRole("button", { name: "取消", exact: true }).click();
+    await notices.getByRole("button", { name: "拒绝", exact: true }).click();
+    const rejectVersion = notices.getByRole("button", { name: "确认拒绝", exact: true });
+    assert.ok(await rejectVersion.isDisabled());
+    await notices.getByLabel("驳回原因").fill("  补充证据 ");
+    await rejectVersion.click();
+    await notices.getByText("审批决定已提交。", { exact: true }).waitFor();
+    assert.equal(versionDecision, "reject");
     await notices.getByRole("button", { name: "标为已读" }).click();
     await notices.getByRole("listitem").filter({ hasText: "notification-task" }).getByText("已读", { exact: true }).waitFor();
     assert.equal(await notices.getByRole("button", { name: /重试/ }).count(), 0);

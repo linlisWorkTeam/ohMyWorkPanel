@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { ButtonGroup, Modal, PageShell, UiButton } from "../components/ui";
-import { titles, unread, type InboxItem } from "./inbox";
+import { destination, titles, unread, type InboxItem } from "./inbox";
 import { NoticeDetail } from "./NoticeDetail";
 import "./inbox.css";
 
@@ -13,6 +13,7 @@ export function NotificationCenter() {
   const [failed, setFailed] = useState(false);
   const generation = useRef(0);
   const writing = useRef(false);
+  const [outcome, report] = useState("");
   const [selected, select] = useState<string>();
   const detail = items.find(item => item.id === selected);
   const pending = unread(items);
@@ -56,12 +57,18 @@ export function NotificationCenter() {
 
   return <>
     <UiButton className="inbox-entry" title="通知中心" aria-label="通知中心" aria-haspopup="dialog"
-      onClick={() => { select(undefined); toggle(true); void refresh(); }}>
+      onClick={() => { report(""); select(undefined); toggle(true); void refresh(); }}>
       通知中心{pending.length > 0 && <span aria-label={pending.length + " 条未读"}>{pending.length}</span>}
     </UiButton>
     {open && createPortal(<Modal title="通知中心" onClose={() => toggle(false)}>
       <PageShell className="personal-inbox" density="compact">
-        {detail ? <NoticeDetail key={detail.id} item={detail} onBack={() => select(undefined)} /> : <>
+        {outcome && <p role="status">{outcome}</p>}
+        {detail ? <NoticeDetail key={detail.id} item={detail} onBack={() => select(undefined)}
+          onSettled={ok => {
+            report(ok ? "审批决定已提交。" : "无法确认审批结果，请刷新后查看当前状态。");
+            select(current => current === detail.id ? undefined : current);
+            void refresh();
+          }} /> : <>
         <ButtonGroup align="start">
           <UiButton disabled={busy} onClick={() => void refresh()}>刷新通知</UiButton>
           <UiButton disabled={busy || !pending.length} onClick={() => void refresh(pending)}>全部已读</UiButton>
@@ -71,10 +78,11 @@ export function NotificationCenter() {
         <ol>
           {items.map(item => <li key={item.id} data-read={item.read}>
             <strong>{titles[item.kind]}</strong>
-            <p>{item.groupName} · {item.kind === "mention" ? "消息 " + item.messageId : "运行 " + item.runId}</p>
+            <p>{item.groupName} · {destination(item)[1]}</p>
             <time>{new Date(item.createdAt).toLocaleString()}</time>
             <ButtonGroup align="start">
-              <UiButton onClick={() => select(item.id)}>{item.kind === "mention" ? "查看消息" : "查看运行"}</UiButton>
+              <UiButton onClick={() => { report(""); select(item.id); }}>
+                {destination(item)[0]}</UiButton>
               {item.read ? <span>已读</span> :
                 <UiButton disabled={busy} onClick={() => void refresh([item.id])}>标为已读</UiButton>}
             </ButtonGroup>

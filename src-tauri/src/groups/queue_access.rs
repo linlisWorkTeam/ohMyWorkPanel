@@ -252,6 +252,31 @@ fn require_chat_requester(conn: &Connection, run: &str, user: Option<&str>) -> R
     Ok(())
 }
 
+// Shared by the inbox projection and the actual queue decision. The latter
+// always repeats this check with the write lock held.
+pub(crate) fn authorize_run(
+    tx: &Connection,
+    group: &str,
+    user: Option<&str>,
+    run: &str,
+) -> Result<bool, Error> {
+    let all = manager(tx, group, user)?;
+    let ordinary = db::is_ordinary_run(tx, run)?;
+    if !all && crate::goals::scheduler_adapter::related(tx, run)? {
+        return Err(Error::Forbidden(
+            "仅群主或平台管理员可管理目标任务。".into(),
+        ));
+    }
+    if !all {
+        if ordinary {
+            require_requester(tx, group, user, run)?;
+        } else {
+            require_chat_requester(tx, run, user)?;
+        }
+    }
+    Ok(ordinary)
+}
+
 fn legacy<T>(
     conn: &mut Connection,
     user: Option<&str>,
@@ -273,20 +298,7 @@ fn legacy<T>(
             Ok(None)
         };
     };
-    let all = manager(&tx, &group, user)?;
-    let ordinary = db::is_ordinary_run(&tx, run)?;
-    if !all && crate::goals::scheduler_adapter::related(&tx, run)? {
-        return Err(Error::Forbidden(
-            "仅群主或平台管理员可管理目标任务。".into(),
-        ));
-    }
-    if !all {
-        if ordinary {
-            require_requester(&tx, &group, user, run)?;
-        } else {
-            require_chat_requester(&tx, run, user)?;
-        }
-    }
+    let ordinary = authorize_run(&tx, &group, user, run)?;
     let result = change(&tx, group, ordinary, &status)?;
     tx.commit()?;
     Ok(result)

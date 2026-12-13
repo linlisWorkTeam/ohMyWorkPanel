@@ -910,3 +910,85 @@ async fn notification_target_rechecks_authority_and_projects_only_the_visible_an
     )
     .await;
 }
+
+#[tokio::test]
+async fn notification_manual_review_follows_permission_and_accepts_only_one_decision() {
+    let (_file, state, c) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    let path = "/api/notifications";
+    insert(&c, "my-review", 100, false);
+    insert(&c, "others-review", 200, true);
+    c.execute_batch("UPDATE groups SET group_kind='chat',owner_member_id='am' WHERE id='g';
+        UPDATE task_runs SET status='awaiting_review',review_status='pending',reviewer_member_id='a';").unwrap();
+    assert_eq!(page(&state, &admin, path).await, json!([]));
+    c.execute("UPDATE task_runs SET reviewer_member_id=NULL", [])
+        .unwrap();
+    let mine = page(&state, &member, path).await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["runId"], "my-review");
+    assert_eq!(mine[0]["kind"], "review");
+    assert_eq!(
+        page(&state, &admin, path).await.as_array().unwrap().len(),
+        2
+    );
+    let target = format!(
+        "/api/notifications/{}/target",
+        mine[0]["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        page(&state, &member, &target).await["body"],
+        "private output"
+    );
+    let route = "/api/runs/my-review/review";
+    let approve = json!({"decision":"approved"});
+    let reject = json!({"decision":"rejected"});
+    request(
+        &state,
+        &member,
+        "/api/runs/others-review/review",
+        reject.clone(),
+        403,
+    )
+    .await;
+    c.execute("UPDATE members SET is_active=0 WHERE id='sm'", [])
+        .unwrap();
+    request(&state, &member, &target, Value::Null, 404).await;
+    request(&state, &member, route, approve.clone(), 403).await;
+    c.execute("UPDATE members SET is_active=1 WHERE id='sm'", [])
+        .unwrap();
+    assert_eq!(
+        request(&state, &member, route, approve.clone(), 200).await,
+        json!(["approved", "completed"])
+    );
+    request(&state, &admin, route, reject.clone(), 409).await;
+    request(&state, &member, &target, Value::Null, 404).await;
+    assert_eq!(
+        request(
+            &state,
+            &admin,
+            "/api/runs/others-review/review",
+            reject,
+            200
+        )
+        .await,
+        json!(["rejected", "changes_requested"])
+    );
+    request(
+        &state,
+        &admin,
+        "/api/runs/others-review/review",
+        approve,
+        409,
+    )
+    .await;
+    assert_eq!(
+        c.query_row(
+            "SELECT COUNT(*) FROM run_events WHERE kind IN ('review_approved','review_rejected')",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(page(&state, &member, path).await[0]["kind"], "completed");
+}

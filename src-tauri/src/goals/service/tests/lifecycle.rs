@@ -489,3 +489,62 @@ fn chatbot_manager_cannot_drive_a_goal_through_a_legacy_admin_reference() {
         "bot"
     );
 }
+
+#[test]
+fn goal_inbox_binds_each_decision_and_does_not_replay_on_restart() {
+    use crate::operations::notifications::{feed, target};
+    let file = db_with_agents(Some("m-agent"));
+    let path = file.path();
+    let inbox = || {
+        let mut c = open_db(path).unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(feed(&tx, Some("no-access"), None).unwrap().is_empty());
+        serde_json::to_value(feed(&tx, None, None).unwrap()).unwrap()
+    };
+    let g = create_from_input(path, input()).unwrap();
+    assert_eq!(inbox(), serde_json::json!([]));
+    let first = proposal(path, &start_goal(path, &g.id).unwrap());
+    let original = inbox();
+    assert_eq!(original[0]["kind"], "goal_acceptance");
+    assert_eq!(original[0]["objectId"], g.id);
+    assert!(!original.to_string().contains("测试通过"));
+    let detail = || {
+        let mut c = open_db(path).unwrap();
+        let tx = c.transaction().unwrap();
+        serde_json::to_value(target(&tx, None, original[0]["id"].as_str().unwrap()).unwrap())
+            .unwrap()
+    };
+    assert_eq!(detail()["decisionId"], first.decision_id);
+    assert!(detail()["body"].as_str().unwrap().contains("测试通过"));
+    decide_acceptance(
+        path,
+        &AcceptanceInput {
+            decision: "return".into(),
+            ..first.clone()
+        },
+    )
+    .unwrap();
+    assert!(detail().is_null());
+    assert_eq!(inbox(), serde_json::json!([]));
+    let second = proposal(path, &start_goal(path, &g.id).unwrap());
+    assert_ne!(inbox()[0]["id"], original[0]["id"]);
+    assert!(decide_acceptance(path, &first).is_err());
+    decide_acceptance(path, &second).unwrap();
+    let done = inbox();
+    assert_eq!(done[0]["kind"], "goal_completed");
+    recover_on_startup(path).unwrap();
+    assert_eq!(inbox(), done);
+    let other = create_from_input(path, input()).unwrap();
+    abort_goal(path, &other.id).unwrap();
+    let entries = inbox();
+    assert!(entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["kind"] == "goal_aborted" && v["objectId"] == other.id));
+    open_db(path)
+        .unwrap()
+        .execute("UPDATE groups SET archived=1 WHERE id='grp-1'", [])
+        .unwrap();
+    assert_eq!(inbox(), serde_json::json!([]));
+}

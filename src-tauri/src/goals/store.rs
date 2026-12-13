@@ -337,6 +337,8 @@ pub(crate) fn load_goal_conn(
 /// Bind the value to both IDs so a copied setting cannot authorize another goal.
 #[derive(Default, Serialize, Deserialize)]
 struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ended_at: Option<i64>,
     #[serde(default)]
     brief: Option<super::changes::Brief>,
     #[serde(default)]
@@ -370,7 +372,18 @@ impl State {
 }
 
 fn save_state(c: &Connection, g: &Goal) -> AppResult<()> {
+    // Keep the terminal transition time stable across subsequent saves.
+    let ended_at = if matches!(g.status, GoalStatus::Completed | GoalStatus::Aborted) {
+        Some(
+            State::load(c, &g.id, &g.group_id)?
+                .ended_at
+                .unwrap_or_else(db::now),
+        )
+    } else {
+        None
+    };
     let state = State {
+        ended_at,
         brief: g.brief.clone(),
         work: g.work.clone(),
         work_tokens: g.work_tokens,

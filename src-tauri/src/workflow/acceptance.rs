@@ -146,7 +146,7 @@ pub(super) fn released_for_transfer(
     Ok(Some(s.result))
 }
 
-pub(super) fn board(c: &Connection, versions: &[ProjectVersion]) -> AppResult<Vec<Acceptance>> {
+pub(crate) fn board(c: &Connection, versions: &[ProjectVersion]) -> AppResult<Vec<Acceptance>> {
     let mut result = Vec::new();
     for v in versions {
         let Some(mut s) = load(c, v)? else { continue };
