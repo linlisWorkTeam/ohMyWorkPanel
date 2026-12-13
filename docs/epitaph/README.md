@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [云端管理员初始化](./2026-12-13-cloud-bootstrap.md)
+
 - 2026-12-13 · [Agent 主动检索](./2026-12-13-context-reads.md)
 
 - 2026-12-13 · [项目知识维护](./2026-12-13-project-knowledge.md)

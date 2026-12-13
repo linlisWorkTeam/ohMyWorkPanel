@@ -26,6 +26,8 @@ import {
   type CliAdapterOption,
 } from "./agents/adaptersCatalog";
 import { canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
+import { CloudStartup } from "./accounts/CloudStartup";
+import type { CloudAuth } from "./accounts/cloudSetup";
 import { InviteLanding, parseInviteTokenFromPath } from "./accounts/InviteLanding";
 import { detectMemoryPressure, formatHeartbeatLabel } from "./observability/heartbeatPolicy";
 import {
@@ -856,15 +858,23 @@ export function App() {
   }
 
   if (requiresAuth && session === "login") {
-    return <AuthScreen
-      error={error}
-      onError={setError}
-      onAuthed={(user) => {
-        setAuthUser(user);
-        setError(null);
-        setSession("checking");
-      }}
-    />;
+    const acceptAuth = (result: CloudAuth) => {
+      setAuthToken(result.token);
+      const user: AuthUser = {
+        userId: result.user_id,
+        username: result.username,
+        isAdmin: Boolean(result.isAdmin ?? result.is_admin),
+      };
+      saveAuthUser(user);
+      setAuthUser(user);
+      setError(null);
+      setSession("checking");
+    };
+    return (
+      <CloudStartup onAuthed={acceptAuth} onError={setError}>
+        <AuthScreen error={error} onError={setError} onAuthed={acceptAuth} />
+      </CloudStartup>
+    );
   }
 
   const members = current?.members ?? [];
@@ -2306,7 +2316,7 @@ function DSHView({ onClose }: { onClose?: () => void }) {
 }
 
 
-function AuthScreen({ error, onError, onAuthed }: { error: string | null; onError: (msg: string | null) => void; onAuthed: (user: AuthUser) => void }) {
+function AuthScreen({ error, onError, onAuthed }: { error: string | null; onError: (msg: string | null) => void; onAuthed: (result: CloudAuth) => void }) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -2320,14 +2330,7 @@ function AuthScreen({ error, onError, onAuthed }: { error: string | null; onErro
       const result = mode === "login"
         ? await api.login(username.trim(), password)
         : await api.register(username.trim(), password);
-      setAuthToken(result.token);
-      const user: AuthUser = {
-        userId: result.user_id,
-        username: result.username,
-        isAdmin: Boolean(result.isAdmin ?? result.is_admin),
-      };
-      saveAuthUser(user);
-      onAuthed(user);
+      onAuthed(result);
     } catch (reason) {
       onError(readError(reason));
     } finally {

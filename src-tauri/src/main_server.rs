@@ -36,8 +36,21 @@ async fn html_no_cache(req: Request<axum::body::Body>, next: Next) -> Response {
     res
 }
 
+fn main() {
+    // Remove bootstrap material before Tokio starts threads or any child can inherit it.
+    fn take(key: &str) -> Option<std::ffi::OsString> {
+        let value = env::var_os(key);
+        env::remove_var(key);
+        value
+    }
+    serve(
+        take("OHMYWORKPANEL_ADMIN_PASSWORD"),
+        take("OHMYWORKPANEL_ADMIN_PASSWORD_FILE"),
+    );
+}
+
 #[tokio::main]
-async fn main() {
+async fn serve(password: Option<std::ffi::OsString>, file: Option<std::ffi::OsString>) {
     // Data directory: OHMYWORKPANEL_DATA_DIR > XDG/platform default
     let data_dir: PathBuf = if let Ok(dir) = env::var("OHMYWORKPANEL_DATA_DIR") {
         PathBuf::from(dir)
@@ -56,18 +69,8 @@ async fn main() {
     }
 
     {
-        let bootstrap = env::var_os("OHMYWORKPANEL_ADMIN_PASSWORD_FILE")
-            .map(PathBuf::from)
-            .map(std::fs::read_to_string)
-            .transpose()
-            .expect("read OHMYWORKPANEL_ADMIN_PASSWORD_FILE");
-        db::init_db_with_admin_password(
-            &db_path,
-            bootstrap
-                .as_deref()
-                .map(|password| password.trim_end_matches(['\r', '\n'])),
-        )
-        .expect("init database");
+        ohmyworkpanel_lib::accounts::web_setup::initialize(&db_path, password, file)
+            .expect("init database");
         ohmyworkpanel_lib::goals::service::recover_on_startup(&db_path)
             .expect("recover active goals");
         let conn = db::open_db(&db_path).expect("open database for Web signing key");

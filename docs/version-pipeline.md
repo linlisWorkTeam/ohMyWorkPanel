@@ -187,7 +187,9 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B27–B28 Agent 主动检索（进行中）** 在普通项目任务中由 Agent 自主选择项目知识或同版本用户原文，检索与答复共用执行位置，结果按权限隔离。
+**B29 云端管理员初始化（进行中）** 支持环境变量、配置文件和无配置时的首次网页设置，保护已有账号和旧库。
+
+**B27–B28 Agent 主动检索（[PR #58](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/58)）** 在普通项目任务中由 Agent 自主选择项目知识或同版本用户原文，检索与答复共用执行位置，结果按权限隔离。
 
 **B27–B28 项目知识与读写边界（[PR #57](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/57)）** 按群保存和检索项目知识，成员可读，维护通过本群管理员 Agent 办理。
 
