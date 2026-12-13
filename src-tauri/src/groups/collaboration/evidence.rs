@@ -10,7 +10,7 @@ const CONVERSATION:&str="
       AND m.status='completed' AND length(m.content)<=16384 AND (
        (a.kind='user' AND m.parent_run_id IS NULL AND NOT EXISTS(
          SELECT 1 FROM task_runs t JOIN run_events e ON e.run_id=t.id
-         WHERE t.group_id=m.group_id AND t.root_message_id=m.id AND e.kind='collab_request'))
+         WHERE t.group_id=m.group_id AND t.root_message_id=m.id AND e.kind IN ('collab_request','goal_round')))
        OR (a.kind IN ('agent','chatbot') AND EXISTS(
          SELECT 1 FROM task_runs t JOIN messages root ON root.id=t.root_message_id AND root.group_id=t.group_id
           JOIN members u ON u.id=root.sender_member_id AND u.group_id=t.group_id

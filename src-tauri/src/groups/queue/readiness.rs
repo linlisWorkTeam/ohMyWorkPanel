@@ -74,6 +74,10 @@ pub(crate) fn next(c: &Connection, group: &str) -> AppResult<Option<(String, Str
 // window. Include all live tasks and the two visible history windows, and
 // follow reviews back only along a chain of same-group parent links.
 pub(crate) fn isolated_ids(c: &Connection, group: &str) -> AppResult<Vec<String>> {
+    task_ids(c, group, ["collab_request", "collab_result"])
+}
+
+pub(super) fn task_ids(c: &Connection, group: &str, markers: [&str; 2]) -> AppResult<Vec<String>> {
     let mut stmt=c.prepare("WITH RECURSIVE
       recent AS (SELECT id FROM task_runs WHERE group_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT ?2),
       visible AS (SELECT parent_run_id FROM messages WHERE group_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT ?3),
@@ -86,13 +90,15 @@ pub(crate) fn isolated_ids(c: &Connection, group: &str) -> AppResult<Vec<String>
               AND kind IN ('review_request','review_decision','review_rework'))
       )
       SELECT DISTINCT id FROM lineage WHERE EXISTS(SELECT 1 FROM run_events WHERE run_id=lineage.ancestor
-         AND kind IN ('collab_request','collab_result')) ORDER BY id").map_err(|e|e.to_string())?;
+         AND kind IN (?4,?5)) ORDER BY id").map_err(|e|e.to_string())?;
     let rows = stmt
         .query_map(
             rusqlite::params![
                 group,
                 crate::db::HOT_RUN_LIMIT,
-                crate::db::HOT_MESSAGE_LIMIT
+                crate::db::HOT_MESSAGE_LIMIT,
+                markers[0],
+                markers[1]
             ],
             |row| row.get(0),
         )

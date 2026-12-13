@@ -74,8 +74,9 @@ import WaitingRequests, { type VersionBlock } from "./workflow/WaitingRequests";
 import { versionActor, versionSendError } from "./workflow/versionOwnership";
 import { resolveSceneView, openSceneGroupScope } from "./scene/host";
 import type { SceneViewProps } from "./scene/SceneView";
-import { GoalStrip } from "./goals/GoalStrip";
-import { GoalsPage } from "./goals/GoalsPage";
+import { GoalStrip, GoalWorkspace } from "./goals/GoalStrip";
+import { projectGoals } from "./goals/goalState";
+import { useGoalList } from "./goals/useGoalList";
 import { MarketingPage } from "./marketing/MarketingPage";
 import { ObservabilityPage } from "./observability/ObservabilityPage";
 import { MemberDetail } from "./members/MemberDetail";
@@ -349,6 +350,7 @@ export function App() {
   // P2: goal bar——把当前版本/Wave 上移成 chat 视图常驻条（仅项目群）
   const [goalBar, acceptBoard] = useGoalBar(current?.group, mainView, current?.versionBindings);
   const adminInAsk = !!goalBar?.adminInAsk;
+  const goals = useGoalList(current?.group.id, authUser?.userId);
 
   const scrollMessagesToBottom = (force = false) => {
     const node = messageListRef.current;
@@ -1359,10 +1361,15 @@ export function App() {
   };
   const selectedRun = current?.runs.find((run) => run.id === selectedRunId) ?? null;
   const selectedMember = members.find((member) => member.id === selectedMemberId) ?? null;
+  const goalLabel = !current ? null : projectGoals(current.group) ? "目标" : goals.items.length ? "历史目标" : null;
+  const goalPage = current && goalLabel ? (
+    <GoalWorkspace key={current.group.id} group={current.group} canManage={managesQueue} feed={goals} />
+  ) : null;
+  const goalStrip = <GoalStrip goals={goals.items} onOpen={() => setMainView("goals")} />;
   const groupNavItems: GroupNavItem[] = [
     { id: "chat", label: "协作" },
     ...(!isChatGroup ? [{ id: "versions", label: "交付" } as GroupNavItem] : []),
-    ...(!isChatGroup ? [{ id: "goals", label: "目标" } as GroupNavItem] : []),
+    ...(goalLabel ? [{ id: "goals", label: goalLabel } as GroupNavItem] : []),
     ...(!isChatGroup ? [{ id: "marketing", label: "内容" } as GroupNavItem] : []),
     { id: "scene", label: "场景" },
     { id: "extensions", label: "扩展" },
@@ -1400,6 +1407,9 @@ export function App() {
         connected={wsLink.state === "connected"}
         view={mainView}
         goalBar={goalBar}
+        goalLabel={goalLabel}
+        goalPage={goalPage}
+        goalStrip={goalStrip}
         senderMemberId={senderMemberId}
         isAdmin={isAdmin}
         onSelectGroup={selectGroup}
@@ -1564,7 +1574,7 @@ export function App() {
             <span className="progress"><i style={{ width: `${goalBar && goalBar.total ? Math.round((goalBar.done / goalBar.total) * 100) : 0}%` }} /></span>
             <span className="g-act">{goalBar ? `${goalBar.done}/${goalBar.total} 完成` : "0/0"}</span>
           </div>
-          <GoalStrip group={current.group} />
+          {goalStrip}
           </>
           )}
         </div>
@@ -1602,11 +1612,8 @@ export function App() {
             onExit={() => setMainView("chat")}
             onSelectAgent={() => setShowMembers(true)}
           />
-        ) : !isChatGroup && mainView === "goals" ? (
-          <GoalsPage
-            groupId={current.group.id}
-            canManage={isAdmin || Boolean(senderMemberId && current.group.ownerMemberId === senderMemberId)}
-          />
+        ) : mainView === "goals" ? (
+          goalPage
         ) : !isChatGroup && mainView === "marketing" ? (
           <MarketingPage
             groupId={current.group.id}

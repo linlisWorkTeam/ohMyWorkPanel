@@ -188,7 +188,7 @@ pub(crate) fn capture(
         return Err("任务和群规则不属于同一群。".into());
     }
     let (output, eligible): (Option<String>, bool) = conn.query_row(
-        "SELECT t.output_message_id, EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind IN ('user_dispatch','delegated'))
+        "SELECT t.output_message_id, EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind IN ('user_dispatch','delegated','goal_round'))
             AND NOT EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind IN ('review_request','delegation_summary'))
          FROM task_runs t WHERE t.id=?1 AND t.group_id=?2 AND t.agent_member_id=?3 AND t.root_message_id=?4",
         params![run.id,run.group_id,run.agent_member_id,run.root_message_id],|r| Ok((r.get(0)?,r.get(1)?))

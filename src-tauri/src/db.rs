@@ -2050,7 +2050,7 @@ pub fn cancel_run(conn: &Connection, run_id: &str) -> AppResult<Option<CancelRun
 pub(crate) fn is_ordinary_run(conn: &Connection, run_id: &str) -> AppResult<bool> {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM run_events WHERE run_id=?1
-         AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision'))",
+         AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision','goal_round'))",
         [run_id],
         |r| r.get(0),
     )
@@ -2106,6 +2106,10 @@ pub(crate) fn cancel_run_in_tx(
             crate::groups::review_context::release(conn, run_id)?;
         }
         insert_run_event(conn, run_id, "cancelled", "{}")?;
+        if crate::goals::scheduler_adapter::fail(conn, run_id, "本轮任务已取消，请确认后继续。")?
+        {
+            return Ok(info);
+        }
         if crate::groups::collaboration::isolated(conn, run_id)? {
             crate::groups::collaboration::unavailable(conn, run_id)?;
             return Ok(info);
@@ -2132,6 +2136,9 @@ pub(crate) fn retry_run_in_tx(
 ) -> AppResult<Option<(String, String)>> {
     // An administrator verdict is tied to one pending parent. Replaying it
     // as an ordinary agent message would bypass the review state machine.
+    if crate::goals::scheduler_adapter::related(conn, run_id)? {
+        return Err("请在目标页恢复目标。".into());
+    }
     if crate::groups::collaboration::isolated(conn, run_id)? {
         return Err("跨群协作任务不能重试或更换执行者。".into());
     }

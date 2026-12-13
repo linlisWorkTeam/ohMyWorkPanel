@@ -9,11 +9,10 @@ import { createPortal } from "react-dom";
 import { Modal } from "../components/ui";
 import { versionSendError } from "../workflow/versionOwnership";
 import { GroupRulesView } from "../groups/GroupRulesView";
-import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, GoalsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
+import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { DesktopGuide } from "../accounts/desktopSetup";
 import { GuideNextStep } from "../accounts/AgentSetup";
-import { api } from "../api";
 import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
@@ -24,7 +23,7 @@ import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
 import { parseMarketingMarker } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
-import type { Goal, Group, GroupState, Member, Message, TaskRun } from "../types";
+import type { Group, GroupState, Member, Message, TaskRun } from "../types";
 import "./preview.css";
 
 const TABS = [
@@ -36,7 +35,7 @@ const TABS = [
   ["extensions", "⊞", "扩展"],
 ] as const;
 
-const CHAT_GROUPS_HIDE = new Set(["versions", "goals", "marketing"]);
+const CHAT_GROUPS_HIDE = new Set(["versions", "marketing"]);
 
 const AVATAR_TONES = ["", "a", "b", "c"];
 
@@ -48,6 +47,9 @@ export type PreviewWorkbenchProps = {
   connected: boolean;
   view: string;
   goalBar: GoalBarState | null;
+  goalLabel: string | null;
+  goalPage: React.ReactNode;
+  goalStrip: React.ReactNode;
   senderMemberId: string | null;
   isAdmin: boolean;
   onSelectGroup: (group: Group) => void;
@@ -152,7 +154,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [noRight, setNoRight] = useState(false);
   const [memberView, setMemberView] = useState<Member | null>(null);
-  const [inspectorGoal, setInspectorGoal] = useState<Goal | null>(null);
   const [messageId, selectMessage] = useState<string | null>(null);
   const [runViewId, setRunViewId] = useState<string | null>(null);
   const setRunView = (run: TaskRun | null) => setRunViewId(run?.id ?? null);
@@ -198,15 +199,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
       }),
     [messages, senderMemberId, liveOutputId],
   );
-
-  useEffect(() => {
-    if (!group) { setInspectorGoal(null); return; }
-    let cancelled = false;
-    api.listGoals(group.id)
-      .then((goals) => { if (!cancelled) setInspectorGoal(goals[0] ?? null); })
-      .catch(() => { if (!cancelled) setInspectorGoal(null); });
-    return () => { cancelled = true; };
-  }, [group?.id]);
 
   useEffect(() => {
     const node = transcriptRef.current;
@@ -348,9 +340,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </header>
 
           <div className="tabs" id="tabs">
-            {TABS.filter(([id]) => !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
+            {TABS.filter(([id]) => id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
               <button type="button" key={id} className={view === id ? "active" : ""} onClick={() => onView(id)}>
-                <span>{icon}</span>{label}
+                <span>{icon}</span>{id === "goals" ? props.goalLabel : label}
               </button>
             ))}
           </div>
@@ -530,7 +522,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   return !isChatGroup && group ?
                     <DeliveryPage key={"versions-" + group.id} {...pageProps} senderMemberId={props.versionMemberId} /> : null;
                 case "goals":
-                  return <GoalsPage {...pageProps} />;
+                  return props.goalPage;
                 case "marketing":
                   return <ContentPage {...pageProps} />;
                 case "scene":
@@ -597,16 +589,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     </button>
                   );
                 })}
-                <div className="rightCard">
-                  <div className="eyebrow" style={{ marginBottom: 10 }}>CURRENT GOAL <span>↗</span></div>
-                  <h4>{inspectorGoal?.objective || goalBar?.waveTitle || "尚未建立目标"}</h4>
-                  <p>{inspectorGoal ? "Agent 正在自主推进" : "创建 Goal 后，Leader Agent 会按预算推进。"}</p>
-                  <div className="progress"><i style={{ width: `${inspectorGoal?.budget.maxRounds ? Math.round(((inspectorGoal?.rounds.length ?? 0) / inspectorGoal.budget.maxRounds) * 100) : 0}%` }} /></div>
-                  <footer>
-                    <span>{inspectorGoal ? `${inspectorGoal.rounds.length} / ${inspectorGoal.budget.maxRounds} 轮` : "—"}</span>
-                    <button type="button" style={{ fontSize: 9, color: "var(--accent)", padding: 0 }} onClick={() => onView("goals")}>查看证据 →</button>
-                  </footer>
-                </div>
+                {props.goalStrip}
               </>
             )}
             {rightTab === "queue" && (
@@ -687,7 +670,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <p>导航示例；命令清单以现有 contrib 注册表为准。</p>
           <div className="buttonRow">
             {!isChatGroup && <button type="button" className="secondary" onClick={() => { onView("versions"); setCommandsOpen(false); }}>/ 交付</button>}
-            <button type="button" className="secondary" onClick={() => { onView("goals"); setCommandsOpen(false); }}>/ 目标</button>
+            {props.goalLabel && <button type="button" className="secondary" onClick={() => { onView("goals"); setCommandsOpen(false); }}>/ {props.goalLabel}</button>}
             <button type="button" className="secondary" onClick={() => { onView("agent-config"); setCommandsOpen(false); }}>/ Agent 环境</button>
           </div>
         </PreviewDialog>
@@ -740,7 +723,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div className="designList">
             <div><strong>01 · 群是稳定的协作空间</strong><small>项目、成员、版本和目标共用同一上下文。</small></div>
             <div><strong>02 · 看得见谁在做什么</strong><small>运行状态、角色与队列直接可见。</small></div>
-            <div><strong>03 · 人在关键节点拍板</strong><small>Goal 轮次、证据与预算并列。</small></div>
+            <div><strong>03 · 人在关键节点拍板</strong><small>管理员提交达成证据，由用户终验。</small></div>
             <div><strong>04 · 渐进迁移</strong><small>保留 React、语义 token、双端 API 与插件边界。</small></div>
           </div>
           <button type="button" className="primary" onClick={() => setShowGuide(false)}>知道了</button>

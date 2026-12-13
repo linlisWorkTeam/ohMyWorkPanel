@@ -1,526 +1,275 @@
-//! 真实调度适配：把一轮 goal 写成群消息、建 run、触发调度，再轮询状态。
-//!
-//! 触发调度的方式通过闭包注入（真实实现传 `schedule_group`，测试传空操作），
-//! 这样适配层本身可以在不启动任何 Agent 的情况下验证消息/run/状态映射。
+//! Each Goal advances through a single durable, nonblocking scheduler task.
+//! The enqueue transaction and the final review transaction share the same
+//! immutable round ticket. No polling or in-process reservation is required.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-use rusqlite::OptionalExtension;
-
-use crate::db::{create_task_run, get_group, id, now, open_db, AppResult};
-use crate::models::Message;
-
-use super::dispatch::{DispatchHandle, DispatchStatus, DispatchingRunner, GoalDispatcher};
-use super::driver::{parse_verdict_marker, GoalDriver, GoalJudge, RoundObservation};
-use super::{Goal, RoundVerdict};
-
-/// 默认轮询间隔与上限：500ms × 600 ≈ 5 分钟（真实 CLI 首轮常常更慢）。
-pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(500);
-pub const DEFAULT_MAX_POLLS: u32 = 600;
-
-/// 触发一次调度；真实实现通常是 `schedule_group`。
-pub type KickFn = Box<dyn Fn(&str) + Send + Sync>;
-
-pub struct SchedulerDispatcher {
-    db_path: PathBuf,
-    group_id: String,
-    /// 由哪个成员执行这一轮（通常是群里的主 Agent）。
-    driver_member_id: String,
-    /// 消息的发送者（通常是群主；调度器依赖成员存在性）。
-    sender_member_id: String,
-    kick: KickFn,
-}
-
-impl SchedulerDispatcher {
-    pub fn new(
-        db_path: PathBuf,
-        group_id: impl Into<String>,
-        driver_member_id: impl Into<String>,
-        sender_member_id: impl Into<String>,
-        kick: KickFn,
-    ) -> Self {
-        Self {
-            db_path,
-            group_id: group_id.into(),
-            driver_member_id: driver_member_id.into(),
-            sender_member_id: sender_member_id.into(),
-            kick,
-        }
-    }
-}
-
-impl GoalDispatcher for SchedulerDispatcher {
-    fn dispatch(&self, _goal: &Goal, prompt: &str) -> Result<DispatchHandle, String> {
-        let content = prompt.trim();
-        if content.is_empty() {
-            return Err("prompt 为空".into());
-        }
-        let conn = open_db(&self.db_path)?;
-        let group = get_group(&conn, &self.group_id)?;
-
-        let sender_active: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM members WHERE id=?1 AND group_id=?2 AND is_active=1",
-                rusqlite::params![self.sender_member_id, self.group_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        if sender_active != 1 {
-            return Err("发送者不属于该群或已被移除".into());
-        }
-
-        let message = Message {
-            id: id(),
-            group_id: self.group_id.clone(),
-            sender_member_id: self.sender_member_id.clone(),
-            parent_run_id: None,
-            content: content.to_string(),
-            status: "completed".into(),
-            created_at: now(),
-            has_thinking: false,
-            has_artifact: false,
-        };
-        conn.execute(
-            "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) \
-             VALUES(?1,?2,?3,NULL,?4,'completed',?5)",
-            rusqlite::params![
-                message.id,
-                message.group_id,
-                message.sender_member_id,
-                message.content,
-                message.created_at
-            ],
-        )
-        .map_err(|error| error.to_string())?;
-
-        let run_id = create_task_run(
-            &conn,
-            &group.id,
-            &message.id,
-            &self.driver_member_id,
-            None,
-            0,
-        )?;
-        drop(conn);
-
-        (self.kick)(&self.group_id);
-
-        Ok(DispatchHandle {
-            message_id: message.id,
-            run_ids: vec![run_id],
-        })
-    }
-
-    fn poll(&self, handle: &DispatchHandle) -> Result<DispatchStatus, String> {
-        let conn = open_db(&self.db_path)?;
-        // v0 一次只派发一个 run；多 run 聚合留到后续切片。
-        let Some(run_id) = handle.run_ids.first() else {
-            return Ok(DispatchStatus::Pending);
-        };
-        let row = conn
-            .query_row(
-                "SELECT status, output_message_id, error_message FROM task_runs WHERE id=?1",
-                [run_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|error| error.to_string())?;
-
-        let Some((status, output_message_id, error_message)) = row else {
-            return Err(format!("run 不存在：{run_id}"));
-        };
-        match status.as_str() {
-            "completed" => {
-                let output = match output_message_id {
-                    Some(message_id) => conn
-                        .query_row(
-                            "SELECT content FROM messages WHERE id=?1",
-                            [message_id],
-                            |row| row.get::<_, String>(0),
-                        )
-                        .optional()
-                        .map_err(|error| error.to_string())?
-                        .unwrap_or_default(),
-                    None => String::new(),
-                };
-                // 流式消息的内容是 channel parts JSON；证据账本只存最终文本。
-                let output = final_text_from_content(&output);
-                Ok(DispatchStatus::Completed {
-                    output,
-                    // 真实 token 计量后续接入；当前不虚报。
-                    tokens_used: 0,
-                })
-            }
-            "failed" => Ok(DispatchStatus::Failed {
-                error: error_message.unwrap_or_else(|| "未提供错误信息".into()),
-            }),
-            "canceled" => Ok(DispatchStatus::Canceled),
-            _ => Ok(DispatchStatus::Pending),
-        }
-    }
-}
-
-/// 把消息内容投影成最终文本：优先 final 频道，其次纯文本，最后原样返回。
-fn final_text_from_content(raw: &str) -> String {
-    if raw.trim().is_empty() {
-        return String::new();
-    }
-    let final_text = crate::message_content::extract_channel_text(raw, "final");
-    if !final_text.trim().is_empty() {
-        return final_text;
-    }
-    let plain = crate::message_content::parts_to_plain_text(raw);
-    if plain.trim().is_empty() {
-        raw.to_string()
-    } else {
-        plain
-    }
-}
-
-/// MVP 的确定性判定：先按关键词，后续替换为 Agent 判定。
-///
-/// 关键词只覆盖「明确完成 / 明确失败 / 空输出」三类，其余按有进展处理。
-pub struct HeuristicJudge;
-
-impl GoalJudge for HeuristicJudge {
-    fn judge(&self, _goal: &Goal, observation: &RoundObservation) -> RoundVerdict {
-        let text = observation.summary.trim();
-        if text.is_empty() {
-            return RoundVerdict::NoProgress;
-        }
-        // 显式标记优先：Agent 被要求在最后一行给出判决。
-        if let Some(verdict) = parse_verdict_marker(text) {
-            return verdict;
-        }
-        let lower = text.to_lowercase();
-        let done = text.contains("目标达成")
-            || text.contains("已全部完成")
-            || text.contains("全部完成")
-            || lower.contains("goal met");
-        if done {
-            return RoundVerdict::GoalMet;
-        }
-        if text.contains("执行失败") || lower.contains("error:") || lower.contains("failed") {
-            return RoundVerdict::Failed;
-        }
-        RoundVerdict::Progress
-    }
-}
-
-/// 跑一轮：派发消息 → 轮询 run → 判定 → 落库。
-pub fn tick(
-    db_path: &Path,
-    goal_id: &str,
-    dispatcher: SchedulerDispatcher,
-    max_polls: u32,
-) -> AppResult<super::runtime::TickReport> {
-    let runner = DispatchingRunner::new(dispatcher, max_polls, DEFAULT_POLL_INTERVAL);
-    let driver = GoalDriver::new(&runner, &HeuristicJudge, 1);
-    super::runtime::tick(db_path, goal_id, &driver)
-}
-
+use super::{autopilot::AutopilotPolicy, driver, service, store, Goal, GoalStatus};
+use crate::db::{self, AppResult};
+use crate::event_sender::EventSender;
+use crate::models::TaskRun;
+use crate::scheduler::SchedulerState;
+use rusqlite::{params, Connection};
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::init_db;
-    use crate::goals::{service, GoalBudget, GoalStatus, StopReason};
-    use std::sync::{Arc, Mutex};
-    use tempfile::NamedTempFile;
+pub(crate) mod round_tests;
+mod ticket;
 
-    fn db() -> NamedTempFile {
-        let file = NamedTempFile::new().unwrap();
-        init_db(file.path()).unwrap();
-        let conn = open_db(file.path()).unwrap();
-        conn.execute(
-            "INSERT INTO groups (id, name, workspace_path, owner_member_id, created_at)
-             VALUES ('g', '群', '/tmp', 'm-owner', 1)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO members (id, group_id, kind, display_name, avatar_color, role_description, is_active, created_at)
-             VALUES ('m-owner', 'g', 'user', 'Owner', 'c', '', 1, 1)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO members (id, group_id, kind, display_name, avatar_color, role_description, is_active, created_at)
-             VALUES ('m-agent', 'g', 'agent', 'Agent', 'c', '', 1, 1)",
-            [],
-        )
-        .unwrap();
-        file
-    }
+fn message(goal: &Goal) -> String {
+    format!("目标第 {} 轮\n{}", goal.rounds.len() + 1, goal.objective)
+}
 
-    fn dispatcher(file: &NamedTempFile, kicked: Arc<Mutex<Vec<String>>>) -> SchedulerDispatcher {
-        SchedulerDispatcher::new(
-            file.path().to_path_buf(),
-            "g",
-            "m-agent",
-            "m-owner",
-            Box::new(move |group_id| {
-                kicked.lock().unwrap().push(group_id.to_string());
-            }),
-        )
-    }
+fn key(goal_id: &str) -> String {
+    format!("goal.inflight.{goal_id}")
+}
 
-    fn goal() -> Goal {
-        Goal::new("goal-1", "g", "把首页画出来", Default::default(), 0)
-    }
+pub(crate) fn in_flight(c: &Connection, goal_id: &str) -> AppResult<Option<String>> {
+    db::get_setting_str(c, &key(goal_id))
+}
 
-    #[test]
-    fn dispatch_writes_message_and_run_then_kicks() {
-        let file = db();
-        let kicked = Arc::new(Mutex::new(Vec::new()));
-        let dispatcher = dispatcher(&file, Arc::clone(&kicked));
-
-        let handle = dispatcher.dispatch(&goal(), "[GOAL] demo").unwrap();
-
-        assert_eq!(handle.run_ids.len(), 1);
-        assert_eq!(*kicked.lock().unwrap(), vec!["g"]);
-        let conn = open_db(file.path()).unwrap();
-        let content: String = conn
-            .query_row(
-                "SELECT content FROM messages WHERE id=?1",
-                [&handle.message_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(content, "[GOAL] demo");
-        let status: String = conn
-            .query_row(
-                "SELECT status FROM task_runs WHERE id=?1",
-                [&handle.run_ids[0]],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(status, "queued");
-    }
-
-    #[test]
-    fn pending_until_the_run_completes() {
-        let file = db();
-        let dispatcher = dispatcher(&file, Arc::new(Mutex::new(Vec::new())));
-        let handle = dispatcher.dispatch(&goal(), "prompt").unwrap();
-
-        assert_eq!(dispatcher.poll(&handle).unwrap(), DispatchStatus::Pending);
-
-        let conn = open_db(file.path()).unwrap();
-        conn.execute(
-            "INSERT INTO messages (id, group_id, sender_member_id, content, status, created_at) \
-             VALUES ('m-out', 'g', 'm-agent', '三栏布局完成', 'completed', 2)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE task_runs SET status='completed', output_message_id='m-out' WHERE id=?1",
-            [&handle.run_ids[0]],
-        )
-        .unwrap();
-
-        assert_eq!(
-            dispatcher.poll(&handle).unwrap(),
-            DispatchStatus::Completed {
-                output: "三栏布局完成".into(),
-                tokens_used: 0
+/// Signal only attempts which were retired by a committed transaction.
+/// A resume may already have scheduled a different attempt in the same group.
+pub(crate) fn refresh(state: &SchedulerState, goal: &Goal) {
+    if goal.status != GoalStatus::Active {
+        let tokens = state
+            .cancellations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Ok(c) = db::open_db(&state.db_path) {
+            for (id, token) in tokens {
+                let retired=c.query_row("SELECT EXISTS(SELECT 1 FROM task_runs t WHERE t.id=?1
+                    AND t.group_id=?2 AND t.status='cancelled'
+                    AND EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind='goal_retired'))",
+                    params![id,goal.group_id],|r|r.get::<_,bool>(0)).unwrap_or(false);
+                if retired {
+                    token.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
             }
-        );
+        }
     }
+    crate::groups::queue_access::refresh(state.clone(), goal.group_id.clone());
+}
 
-    #[test]
-    fn completed_output_prefers_final_channel_text() {
-        let file = db();
-        let dispatcher = dispatcher(&file, Arc::new(Mutex::new(Vec::new())));
-        let handle = dispatcher.dispatch(&goal(), "prompt").unwrap();
-        let conn = open_db(file.path()).unwrap();
-        let content = r#"{"v":1,"parts":[{"channel":"thinking","text":"先想想"},{"channel":"final","text":"最终结论"}]}"#;
-        conn.execute(
-            "INSERT INTO messages (id, group_id, sender_member_id, content, status, created_at) \
-             VALUES ('m-out', 'g', 'm-agent', ?1, 'completed', 2)",
-            [content],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE task_runs SET status='completed', output_message_id='m-out' WHERE id=?1",
-            [&handle.run_ids[0]],
-        )
-        .unwrap();
+pub(crate) fn advance(state: &SchedulerState, id: &str, user: Option<&str>) -> AppResult<Goal> {
+    enqueue(state, id, user, false)?.ok_or_else(|| "目标状态已变化，请刷新。".into())
+}
 
-        assert_eq!(
-            dispatcher.poll(&handle).unwrap(),
-            DispatchStatus::Completed {
-                output: "最终结论".into(),
-                tokens_used: 0
+pub(super) fn automatic(state: &SchedulerState, id: &str) -> AppResult<()> {
+    enqueue(state, id, None, true).map(|_| ())
+}
+
+fn enqueue(
+    state: &SchedulerState,
+    id: &str,
+    user: Option<&str>,
+    automatic: bool,
+) -> AppResult<Option<Goal>> {
+    let web = matches!(&state.event_sender, EventSender::Web(_));
+    let queued = store::write(&state.db_path, |c| {
+        let goal = service::snapshot(c, id)?;
+        if automatic {
+            if !goal.auto_advance
+                || goal.status != GoalStatus::Active
+                || goal.in_flight_run_id.is_some()
+                || goal.web_user.is_some() != web
+                || goal.rounds.last().is_some_and(|r| {
+                    db::now().saturating_sub(r.finished_at) < AutopilotPolicy::default().cooldown_ms
+                })
+            {
+                return Ok(None);
             }
-        );
-    }
-
-    #[test]
-    fn plain_output_is_passed_through() {
-        assert_eq!(final_text_from_content("普通文本"), "普通文本");
-        assert_eq!(final_text_from_content(""), "");
-    }
-
-    #[test]
-    fn failed_run_maps_to_failed_status() {
-        let file = db();
-        let dispatcher = dispatcher(&file, Arc::new(Mutex::new(Vec::new())));
-        let handle = dispatcher.dispatch(&goal(), "prompt").unwrap();
-        let conn = open_db(file.path()).unwrap();
-        conn.execute(
-            "UPDATE task_runs SET status='failed', error_message='boom' WHERE id=?1",
-            [&handle.run_ids[0]],
-        )
-        .unwrap();
-
-        assert_eq!(
-            dispatcher.poll(&handle).unwrap(),
-            DispatchStatus::Failed {
-                error: "boom".into()
+        } else {
+            if web != user.is_some()
+                || !service::can_manage_conn(c, user.unwrap_or("seed-user-root"), &goal.group_id)?
+            {
+                return Err("仅群主或平台管理员可推进目标。".into());
             }
-        );
-    }
-
-    #[test]
-    fn unknown_run_is_an_error() {
-        let file = db();
-        let dispatcher = dispatcher(&file, Arc::new(Mutex::new(Vec::new())));
-        let handle = DispatchHandle {
-            message_id: "x".into(),
-            run_ids: vec!["missing".into()],
-        };
-
-        assert!(dispatcher.poll(&handle).is_err());
-    }
-
-    #[test]
-    fn sender_must_belong_to_the_group() {
-        let file = db();
-        let bad = SchedulerDispatcher::new(
-            file.path().to_path_buf(),
-            "g",
-            "m-agent",
-            "m-stranger",
-            Box::new(|_| {}),
-        );
-
-        let error = bad.dispatch(&goal(), "prompt").err().unwrap();
-
-        assert!(error.contains("发送者不属于该群"));
-    }
-
-    #[test]
-    fn heuristic_judge_maps_keywords() {
-        let judge = HeuristicJudge;
-        let done = RoundObservation {
-            summary: "全部完成".into(),
-            tokens_used: 1,
-        };
-        let failed = RoundObservation {
-            summary: "执行失败：timeout".into(),
-            tokens_used: 1,
-        };
-        let empty = RoundObservation {
-            summary: "  ".into(),
-            tokens_used: 0,
-        };
-        let progress = RoundObservation {
-            summary: "完成了一半".into(),
-            tokens_used: 1,
-        };
-        let goal = goal();
-        assert_eq!(judge.judge(&goal, &done), RoundVerdict::GoalMet);
-        assert_eq!(judge.judge(&goal, &failed), RoundVerdict::Failed);
-        assert_eq!(judge.judge(&goal, &empty), RoundVerdict::NoProgress);
-        assert_eq!(judge.judge(&goal, &progress), RoundVerdict::Progress);
-    }
-
-    #[test]
-    fn end_to_end_tick_completes_the_goal() {
-        let file = db();
-        let goal = service::create_goal(
-            file.path(),
-            "g",
-            "把首页画出来",
-            GoalBudget::default(),
-            false,
-        )
-        .unwrap();
-        service::start_goal(file.path(), &goal.id).unwrap();
-
-        let path = file.path().to_path_buf();
-        let dispatcher = SchedulerDispatcher::new(
-            path.clone(),
-            "g",
-            "m-agent",
-            "m-owner",
-            Box::new(move |_group_id| {
-                // 模拟调度器跑完：把最新 queued run 标成 completed 并挂上输出消息。
-                let conn = open_db(&path).unwrap();
-                let run_id: String = conn
-                    .query_row(
-                        "SELECT id FROM task_runs WHERE status='queued' ORDER BY created_at DESC LIMIT 1",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .unwrap();
-                conn.execute(
-                    "INSERT INTO messages (id, group_id, sender_member_id, content, status, created_at) \
-                     VALUES ('m-out', 'g', 'm-agent', '全部完成', 'completed', 2)",
-                    [],
+            if goal.status != GoalStatus::Active || goal.in_flight_run_id.is_some() {
+                return Err("目标尚未启动或已有一轮正在处理。".into());
+            }
+            if goal.web_user.as_deref() != user {
+                return Err("请由目标启动者推进，或先暂停再由本人恢复。".into());
+            }
+        }
+        match service::validate_run(c, &goal) {
+            Err(reason) => service::pause_invalid(c, &goal, &reason)?,
+            Ok(actor) => {
+                let root = db::id();
+                let content = message(&goal);
+                c.execute(
+                    "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+                  VALUES(?1,?2,?3,?4,'completed',?5)",
+                    params![
+                        root,
+                        goal.group_id,
+                        actor.sender_member_id,
+                        content,
+                        db::now()
+                    ],
                 )
-                .unwrap();
-                conn.execute(
-                    "UPDATE task_runs SET status='completed', output_message_id='m-out' WHERE id=?1",
-                    [&run_id],
-                )
-                .unwrap();
-            }),
-        );
-
-        let report = tick(file.path(), &goal.id, dispatcher, 3).unwrap();
-
-        assert_eq!(report.goal.status, GoalStatus::Completed);
-        assert_eq!(report.step.summary, "全部完成");
-        let loaded = service::get_goal(file.path(), &goal.id).unwrap().unwrap();
-        assert_eq!(loaded.stop_reason, Some(StopReason::GoalMet));
-        assert_eq!(loaded.rounds.len(), 1);
+                .map_err(|e| e.to_string())?;
+                let run = db::create_task_run(
+                    c,
+                    &goal.group_id,
+                    &root,
+                    &actor.driver_member_id,
+                    None,
+                    0,
+                )?;
+                if let Some(version) = &goal.version_id {
+                    crate::groups::version_binding::bind(c, &run, version)?;
+                }
+                ticket::record(c, &goal, actor, &root, &run)?;
+                db::set_setting_str(c, &key(id), &run)?;
+            }
+        }
+        service::snapshot(c, id).map(Some)
+    })?;
+    if let Some(goal) = &queued {
+        refresh(state, goal);
+        if goal.status != GoalStatus::Active {
+            return Err(goal
+                .pause_reason
+                .clone()
+                .unwrap_or_else(|| "无法推进，目标已暂停。".into()));
+        }
     }
+    Ok(queued)
+}
 
-    #[test]
-    fn judge_prefers_explicit_marker_over_keywords() {
-        let judge = HeuristicJudge;
-        let goal = goal();
+fn clear(c: &Connection, goal: &str, id: &str) -> AppResult<()> {
+    c.execute(
+        "DELETE FROM app_settings WHERE key=?1 AND value=?2",
+        params![key(goal), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
 
-        let observation = RoundObservation {
-            summary: "全部完成，但其实还要继续 [GOAL:PROGRESS]".into(),
-            tokens_used: 10,
-        };
-        assert_eq!(judge.judge(&goal, &observation), RoundVerdict::Progress);
-
-        let observation = RoundObservation {
-            summary: "什么都没做 [GOAL:MET]".into(),
-            tokens_used: 10,
-        };
-        assert_eq!(judge.judge(&goal, &observation), RoundVerdict::GoalMet);
+/// Called inside the lifecycle transition, including cold startup.
+pub(crate) fn retire(c: &Connection, goal_id: &str) -> AppResult<()> {
+    let Some(id) = in_flight(c, goal_id)? else {
+        return Ok(());
+    };
+    if ticket::read(c, &id)?.is_some_and(|t| t.goal == goal_id && t.run == id) {
+        retire_attempt(c, &id)?;
     }
+    clear(c, goal_id, &id)
+}
 
-    #[test]
-    fn judge_falls_back_to_keywords_without_marker() {
-        let judge = HeuristicJudge;
-        let goal = goal();
-
-        let observation = RoundObservation {
-            summary: "全部完成".into(),
-            tokens_used: 10,
-        };
-        assert_eq!(judge.judge(&goal, &observation), RoundVerdict::GoalMet);
+fn retire_attempt(c: &Connection, run: &str) -> AppResult<()> {
+    let mut stmt=c.prepare("UPDATE task_runs SET status='cancelled',phase='cancelled',completed_at=?2,
+          phase_updated_at=?2,review_status=CASE WHEN review_status='pending' THEN 'rejected' ELSE review_status END
+        WHERE status IN ('running','queued','awaiting_review') AND (id=?1 OR
+            (parent_run_id=?1 AND group_id=(SELECT group_id FROM task_runs WHERE id=?1)
+             AND EXISTS(SELECT 1 FROM run_events WHERE run_id=task_runs.id AND kind='review_request')))
+        RETURNING id").map_err(|e|e.to_string())?;
+    let retired = stmt
+        .query_map(params![run, db::now()], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    for id in retired {
+        c.execute(
+            "UPDATE messages SET status='cancelled' WHERE parent_run_id=?1 AND status='streaming'",
+            [&id],
+        )
+        .map_err(|e| e.to_string())?;
+        crate::groups::review_context::release(c, &id)?;
+        db::insert_run_event(c, &id, "goal_retired", "{}")?;
     }
+    Ok(())
+}
+
+pub(crate) fn marked(c: &Connection, id: &str) -> AppResult<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind='goal_round')",
+        [id],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn related(c: &Connection, id: &str) -> AppResult<bool> {
+    Ok(ticket::read(c, id)?.is_some())
+}
+
+pub(crate) fn environment(c: &Connection, id: &str) -> AppResult<Option<bool>> {
+    Ok(ticket::read(c, id)?.and_then(|t| t.environment()))
+}
+
+pub(crate) fn ready(c: &Connection, id: &str) -> AppResult<bool> {
+    let Some(ticket) = ticket::read(c, id)? else {
+        return Ok(true);
+    };
+    if ticket.validate(c).is_ok() {
+        return Ok(true);
+    }
+    ticket.pause(c, "目标、权限、版本或管理员已变化，请确认后继续。")?;
+    retire_attempt(c, &ticket.run)?;
+    Ok(false)
+}
+
+/// Repeat validation when constructing the isolated prompt, after claim.
+pub(crate) fn prompt(c: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
+    let Some(ticket) = ticket::read(c, &run.id)? else {
+        return Ok(None);
+    };
+    let goal = ticket.validate(c)?;
+    Ok((ticket.run == run.id).then(|| driver::build_round_prompt(&goal)))
+}
+
+pub(crate) fn fail(c: &Connection, id: &str, reason: &str) -> AppResult<bool> {
+    let Some(ticket) = ticket::read(c, id)? else {
+        return Ok(false);
+    };
+    if ticket.run == id {
+        ticket.pause(c, reason)?;
+    } else {
+        // Retiring a superseded review after a manual decision must not
+        // override the already recorded verdict.
+        c.execute(
+            "UPDATE task_runs SET reviewer_member_id=NULL,error_message='审查未完成，请人工处理。'
+         WHERE id=?1 AND status='awaiting_review' AND review_status='pending'",
+            [&ticket.run],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
+pub(crate) fn publish(c: &Connection, run: &TaskRun, text: &str) -> AppResult<bool> {
+    let Some(ticket) = ticket::read(c, &run.id)? else {
+        return Ok(false);
+    };
+    if ticket.run != run.id {
+        return Ok(true);
+    }
+    let Ok(goal) = ticket.validate(c) else {
+        ticket.pause(c, "目标、权限、版本或管理员已变化，未采用本轮结果。")?;
+        return Ok(true);
+    };
+    if run.status != "completed"
+        || run
+            .review_status
+            .as_deref()
+            .is_some_and(|s| s != "approved")
+    {
+        return Err("目标尚未完成审查。".into());
+    }
+    let decision = driver::judge_final(text);
+    let tokens = crate::groups::delivery::get(c, &run.id)?
+        .adapter
+        .tokens
+        .unwrap_or_default();
+    let summary: String = text.trim().chars().take(2000).collect();
+    service::finish_round(
+        c,
+        &goal,
+        decision.verdict,
+        &summary,
+        tokens,
+        decision.evidence,
+        decision.reason,
+    )?;
+    clear(c, &goal.id, &run.id)?;
+    Ok(true)
 }

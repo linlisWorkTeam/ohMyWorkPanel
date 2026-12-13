@@ -42,7 +42,7 @@ where
 {
     let mut report = AutopilotReport::default();
     for goal in store::list_active_goals(db_path)? {
-        if !goal.auto_advance {
+        if !goal.auto_advance || goal.in_flight_run_id.is_some() {
             continue;
         }
         if let Some(last) = goal.rounds.last() {
@@ -70,20 +70,22 @@ mod tests {
     fn db() -> NamedTempFile {
         let file = NamedTempFile::new().unwrap();
         init_db(file.path()).unwrap();
-        let conn = open_db(file.path()).unwrap();
-        conn.execute(
-            "INSERT INTO groups (id, name, workspace_path, owner_member_id, created_at)
-             VALUES ('g', '群', '/tmp', 'm-owner', 1)",
-            [],
-        )
-        .unwrap();
         file
     }
 
     fn active_goal(file: &NamedTempFile, auto: bool) -> Goal {
+        let group = crate::db::id();
+        open_db(file.path())
+            .unwrap()
+            .execute(
+                "INSERT INTO groups (id,name,workspace_path,owner_member_id,created_at)
+             VALUES (?1,'群','/tmp','m-owner',1)",
+                [&group],
+            )
+            .unwrap();
         let goal = service::create_goal(
             file.path(),
-            "g",
+            &group,
             "把首页画出来",
             GoalBudget::default(),
             false,

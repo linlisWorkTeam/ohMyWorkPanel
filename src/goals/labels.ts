@@ -6,7 +6,8 @@ export const GOAL_STATUS_LABEL: Record<GoalStatus, string> = {
   draft: "草稿",
   active: "运行中",
   paused: "已暂停",
-  awaiting_approval: "待批准",
+  awaiting_approval: "待逐轮批准",
+  awaiting_acceptance: "待终验",
   completed: "已完成",
   aborted: "已停止",
 };
@@ -22,7 +23,7 @@ export const GOAL_STOP_LABEL: Record<GoalStopReason, string> = {
 };
 
 export const VERDICT_LABEL: Record<GoalRoundVerdict, string> = {
-  goal_met: "达成",
+  goal_met: "提交达成证据",
   progress: "进展",
   no_progress: "无进展",
   failed: "失败",

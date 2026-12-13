@@ -7,33 +7,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::db::{now, AppResult};
-use crate::scheduler::{schedule_group, SchedulerState};
+use crate::scheduler::SchedulerState;
 
 use super::autopilot::{run_once, AutopilotPolicy};
-use super::scheduler_adapter::{tick, SchedulerDispatcher, DEFAULT_MAX_POLLS};
-use super::service;
-use super::GoalStatus;
-
-/// 推进单个目标一轮。
+/// Queue only. Completion and review settle the round in their own transaction.
 pub fn advance_once(db_path: &Path, goal_id: &str, sched: &SchedulerState) -> AppResult<()> {
-    let goal =
-        service::get_goal(db_path, goal_id)?.ok_or_else(|| format!("goal 不存在：{goal_id}"))?;
-    if goal.status != GoalStatus::Active {
-        return Ok(());
+    if db_path != sched.db_path {
+        return Err("目标数据库与调度环境不匹配。".into());
     }
-    let actor = service::pick_goal_actor(db_path, &goal.group_id)?;
-    let kick_sched = sched.clone();
-    let dispatcher = SchedulerDispatcher::new(
-        db_path.to_path_buf(),
-        goal.group_id.clone(),
-        actor.driver_member_id,
-        actor.sender_member_id,
-        Box::new(move |group_id| {
-            schedule_group(kick_sched.clone(), group_id.to_string());
-        }),
-    );
-    tick(db_path, goal_id, dispatcher, DEFAULT_MAX_POLLS)?;
-    Ok(())
+    super::scheduler_adapter::automatic(sched, goal_id)
 }
 
 /// 扫描一轮并把每个目标的推进放到阻塞线程池里跑。

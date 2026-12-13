@@ -49,7 +49,7 @@ export function runRoute(state: GroupState, run: TaskRun, viewerId: string | nul
   if (state.group.id !== run.groupId || !state.runs.some(r => r.id === run.id && r.status === run.status)) return null;
   // A paused conflict has its own decisions. Even queued or failed projections cannot bypass them.
   if (run.phase === "rule_conflict" || state.queue?.pending.some(q => q.runId === run.id && q.conflictKeywords?.length)) return null;
-  if (state.isolatedCollaborationRunIds?.includes(run.id) &&
+  if ((state.isolatedCollaborationRunIds?.includes(run.id) || state.queue?.goalRunIds?.includes(run.id)) &&
       !["queued", "running", "awaiting_review"].includes(run.status)) return null;
   const review = state.reworks?.[run.id];
   if (review) {

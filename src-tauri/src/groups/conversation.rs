@@ -21,7 +21,9 @@ pub(super) fn quote_id(text: &str) -> Option<&str> {
 }
 
 pub(crate) fn workflow_step(conn: &Connection, id: &str) -> AppResult<bool> {
-    Ok(crate::workflow::wave::marked(conn, id)? || crate::workflow::precheck::marked(conn, id)?)
+    Ok(crate::goals::scheduler_adapter::marked(conn, id)?
+        || crate::workflow::wave::marked(conn, id)?
+        || crate::workflow::precheck::marked(conn, id)?)
 }
 
 // Review and rework decisions read an explicitly authorized parent
@@ -38,6 +40,9 @@ pub(crate) fn workflow_context(conn: &Connection, run: &TaskRun) -> AppResult<bo
 
 /// The marker is a request to look up a message, never a trusted copy of its content.
 pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
+    if let Some(prompt) = crate::goals::scheduler_adapter::prompt(conn, run)? {
+        return Ok(prompt);
+    }
     if workflow_step(conn, &run.id)? {
         // Wave steps share the original kickoff message, but not each
         // other's assignment. Honor the current edit without expanding quotes.
@@ -102,7 +107,7 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
                  WHERE m.group_id=?1 AND m.id=?2 AND m.status='completed'
                    AND s.kind IN ('agent','chatbot') AND s.roster_hidden=0
                    AND NOT EXISTS(SELECT 1 FROM run_events e WHERE e.run_id=m.parent_run_id
-                     AND e.kind IN ('collab_sent','collab_result','collab_request'))
+                     AND e.kind IN ('collab_sent','collab_result','collab_request','goal_round'))
                    AND m.rowid < (SELECT rowid FROM messages WHERE group_id=?1 AND id=?3)",
                     params![run.group_id, quoted, run.root_message_id],
                     |r| r.get(0),
@@ -166,7 +171,7 @@ pub(crate) fn user_history(
          FROM messages m JOIN members s ON s.id=m.sender_member_id AND s.group_id=m.group_id
          WHERE m.group_id=?1 AND s.kind='user' AND m.status='completed' AND m.parent_run_id IS NULL
            AND NOT EXISTS(SELECT 1 FROM task_runs t JOIN run_events e ON e.run_id=t.id
-              WHERE t.root_message_id=m.id AND t.group_id=m.group_id AND e.kind='collab_request')
+              WHERE t.root_message_id=m.id AND t.group_id=m.group_id AND e.kind IN ('collab_request','goal_round'))
            AND m.rowid <= (SELECT rowid FROM messages WHERE group_id=?1 AND id=?2)
            AND m.rowid > COALESCE((SELECT rowid FROM messages WHERE group_id=?1 AND id=?3),0)
            AND NOT EXISTS (SELECT 1 FROM task_runs t JOIN run_events e
@@ -323,6 +328,9 @@ pub(crate) fn instructions(
     run: &TaskRun,
     members: &[crate::models::Member],
 ) -> AppResult<String> {
+    if crate::goals::scheduler_adapter::related(conn, &run.id)? {
+        return Ok(String::new());
+    }
     let kind:Option<String> = conn.query_row(
         "SELECT kind FROM run_events WHERE run_id=?1 AND kind IN ('user_dispatch','delegated') LIMIT 1",
         [&run.id], |r| r.get(0),

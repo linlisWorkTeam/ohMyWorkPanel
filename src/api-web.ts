@@ -10,7 +10,7 @@ import type {
   Experience, SaveExperienceInput, LogEntry, LogLevel, LogQueryFilter,
   DirListing, Group, ReleaseStatus, OpsJobState, ExtensionStatus, A2aDispatchResult,
   InvitePreview,
-  Goal, CreateGoalInput,
+  Goal, CreateGoalInput, GoalAcceptanceInput,
 } from "./types";
 import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
 
@@ -646,6 +646,10 @@ export const api = {
     apiFetch<Goal>(`/api/goals/${encodeURIComponent(goalId)}/pause`, { method: "POST" }),
   approveGoal: (goalId: string) =>
     apiFetch<Goal>(`/api/goals/${encodeURIComponent(goalId)}/approve`, { method: "POST" }),
+  decideGoalAcceptance: (input: GoalAcceptanceInput) =>
+    apiFetch<Goal>(`/api/goals/${encodeURIComponent(input.goalId)}/acceptance`, {
+      method: "POST", body: JSON.stringify(input),
+    }),
   abortGoal: (goalId: string) =>
     apiFetch<Goal>(`/api/goals/${encodeURIComponent(goalId)}/abort`, { method: "POST" }),
   advanceGoal: (goalId: string) =>

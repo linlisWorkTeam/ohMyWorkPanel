@@ -68,6 +68,8 @@ async fn main() {
                 .map(|password| password.trim_end_matches(['\r', '\n'])),
         )
         .expect("init database");
+        ohmyworkpanel_lib::goals::service::recover_on_startup(&db_path)
+            .expect("recover active goals");
         let conn = db::open_db(&db_path).expect("open database for Web signing key");
         ohmyworkpanel_lib::auth::initialize_web_signing_key(&conn)
             .expect("initialize Web signing key");

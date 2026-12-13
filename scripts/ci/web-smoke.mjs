@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { checkGoals } from "./goal-lifecycle.mjs";
 import { checkCollaboration } from "./group-collaboration.mjs";
 
 const { fetch, AbortSignal } = globalThis;
@@ -904,7 +905,7 @@ try {
   const reviewer = await checkRework(afterRestart, executor);
   await checkProjectVersions(executor);
   await checkClarification(executor, reviewer);
-  await checkCollaboration({
+  const rig = {
     api, login, stop, tmp, requests, waitForQueue,
     restart: async () => {
       origin = await start(false);
@@ -920,7 +921,9 @@ try {
       blocked = null;
       return reply;
     },
-  });
+  };
+  await checkCollaboration(rig);
+  await checkGoals(rig);
   console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {

@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
-use rusqlite::{params, OptionalExtension};
+use crate::db;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use crate::db::{open_db, AppResult};
 
@@ -17,6 +19,7 @@ fn status_to_str(status: GoalStatus) -> &'static str {
         GoalStatus::Active => "active",
         GoalStatus::Paused => "paused",
         GoalStatus::AwaitingApproval => "awaiting_approval",
+        GoalStatus::AwaitingAcceptance => "awaiting_acceptance",
         GoalStatus::Completed => "completed",
         GoalStatus::Aborted => "aborted",
     }
@@ -28,6 +31,7 @@ fn status_from_str(value: &str) -> AppResult<GoalStatus> {
         "active" => GoalStatus::Active,
         "paused" => GoalStatus::Paused,
         "awaiting_approval" => GoalStatus::AwaitingApproval,
+        "awaiting_acceptance" => GoalStatus::AwaitingAcceptance,
         "completed" => GoalStatus::Completed,
         "aborted" => GoalStatus::Aborted,
         other => return Err(format!("未知 goal 状态：{other}")),
@@ -79,8 +83,12 @@ fn stop_reason_from_str(value: &str) -> AppResult<StopReason> {
 }
 
 /// 新建目标（不写轮次）。
+#[cfg(test)]
 pub fn create_goal(db_path: &Path, goal: &Goal) -> AppResult<()> {
-    let conn = open_db(db_path)?;
+    write(db_path, |c| create_conn(c, goal))
+}
+
+pub(crate) fn create_conn(conn: &Connection, goal: &Goal) -> AppResult<()> {
     let budget = serde_json::to_string(&goal.budget).map_err(|error| error.to_string())?;
     conn.execute(
         r#"INSERT INTO goals
@@ -101,16 +109,16 @@ pub fn create_goal(db_path: &Path, goal: &Goal) -> AppResult<()> {
         ],
     )
     .map_err(|error| error.to_string())?;
-    Ok(())
+    save_state(conn, goal)
 }
 
 /// 更新目标的可变字段（状态、启动时间、停止原因、审批开关、预算）。
-pub fn save_goal(db_path: &Path, goal: &Goal) -> AppResult<()> {
-    let conn = open_db(db_path)?;
-    save_goal_conn(&conn, goal)
+#[cfg(test)]
+fn save_goal(db_path: &Path, goal: &Goal) -> AppResult<()> {
+    write(db_path, |c| save_goal_conn(c, goal))
 }
 
-fn save_goal_conn(conn: &rusqlite::Connection, goal: &Goal) -> AppResult<()> {
+pub(crate) fn save_goal_conn(conn: &rusqlite::Connection, goal: &Goal) -> AppResult<()> {
     let budget = serde_json::to_string(&goal.budget).map_err(|error| error.to_string())?;
     let changed = conn
         .execute(
@@ -118,7 +126,7 @@ fn save_goal_conn(conn: &rusqlite::Connection, goal: &Goal) -> AppResult<()> {
                  objective = ?2, status = ?3, budget_json = ?4,
                  require_approval_each_round = ?5, started_at = ?6, stop_reason = ?7,
                  auto_advance = ?8
-               WHERE id = ?1"#,
+               WHERE id = ?1 AND group_id=?9"#,
             params![
                 goal.id,
                 goal.objective,
@@ -128,48 +136,58 @@ fn save_goal_conn(conn: &rusqlite::Connection, goal: &Goal) -> AppResult<()> {
                 goal.started_at,
                 goal.stop_reason.map(stop_reason_to_str),
                 goal.auto_advance as i64,
+                goal.group_id,
             ],
         )
         .map_err(|error| error.to_string())?;
     if changed == 0 {
         return Err(format!("goal 不存在：{}", goal.id));
     }
-    Ok(())
+    save_state(conn, goal)
 }
 
-/// 在同一事务里读取、修改并保存目标；不存在或闭包报错都会回滚。
-pub fn update_goal<F>(db_path: &Path, goal_id: &str, apply: F) -> AppResult<Goal>
-where
-    F: FnOnce(&mut Goal) -> AppResult<()>,
-{
-    let mut conn = open_db(db_path)?;
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
-    let mut goal =
-        load_goal_conn(&tx, goal_id)?.ok_or_else(|| format!("goal 不存在：{goal_id}"))?;
-    apply(&mut goal)?;
-    save_goal_conn(&tx, &goal)?;
-    for round in &goal.rounds {
-        append_round_conn(&tx, &goal.id, round)?;
-    }
-    tx.commit().map_err(|error| error.to_string())?;
-    Ok(goal)
+/// Acquire the writer before checking permissions or the group slot.
+pub(super) fn write<T>(path: &Path, f: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
+    let mut c = open_db(path)?;
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let result = f(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
 }
 
-/// 把已在内存中修改过的目标整体写回：状态与全部轮次在同一事务内完成。
-///
-/// 与 [`update_goal`] 的区别：不做读取，也不在事务里执行副作用（runner 可能写库）。
-pub fn persist_goal(db_path: &Path, goal: &Goal) -> AppResult<()> {
-    let mut conn = open_db(db_path)?;
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
-    save_goal_conn(&tx, goal)?;
-    for round in &goal.rounds {
-        append_round_conn(&tx, &goal.id, round)?;
-    }
-    tx.commit().map_err(|error| error.to_string())?;
-    Ok(())
+/// Compatibility path for the injected synchronous driver only.
+pub fn persist_goal(path: &Path, g: &Goal) -> AppResult<()> {
+    write(path, |c| {
+        let mut current = super::service::snapshot(c, &g.id)?;
+        if current.generation != g.generation
+            || current.status != GoalStatus::Active
+            || g.rounds.len() != current.rounds.len() + 1
+            || !g.rounds.starts_with(&current.rounds)
+            || current.version_id != g.version_id
+            || current.group_id != g.group_id
+            || current.in_flight_run_id.is_some()
+        {
+            return Err("目标轮次已变化，请刷新。".into());
+        }
+        super::service::require_project(c, &current)?;
+        current.rounds = g.rounds.clone();
+        current.status = g.status;
+        current.acceptance = g.acceptance.clone();
+        current.stop_reason = g.stop_reason;
+        current.pause_reason = g.pause_reason.clone();
+        save_round(c, &current)
+    })
 }
 
-/// 追加（或覆盖）一轮记录。
+pub(super) fn save_round(c: &Connection, g: &Goal) -> AppResult<()> {
+    let round = g.rounds.last().ok_or("缺失轮次。")?;
+    append_round_conn(c, &g.id, round)?;
+    save_goal_conn(c, g)
+}
+
+#[cfg(test)]
 pub fn append_round(db_path: &Path, goal_id: &str, round: &GoalRound) -> AppResult<()> {
     let conn = open_db(db_path)?;
     append_round_conn(&conn, goal_id, round)
@@ -181,13 +199,13 @@ fn append_round_conn(
     round: &GoalRound,
 ) -> AppResult<()> {
     conn.execute(
-        r#"INSERT OR REPLACE INTO goal_rounds (goal_id, idx, verdict, tokens_used, finished_at, summary)
+        r#"INSERT INTO goal_rounds (goal_id, idx, verdict, tokens_used, finished_at, summary)
            VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
         params![
             goal_id,
             round.index as i64,
             verdict_to_str(round.verdict),
-            round.tokens_used as i64,
+            i64::try_from(round.tokens_used).unwrap_or(i64::MAX),
             round.finished_at,
             round.summary,
         ],
@@ -198,11 +216,19 @@ fn append_round_conn(
 
 /// 读取单个目标（含全部轮次）；不存在返回 `None`。
 pub fn load_goal(db_path: &Path, goal_id: &str) -> AppResult<Option<Goal>> {
-    let conn = open_db(db_path)?;
-    load_goal_conn(&conn, goal_id)
+    let mut conn = open_db(db_path)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let result = load_goal_conn(&tx, goal_id)?;
+    if let Some(goal) = &result {
+        crate::groups::guide_access::require_visible(&tx, &goal.group_id)?;
+    }
+    Ok(result)
 }
 
-fn load_goal_conn(conn: &rusqlite::Connection, goal_id: &str) -> AppResult<Option<Goal>> {
+pub(crate) fn load_goal_conn(
+    conn: &rusqlite::Connection,
+    goal_id: &str,
+) -> AppResult<Option<Goal>> {
     let row = conn
         .query_row(
             r#"SELECT id, group_id, objective, status, budget_json,
@@ -264,18 +290,31 @@ fn load_goal_conn(conn: &rusqlite::Connection, goal_id: &str) -> AppResult<Optio
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
 
+    let mut state = State::load(conn, &id, &group_id)?;
     let mut rounds = Vec::with_capacity(raw_rounds.len());
     for (index, verdict, tokens_used, finished_at, summary) in raw_rounds {
         rounds.push(GoalRound {
             index: index as u32,
             verdict: verdict_from_str(&verdict)?,
-            tokens_used: tokens_used as u64,
+            tokens_used: tokens_used.max(0) as u64,
+            evidence: state.evidence.remove(&(index as u32)).unwrap_or_default(),
             finished_at,
             summary,
         });
     }
 
     Ok(Some(Goal {
+        generation: state.generation,
+        web_user: state.web_user,
+        version_id: state.version_id,
+        acceptance: state.acceptance,
+        pause_reason: state.pause_reason,
+        in_flight_run_id: if status == "active" {
+            super::scheduler_adapter::in_flight(conn, goal_id)?
+        } else {
+            None
+        },
+        reminder: state.reminder,
         id,
         group_id,
         objective,
@@ -290,52 +329,94 @@ fn load_goal_conn(conn: &rusqlite::Connection, goal_id: &str) -> AppResult<Optio
     }))
 }
 
-/// 按创建时间倒序列出某群的 goal id。
-pub fn list_goal_ids(db_path: &Path, group_id: &str) -> AppResult<Vec<String>> {
-    let conn = open_db(db_path)?;
-    let mut stmt = conn
-        .prepare("SELECT id FROM goals WHERE group_id = ?1 ORDER BY created_at DESC")
-        .map_err(|error| error.to_string())?;
-    let ids = stmt
-        .query_map([group_id], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    Ok(ids)
+/// Metadata shares the same transaction as the legacy goal and round rows.
+/// Bind the value to both IDs so a copied setting cannot authorize another goal.
+#[derive(Default, Serialize, Deserialize)]
+struct State {
+    id: String,
+    group: String,
+    version_id: Option<String>,
+    generation: String,
+    web_user: Option<String>,
+    acceptance: Option<super::Acceptance>,
+    pause_reason: Option<String>,
+    reminder: super::Reminder,
+    evidence: std::collections::BTreeMap<u32, Vec<String>>,
 }
 
-/// 列出某群的目标（含轮次）。
-pub fn list_goals(db_path: &Path, group_id: &str) -> AppResult<Vec<Goal>> {
-    let mut goals = Vec::new();
-    for id in list_goal_ids(db_path, group_id)? {
-        if let Some(goal) = load_goal(db_path, &id)? {
-            goals.push(goal);
+impl State {
+    fn load(c: &Connection, id: &str, group: &str) -> AppResult<Self> {
+        let Some(raw) = db::get_setting_str(c, &format!("goal.state.{id}"))? else {
+            return Ok(Self::default());
+        };
+        let s: Self = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        if s.id != id || s.group != group {
+            return Err("目标与所属群不匹配。".into());
         }
+        Ok(s)
     }
-    Ok(goals)
 }
 
-/// 列出所有处于 `active` 的目标（跨群），供后台自动推进扫描。
-pub fn list_active_goals(db_path: &Path) -> AppResult<Vec<Goal>> {
-    let conn = open_db(db_path)?;
-    let mut stmt = conn
-        .prepare("SELECT id FROM goals WHERE status = 'active' ORDER BY created_at ASC")
-        .map_err(|error| error.to_string())?;
-    let ids = stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    drop(stmt);
-    drop(conn);
+fn save_state(c: &Connection, g: &Goal) -> AppResult<()> {
+    let state = State {
+        id: g.id.clone(),
+        group: g.group_id.clone(),
+        version_id: g.version_id.clone(),
+        generation: g.generation.clone(),
+        web_user: g.web_user.clone(),
+        acceptance: g.acceptance.clone(),
+        pause_reason: g.pause_reason.clone(),
+        reminder: g.reminder.clone(),
+        evidence: g
+            .rounds
+            .iter()
+            .filter(|r| !r.evidence.is_empty())
+            .map(|r| (r.index, r.evidence.clone()))
+            .collect(),
+    };
+    db::set_setting_str(
+        c,
+        &format!("goal.state.{}", g.id),
+        &serde_json::to_string(&state).map_err(|e| e.to_string())?,
+    )
+}
 
+/// Keep an entire group projection on one read snapshot. A switch from
+/// one active goal to another must never show both holding the group slot.
+fn select_goals(path: &Path, group: Option<&str>) -> AppResult<Vec<Goal>> {
+    let mut c = open_db(path)?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
     let mut goals = Vec::new();
+    let (sql, bind) = if let Some(group) = group {
+        crate::groups::guide_access::require_visible(&tx, group)?;
+        (
+            "SELECT id FROM goals WHERE group_id=?1 ORDER BY created_at DESC,rowid DESC",
+            group,
+        )
+    } else {
+        (
+            "SELECT id FROM goals WHERE status=?1 ORDER BY created_at,rowid",
+            "active",
+        )
+    };
+    let mut stmt = tx.prepare(sql).map_err(|e| e.to_string())?;
+    let ids = stmt
+        .query_map([bind], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
     for id in ids {
-        if let Some(goal) = load_goal(db_path, &id)? {
-            goals.push(goal);
+        if let Some(goal) = load_goal_conn(&tx, &id.map_err(|e| e.to_string())?)? {
+            goals.push(goal)
         }
     }
     Ok(goals)
+}
+
+pub fn list_goals(path: &Path, group: &str) -> AppResult<Vec<Goal>> {
+    select_goals(path, Some(group))
+}
+
+pub fn list_active_goals(path: &Path) -> AppResult<Vec<Goal>> {
+    select_goals(path, None)
 }
 
 #[cfg(test)]
