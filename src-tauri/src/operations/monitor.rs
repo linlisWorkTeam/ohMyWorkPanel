@@ -5,6 +5,7 @@ use rusqlite::{params, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+pub mod alerts;
 mod identity;
 pub(crate) use identity::capture_model;
 

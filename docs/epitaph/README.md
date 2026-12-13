@@ -8,6 +8,9 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [监控告警](./2026-12-13-monitor-alerts.md)
+- 2026-12-13 · [执行环境与在线人数](./2026-12-13-runtime-monitor.md)
+- 2026-12-13 · [主机资源](./2026-12-13-host-resources.md)
 - 2026-12-13 · [已上报费用](./2026-12-13-monitor-cost.md)
 
 - 2026-12-13 · [运行归属](./2026-12-13-run-attribution.md)

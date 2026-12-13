@@ -40,3 +40,10 @@
   .platform-report .report-query { grid-template-columns: minmax(0, 1fr); }
   .platform-report .report-summary { grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr)); }
 }
+.platform-report .host-resources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--lp-border);
+}

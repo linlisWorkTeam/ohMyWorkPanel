@@ -411,3 +411,27 @@ Agent 或 ChatBot 有运行时，提交成功后群状态中该成员的 `runtim
 - 目录逻辑：`src-tauri/src/fs_browse.rs`
 - 发布流程：群公告 + `docs/epitaph/2026-08-01-v1.3-prod-canary.md` + `docs/release-checklist.md`
 - 灰度推包后 A2A 公告：`scripts/canary-announce-a2a.sh`（在 canary「灰度测试」群 `@` 管理员推送改动点）
+
+### 主机采样
+
+平台管理员可访问 `GET /api/metrics/host`。桌面端通过 `host_metrics` 查询本机，网页查询面板服务器。页面每 20 秒刷新，短时间重复查询复用 5 秒内的样本。只在请求时采样。
+
+- `ts` 为 Unix 毫秒，`cpuPct` 为采样期间的 CPU 使用百分比。
+- `memory` 和 `disk` 各含可用字节数 `available`、总字节数 `total`。磁盘取面板数据目录所在卷。
+- `receivedPerSec` 和 `sentPerSec` 为非回环接口合计字节每秒，包含虚拟接口。不可用的字段返回 `null`。不返回主机标识、接口名、地址或路径。
+
+### 执行环境与在线人数
+
+`GET /api/metrics/runtime` 仅供平台管理员读取。桌面命令为 `runtime_metrics`。监控页每 20 秒更新。
+
+- `onlineUsers` 按有效会话统计网页在线账号，有连接或心跳尚未过期才计入。桌面单用户模式返回 `null`。
+- `runnerSupported` 标明当前环境能否使用本地 CLI。Web 本地 Runner 仅支持 Linux。
+- `tools` 包含内置 CLI 名称和标识、默认位置检测结果 `installed`、活跃项目成员数 `members` 和受阻数 `blocked`。受阻包括已标记不可用、停用或配置的可执行文件不可用。文件检测不检验登录，不启动进程，也不改写状态。
+
+### 监控告警
+
+平台管理员在可观测页查看当前告警或修改全局阈值。页面打开时每 20 秒刷新。达到任一阈值时提醒，不自动停任务。独立设置的 Goal 预算仍生效。
+
+- `GET /api/metrics/alerts` 返回当前阈值 `limits`、达到阈值的指标 `active`、未采集的主机指标 `missing` 和近 24 小时创建的任务用量。金额为估算值，数据不完整时仅汇总已上报部分。
+- `PUT /api/metrics/alerts` 提交 `expected` 原阈值与 `limits` 新阈值。两者字段为 `cpu`、`memory`、`disk`（1 到 100 的整数百分比）、`networkMib`（任一方向 MiB/s）、`tokens` 和 `usdMicros`（百万分之一美元）。均为正整数。配置已更改返回 409，请重新读取。
+- 桌面命令为 `monitor_alerts`、`save_monitor_limits`，复用本机管理员身份。阈值保存只修改面板配置。

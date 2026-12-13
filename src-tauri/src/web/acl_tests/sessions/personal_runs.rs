@@ -436,3 +436,123 @@ async fn platform_monitor_sums_estimates_without_billing_duplicates_or_private_r
     let card = crate::groups::delivery::get(&c, "multi").unwrap();
     assert!(!serde_json::to_string(&card).unwrap().contains("usd_micros"));
 }
+
+#[tokio::test]
+async fn platform_monitor_host_is_admin_only_and_does_not_return_device_identifiers() {
+    let (_file, state, _c) = fixture().await;
+    let (admin, guest) = tokens(&state).await;
+    let path = "/api/metrics/host";
+    request(&state, &guest, path, Value::Null, 403).await;
+    let report = request(&state, &admin, path, Value::Null, 200).await;
+    let fields = [
+        "ts",
+        "cpuPct",
+        "memory",
+        "disk",
+        "receivedPerSec",
+        "sentPerSec",
+    ];
+    assert!(report
+        .as_object()
+        .unwrap()
+        .keys()
+        .all(|name| fields.contains(&name.as_str())));
+    assert!(report["ts"].as_i64().unwrap() > 0);
+    for name in ["disk", "memory"] {
+        if !report[name].is_null() {
+            assert_eq!(report[name].as_object().unwrap().len(), 2);
+            let available = report[name]["available"].as_u64().unwrap();
+            let total = report[name]["total"].as_u64().unwrap();
+            assert!(total > 0 && available <= total);
+        }
+    }
+    if let Some(pct) = report["cpuPct"].as_f64() {
+        assert!((0.0..=100.0).contains(&pct));
+    }
+}
+
+#[tokio::test]
+async fn platform_monitor_runtime_counts_current_users_only_and_limits_cli_details() {
+    let (_file, state, c) = fixture().await;
+    let (admin, guest) = tokens(&state).await;
+    c.execute_batch("INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+         VALUES('monitor','g','agent','monitor','','',1);
+         INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+         VALUES('monitor','opencode','disabled',1);").unwrap();
+    let path = "/api/metrics/runtime";
+    request(&state, &guest, path, Value::Null, 403).await;
+    for token in [&admin, &guest, &guest] {
+        request(&state, token, "/api/presence/heartbeat", json!({}), 200).await;
+    }
+    let report = request(&state, &admin, path, Value::Null, 200).await;
+    assert_eq!(report["onlineUsers"], 2);
+    assert_eq!(report["runnerSupported"], cfg!(target_os = "linux"));
+    let rows = report["tools"].as_array().unwrap();
+    let opencode = rows.iter().find(|row| row["id"] == "opencode").unwrap();
+    assert_eq!(opencode["members"], 1);
+    assert_eq!(opencode["blocked"], 1);
+    c.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+        .unwrap();
+    let archived = request(&state, &admin, path, Value::Null, 200).await;
+    assert!(archived["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != "opencode" || row["members"] == 0));
+    assert!(rows.iter().all(|row| row["id"] != "mock"
+        && row.as_object().unwrap().keys().all(|key| matches!(
+            key.as_str(),
+            "id" | "name" | "installed" | "members" | "blocked"
+        ))));
+    assert_eq!(report.as_object().unwrap().len(), 3);
+    let tx = c.unchecked_transaction().unwrap();
+    crate::auth::revoke_session(&tx, "u-scoped").unwrap();
+    tx.commit().unwrap();
+    assert_eq!(
+        request(&state, &admin, path, Value::Null, 200).await["onlineUsers"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn monitor_alerts_are_admin_only_persist_thresholds_and_never_stop_tasks() {
+    use super::account_management::request_method;
+    let (_file, state, c) = fixture().await;
+    let (admin, guest) = tokens(&state).await;
+    let path = "/api/metrics/alerts";
+    request(&state, &guest, path, Value::Null, 403).await;
+    let initial = page(&state, &admin, path).await;
+    let mut limits = initial["limits"].clone();
+    limits["tokens"] = json!(7);
+    limits["usdMicros"] = json!(4);
+    let update = json!({"expected":initial["limits"],"limits":limits});
+    request_method(&state, &guest, "PUT", path, update.clone(), 403).await;
+    let mut invalid = update.clone();
+    invalid["limits"]["cpu"] = json!(101);
+    request_method(&state, &admin, "PUT", path, invalid, 400).await;
+    request_method(&state, &admin, "PUT", path, update.clone(), 200).await;
+    request_method(&state, &admin, "PUT", path, update, 409).await;
+    insert(&c, "old", db::now() - 86_500_000, false);
+    evidence(&c, "old", "delivery_adapter", "out-old", 5000);
+    insert(&c, "live", db::now() - 5000, false);
+    c.execute("UPDATE task_runs SET status='running' WHERE id='live'", [])
+        .unwrap();
+    insert(&c, "bill", db::now() - 1000, false);
+    let receipt = json!({"groupId":"g","agentMemberId":"a","outputMessageId":"out-bill",
+         "evidence":{"tokens":7,"usd_micros":4}});
+    db::insert_run_event(&c, "bill", "delivery_adapter", &receipt.to_string()).unwrap();
+    let report = page(&state, &admin, path).await;
+    assert_eq!(report["limits"], limits);
+    assert_eq!(report["knownTokens"], 7);
+    assert_eq!(report["knownUsdMicros"], 4);
+    assert_eq!(report["unknownRuns"], 1);
+    assert_eq!(report["incompleteCosts"], 1);
+    let active = report["active"].as_array().unwrap();
+    assert!(active.contains(&json!("tokens")) && active.contains(&json!("usdMicros")));
+    let status: String = c
+        .query_row("SELECT status FROM task_runs WHERE id='live'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(status, "running");
+}
