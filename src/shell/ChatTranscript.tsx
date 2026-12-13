@@ -8,8 +8,7 @@ import { RunResult } from "../chat/RunResult";
 import { MessageCards } from "../chat/MessageCards";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { hasRenderableContent } from "../chat/messageContent";
-import { MarketingMessage } from "../marketing/MarketingMessage";
-import { parseMarketingMarker } from "../marketing/markers";
+import { isRetiredCard, retiredCardNotice } from "../marketing/markers";
 import type { GroupState, Member, TaskRun } from "../types";
 
 export type ChatTranscriptProps = {
@@ -26,7 +25,6 @@ export type ChatTranscriptProps = {
   playingMessageId?: string | null;
   onPlayVoice?: (messageId: string, content: string) => void;
   onQuote?: (quote: ReplyQuote) => void;
-  onMarketingError?: (message: string) => void;
   /** 打开右栏 run 详情。 */
   onOpenRun?: (run: TaskRun) => void;
   /** 在消息上直接审阅。 */
@@ -109,7 +107,6 @@ const TranscriptRow = memo(function TranscriptRow({
   playingMessageId,
   onPlayVoice,
   onQuote,
-  onMarketingError,
   onOpenRun,
   onReview,
 }: ChatTranscriptProps & { message: GroupState["messages"][number] }) {
@@ -127,15 +124,22 @@ const TranscriptRow = memo(function TranscriptRow({
   const isVoice = Boolean(onPlayVoice) && looksLikeVoicePlaceholder(message.content);
   const playing = playingMessageId === message.id;
   const failed = run?.status === "failed";
-  const marketingMarker = parseMarketingMarker(message.content);
   const showSpeak = Boolean(!decision && voiceUxEnabled && hasContent && !responding && onPlayVoice);
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const openMenu = (x: number, y: number) => setMenu({ x, y });
   const hold = useLongPress(openMenu);
+  if (isRetiredCard(message, sender)) {
+    return <div className="wp-row" data-msg-id={message.id}>
+      <div className="wp-col">
+        <div className="wp-who"><ProfileName member={sender} /></div>
+        <div className="wp-bub">{retiredCardNotice}</div>
+      </div>
+    </div>;
+  }
 
   const copySource = message.content || run?.errorMessage || "";
-  const quote = !archived && !decision && !responding && !marketingMarker && onQuote ? quoteForMessage(message, sender) : null;
+  const quote = !archived && !decision && !responding && onQuote ? quoteForMessage(message, sender) : null;
   const items: ActionItem[] = [
     { id: "copy", label: "复制", onSelect: () => void copyText(copySource) },
   ];
@@ -168,10 +172,7 @@ const TranscriptRow = memo(function TranscriptRow({
     isVoice && playing ? "playing" : "",
   ].filter(Boolean).join(" ");
 
-  const body = marketingMarker ? (
-    <MarketingMessage key={String(archived)} marker={marketingMarker} actorMemberId={viewerMemberId}
-      archived={archived} onError={onMarketingError} />
-  ) : showParts ? (
+  const body = showParts ? (
     <>
       {(message.hasThinking || message.hasArtifact) && (
         <div className="wp-think">

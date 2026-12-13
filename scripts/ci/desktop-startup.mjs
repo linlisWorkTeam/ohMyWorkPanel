@@ -1049,6 +1049,14 @@ try {
     const composer = legacy ? page.locator(".wp-composer textarea") : draft;
     const bubbles = page.locator(legacy ? ".wp-bub" : ".bubble");
     await bubbles.filter({ hasText: "已核对" }).waitFor();
+    // BR-309. A stale command must not be forwarded to the general chat
+    // transport. Exercise both layouts before the ordinary mention flow.
+    const beforeRetired = calls.length;
+    await composer.fill("/market");
+    await composer.press("Enter");
+    await page.getByText("该命令已停用。", { exact: false }).first().waitFor();
+    assert.ok(!calls.slice(beforeRetired).some(name => name === "send_message" || name.includes("marketing_campaign")));
+    await composer.fill("");
     // BR-215: group access, including queue management, never grants global logs.
     if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
     const platformLogs = legacy ? page.locator(".sidebar-link").filter({ hasText: "可观测" }) : page.getByTitle("可观测", { exact: true });

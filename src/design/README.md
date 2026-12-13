@@ -7,7 +7,7 @@
 - `preview.css`：参考站 `style.css` 的逐字节移植，仅加 `.pv-root` 作用域前缀；颜色/尺寸/字体未改。
   作为 vendor 设计稿，颜色字面量在 `scripts/check-color-purity.mjs` 中列入例外。
 - `PreviewWorkbench.tsx`：主壳 + 协作页（review bar / rail / sidebar / header / tabs / transcript / composer / inspector）。
-- `PreviewPages.tsx`：交付 / 目标 / 内容 / 场景 / 扩展 / Agent 环境 / 可观测 / 设置。
+- `PreviewPages.tsx`：交付 / 目标 / 场景 / 扩展 / Agent 环境 / 可观测 / 设置。
 - 开关：默认启用；`?legacy=1` 或 `localStorage omwp.design=legacy` 回旧壳。
 
 ## 覆盖
@@ -17,7 +17,6 @@
 | 协作 | group state / version board / goal | ✅ | ✅ |
 | 交付 | VersionBoard | ✅ | ✅ |
 | 目标 | listGoals | ✅ | ✅ |
-| 内容 | marketing campaigns | ✅ | ✅ |
 | 场景 | members / runs | ✅ | ✅ |
 | 扩展 | listGroupExtensions | ✅ | ✅ |
 | Agent 环境 | members / detectAgent | ✅ | ✅ |

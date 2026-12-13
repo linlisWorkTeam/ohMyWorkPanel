@@ -1,6 +1,9 @@
+pub const RETIRED: &str = "项目宣传功能已停用。";
+
 mod context;
 mod models;
 mod repository;
+pub(crate) mod retirement;
 mod service;
 mod validator;
 

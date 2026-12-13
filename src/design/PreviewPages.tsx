@@ -11,7 +11,6 @@ import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
   ExtensionStatus, Group, LogEntry, Member, RuntimeSettings, TaskRun,
 } from "../types";
-import type { ContentCampaign } from "../marketing/types";
 
 export type PreviewPageProps = {
   isAdmin: boolean;
@@ -74,97 +73,6 @@ export function DeliveryPage({ group, members, senderMemberId, onView }: Preview
       {error && <PageError message={error} />}
       <VersionView group={group} members={members} senderMemberId={senderMemberId}
         onError={setError} onGotoChat={() => onView("chat")} />
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------- 内容 */
-
-const CAMPAIGN_LABEL: Record<string, string> = {
-  collecting: "收集证据", planning: "规划中", writing: "写作中", validating: "校验中",
-  awaiting_user: "待审批", changes_requested: "要求修改", no_content: "无内容", failed: "失败",
-};
-
-export function ContentPage(props: PreviewPageProps) {
-  const { group, senderMemberId } = props;
-  const [campaigns, setCampaigns] = useState<ContentCampaign[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const campaign = campaigns[0] ?? null;
-
-  const load = useCallback(async () => {
-    if (!group) return;
-    try {
-      setCampaigns(await api.listMarketingCampaigns(group.id));
-      setError(null);
-    } catch (reason) {
-      setError(errText(reason));
-    }
-  }, [group?.id]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    try { await action(); await load(); } catch (reason) { setError(errText(reason)); } finally { setBusy(false); }
-  };
-
-  const draft = campaign?.drafts[0] ?? null;
-  const brief = campaign?.brief ?? null;
-
-  return (
-    <div className="pageScroll">
-      <Heading
-        over="CONTENT / EVIDENCE FIRST"
-        title="让成果被看见"
-        sub="基于项目证据生成内容，经过批准再导出。"
-        action={<button type="button" className="primary" onClick={() => window.alert("内容活动由群内 Agent 创建：在协作页 @ 规划 Agent 说明目标即可。")}>＋ 创建内容</button>}
-      />
-      {error && <PageError message={error} />}
-      {campaign ? (
-        <>
-          <div className="panel">
-            <div className="panelHead">
-              <span className={`tag ${campaign.status === "awaiting_user" ? "amber" : "green"}`}>{CAMPAIGN_LABEL[campaign.status] ?? campaign.status}</span>
-              <small>CAMPAIGN-{campaign.id.slice(0, 4).toUpperCase()}</small>
-            </div>
-            <h3 style={{ fontSize: 20, fontWeight: 500 }}>{brief?.coreMessage || draft?.title || "内容活动"}</h3>
-            <p className="muted small">
-              来源：{campaign.sourceMode === "include_uncommitted" ? "含未提交改动" : "已提交"} · {campaign.baseRef ?? "未指定"} · {campaign.headRef.slice(0, 7)}<br />
-              规划：{campaign.plannerAgentId.slice(0, 6)} / 写作：{campaign.writerAgentId.slice(0, 6)}
-            </p>
-            {draft && (
-              <div style={{ borderLeft: "2px solid var(--accent)", padding: "0 0 0 16px", margin: "25px 0" }}>
-                <p>{draft.title}</p>
-                <p className="muted small">{draft.body.slice(0, 240)}</p>
-              </div>
-            )}
-            {(campaign.validation ?? []).length > 0 && <p className="small" style={{ color: "var(--amber)" }}>校验提示：{campaign.validation[0].message}</p>}
-            <div className="buttonRow">
-              <button type="button" className="primary" disabled={busy} onClick={() => void run(() => api.approveMarketingCampaign(campaign.id, senderMemberId ?? ""))}>批准并导出</button>
-              <button type="button" className="secondary" disabled={busy} onClick={() => {
-                const feedback = window.prompt("修改意见");
-                if (feedback) void run(() => api.reviseMarketingCampaign(campaign.id, senderMemberId ?? "", feedback));
-              }}>要求修改</button>
-            </div>
-          </div>
-          <div className="panel">
-            <div className="panelHead"><h3>导出</h3><small>{campaign.status === "awaiting_user" ? "批准后可导出" : "当前状态可尝试导出"}</small></div>
-            <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => {
-              const out = await api.exportMarketingCampaign(campaign.id);
-              const blob = new Blob([out.markdown], { type: "text/markdown;charset=utf-8" });
-              const url = URL.createObjectURL(blob);
-              const anchor = document.createElement("a");
-              anchor.href = url;
-              anchor.download = out.filename;
-              anchor.click();
-              URL.revokeObjectURL(url);
-            })}>导出 Markdown ↗</button>
-          </div>
-        </>
-      ) : (
-        <div className="panel"><p className="small muted">当前群还没有内容活动。在协作页 @ 规划 Agent 说明目标后会出现在这里。</p></div>
-      )}
     </div>
   );
 }

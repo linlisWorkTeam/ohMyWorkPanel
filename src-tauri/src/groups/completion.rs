@@ -188,6 +188,10 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     if run.status != "running" {
         return Ok(None);
     }
+    if crate::marketing::retirement::intercept(&tx, &run.group_id, id)? {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(None);
+    }
     if !crate::goals::scheduler_adapter::ready(&tx, id)? {
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(None);

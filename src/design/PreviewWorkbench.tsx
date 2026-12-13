@@ -13,7 +13,7 @@ import { ArchivedRuns } from "../groups/ArchivedRuns";
 import { GroupRulesView } from "../groups/GroupRulesView";
 import { ArchiveControl, ArchivedNotice } from "../groups/ArchiveControl";
 import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
-import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
+import { AgentsPage, DeliveryPage, ExtensionsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { DesktopGuide } from "../accounts/desktopSetup";
 import { GuideNextStep } from "../accounts/AgentSetup";
@@ -26,7 +26,7 @@ import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
 import { findMentions } from "../chat/mentions";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
 import { partsToPlainText, projectContentForList } from "../chat/messageContent";
-import { parseMarketingMarker } from "../marketing/markers";
+import { isRetiredCard, retiredCardNotice } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type { Group, GroupState, Member, Message, TaskRun } from "../types";
 import "./preview.css";
@@ -36,12 +36,11 @@ const TABS = [
   ["versions", "▤", "交付"],
   ["goals", "◎", "目标"],
   ["knowledge", "▧", "项目知识"],
-  ["marketing", "◇", "内容"],
   ["scene", "▦", "场景"],
   ["extensions", "⊞", "扩展"],
 ] as const;
 
-const CHAT_GROUPS_HIDE = new Set(["versions", "marketing"]);
+const CHAT_GROUPS_HIDE = new Set(["versions"]);
 
 const AVATAR_TONES = ["", "a", "b", "c"];
 
@@ -219,9 +218,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const myMessages = useMemo(
     () =>
       messages.filter((message) => {
-        const marker = parseMarketingMarker(message.content);
-        // 内容管道的内部标记不进入协作流；活动本身在「内容」页查看。
-        if (marker) return false;
         return message.status !== "streaming" || message.senderMemberId === senderMemberId || message.id === liveOutputId;
       }),
     [messages, senderMemberId, liveOutputId],
@@ -291,7 +287,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
 
   const runFor = (message: Message) => runs.find((run) => run.outputMessageId === message.id);
   const runView = runs.find(run => run.id === runViewId);
-  const selectedMessage = messages.find(message => message.id === messageId);
+  const selectedMessage = messages.find(message => message.id === messageId &&
+    !isRetiredCard(message, members.find(member => member.id === message.senderMemberId)));
   const selectedRun = selectedMessage && runFor(selectedMessage);
   const activeRuns = runs.filter((run) => run.status === "running" || run.status === "queued");
 
@@ -379,7 +376,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </header>
 
           <div className="tabs" id="tabs">
-            {!props.emptyHome && TABS.filter(([id]) => !group?.archived || !["marketing", "extensions"].includes(id)).filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
+            {!props.emptyHome && TABS.filter(([id]) => !group?.archived || id !== "extensions").filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
               <button type="button" key={id} aria-label={id === "knowledge" ? label : undefined} className={view === id ? "active" : ""} onClick={() => onView(id)}>
                 <span>{icon}</span>{id === "goals" ? props.goalLabel : label}
               </button>
@@ -406,6 +403,14 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   {messages.length > 0 && <div className="dateLine">今天 · {dayLabel(messages[messages.length - 1].createdAt)}</div>}
                   {myMessages.map((message) => {
                     const sender = members.find((m) => m.id === message.senderMemberId);
+                    if (isRetiredCard(message, sender)) {
+                      return <article key={message.id} className="message">
+                        <div className="messageBody">
+                          <strong><ProfileName member={sender} /></strong>
+                          <div className="bubble">{retiredCardNotice}</div>
+                        </div>
+                      </article>;
+                    }
                     const run = runFor(message);
                     const own = message.senderMemberId === senderMemberId;
                     const streaming = message.status === "streaming" || run?.status === "running" || run?.status === "queued";
@@ -566,8 +571,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   return props.knowledgePage;
                 case "goals":
                   return props.goalPage;
-                case "marketing":
-                  return <ContentPage {...pageProps} />;
                 case "scene":
                   return <ScenePage {...pageProps} />;
                 case "extensions":

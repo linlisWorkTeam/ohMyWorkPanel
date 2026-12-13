@@ -22,6 +22,10 @@ pub(crate) fn fail(
     if run.status != "running" {
         return Ok(None);
     }
+    if crate::marketing::retirement::intercept(&tx, &run.group_id, run_id)? {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(None);
+    }
     let ordinary = is_ordinary_run(&tx, run_id)?;
     let isolated = super::collaboration::isolated(&tx, run_id)?;
     let error = if crate::groups::knowledge::marked(&tx, run_id)? {
@@ -71,6 +75,7 @@ fn close_private(c: &Connection, run: &TaskRun) -> AppResult<()> {
 pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     super::git_actions::recover(&tx)?;
+    crate::marketing::retirement::recover(&tx)?;
     tx.execute(
         "UPDATE messages SET status='interrupted' WHERE status='streaming'
          AND group_id IN (SELECT id FROM groups WHERE archived=0)",
