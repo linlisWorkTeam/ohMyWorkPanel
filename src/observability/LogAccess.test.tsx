@@ -9,7 +9,7 @@ it("keeps group experience accessible without mounting global log controls for n
   );
   const guest = view(false);
   expect(guest).toContain("经验");
-  expect(guest).not.toMatch(/日志|清空|全部级别/);
+  expect(guest).not.toMatch(/日志|清空|全部级别|指标|全局任务监控|运维/);
   expect(view(true)).toContain("全部级别");
   expect(renderToStaticMarkup(<LogsPanel isAdmin={false} onError={() => {}} />)).toBe("");
 });

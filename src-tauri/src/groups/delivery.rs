@@ -8,7 +8,7 @@ use crate::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-pub(crate) use usage::measured_tokens;
+pub(crate) use usage::{measured_tokens, measured_usage, Usage};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +53,7 @@ fn merge(out: &mut Evidence, next: &Evidence) {
     {
         out.diff = Some(diff.clone());
     }
+    out.usd_micros = out.usd_micros.max(next.usd_micros);
     out.tokens = next.tokens.filter(|&tokens| tokens > 0).or(out.tokens);
 }
 
@@ -134,6 +135,7 @@ pub(super) fn report(conn: &Connection, run: &TaskRun, output: &str) -> AppResul
                     tests: report.tests,
                     artifacts: report.artifacts,
                     tokens: None,
+                    usd_micros: None,
                 },
             );
         }
@@ -147,6 +149,8 @@ pub(super) fn report(conn: &Connection, run: &TaskRun, output: &str) -> AppResul
 struct InvocationFold {
     reads: usize,
     previous_tokens: u64,
+    previous_cost: Option<u64>,
+    missing_cost: bool,
     adapter: Evidence,
     reported: Evidence,
 }
@@ -159,6 +163,11 @@ impl InvocationFold {
                 self.previous_tokens = self
                     .previous_tokens
                     .saturating_add(self.adapter.tokens.unwrap_or(0));
+                if let Some(cost) = self.adapter.usd_micros {
+                    self.previous_cost = Some(self.previous_cost.unwrap_or(0).saturating_add(cost));
+                } else {
+                    self.missing_cost = true;
+                }
                 self.adapter = Evidence::default();
                 self.reported = Evidence::default();
             }
@@ -178,7 +187,10 @@ impl InvocationFold {
         }
         if kind == "delivery_adapter" {
             merge(&mut self.adapter, &stored.evidence);
-        } else if kind == "delivery_reported" && stored.evidence.tokens.is_none() {
+        } else if kind == "delivery_reported"
+            && stored.evidence.tokens.is_none()
+            && stored.evidence.usd_micros.is_none()
+        {
             merge(&mut self.reported, &stored.evidence);
         }
     }
@@ -245,6 +257,8 @@ pub(crate) fn get(conn: &Connection, id: &str) -> AppResult<Delivery> {
     }
     let reads = fold.reads;
     fold.adapter.tokens = fold.tokens();
+    // Cost is platform-only. Never broaden the ordinary delivery card.
+    fold.adapter.usd_micros = None;
     result.adapter = fold.adapter;
     result.reported = fold.reported;
     // Do not publish intermediate tool evidence from an unanswered query.

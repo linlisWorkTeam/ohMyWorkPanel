@@ -5,6 +5,7 @@
 import { RoomEditor, type RoomAccess } from "../scene/RoomEditor";
 import { PixelScene } from "../scene/PixelScene";
 import { roomDraft, seated } from "../scene/room";
+import { PlatformReport } from "../observability/PlatformReport";
 import { SceneDesk } from "../scene/SceneDesk";
 import { SceneFlow } from "../scene/SceneFlow";
 import { sceneActivity } from "../scene/activity";
@@ -264,7 +265,11 @@ export function AgentsPage(props: PreviewPageProps) {
 
 /* ---------------------------------------------------------------- 可观测 */
 
-export function LogsPage({ runs }: PreviewPageProps) {
+export function LogsPage(props: PreviewPageProps) {
+  return props.isAdmin ? <PlatformLogs /> : null;
+}
+
+function PlatformLogs() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [filter, setFilter] = useState("所有级别");
   const [error, setError] = useState<string | null>(null);
@@ -281,8 +286,6 @@ export function LogsPage({ runs }: PreviewPageProps) {
 
   useEffect(() => { void load(); }, [load]);
 
-  const active = runs.filter((run) => run.status === "running" || run.status === "queued").length;
-  const errors = logs.filter((log) => log.level === "error").length;
   const shown = logs.filter((log) => filter === "所有级别" || log.level.toUpperCase() === filter);
 
   return (
@@ -293,7 +296,7 @@ export function LogsPage({ runs }: PreviewPageProps) {
         sub="平台日志覆盖所有群，仅平台管理员可查看。"
         action={<button type="button" className="secondary" disabled={busy} onClick={() => { setBusy(true); void load().finally(() => setBusy(false)); }}>↻ 刷新日志</button>}
       />
-      <Stats items={[["服务状态", "正常", "运行中"], ["活动任务", String(active), "项"], ["最新错误", String(errors), "条"]]} />
+      <PlatformReport />
       {error && <PageError message={error} />}
       <div className="panel">
         <div className="panelHead">

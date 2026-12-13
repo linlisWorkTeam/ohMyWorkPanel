@@ -269,6 +269,12 @@ pub(super) fn send_in_tx(
                 if let Some(user) = web_user {
                     super::personal_runs::record(tx, user, &message, &run, &agent_id)
                         .map_err(Storage)?;
+                } else if sender_kind == "user" {
+                    // The local operator can represent a legacy unlinked seat.
+                    // Keep this separate from authenticated Web history grants.
+                    let proof = serde_json::json!({"user":actor,"run":run,"group":group_id,
+                        "agent":agent_id,"root":message.id,"sender":sender});
+                    let _ = db::insert_run_event(tx, &run, "monitor_desktop", &proof.to_string());
                 }
                 if let Some(version_id) = &version {
                     super::version_binding::bind(tx, &run, version_id).map_err(Storage)?;

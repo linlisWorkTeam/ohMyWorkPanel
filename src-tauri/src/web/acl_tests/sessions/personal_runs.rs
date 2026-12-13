@@ -226,3 +226,213 @@ async fn scene_history_counts_older_receipts_and_keeps_the_cursor_stable() {
     assert_eq!(last["runs"][0]["tokens"], 11);
     assert_eq!(last["hasMore"], false);
 }
+
+#[tokio::test]
+async fn platform_monitor_rejects_members_and_uses_actual_terminal_results() {
+    let (_file, state, conn) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    let path = "/api/metrics/runs?from=100&to=200&by=group";
+    conn.execute("INSERT INTO logs(id,level,source,message,details,created_at) VALUES(1234567,'info','perf','fixture',?1,100)", [json!({"rssMb":42,"cpuPct":1}).to_string()]).unwrap();
+    request(&state, &admin, "/api/metrics/latest", Value::Null, 200).await;
+    request(&state, &member, "/api/metrics/latest", Value::Null, 403).await;
+    request(&state, &member, path, Value::Null, 403).await;
+    for (id, time) in [
+        ("early", 99),
+        ("success", 100),
+        ("fail", 110),
+        ("skip", 120),
+        ("queued", 130),
+        ("live", 140),
+        ("late", 200),
+    ] {
+        insert(&conn, id, time, false);
+    }
+    conn.execute_batch(
+        "UPDATE task_runs SET started_at=100,completed_at=160 WHERE id='success';
+        UPDATE task_runs SET status='failed',started_at=120,completed_at=140 WHERE id='fail';
+        UPDATE task_runs SET status='cancelled' WHERE id='skip';
+        UPDATE task_runs SET status='queued' WHERE id='queued';
+        UPDATE task_runs SET status='running' WHERE id='live';",
+    )
+    .unwrap();
+    evidence(&conn, "success", "delivery_adapter", "out-success", 7);
+    evidence(&conn, "fail", "delivery_reported", "out-fail", 300);
+    let result = request(&state, &admin, path, Value::Null, 200).await;
+    assert_eq!(
+        result["totals"],
+        json!({"runs":5,"completed":1,"failed":1,"other":1,"queued":1,"running":1,
+        "knownUsdMicros":null,"incompleteCosts":5,"meanMs":40.0,"timed":2,"knownTokens":7,"unknownRuns":4,"agents":1})
+    );
+    assert_eq!(result["rows"][0]["id"], "g");
+    assert!(!result.to_string().contains("private"));
+    for query in [
+        "from=100&to=99&by=group",
+        "from=0&to=1&by=invalid",
+        "from=0&to=1&by=task&user=admin",
+    ] {
+        request(
+            &state,
+            &admin,
+            &format!("/api/metrics/runs?{query}"),
+            Value::Null,
+            400,
+        )
+        .await;
+    }
+
+    let old = auth::WebSession::authenticate(&conn, &admin).unwrap();
+    let (next, _) = tokens(&state).await;
+    let late =
+        crate::web::monitor::latest(State(state.clone()), axum::Extension(Arc::new(old))).await;
+    assert!(matches!(late, Err((StatusCode::UNAUTHORIZED, _))));
+    conn.execute("UPDATE users SET is_admin=0 WHERE id='u-admin'", [])
+        .unwrap();
+    request(&state, &next, path, Value::Null, 403).await;
+}
+
+#[tokio::test]
+async fn platform_monitor_paging_is_stable_and_counts_groups_separately() {
+    let (_file, state, conn) = fixture().await;
+    let (admin, _) = tokens(&state).await;
+    for i in 0..21 {
+        insert(&conn, &format!("t{i:02}"), 100, false);
+    }
+    conn.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,group_kind)
+        SELECT 'second',name,'','other',1,'chat' FROM groups WHERE id='g';
+        INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+        VALUES('second-a','second','chatbot','Agent A','','',1);
+        INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+        VALUES('prior','second','second-a','private','completed',1);
+        INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at,started_at,completed_at)
+        VALUES('t21','second','prior','second-a',0,'completed',100,200,100);").unwrap();
+    let path = "/api/metrics/runs?from=99&to=101&by=";
+    for by in ["agent", "group"] {
+        let data = request(&state, &admin, &format!("{path}{by}"), Value::Null, 200).await;
+        assert_eq!(data["totalRows"], 2);
+        assert_eq!(data["totals"]["agents"], 2);
+        assert_eq!(data["rows"][0]["counts"]["runs"], 1);
+        assert_eq!(data["rows"][1]["counts"]["runs"], 21);
+    }
+    let data = request(
+        &state,
+        &admin,
+        &format!("{path}task&offset=20"),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(data["totals"]["runs"], 22);
+    assert_eq!(data["totalRows"], 22);
+    assert_eq!(data["rows"][0]["id"], "t01");
+    assert_eq!(data["rows"].as_array().unwrap().len(), 2);
+    assert!(data["totals"]["meanMs"].is_null());
+    let all = request(&state, &admin, &format!("{path}global"), Value::Null, 200).await;
+    assert_eq!(data["totals"], all["totals"]);
+    assert_eq!(all["rows"], json!([]));
+}
+
+#[tokio::test]
+async fn platform_monitor_profiles_use_historical_receipts_only() {
+    let (_file, state, c) = fixture().await;
+    let (admin, _) = tokens(&state).await;
+    for id in ["a1", "b1", "c1"] {
+        insert(&c, id, 100, id == "b1");
+    }
+    let path = "/api/metrics/runs?from=0&to=200&by=";
+    let users = request(&state, &admin, &format!("{path}user"), Value::Null, 200).await;
+    assert_eq!(users["totalRows"], 2);
+    assert_eq!(users["rows"][0]["id"], "u-scoped");
+    assert_eq!(users["rows"][0]["counts"]["runs"], 2);
+
+    let event = |id: &str, kind: &str, payload: Value| {
+        db::insert_run_event(&c, id, kind, &payload.to_string()).unwrap()
+    };
+    c.execute_batch("INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+        VALUES('old','g','V1','feature','released',1,1),
+              ('new','g','V2','feature','planning',2,2);
+        INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at,parent_run_id)
+        VALUES('child','g','out-a1','a',1,'completed',102,'a1'),
+              ('retry','g','in-b1','a',0,'completed',103,NULL);").unwrap();
+    event("a1", "version_binding", json!({"versionId":"old"}));
+    event("b1", "version_binding", json!({"versionId":"missing"}));
+    event("child", "delegated", json!({"userRunId":"a1"}));
+    event("retry", "retry_of", json!({"runId":"b1"}));
+    let users = request(&state, &admin, &format!("{path}user"), Value::Null, 200).await;
+    assert_eq!(users["rows"][0]["id"], "u-admin");
+    assert_eq!(users["rows"][0]["counts"]["runs"], 2);
+    assert_eq!(users["rows"][1]["counts"]["runs"], 3);
+    let versions = request(&state, &admin, &format!("{path}version"), Value::Null, 200).await;
+    assert_eq!(versions["totalRows"], 2);
+    assert_eq!(versions["rows"][0]["name"], "未确认");
+    assert_eq!(versions["rows"][1]["id"], "old");
+    let payload = |model: &str| json!({"group":"g","agent":"a","output":"out-a1","model":model});
+    event("a1", "monitor_model", payload("provider/first"));
+    event("a1", "monitor_model", payload("provider/first"));
+    event("c1", "monitor_model", payload("other-member"));
+    c.execute("INSERT INTO agent_profiles(member_id,adapter,model,runtime_status,updated_at) VALUES('a','codex','current-model','ready',100)",[]).unwrap();
+    let models = request(&state, &admin, &format!("{path}model"), Value::Null, 200).await;
+    assert_eq!(models["rows"][1]["id"], "provider/first");
+    assert_eq!(models["rows"][0]["counts"]["runs"], 4);
+    assert!(!models.to_string().contains("current-model"));
+    event("a1", "monitor_model", payload("conflicting-model"));
+    let changed = request(&state, &admin, &format!("{path}model"), Value::Null, 200).await;
+    assert_eq!(changed["totalRows"], 1);
+    assert_eq!(changed["rows"][0]["name"], "未确认");
+
+    c.execute(
+        "UPDATE run_events SET payload=?1 WHERE run_id='child' AND kind='delegated'",
+        [json!({"userRunId":"b1"}).to_string()],
+    )
+    .unwrap();
+    let forged = request(&state, &admin, &format!("{path}user"), Value::Null, 200).await;
+    assert_eq!(forged["totalRows"], 3);
+    assert_eq!(forged["rows"][1]["name"], "未确认");
+    db::insert_run_event(&c, "b1", "monitor_model", "not-json").unwrap();
+    let safe = request(&state, &admin, &format!("{path}model"), Value::Null, 200).await;
+    assert_eq!(safe, changed);
+}
+
+#[tokio::test]
+async fn platform_monitor_sums_estimates_without_billing_duplicates_or_private_reports() {
+    let (_file, state, c) = fixture().await;
+    let (admin, _) = tokens(&state).await;
+    for id in ["multi", "partial", "zero", "missing"] {
+        insert(&c, id, 100, false);
+    }
+    let add = |id: &str, n: u64, kind: &str| {
+        let payload = json!({"groupId":"g","agentMemberId":"a","outputMessageId":format!("out-{id}"),
+            "evidence":{"usd_micros":n}});
+        db::insert_run_event(&c, id, kind, &payload.to_string()).unwrap();
+    };
+    let boundary = |id: &str| {
+        db::insert_run_event(
+            &c,
+            id,
+            "context_read",
+            &json!({"outputMessageId":format!("out-{id}"),"kind":"history","count":1}).to_string(),
+        )
+        .unwrap();
+    };
+    add("multi", 7, "delivery_adapter");
+    add("multi", 7, "delivery_adapter");
+    add("multi", 5, "delivery_adapter");
+    boundary("multi");
+    add("multi", 3, "delivery_adapter");
+    add("partial", 4, "delivery_adapter");
+    boundary("partial");
+    add("zero", 0, "delivery_adapter");
+    add("missing", 900, "delivery_reported");
+    let path = "/api/metrics/runs?from=0&to=200&by=task";
+    let report = request(&state, &admin, path, Value::Null, 200).await;
+    assert_eq!(report["totals"]["knownUsdMicros"], 14);
+    assert_eq!(report["totals"]["incompleteCosts"], 2);
+    assert_eq!(report["totals"]["unknownRuns"], 4);
+    let rows = report["rows"].as_array().unwrap();
+    let counts = |id: &str| &rows.iter().find(|r| r["id"] == id).unwrap()["counts"];
+    assert_eq!(counts("zero")["knownUsdMicros"], 0);
+    assert_eq!(counts("multi")["knownUsdMicros"], 10);
+    assert_eq!(counts("partial")["incompleteCosts"], 1);
+    assert!(counts("missing")["knownUsdMicros"].is_null());
+    let card = crate::groups::delivery::get(&c, "multi").unwrap();
+    assert!(!serde_json::to_string(&card).unwrap().contains("usd_micros"));
+}

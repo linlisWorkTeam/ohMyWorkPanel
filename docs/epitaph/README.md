@@ -8,6 +8,12 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [已上报费用](./2026-12-13-monitor-cost.md)
+
+- 2026-12-13 · [运行归属](./2026-12-13-run-attribution.md)
+
+- 2026-12-13 · [全局任务监控](./2026-12-13-platform-monitor.md)
+
 - 2026-12-13 · [成员任务历史与用量](./2026-12-13-scene-history.md)
 
 - 2026-12-13 · [场景任务操作](./2026-12-13-scene-operations.md)

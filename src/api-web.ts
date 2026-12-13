@@ -1,3 +1,4 @@
+import type { Report, WindowQuery } from "./observability/report";
 import type { SceneHistory } from "./scene/history";
 import type { SceneRoom } from "./scene/room";
 import { mergeCliAdapters } from "./agents/adaptersCatalog";
@@ -220,6 +221,11 @@ export const api = {
     apiFetch<GroupProfile>(`/api/groups/${encodeURIComponent(groupId)}/profile`, {
       ...profileOptions, method: "PUT", body: JSON.stringify(checkedGroupInput(input)),
     }),
+  platformReport: (window: WindowQuery) =>
+    {
+      const query = new URLSearchParams(Object.entries(window).map(([key, value]) => [key, String(value)]));
+      return apiFetch<Report>(`/api/metrics/runs?${query}`, profileOptions);
+    },
   sceneHistory: (groupId: string, memberId: string, beforeRunId?: string) =>
     {
       const query = new URLSearchParams({ memberId });

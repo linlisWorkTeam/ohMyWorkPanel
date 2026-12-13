@@ -2,10 +2,43 @@
 //! bodies or fetching one delivery card per run.
 use super::{AppResult, Connection, InvocationFold};
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Usage {
+    pub tokens: Option<u64>,
+    pub usd_micros: Option<u64>,
+    pub complete_cost: bool,
+}
+
+impl InvocationFold {
+    fn usage(&self) -> Usage {
+        let usd_micros = match (self.previous_cost, self.adapter.usd_micros) {
+            (Some(previous), Some(current)) => Some(previous.saturating_add(current)),
+            (a, b) => a.or(b),
+        };
+        Usage {
+            tokens: self.tokens(),
+            usd_micros,
+            complete_cost: !self.missing_cost && self.adapter.usd_micros.is_some(),
+        }
+    }
+}
+
 pub(crate) fn measured_tokens(
     conn: &Connection,
     ids: &[String],
     mut known: impl FnMut(&str, u64),
+) -> AppResult<()> {
+    measured_usage(conn, ids, |id, values| {
+        if let Some(value) = values.tokens {
+            known(id, value);
+        }
+    })
+}
+
+pub(crate) fn measured_usage(
+    conn: &Connection,
+    ids: &[String],
+    mut known: impl FnMut(&str, Usage),
 ) -> AppResult<()> {
     if ids.is_empty() {
         return Ok(());
@@ -34,8 +67,8 @@ pub(crate) fn measured_tokens(
         };
         let id = field(0)?;
         if current != id {
-            if let Some(value) = fold.tokens() {
-                known(&current, value);
+            if !current.is_empty() {
+                known(&current, fold.usage());
             }
             current.clear();
             current.push_str(id);
@@ -45,8 +78,8 @@ pub(crate) fn measured_tokens(
             fold.observe(field(1)?, field(2)?, field(3)?, field(4)?, payload);
         }
     }
-    if let Some(value) = fold.tokens() {
-        known(&current, value);
+    if !current.is_empty() {
+        known(&current, fold.usage());
     }
     Ok(())
 }

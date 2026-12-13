@@ -40,7 +40,7 @@ export async function verifyWorkerProfiles() {
       captured.push(request.messages);
       models.push(request.model);
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ choices: [{ message: { content: "local reply" } }] }));
+      res.end(JSON.stringify({ choices: [{ message: { content: "local reply" } }], usage: { cost_usd: 0.00123 } }));
     });
     provider.listen(0, "127.0.0.1");
     await once(provider, "listening");
@@ -146,6 +146,13 @@ export async function verifyWorkerProfiles() {
       }
       assert.equal(captured.length, 2);
       assert.deepEqual(models, ["deepseek-v4.1-flash", "deepseek-v4.1-flash"]);
+      const metrics = by => api("/api/metrics/runs?from=0&to=8640000000000000&by=" + by, { token: admin.token });
+      const byModel = await metrics("model");
+      assert.equal(byModel.rows.find(row => row.id === models[0])?.counts.runs, 2);
+      assert.equal((await metrics("user")).rows.find(row => row.name === viewer.username)?.counts.runs, 2);
+      assert.ok(!JSON.stringify(byModel).includes(prompt));
+      assert.equal(byModel.totals.knownUsdMicros, 2460);
+      assert.equal(byModel.rows.find(row => row.id === models[0])?.counts.incompleteCosts, 0);
       assert.ok(captured[0].some(m => m.role === "system" && m.content.includes(prompt) && m.content.includes("Reviewer")));
       assert.ok(!JSON.stringify(captured[0].filter(m => m.role !== "system")).includes(prompt));
       assert.ok(!JSON.stringify(captured[1]).includes(prompt));
@@ -154,6 +161,9 @@ export async function verifyWorkerProfiles() {
       await api(profile(first.id), { token: admin.token, method: "PUT", body: cleared });
       assert.deepEqual(await read(first.id), cleared);
       assert.equal((await publicProfiles(viewer.token)).find(m => m.memberId === first.id)?.avatar, null);
+      await stop();
+      await start();
+      assert.deepEqual(await metrics("model"), byModel, "Model usage and cost must survive a server restart");
       console.log("Worker profiles OK: two layouts, group visibility, permission, restart and separate system instructions");
     } finally {
       await browser?.close();
