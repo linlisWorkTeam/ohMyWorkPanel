@@ -22,6 +22,19 @@ pub fn switch_member_cli(
 }
 
 #[tauri::command]
+pub fn set_member_model_choice(
+    group_id: String,
+    member_id: String,
+    input: crate::agents::model_choice::Input,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<Member> {
+    write(&state, &app, &group_id, |tx| {
+        crate::agents::model_choice::update(tx, &group_id, &member_id, input)
+    })
+}
+
+#[tauri::command]
 pub fn set_member_cli_setting(
     group_id: String,
     member_id: String,

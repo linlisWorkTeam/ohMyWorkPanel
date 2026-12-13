@@ -40,6 +40,15 @@ async fn only_platform_admin_can_change_the_shared_model() {
     assert!(!serde_json::to_string(&group)
         .unwrap()
         .contains("test-key-marker"));
+    assert!(matches!(
+        update("u-admin", "chosen").await,
+        Err((StatusCode::CONFLICT, _))
+    ));
+    conn.execute(
+        "UPDATE task_runs SET status='completed' WHERE id='other-wait'",
+        [],
+    )
+    .unwrap();
     let Json(updated) = update("u-admin", "chosen").await.unwrap();
     assert_eq!(updated.model.as_deref(), Some("chosen"));
     assert!(!serde_json::to_string(&updated)

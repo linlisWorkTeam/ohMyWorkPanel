@@ -258,6 +258,15 @@ try {
         selected.archived = args.archived;
         return selected;
       }
+      case "set_member_model_choice": {
+        const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
+        assert.deepEqual(args.input, {
+          expectedAdapter: member.adapter, expectedModel: member.model ?? null,
+          model: member.model ? null : "fixture/desktop-model:1",
+        });
+        member.model = args.input.model;
+        return member;
+      }
       case "get_member_cli_limits":
       case "set_member_cli_limits": {
         const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
@@ -1553,6 +1562,19 @@ try {
     assert.ok(!JSON.stringify(reopenedProject).includes("只在本成员使用"));
     workerPrompts.delete(sessionWorker);
     sessionWorker.roleDescription = previousRole;
+    // BR-293: a custom model outside the catalog survives closing the editor.
+    const configureModel = memberInfo.getByRole("button", { name: "配置模型", exact: true });
+    const modelEditor = memberInfo.getByRole("form", { name: "成员模型" });
+    const modelName = modelEditor.getByLabel("模型名称", { exact: true });
+    for (const model of ["fixture/desktop-model:1", ""]) {
+      await configureModel.click();
+      assert.equal(await modelName.inputValue(), sessionWorker.model ?? "");
+      await modelName.fill(model);
+      await modelEditor.getByRole("button", { name: "保存模型" }).click();
+      await modelEditor.waitFor({ state: "hidden" });
+      await memberInfo.getByText("模型已保存。", { exact: true }).waitFor();
+      assert.equal(sessionWorker.model, model || null);
+    }
     // BR-281: narrow this member's panel access independently of CLI choice.
     const configureTools = memberInfo.getByRole("button", { name: "配置面板工具", exact: true });
     await configureTools.click();

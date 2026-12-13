@@ -26,7 +26,9 @@ import { bootSession } from "./shell/bootSession";
 import { PreviewWorkbench } from "./design/PreviewWorkbench";
 import { dispatchChatEvent, type ChatEventBridgeDeps } from "./chat/chatEventBridge";
 import { checkWorkerMentions, currentMentionQuery, findMentionedMemberIds } from "./chat/mentions";
-import { defaultModelForAdapter, modelsForAdapter, applyAgentModelsPayload } from "./agents/agentModels";
+import { ModelField } from "./members/MemberModel";
+import { applyModelChoice, editableModel, modelInput, sameModelSource, supportsCliModel, type ChangeModel } from "./members/modelChoice";
+import { applyAgentModelsPayload } from "./agents/agentModels";
 import {
   FALLBACK_CLI_ADAPTERS,
   buildAgentAdapterPayload,
@@ -1055,12 +1057,20 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         detecting === member.id || hasActiveWork(current.runs, member)) throw new Error("当前无法切换 CLI。");
     await changeConfig(member, () => api.switchMemberCli(member.groupId, member.id, input), input.adapter);
   };
-  const changeMemberModel = async (member: Member, model: string) => {
-    try {
-      await changeConfig(member, () => isLocalAgent(member)
-        ? api.setMemberCliSetting(member.groupId, member.id, { expectedAdapter: member.adapter, field: "model", value: model || null })
-        : api.updateMemberModel(member.id, model || null));
-    } catch (reason) { setError(readError(reason)); }
+  const changeMemberModel: ChangeModel = async (source, value) => {
+    const member = current?.members.find(m => m.id === source.id);
+    if (!current || !isAdmin || currentGroupIdRef.current !== source.groupId || !member ||
+        !sameModelSource(member, source) || !editableModel(current.group, member) ||
+        detecting === member.id || hasActiveWork(current.runs, member)) {
+      throw new Error("成员、模型或任务状态已变更，请重新确认。");
+    }
+    const request = selectionVersion.current;
+    const input = modelInput(source, value);
+    const updated = await writeMember(member, member.adapter, () =>
+      api.setMemberModelChoice(member.groupId, member.id, input));
+    if (request !== selectionVersion.current || currentGroupIdRef.current !== member.groupId) return;
+    setCurrent(prev => prev?.group.id === member.groupId && !prev.group.archived
+      ? { ...prev, members: prev.members.map(m => applyModelChoice(m, member, updated)) } : prev);
   };
   const changeMemberApiKey = async (member: Member, apiKey: string) => {
     if (requiresAuth || !acceptsMemberKey(member)) return;
@@ -1373,15 +1383,13 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         ...(newMember.kind === "agent" ? buildAgentAdapterPayload({
           adapter: newMember.adapter,
           executablePath: requiresAuth || newMember.adapter === "mock" ? "" : newMember.executablePath,
-          model: newMember.model || defaultModelForAdapter(newMember.adapter) || undefined,
+          model: newMember.model || undefined,
         }) : {}),
         ...(newMember.kind === "chatbot" ? {
           chatbotProvider: newMember.chatbotProvider,
           apiKey: newMember.apiKey,
           apiUrl: newMember.apiUrl.trim() || undefined,
-          model: newMember.model || defaultModelForAdapter(
-            chatbotAdapterFor(newMember.chatbotProvider),
-          ) || undefined,
+          model: newMember.model || undefined,
         } : {}),
         loginUsername: newMember.kind === "user" && newMember.userAddMode === "create"
           ? newMember.loginUsername.trim()
@@ -1615,6 +1623,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRemove={removeMember}
         adminBusy={adminBusy}
         configuring={configuring}
+        onModel={changeMemberModel}
         onSetCliLimits={setCliLimits}
         onSetPanelTools={setPanelTools}
         onSetEffort={setEffort}
@@ -2030,7 +2039,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onAdmin={setAdmin}
           onRemove={removeMember}
           onDetect={detect}
-          onModel={(m, model) => void changeMemberModel(m, model)}
+          onModel={(m, model) => void changeMemberModel(m, model).catch(reason => setError(readError(reason)))}
           onEditApiKey={requiresAuth ? undefined : changeMemberApiKey}
           onEditApiUrl={requiresAuth ? undefined : changeMemberApiUrl}
           onOpenDetail={(member) => {
@@ -2050,7 +2059,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             onChange={(event) => {
               const kind = event.target.value as NewMember["kind"];
               if (kind === "chatbot" && chatbotTaken) return;
-              setNewMember((value) => ({ ...value, kind }));
+              setNewMember((value) => ({ ...value, kind, model: "", executablePath: "", apiKey: "", apiUrl: "" }));
             }}
           >
             <option value="agent">Agent</option>
@@ -2119,20 +2128,15 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             <label className="member-field"><span>适配器</span>
             <select value={newMember.adapter} onChange={(event) => {
               const adapter = event.target.value;
-              setNewMember((value) => ({ ...value, adapter, executablePath: "", model: defaultModelForAdapter(adapter) }));
+              setNewMember((value) => ({ ...value, adapter, executablePath: "", model: "" }));
             }}>
             {FALLBACK_CLI_ADAPTERS.map((a) => (
               <option key={a.id} value={a.id}>{a.displayName}</option>
             ))}
             </select>
             </label>
-            {modelsForAdapter(newMember.adapter).length > 0 && (
-              <label className="member-field"><span>模型</span>
-                <select value={newMember.model || defaultModelForAdapter(newMember.adapter)} onChange={(event) => setNewMember((value) => ({ ...value, model: event.target.value }))}>
-                  {modelsForAdapter(newMember.adapter).map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-              </label>
-            )}
+            {supportsCliModel(newMember.adapter) && <ModelField adapter={newMember.adapter} value={newMember.model}
+              onChange={model => setNewMember(value => ({ ...value, model }))} />}
             {!requiresAuth && newMember.adapter !== "mock" && (
               <label className="member-field"><span>本地可执行文件路径（可选，需与所选工具匹配）</span>
                 <input value={newMember.executablePath} onChange={(event) => setNewMember((value) => ({ ...value, executablePath: event.target.value }))} placeholder="可执行文件路径（可选）" />
@@ -2144,7 +2148,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             <label className="member-field"><span>服务商</span>
             <select value={newMember.chatbotProvider} onChange={(event) => {
               const chatbotProvider = event.target.value as NewMember["chatbotProvider"];
-              setNewMember((value) => ({ ...value, chatbotProvider, model: defaultModelForAdapter(chatbotAdapterFor(chatbotProvider)) }));
+              setNewMember((value) => ({ ...value, chatbotProvider, model: "", apiKey: "", apiUrl: "" }));
             }}>
               <option value="opencode-go">OpenCode Go</option>
               <option value="deepseek">DeepSeek 官方</option>
@@ -2157,17 +2161,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
               placeholder="OpenAI 兼容端点，如 https://api.xxx.com/v1（自动拼 /chat/completions；不要填网站首页）"
               required={newMember.chatbotProvider === "custom"}
             />
-            <input
-              list="chatbot-model-options"
-              value={newMember.model || defaultModelForAdapter(chatbotAdapterFor(newMember.chatbotProvider))}
-              onChange={(event) => setNewMember((value) => ({ ...value, model: event.target.value }))}
-              placeholder="模型名（可直接输入任意模型，或从候选列表选择）"
-            />
-            <datalist id="chatbot-model-options">
-              {modelsForAdapter(chatbotAdapterFor(newMember.chatbotProvider)).map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
+            <ModelField adapter={chatbotAdapterFor(newMember.chatbotProvider)} value={newMember.model}
+              onChange={model => setNewMember(value => ({ ...value, model }))} />
             <input type="password" autoComplete="off" value={newMember.apiKey} onChange={(event) => setNewMember((value) => ({ ...value, apiKey: event.target.value }))} placeholder="API Key（仅存服务器，不进 git）" required />
             <p className="form-hint">{isChatGroup ? "聊天群可添加多个机器人。" : "项目群仅可添加一个聊天机器人。"}</p>
           </>}
@@ -2210,7 +2205,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onRefresh={() => refresh(current?.group.id)}
           onAdmin={(memberId) => void setAdmin(memberId)}
           onRemove={removeMember}
-          onModel={(member, model) => void changeMemberModel(member, model)}
+          onModel={changeMemberModel}
           onApiKey={changeMemberApiKey}
           onError={(message) => setError(message)}
         />

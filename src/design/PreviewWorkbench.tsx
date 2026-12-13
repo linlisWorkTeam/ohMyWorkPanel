@@ -26,6 +26,8 @@ import { unsupportedWorker, availableMember } from "../members/memberForm";
 import { WorkerRemoval, type RemoveMember } from "../members/WorkerRemoval";
 import { ProjectAdminAction } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
+import { MemberModel } from "../members/MemberModel";
+import { displayedModel, type ChangeModel } from "../members/modelChoice";
 import { MemberCliLimits } from "../members/MemberCliLimits";
 import type { SetCliLimits } from "../members/cliLimits";
 import { MemberPanelTools } from "../members/MemberPanelTools";
@@ -88,6 +90,7 @@ export type PreviewWorkbenchProps = {
   onAdmin?: (id: string | null) => Promise<string | undefined>;
   onRemove?: RemoveMember;
   configuring?: ReadonlySet<string>;
+  onModel?: ChangeModel;
   onSetCliLimits?: SetCliLimits;
   onSetPanelTools?: SetPanelTools;
   onSetEffort?: SetEffort;
@@ -802,8 +805,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </div>
           <p className="worker-role">角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
           {isAdmin && <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>}
-          <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${memberView.model || "项目默认模型"}`} readOnly /></label>
+          <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${displayedModel(memberView.model) || "默认模型"}`} readOnly /></label>
           <CliSessionHint member={memberView} />
+          {group && <MemberModel group={group} member={memberView} runs={runs} isAdmin={isAdmin}
+            busy={props.configuring?.has(memberView.id)} onModel={props.onModel} />}
           {group && <MemberCliLimits group={group} member={memberView} runs={runs} isAdmin={isAdmin}
             busy={props.configuring?.has(memberView.id)} onSetCliLimits={props.onSetCliLimits} />}
           {group && <MemberPanelTools group={group} member={memberView} runs={runs} isAdmin={isAdmin}

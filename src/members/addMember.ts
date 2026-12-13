@@ -1,3 +1,4 @@
+import { normalizedModel, supportsCliModel } from "./modelChoice";
 import { isBuiltinAgent } from "../agents/adaptersCatalog";
 
 export type AddMemberInput = {
@@ -28,10 +29,12 @@ export function memberInput(input: AddMemberInput, transport: "desktop" | "web" 
   if (Object.keys(input).some(key => key.toLowerCase().startsWith("connecter"))) {
     throw new Error("远程成员接入已停用。");
   }
-  const { groupId, kind, displayName, roleDescription, avatarColor, adapter, model } = input;
+  const { groupId, kind, displayName, roleDescription, avatarColor, adapter } = input;
+  const model = normalizedModel(input.model ?? null) ?? undefined;
   const base = { groupId, kind, displayName, roleDescription, avatarColor };
   if (kind === "agent") {
     if (!isBuiltinAgent(adapter)) throw new Error("仅支持内置本地 Agent。");
+    if (model && !supportsCliModel(adapter)) throw new Error("该工具不能指定模型。");
     if (transport === "web" || adapter === "mock") {
       if (input.executablePath?.trim()) throw new Error("此处不能指定可执行文件路径。");
       return { ...base, adapter, model };

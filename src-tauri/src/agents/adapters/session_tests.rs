@@ -14,6 +14,7 @@ use std::{
 
 mod effort;
 mod limits;
+mod models;
 
 const ID: &str = "95828f30-6911-428f-a950-7064fb8ca1e7";
 const STUB: &str = r#"

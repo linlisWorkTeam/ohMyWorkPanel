@@ -3,7 +3,7 @@ import { api } from "../api";
 import { UiButton } from "./ui";
 import { hasRenderableContent, parseMessageContent } from "../chat/messageContent";
 import { markdownToHtml } from "../chat/markdownLite";
-import { modelsForAdapter } from "../agents/agentModels";
+import { displayedModel, editableModel, modelSuggestions } from "../members/modelChoice";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { ProfileAvatar } from "../accounts/MemberProfile";
@@ -405,7 +405,8 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
 }) {
     
   const isAdmin = group.adminMemberId === member.id;
-  const modelOptions = modelsForAdapter(member.adapter);
+  const modelName = displayedModel(member.model);
+  const modelOptions = modelSuggestions(member.adapter);
   const counts = queueCounts(runs, member.id);
   const busy = agentBusyLabel(counts);
   const responding = busy != null;
@@ -418,9 +419,9 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
   const idleRuntime =
     member.runtimeStatus === "ready" ? "已就绪" : member.runtimeStatus === "unavailable" ? "不可用" : "待检测";
   const statusText = member.kind === "agent"
-    ? `${member.adapter}${member.model ? ` · ${member.model}` : ""}`
+    ? `${member.adapter}${modelName ? ` · ${modelName}` : ""}`
     : member.kind === "chatbot"
-      ? `${member.adapter ?? "chatbot"} · ${member.model || "deepseek-v4-flash"}`
+      ? `${member.adapter ?? "chatbot"} · ${modelName || "默认模型"}`
       : member.invitePending
         ? "邀请未接受"
         : member.roleDescription || "本地成员";
@@ -442,7 +443,7 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
   if (assignment) {
     items.push({ id: "admin", label: assignment.label, onSelect: () => onAdmin(assignment.id) });
   }
-  if (availableMember(member) && modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (!detecting && !responding && editableModel(group, member)) {
     for (const model of modelOptions) {
       items.push({
         id: `model:${model}`,

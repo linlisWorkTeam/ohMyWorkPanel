@@ -3,6 +3,7 @@
 //! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
 
 import { ProfileAvatar } from "../accounts/MemberProfile";
+import { displayedModel } from "../members/modelChoice";
 import { unsupportedWorker, availableMember } from "../members/memberForm";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -221,7 +222,7 @@ export function AgentsPage(props: PreviewPageProps) {
                 <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : agent.runtimeStatus === "unavailable" ? "不可用" : "待检测"}</span>}
             </div>
             <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{agent.adapter ?? "未配置"}</span></h3>
-            <p className="muted small">{agent.roleDescription || "—"}<br />{agent.model || "默认模型"}</p>
+            <p className="muted small">{agent.roleDescription || "—"}<br />{displayedModel(agent.model) || "默认模型"}</p>
             <button type="button" className="secondary" onClick={() => onMember(agent)}>{props.group?.archived || !availableMember(agent) ? "查看详情" : "配置与详情 ↗"}</button>
           </div>
         ))}

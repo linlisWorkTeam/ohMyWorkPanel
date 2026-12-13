@@ -25,17 +25,21 @@ pub(crate) fn validate_options(
     level: Option<&str>,
     restricted: bool,
 ) -> AppResult<()> {
-    if restricted {
-        if !matches!(
+    if restricted
+        && !matches!(
             spec.builtin_kind(),
             Some(AdapterKind::Codex | AdapterKind::ClaudeCode | AdapterKind::Cursor)
-        ) {
-            return Err("当前执行工具不能启用原生受限模式，请使用支持的内置 CLI。".into());
-        }
-        // Never let an option masquerade as a model on a restricted launch.
-        if model.is_some_and(|m| m.trim_start().starts_with('-') || m.contains(char::is_control)) {
-            return Err("受限模式下的模型名称无效。".into());
-        }
+        )
+    {
+        return Err("当前执行工具不能启用原生受限模式，请使用支持的内置 CLI。".into());
+    }
+    // Legacy databases and imported profiles predate write-side validation.
+    // An option in the model slot must never reach any CLI, even unrestricted.
+    if !matches!(
+        spec.builtin_kind(),
+        Some(AdapterKind::Dsh | AdapterKind::Mock)
+    ) {
+        crate::agents::model_choice::normalize(model)?;
     }
     let Some(level) = level else { return Ok(()) };
     if !matches!(level, "low" | "medium" | "high") {

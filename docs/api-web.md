@@ -67,6 +67,10 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 手动选择成员模型
+
+平台管理员向 `PUT /api/groups/{group_id}/members/{member_id}/model-choice` 发送 `{"expectedAdapter":"codex","expectedModel":null,"model":"my-model"}`。使用当前成员的适配器与模型原值，未设置的值用 `null`。清空时提交 `"model":null`。返回更新后的成员。遇到 409 请重新核对成员状态与模型。模型不必来自候选列表，保存时不发出付费请求。
+
 ### 成员接入范围
 
 向 `POST /api/groups/{group_id}/members` 添加 Agent 时，从 `GET /api/adapters` 返回的内置目录选择。远程接入、旧远程凭据字段、自定义适配器和非空的 `executablePath` 均会被拒绝。服务器使用内置工具候选。API Key 聊天机器人使用独立的 `chatbot` 成员类型。旧的远程成员请保留需要的历史记录，再移除并重新添加受支持的成员。面板不会联络旧服务，外部任务的实际状态需要在原服务中确认。

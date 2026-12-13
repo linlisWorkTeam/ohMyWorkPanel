@@ -22,11 +22,13 @@ pub struct Input {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
     Denied,
+    Missing,
     Invalid,
     ClearEffort,
     Busy,
     Stale,
     ToolsChanged,
+    ModelChanged,
     LimitsChanged,
     LimitsIncompatible,
     Storage,
@@ -41,12 +43,14 @@ impl From<rusqlite::Error> for Error {
 impl Error {
     pub(crate) fn message(&self) -> &'static str {
         match self {
+            Self::Missing => "成员不存在。",
             Self::Denied => "无权修改此成员的 CLI 配置。",
             Self::Invalid => "请检查 CLI 配置和所选工具。",
             Self::ClearEffort => "请先清除推理强度，再选择该模型。",
             Self::Busy => "该成员有正在运行或排队的任务，请等待任务结束。",
             Self::LimitsChanged => "成员的 CLI 限制已变更，请刷新后重新确认。",
             Self::LimitsIncompatible => "目标 CLI 不支持当前限制，请先明确解除 CLI 限制。",
+            Self::ModelChanged => "成员的模型已变更，请刷新后重新确认。",
             Self::ToolsChanged => "面板工具权限已变更，请刷新后重新确认。",
             Self::Stale => "成员的 CLI 已变更，请刷新后重新确认。",
             Self::Storage => "未能保存成员的 CLI 配置。",

@@ -186,6 +186,7 @@ pub async fn run_chatbot_controlled(
     if token.load(Ordering::SeqCst) {
         return Err("已取消".into());
     }
+    let model = crate::agents::model_choice::normalize(model)?;
     let base = resolve_base_url(provider, api_url)?;
     let candidates = completion_urls(&base);
     let model_id = default_model_for(provider, model);
@@ -320,6 +321,17 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error, "已取消");
+    }
+
+    #[tokio::test]
+    async fn invalid_manual_model_fails_before_chatbot_resolves_a_destination() {
+        let token = Arc::new(AtomicBool::new(false));
+        // No URL is available, even if validation regresses.
+        let error =
+            run_chatbot_controlled("custom", None, "", &[], 128, &token, Some("--flag"), true)
+                .await
+                .unwrap_err();
+        assert!(error.contains("模型"), "{error}");
     }
 
     #[test]

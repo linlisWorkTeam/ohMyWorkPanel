@@ -7,8 +7,11 @@
   overflow-wrap: anywhere;
 }
 .cli-switch .ui-form-field { grid-template-columns: minmax(0, 1fr); }
+.member-model-field { min-width: 0; overflow-wrap: anywhere; }
+.member-model-field .ui-form-field { grid-template-columns: minmax(0, 1fr); }
+.member-model-field input,
 .cli-switch select { box-sizing: border-box; min-width: 0; width: 100%; }
 .cli-switch [role="alert"] { color: var(--lp-error); }
 @media (max-width: 720px), (pointer: coarse) {
-  .cli-switch :is(select, button) { min-height: 44px; }
+  .member-model-field input, .cli-switch :is(select, button) { min-height: 44px; }
 }

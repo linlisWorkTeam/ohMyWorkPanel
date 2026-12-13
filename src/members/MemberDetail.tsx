@@ -18,7 +18,8 @@ import { CliSessionHint } from "../agents/CliSession";
 import { unsupportedWorker, availableMember } from "./memberForm";
 import { WorkerRemoval, type RemoveMember } from "./WorkerRemoval";
 import { ProjectAdminAction, protectedAdmin } from "./projectAdmin";
-import { modelsForAdapter } from "../agents/agentModels";
+import { displayedModel } from "./modelChoice";
+import { MemberModel } from "./MemberModel";
 import { queueCounts, runsForAgentActive } from "./queueCounts";
 import type { Group, Member, TaskRun } from "../types";
 
@@ -64,7 +65,7 @@ interface MemberDetailProps {
   canInvite?: boolean;
   isAdmin: boolean;
   onRemove: RemoveMember;
-  onModel: (member: Member, model: string) => void;
+  onModel: (member: Member, model: string) => void | Promise<void>;
   onApiKey: (member: Member, apiKey: string) => void;
   onError: (message: string) => void;
 }
@@ -100,7 +101,6 @@ export function MemberDetail({
   const isOwner = group.ownerMemberId === member.id;
   const formerUser = member.kind === "user" && !member.isActive && !member.invitePending;
   const isAdminAgent = group.adminMemberId === member.id;
-  const models = modelsForAdapter(member.adapter ?? "") ?? [];
   const locked = Boolean(member.systemLocked);
   const configBlocked = configBusy || locked || (isLocalAgent(member) && (group.isSystem || activeRuns.length > 0));
   const canSetKey = canEditSecrets && !locked && acceptsMemberKey(member);
@@ -163,7 +163,7 @@ export function MemberDetail({
         )}
         {member.kind === "agent" && (
           <>
-            <div><dt>模型</dt><dd>{member.model || "—"}</dd></div>
+            <div><dt>模型</dt><dd>{displayedModel(member.model) || "默认模型"}</dd></div>
             {isAdmin && <div><dt>可执行文件</dt><dd className="mono">{member.executablePath || "—"}</dd></div>}
             {isAdmin && <div><dt>工作区</dt><dd className="mono">{workspaceLabel || "（默认沙箱）"}</dd></div>}
             <div><dt>保活</dt><dd>{member.keepAlive ? "开" : "关"}{member.warmStatus ? ` · ${member.warmStatus}` : ""}</dd></div>
@@ -171,7 +171,7 @@ export function MemberDetail({
         )}
         {member.kind === "chatbot" && (
           <>
-            <div><dt>模型</dt><dd>{member.model || "—"}</dd></div>
+            <div><dt>模型</dt><dd>{displayedModel(member.model) || "默认模型"}</dd></div>
             <div><dt>API Key</dt><dd>{member.apiKeySet ? "已设置" : "未设置"}</dd></div>
             {isAdmin && <div><dt>API URL</dt><dd className="mono">{member.apiUrl || "—"}</dd></div>}
           </>
@@ -180,6 +180,8 @@ export function MemberDetail({
       </dl>
 
       <CliSessionHint member={member} />
+      <MemberModel group={group} member={member} runs={runs} isAdmin={isAdmin}
+        busy={configBusy || keyBusy || detecting} onModel={async (source, value) => onModel(source, value)} />
       <MemberCliLimits group={group} member={member} runs={runs} isAdmin={isAdmin}
         busy={configBusy || keyBusy || detecting} onSetCliLimits={onSetCliLimits} />
       <MemberPanelTools group={group} member={member} runs={runs} isAdmin={isAdmin}
@@ -194,21 +196,6 @@ export function MemberDetail({
           <button type="button" className="pm-btn sm" disabled={detecting || configBusy} onClick={() => onDetect(member)}>
             {detecting ? "检测中…" : "检测"}
           </button>
-          {models.length > 0 && (
-            <label className="member-detail-model">
-              模型
-              <select
-                disabled={configBlocked}
-                value={member.model ?? ""}
-                onChange={(event) => onModel(member, event.target.value)}
-              >
-                <option value="">默认</option>
-                {models.map((model) => (
-                  <option key={model} value={model}>{model}</option>
-                ))}
-              </select>
-            </label>
-          )}
         </div>
       )}
 

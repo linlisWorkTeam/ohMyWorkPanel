@@ -2,6 +2,7 @@ import { mergeCliAdapters } from "./agents/adaptersCatalog";
 import { memberInput, type AddMemberInput } from "./members/addMember";
 import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
+import { modelChoiceClient } from "./members/modelChoice";
 import { cliLimitsClient, cliLimitsChanged } from "./members/cliLimits";
 import { checkedPanelToolInput, checkedPanelTools, panelToolsChanged, type PanelToolInput, type PanelTools } from "./members/panelTools";
 import { effortClient } from "./members/effort";
@@ -160,6 +161,10 @@ export const api = {
       `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/panel-tools`,
       { ...profileOptions, method: "PUT", body: JSON.stringify(checkedPanelToolInput(input)) },
     )),
+  ...modelChoiceClient((groupId, memberId, input) =>
+    apiFetch<Member>(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/model-choice`, {
+      ...profileOptions, method: "PUT", body: JSON.stringify(input),
+    })),
   ...cliLimitsClient({
     get: (groupId, memberId) =>
       apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/cli-limits`, profileOptions),
