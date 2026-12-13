@@ -209,10 +209,13 @@ pub fn run() {
             commands::delete_experience,
             // Logs
             commands::runtime_metrics,
+            commands::monitor_trace,
             commands::monitor_alerts,
             commands::save_monitor_limits,
             commands::host_metrics,
             commands::platform_report,
+            commands::export_logs,
+            commands::search_logs,
             commands::list_logs,
             commands::count_logs,
             commands::clear_logs,

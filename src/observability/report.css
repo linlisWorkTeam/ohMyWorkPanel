@@ -47,3 +47,15 @@
   padding-bottom: 16px;
   border-bottom: 1px solid var(--lp-border);
 }
+.run-trace { margin-block: 12px; }
+.run-trace ol, .run-trace ul { padding-inline-start: 20px; }
+.run-trace ol > li {
+  margin-block: 8px;
+  padding: 10px;
+  border-inline-start: 3px solid var(--lp-border);
+}
+.run-trace ol > li[aria-current] {
+  background: var(--lp-bg-elevated);
+  border-inline-start-color: var(--lp-text-primary);
+}
+.run-trace ul { font-size: .92em; line-height: 1.6; }

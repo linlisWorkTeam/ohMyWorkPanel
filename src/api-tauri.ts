@@ -1,3 +1,5 @@
+import type { Trace } from "./observability/trace";
+import type { LogPage, LogSearch } from "./observability/logSearch";
 import type { AlertReport, Limits, LimitEdit } from "./observability/alerts";
 import type { HostMetrics, Report, RuntimeMetrics, WindowQuery } from "./observability/report";
 import type { SceneHistory } from "./scene/history";
@@ -36,6 +38,9 @@ export const api = {
   getRuntimeMetrics: () => invoke<RuntimeMetrics>("runtime_metrics"),
   getMonitorAlerts: () => invoke<AlertReport>("monitor_alerts"),
   saveMonitorLimits: (edit: LimitEdit) => invoke<Limits>("save_monitor_limits", { edit }),
+  exportLogs: (query: LogSearch) => invoke<number | null>("export_logs", { query }),
+  searchLogs: (query: LogSearch) => invoke<LogPage>("search_logs", { query }),
+  monitorTrace: (runId: string) => invoke<Trace>("monitor_trace", { runId }),
   getHostMetrics: () => invoke<HostMetrics>("host_metrics"),
   platformReport: (window: WindowQuery) =>
     invoke<Report>("platform_report", { window }),

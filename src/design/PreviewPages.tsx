@@ -5,6 +5,7 @@
 import { RoomEditor, type RoomAccess } from "../scene/RoomEditor";
 import { PixelScene } from "../scene/PixelScene";
 import { roomDraft, seated } from "../scene/room";
+import { LogsPanel } from "../observability/LogsPanel";
 import { PlatformReport } from "../observability/PlatformReport";
 import { SceneDesk } from "../scene/SceneDesk";
 import { SceneFlow } from "../scene/SceneFlow";
@@ -20,7 +21,7 @@ import { AccountSettings } from "../accounts/AccountSettings";
 import { VersionView } from "../workflow/VersionView";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
-  ExtensionStatus, Group, GroupState, LogEntry, Member, RuntimeSettings, TaskRun,
+  ExtensionStatus, Group, GroupState, Member, RuntimeSettings, TaskRun,
 } from "../types";
 
 export type PreviewPageProps = {
@@ -266,57 +267,12 @@ export function AgentsPage(props: PreviewPageProps) {
 /* ---------------------------------------------------------------- 可观测 */
 
 export function LogsPage(props: PreviewPageProps) {
-  return props.isAdmin ? <PlatformLogs /> : null;
-}
-
-function PlatformLogs() {
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [filter, setFilter] = useState("所有级别");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      setLogs(await api.listLogs({ limit: 40 }));
-      setError(null);
-    } catch (reason) {
-      setError(errText(reason));
-    }
-  }, []);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const shown = logs.filter((log) => filter === "所有级别" || log.level.toUpperCase() === filter);
-
-  return (
-    <div className="pageScroll">
-      <Heading
-        over="OBSERVABILITY"
-        title="运行的每一步，都可追溯"
-        sub="平台日志覆盖所有群，仅平台管理员可查看。"
-        action={<button type="button" className="secondary" disabled={busy} onClick={() => { setBusy(true); void load().finally(() => setBusy(false)); }}>↻ 刷新日志</button>}
-      />
-      <PlatformReport />
-      {error && <PageError message={error} />}
-      <div className="panel">
-        <div className="panelHead">
-          <h3>最近日志</h3>
-          <select style={{ width: 110, fontSize: 10, padding: 5 }} value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option>所有级别</option><option>INFO</option><option>WARN</option><option>ERROR</option>
-          </select>
-        </div>
-        {shown.map((log) => (
-          <div className="log" key={log.id}>
-            <span style={{ color: "var(--faint)" }}>{new Date(log.createdAt).toLocaleTimeString("zh-CN", { hour12: false })}</span>{" "}
-            <span style={{ color: log.level === "error" ? "var(--red)" : log.level === "warn" ? "var(--amber)" : "var(--green)" }}>{log.level.toUpperCase()}</span>{" "}
-            <span>{log.source}</span><br />
-            <span style={{ color: "var(--dim)", paddingLeft: 64 }}>{log.message}{log.details ? ` · ${log.details}` : ""}</span>
-          </div>
-        ))}
-        {shown.length === 0 && <p className="small muted">没有匹配的日志。</p>}
-      </div>
-    </div>
-  );
+  if (!props.isAdmin) return null;
+  return <div className="pageScroll">
+    <Heading over="OBSERVABILITY" title="平台监控与日志" sub="平台日志覆盖所有群，仅平台管理员可查看。" />
+    <PlatformReport />
+    <LogsPanel isAdmin={props.isAdmin} />
+  </div>;
 }
 
 /* ---------------------------------------------------------------- 设置 */

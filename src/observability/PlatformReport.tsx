@@ -5,6 +5,7 @@ import { dateText, outcomeRate, reportDates, type Counts, type Dimension, type P
 import { HostResources } from "./HostResources";
 import { RuntimeHealth } from "./RuntimeHealth";
 import { MonitorAlerts } from "./MonitorAlerts";
+import { RunTrace } from "./RunTrace";
 import "./report.css";
 
 const dimensions: Record<Dimension, string> = { global: "全局", group: "群", agent: "Agent", task: "任务运行",
@@ -83,6 +84,7 @@ function Results({ selection }: { selection: Selection }) {
             <span>{row.counts.runs} 次 · 成功率 {outcomeRate(row.counts, "completed")}</span>
           </summary>
           <Overview counts={row.counts} />
+          {by === "task" && <RunTrace runId={row.id} />}
           <p>执行中 {row.counts.running} · 排队 {row.counts.queued} · 其他 {row.counts.other}</p>
         </details>)}
         <ButtonGroup>

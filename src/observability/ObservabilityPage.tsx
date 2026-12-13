@@ -69,7 +69,7 @@ export function ObservabilityPage({ groupId, members, isAdmin, onError }: Observ
       />
 
       {tab === "logs" && (
-        <PageSection title="日志" description="按级别与来源过滤；总数与当前已加载条数分开统计。">
+        <PageSection title="日志" description="按级别、来源和关键词查询脱敏日志。">
           <LogsPanel isAdmin={isAdmin} onError={onError} />
         </PageSection>
       )}

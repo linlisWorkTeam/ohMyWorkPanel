@@ -1,193 +1,103 @@
-// 开发调试工具：导出桌面端 SQLite 的最近运行/事件/日志（只读打开，不影响运行中的应用）。
-// 用法：cargo run --bin dblog -- "C:\Users\<你>\AppData\Roaming\com.ohmyworkpanel.app\ohmyworkpanel.sqlite3" [条数]
-use rusqlite::{params, Connection};
+//! Read-only diagnostic summaries. Do not print raw paths, event payloads,
+//! user-controlled errors or unclassified legacy log text.
+use ohmyworkpanel_lib::logger::{query_logs, LogQuery};
+use rusqlite::{Connection, OpenFlags};
+use uuid::Uuid;
 
-fn short(s: &str, max: usize) -> String {
-    let t: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        format!("{t}…")
-    } else {
-        t
-    }
+fn identifier(value: &str) -> String {
+    Uuid::parse_str(value)
+        .map(|id| id.to_string())
+        .unwrap_or_else(|_| "legacy".into())
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let path = args.get(1).cloned().unwrap_or_else(|| {
-        eprintln!("用法: dblog <db路径> [条数]");
-        std::process::exit(2);
-    });
-    let limit = args
-        .get(2)
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(25);
-    let conn = Connection::open_with_flags(
-        &path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+fn recent(conn: &Connection, limit: i64) -> Result<(), String> {
+    println!("== 最近运行事件（时间 / 运行 / 事件） ==");
+    let mut stmt=conn.prepare(
+        "SELECT created_at,run_id,CASE WHEN kind IN ('phase','delegated','delivery_adapter',
+            'delivery_reported','personal_dispatch','context_read','monitor_model') THEN kind ELSE 'other' END
+         FROM run_events ORDER BY created_at DESC LIMIT ?1"
+    ).map_err(|_|"无法读取运行事件")?;
+    let rows = stmt
+        .query_map([limit], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|_| "无法读取运行事件")?;
+    for row in rows {
+        let (ts, id, kind) = row.map_err(|_| "无法解析运行事件")?;
+        println!("[{ts}] {} {kind}", identifier(&id));
+    }
+    println!("== 最近任务（时间 / 运行 / 状态） ==");
+    let mut stmt=conn.prepare(
+        "SELECT created_at,id,CASE WHEN status IN ('queued','running','completed','failed','cancelled',
+            'awaiting_review','paused') THEN status ELSE 'other' END FROM task_runs ORDER BY created_at DESC LIMIT ?1"
+    ).map_err(|_|"无法读取任务")?;
+    let rows = stmt
+        .query_map([limit], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|_| "无法读取任务")?;
+    for row in rows {
+        let (ts, id, status) = row.map_err(|_| "无法解析任务")?;
+        println!("[{ts}] {} {status}", identifier(&id));
+    }
+    println!("== 最近日志（时间 / 级别 / 来源 / 摘要） ==");
+    let logs = query_logs(
+        conn,
+        &LogQuery {
+            limit: Some(limit),
+            offset: None,
+            level: None,
+            source: None,
+            since: None,
+        },
     )
-    .unwrap_or_else(|e| {
-        eprintln!("打开 {} 失败：{e}", path);
-        std::process::exit(1);
-    });
-    println!("== 最近 run_events（run_id / kind / payload / 时间） ==");
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT run_id, kind, COALESCE(payload,''), datetime(created_at/1000,'unixepoch','localtime')
-         FROM run_events ORDER BY created_at DESC LIMIT ?1",
-    ) {
-        let rows = stmt
-            .query_map(params![limit], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
-            .unwrap();
-        for row in rows {
-            let (rid, kind, payload, ts) = row.unwrap();
-            println!("[{ts}] {rid} {kind} {payload}", payload = short(&payload, 260));
-        }
-    } else {
-        println!("(run_events 表不存在？)");
+    .map_err(|_| "无法读取平台日志")?;
+    for entry in logs {
+        println!(
+            "[{}] {} {} {}",
+            entry.created_at, entry.level, entry.source, entry.message
+        );
     }
-
-    println!("\n== 最近 task_runs（id / status / error / phase） ==");
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT id, status, COALESCE(error_message,''), COALESCE(phase,''), datetime(created_at/1000,'unixepoch','localtime')
-         FROM task_runs ORDER BY created_at DESC LIMIT ?1",
-    ) {
-        let rows = stmt
-            .query_map(params![limit], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })
-            .unwrap();
-        for row in rows {
-            let (id, status, err, phase, ts) = row.unwrap();
-            println!("[{ts}] {id} {status} phase={phase} err={err}", err = short(&err, 220));
-        }
-    } else {
-        println!("(task_runs 表不存在？)");
-    }
-
-    println!("\n== 最近 logs（level / source / message） ==");
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT level, source, message, datetime(created_at/1000,'unixepoch','localtime')
-         FROM logs ORDER BY created_at DESC LIMIT ?1",
-    ) {
-        let rows = stmt
-            .query_map(params![limit], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
-            .unwrap();
-        for row in rows {
-            let (lvl, src, msg, ts) = row.unwrap();
-            println!("[{ts}] {lvl} {src}: {}", short(&msg, 220));
-        }
-    } else {
-        println!("(logs 表不存在？)");
-    }
-
-    println!("\n== 群（id / name / kind / workspace） ==");
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT id, name, COALESCE(group_kind,'project'), COALESCE(workspace_path,'') FROM groups ORDER BY created_at",
-    ) {
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
-            .unwrap();
-        for row in rows {
-            let (id, name, kind, ws) = row.unwrap();
-            println!("{kind:8} {id} 「{name}」 ws={}", short(&ws, 60));
+    println!("== 群、执行成员、消息和上下文摘要统计 ==");
+    for (title,sql) in [
+        ("群", "SELECT CASE WHEN group_kind='chat' THEN 'chat' ELSE 'project' END,COUNT(*) FROM groups GROUP BY 1"),
+        ("成员", "SELECT CASE WHEN adapter IN ('codex','claude-code','opencode','cursor','openclaw','dsh','mock') THEN adapter WHEN adapter LIKE 'chatbot%' THEN 'chatbot' ELSE 'other' END,COUNT(*) FROM agent_profiles GROUP BY 1"),
+        ("最近消息", "SELECT CASE WHEN status IN ('completed','streaming','failed','cancelled','pending') THEN status ELSE 'other' END,COUNT(*) FROM (SELECT status FROM messages ORDER BY created_at DESC LIMIT ?1) GROUP BY 1"),
+        ("摘要", "SELECT 'chat',COUNT(*) FROM chat_context_summaries")
+    ] {
+        // Some older databases do not have every optional table.
+        let Ok(mut stmt)=conn.prepare(sql) else {continue};
+        if stmt.parameter_count()==1 {stmt.raw_bind_parameter(1,limit).map_err(|_|"无法限制条数")?;}
+        let mut rows=stmt.raw_query();
+        while let Some(row)=rows.next().map_err(|_|"无法读取统计")? {
+            let kind:String=row.get(0).map_err(|_|"无法读取类型")?;
+            let count:i64=row.get(1).map_err(|_|"无法读取数量")?;
+            println!("{title} {kind} {count}");
         }
     }
+    Ok(())
+}
 
-    println!("\n== 机器人配置（agent_profiles） ==");
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT member_id, COALESCE(adapter,''), COALESCE(model,''), COALESCE(api_url,''), COALESCE(warm_status,'') FROM agent_profiles",
-    ) {
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })
-            .unwrap();
-        for row in rows {
-            let (mid, adapter, model, api_url, warm) = row.unwrap();
-            println!("{mid} adapter={adapter} model={model} api_url={} warm={warm}", short(&api_url, 50));
-        }
-    }
-
-    println!("\n== 最近消息（group / sender / content 前 160 字 / status） ==");
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT m.group_id, m.sender_member_id, m.status, substr(m.content,1,160), datetime(m.created_at/1000,'unixepoch','localtime')
-         FROM messages m ORDER BY m.created_at DESC LIMIT ?1",
-    ) {
-        let rows = stmt
-            .query_map(params![limit], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })
-            .unwrap();
-        for row in rows {
-            let (gid, sid, status, content, ts) = row.unwrap();
-            println!("[{ts}] {gid} {sid} [{status}] {content}", content = short(&content, 160));
-        }
-    } else {
-        println!("(messages 表查询失败？)");
-    }
-
-    println!("\n== chat_context_summaries（chatbot 滚动摘要） ==");
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT group_id, COALESCE(summary_text,''), through_created_at, datetime(updated_at/1000,'unixepoch','localtime')
-         FROM chat_context_summaries",
-    ) {
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })
-            .unwrap();
-        for row in rows {
-            let (gid, summary, through, ts) = row.unwrap();
-            println!("[{ts}] {gid} through={through} summary={}", short(&summary, 260));
-        }
-    } else {
-        println!("(chat_context_summaries 表不存在？)");
-    }
-
-    // 生命周期锚：确保 conn 存活到函数末尾（stmt 的借用提前结束后强约束）
-    let _ = &conn;
-    let _ = params![];
+fn main() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    let path = args.next().ok_or("用法：dblog <数据库路径> [条数]")?;
+    let limit = args
+        .next()
+        .and_then(|n| n.to_str()?.parse::<i64>().ok())
+        .unwrap_or(25)
+        .clamp(1, 500);
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|_| "无法以只读方式打开数据库")?;
+    recent(&conn, limit)
 }

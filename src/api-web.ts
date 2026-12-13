@@ -1,3 +1,6 @@
+import { downloadLogs } from "./observability/logExport";
+import type { Trace } from "./observability/trace";
+import type { LogPage, LogSearch } from "./observability/logSearch";
 import type { AlertReport, Limits, LimitEdit } from "./observability/alerts";
 import type { HostMetrics, Report, RuntimeMetrics, WindowQuery } from "./observability/report";
 import type { SceneHistory } from "./scene/history";
@@ -130,6 +133,12 @@ export const webAccounts: AccountClient = {
   setEnabled: (id, enabled) => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/enabled`, { enabled }),
 };
 
+function searchLogs(query: LogSearch) {
+  return apiFetch<LogPage>("/api/logs/search", {
+    ...profileOptions, method: "POST", body: JSON.stringify(query),
+  });
+}
+
 export const api = {
   // Auth
   register: (username: string, password: string, inviteToken: string) =>
@@ -227,6 +236,16 @@ export const api = {
   saveMonitorLimits: (edit: LimitEdit) => apiFetch<Limits>("/api/metrics/alerts", {
     ...profileOptions, method: "PUT", body: JSON.stringify(edit),
   }),
+  searchLogs,
+  exportLogs: (query: LogSearch) => {
+    const token = getAuthToken();
+    const current = () => !!token && token === getAuthToken();
+    return downloadLogs(query, async q => {
+      if (!current()) throw new Error("会话已变更。");
+      return searchLogs(q);
+    }, current);
+  },
+  monitorTrace: (runId: string) => apiFetch<Trace>(`/api/metrics/runs/${encodeURIComponent(runId)}/trace`, profileOptions),
   getHostMetrics: () => apiFetch<HostMetrics>("/api/metrics/host", profileOptions),
   platformReport: (window: WindowQuery) =>
     {

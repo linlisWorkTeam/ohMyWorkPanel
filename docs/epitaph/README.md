@@ -8,6 +8,10 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [单任务执行链](./2026-12-14-run-trace.md)
+- 2026-12-14 · [日志导出与清理](./2026-12-14-log-export.md)
+- 2026-12-13 · [实时日志搜索](./2026-12-13-log-search.md)
+- 2026-12-13 · [平台日志脱敏](./2026-12-13-log-privacy.md)
 - 2026-12-13 · [监控告警](./2026-12-13-monitor-alerts.md)
 - 2026-12-13 · [执行环境与在线人数](./2026-12-13-runtime-monitor.md)
 - 2026-12-13 · [主机资源](./2026-12-13-host-resources.md)
