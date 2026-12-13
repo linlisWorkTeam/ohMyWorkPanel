@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [切换成员 CLI](./2026-12-13-cli-switch.md)
+
 - 2026-12-13 · [执行成员资料](./2026-12-13-worker-profiles.md)
 
 - 2026-12-13 · [移除执行成员](./2026-12-13-agent-retirement.md)

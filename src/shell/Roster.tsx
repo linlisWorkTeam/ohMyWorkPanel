@@ -4,6 +4,7 @@ import { modelsForAdapter } from "../agents/agentModels";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
+import { acceptsMemberKey, isLocalAgent, memberConfigKey } from "../members/memberCli";
 import { availableMember, memberRosterAction } from "../members/memberForm";
 import { canRemoveWorker } from "../members/retirement";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
@@ -16,6 +17,7 @@ export type RosterProps = {
   detectingId?: string | null;
   onlineUserIds?: ReadonlySet<string>;
   askMode?: boolean;
+  configuring?: ReadonlySet<string>;
   adminBusy?: boolean;
   onAdmin: (id: string | null) => void;
   canInvite?: boolean;
@@ -38,7 +40,7 @@ export function Roster(props: RosterProps): JSX.Element {
     <div className="wp-roster">
       {canManageMembers && <p className="wp-roster-hint">右键或长按成员：检测 / 设管理 / 移除（行上不摊按钮）</p>}
       {members.map((member) => (
-        <RosterRow key={member.id} {...props} member={member} canManageMembers={canManageMembers} />
+        <RosterRow key={memberConfigKey(member)} {...props} member={member} canManageMembers={canManageMembers} />
       ))}
     </div>
   );
@@ -51,6 +53,7 @@ function RosterRow({
   detectingId,
   onlineUserIds,
   askMode,
+  configuring,
   adminBusy,
   onAdmin,
   canInvite,
@@ -93,7 +96,8 @@ function RosterRow({
     ? (online ? "在线" : member.invitePending ? "等待" : "离线")
     : member.runtimeStatus === "retiring" ? "待移除" : !member.isActive ? "已停用" : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
   const stateKind = detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
-  const editable = canManageMembers && availableMember(member);
+  const editable = canManageMembers && availableMember(member) && !configuring?.has(member.id) &&
+    !(isLocalAgent(member) && (group.isSystem || responding));
   const rosterAction = memberRosterAction(member);
   const items: ActionItem[] = [];
   if (editable && member.kind === "agent") {
@@ -111,7 +115,7 @@ function RosterRow({
       onSelect: () => onAdmin(assignment.id),
     });
   }
-  if (editable && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (editable && onEditApiKey && acceptsMemberKey(member) && !member.systemLocked) {
     items.push({
       id: "edit-api-key",
       label: "编辑 API Key…",
@@ -124,7 +128,7 @@ function RosterRow({
       },
     });
   }
-  if (editable && member.kind === "chatbot" && !member.systemLocked) {
+  if (editable && onEditApiUrl && member.kind === "chatbot" && !member.systemLocked) {
     items.push({
       id: "edit-api-url",
       label: "编辑 API 地址…",

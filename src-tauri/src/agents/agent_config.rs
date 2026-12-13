@@ -804,31 +804,26 @@ fn provision_open_agents(
 
     // 显式 patch（精确到成员/displayName）
     for patch in &bundle.agents {
-        let target = rows
-            .iter()
-            .find(|r| {
-                !r.system_locked
-                    && r.adapter == patch.adapter
-                    && patch
-                        .member_id
+        // A patch exported for one member may outlive an adapter switch.
+        // Never fall back from an explicit id to a peer's name or adapter.
+        let mut candidates = rows.iter().filter(|row| {
+            row.adapter == patch.adapter
+                && match &patch.member_id {
+                    Some(id) => id == &row.member_id,
+                    None => patch
+                        .display_name
                         .as_deref()
-                        .map(|id| id == r.member_id)
-                        .unwrap_or(true)
-            })
-            .or_else(|| {
-                rows.iter().find(|r| {
-                    !r.system_locked
-                        && r.adapter == patch.adapter
-                        && patch
-                            .display_name
-                            .as_deref()
-                            .map(|d| d.eq_ignore_ascii_case(&r.display_name))
-                            .unwrap_or(true)
-                })
-            });
-        let Some(row) = target else { continue };
-        // Resolve explicit IDs before skipping. A rejected patch must not
-        // fall through to a different member with the same adapter or name.
+                        .is_none_or(|name| name.eq_ignore_ascii_case(&row.display_name)),
+                }
+        });
+        let Some(row) = candidates.next() else {
+            continue;
+        };
+        // Older exports only had names. A name shared by multiple groups
+        // does not identify a recipient for credentials.
+        if candidates.next().is_some() || row.system_locked {
+            continue;
+        }
         if crate::db::group_archived(conn, &row.group_id)? {
             continue;
         }
@@ -1370,6 +1365,43 @@ mod tests {
         assert_eq!(
             crate::db::get_member(&c, "b").unwrap().model.as_deref(),
             Some("shared")
+        );
+    }
+
+    #[test]
+    fn imported_member_patches_never_follow_names_after_a_cli_switch() {
+        let dir = TempDir::new().unwrap();
+        let dbp = dir.path().join("test.sqlite3");
+        crate::db::init_db(&dbp).unwrap();
+        let c = crate::db::open_db(&dbp).unwrap();
+        c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at)
+            VALUES('shared','Shared','shared','u',1);
+            INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+            VALUES('target','shared','agent','Coder','','',1),('peer','shared','agent','Coder','','',2);
+            INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at,model)
+            VALUES('target','claude-code','unknown',1,NULL),('peer','codex','ready',1,'peer-model');").unwrap();
+        let mut bundle = AgentConfigBundle::default();
+        bundle.agents.push(AgentProfilePatch {
+            member_id: Some("target".into()),
+            display_name: Some("Coder".into()),
+            adapter: "codex".into(),
+            model: Some("wrong-tool".into()),
+            ..Default::default()
+        });
+        assert!(provision_agents(&c, &bundle).unwrap().is_empty());
+        assert_eq!(
+            crate::db::get_member(&c, "peer").unwrap().model.as_deref(),
+            Some("peer-model")
+        );
+        assert!(crate::db::get_member(&c, "target").unwrap().model.is_none());
+        bundle.agents[0].member_id = None;
+        bundle.agents[0].display_name = Some("not-in-this-group".into());
+        assert!(provision_agents(&c, &bundle).unwrap().is_empty());
+        bundle.agents[0].display_name = Some("Coder".into());
+        assert!(!provision_agents(&c, &bundle).unwrap().is_empty());
+        assert_eq!(
+            crate::db::get_member(&c, "peer").unwrap().model.as_deref(),
+            Some("wrong-tool")
         );
     }
 

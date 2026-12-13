@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { UiButton } from "../components/ui";
 import type { Group, GroupState, Member } from "../types";
-
-// Keep aligned with groups::team::is_project_cli. Detection status can change while an active member is offline.
-const projectCli = new Set(["codex", "claude-code", "cursor", "opencode", "dsh"]);
+import { localCli } from "./memberCli";
 
 export function protectedAdmin(group: Group, member: Member) {
   return group.groupKind === "project" && group.adminMemberId === member.id;
@@ -18,7 +16,7 @@ export function adminAction(group: Group, member: Member) {
       : { id: member.id, label: "设为默认响应" };
   }
   if (group.groupKind !== "project" || protectedAdmin(group, member) ||
-      member.kind !== "agent" || !projectCli.has(member.adapter ?? "")) return null;
+      member.kind !== "agent" || !localCli.has(member.adapter ?? "")) return null;
   return { id: member.id, label: "设为项目管理员" };
 }
 

@@ -75,8 +75,49 @@ pub(crate) fn legacy_prefix(group: &str) -> String {
     format!("conversation.users.v2.session.[{},", json!(group))
 }
 
+/// The caller owns the transaction that updates or removes the member.
 pub(crate) fn forget_member(c: &Connection, group: &str, member: &str) -> AppResult<()> {
-    remove(c, &member_key(group, member))
+    const FAILED: &str = "未能清除该成员的旧 CLI 会话。";
+    // v3 uses fixed-length hashes. For v2 the closing JSON quote is part of
+    // the boundary, and metacharacters in either id must be compared literally.
+    let current = format!("{}*", member_key(group, member));
+    let legacy = format!("{}{}", legacy_prefix(group), json!(member));
+    const CACHE: &str = "key GLOB ?1 OR
+        (key GLOB 'conversation.users.v2.session.*' AND instr(key,?2)=1)";
+    c.execute(
+        &format!("DELETE FROM app_settings WHERE {CACHE}"),
+        params![current, legacy],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // A missing, damaged or restored slot cannot identify every issuing run.
+    // Retire the still-valid receipts by their actual group and worker instead.
+    let mut live = c.prepare_cached(
+        "SELECT run_id FROM run_events
+         WHERE kind IN ('cli_session_bound','cli_session_retired')
+           AND run_id IN (SELECT id FROM task_runs WHERE group_id=?1 AND agent_member_id=?2)
+         GROUP BY run_id HAVING MAX(kind='cli_session_bound') AND NOT MAX(kind='cli_session_retired')"
+    ).map_err(|e| e.to_string())?;
+    let sources = live
+        .query_map([group, member], |r| r.get::<_, String>(0))
+        .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+        .map_err(|e| e.to_string())?;
+    for id in &sources {
+        db::insert_run_event(c, id, "cli_session_retired", "{}")?;
+    }
+
+    // SQL success includes RAISE(IGNORE). Check both effects before commit.
+    let cached: bool = c
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM app_settings WHERE {CACHE})"),
+            params![current, legacy],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if cached || (!sources.is_empty() && live.exists([group, member]).map_err(|e| e.to_string())?) {
+        return Err(FAILED.into());
+    }
+    Ok(())
 }
 
 fn profile(group: &Group, member: &Member) -> String {

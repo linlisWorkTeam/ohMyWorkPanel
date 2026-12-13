@@ -1,5 +1,6 @@
 import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
+import { cliChangeInput, cliSettingInput, type CliChange, type CliSetting } from "./members/memberCli";
 import { workerProfiles } from "./members/workerProfile";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
@@ -143,6 +144,16 @@ export const api = {
   },
 
   // Groups
+  switchMemberCli: async (groupId: string, memberId: string, input: CliChange) =>
+    apiFetch<Member>(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/cli`, {
+      ...profileOptions, method: "PUT", body: JSON.stringify(cliChangeInput(input)),
+    }),
+  setMemberCliSetting: async (groupId: string, memberId: string, input: CliSetting) => {
+    if (input.field !== "model") throw new Error("网页端只支持更改 CLI 模型。");
+    return apiFetch<Member>(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/cli-setting`, {
+      ...profileOptions, method: "PUT", body: JSON.stringify(cliSettingInput(input)),
+    });
+  },
   ...workerProfiles({
     list: groupId => apiFetch(`/api/groups/${encodeURIComponent(groupId)}/worker-profiles`, profileOptions),
     get: (groupId, memberId) =>

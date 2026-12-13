@@ -2,6 +2,7 @@
 
 pub(crate) mod adapters;
 pub mod agent_config;
+pub(crate) mod cli_switch;
 #[cfg(any(feature = "gui", test))]
 pub(crate) mod desktop_setup;
 pub mod model_catalog;

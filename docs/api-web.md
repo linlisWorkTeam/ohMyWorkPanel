@@ -67,6 +67,12 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 切换成员 CLI
+
+平台管理员可用 `PUT /api/groups/{group_id}/members/{member_id}/cli` 提交 `{"expectedAdapter":"codex","adapter":"claude-code"}`。目标可选 `codex`、`claude-code`、`cursor`、`opencode` 和 `dsh`。已有 OpenClaw 成员可迁出。更换工具前，先确认清除该成员各版本的会话及旧工具配置。切换后状态为 `unknown`，仍需安装、登录并重新检测。接口不运行工具，也不会修改本机 CLI 登录文件。
+
+用同路径的 `/cli-setting` 替换末尾的 `/cli`，提交 `{"expectedAdapter":"claude-code","field":"model","value":"my-model"}` 可修改模型。明确传 `null` 可清空，网页不接受该接口设置密钥。两项操作成功时返回成员并通知 `group_updated`。工具已变化或有运行和排队任务时返回 409，请重新读取群状态。无管理权限或目标不可编辑时返回 403。
+
 ### 执行成员资料
 
 群成员可通过 `GET /api/groups/{group_id}/worker-profiles` 查看活跃执行成员的头像。返回列表每项包含 `memberId` 和 `avatar`，没有头像时为 `null`。姓名与角色仍由群状态提供。
