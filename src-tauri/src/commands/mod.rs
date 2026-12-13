@@ -22,6 +22,7 @@ use crate::models::{
 };
 use crate::scheduler::{schedule_group, SchedulerState};
 use crate::AppState;
+pub mod deletion;
 pub mod desktop;
 pub mod goals;
 pub mod group_profiles;

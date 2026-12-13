@@ -38,6 +38,7 @@ use crate::scheduler::{self, SchedulerState};
 use crate::workflow::access::Kickoff;
 
 mod account_management;
+mod deletion;
 mod group_profiles;
 mod lifecycle;
 mod personal_runs;
@@ -2855,7 +2856,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/groups/{id}/profile", put(group_profiles::update))
         .route("/api/groups", get(list_groups))
         .route("/api/groups", post(create_group_web))
-        .route("/api/groups/{id}", get(get_group))
+        .route("/api/groups/{id}", get(get_group).delete(deletion::apply))
+        .route("/api/groups/{id}/deletion-preview", get(deletion::preview))
         .route("/api/groups/{id}/leave", post(leave_group_web))
         .route("/api/groups/{id}/read", put(mark_group_read_web))
         .route("/api/presence", get(list_presence_web))

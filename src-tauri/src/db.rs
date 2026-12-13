@@ -60,10 +60,59 @@ pub fn encrypt_secret(plain: &str) -> AppResult<String> {
     if plain.is_empty() {
         return Ok(String::new());
     }
+    encrypt_with_key(plain, &machine_key())
+}
+
+// Deletion must not discard the only copy of project knowledge if the
+// database key could not be persisted. Read the key from this database's
+// directory, never from an unrelated temporary or previously opened store.
+pub(crate) fn encrypt_retained_knowledge(conn: &Connection, plain: &str) -> AppResult<String> {
+    let file = conn
+        .path()
+        .filter(|p| !p.is_empty())
+        .ok_or("缺少知识存储路径。")?;
+    let path = Path::new(file).with_extension("key");
+    let primary = KEY_FILE.get().is_some_and(|p| *p == path);
+    let invalid = "无法验证项目知识的本地密钥。";
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && meta.len() == 32 => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if primary {
+                let _ = machine_key();
+            } else {
+                use std::io::Write;
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                let mut key = [0; 32];
+                OsRng.fill_bytes(&mut key);
+                let mut f = options.open(&path).map_err(|_| invalid)?;
+                f.write_all(&key)
+                    .and_then(|_| f.sync_all())
+                    .map_err(|_| invalid)?;
+            }
+        }
+        _ => return Err(invalid.into()),
+    }
+    let key: [u8; 32] = std::fs::read(path)
+        .map_err(|_| invalid)?
+        .try_into()
+        .map_err(|_| invalid)?;
+    if primary && key != machine_key() {
+        return Err(invalid.into());
+    }
+    encrypt_with_key(plain, &key)
+}
+
+fn encrypt_with_key(plain: &str, key: &[u8; 32]) -> AppResult<String> {
     use aes_gcm::aead::Aead;
     use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
     use base64::Engine;
-    let cipher = Aes256Gcm::new_from_slice(&machine_key()).map_err(|e| e.to_string())?;
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
     let mut nonce_bytes = [0u8; 12];
     OsRng.fill_bytes(&mut nonce_bytes);
     let ct = cipher
@@ -78,6 +127,10 @@ pub fn decrypt_secret(stored: &str) -> AppResult<String> {
     if !stored.starts_with("v1:") {
         return Ok(stored.to_string());
     }
+    decrypt_with_key(stored, &machine_key())
+}
+
+fn decrypt_with_key(stored: &str, key: &[u8; 32]) -> AppResult<String> {
     use aes_gcm::aead::Aead;
     use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
     use base64::Engine;
@@ -93,7 +146,7 @@ pub fn decrypt_secret(stored: &str) -> AppResult<String> {
         .try_into()
         .map_err(|_| "nonce 长度非法".to_string())?;
     let ct = enc.decode(ct_b64).map_err(|e| format!("ct decode: {e}"))?;
-    let cipher = Aes256Gcm::new_from_slice(&machine_key()).map_err(|e| e.to_string())?;
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
     let pt = cipher
         .decrypt(&Nonce::from(nonce), ct.as_ref())
         .map_err(|e| format!("secret decrypt failed（key 文件被换？）: {e}"))?;
@@ -3040,6 +3093,23 @@ mod tests {
         let (up4, down4, mine4) = vote_message(&conn, "m", "u", None).unwrap();
         assert_eq!((up4, down4), (0, 0));
         assert_eq!(mine4, None);
+    }
+
+    #[test]
+    fn retained_knowledge_requires_a_readable_persisted_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = open_db(&path).unwrap();
+        let text = "已审核的项目记录";
+        let stored = encrypt_retained_knowledge(&db, text).unwrap();
+        drop(db);
+        let key_path = path.with_extension("key");
+        let key = std::fs::read(&key_path).unwrap().try_into().unwrap();
+        assert_eq!(decrypt_with_key(&stored, &key).unwrap(), text);
+        let db = open_db(&path).unwrap();
+        std::fs::write(&key_path, b"broken").unwrap();
+        assert!(encrypt_retained_knowledge(&db, text).is_err());
+        assert_eq!(std::fs::read(key_path).unwrap(), b"broken");
     }
 
     #[test]

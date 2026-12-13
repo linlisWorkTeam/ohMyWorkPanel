@@ -51,3 +51,26 @@
 @media (max-width: 720px), (pointer: coarse) {
   .group-profile .ui-button { min-height: 44px; }
 }
+
+.project-deletion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--lp-error);
+  border-radius: var(--lp-radius-md);
+}
+.project-deletion > strong, .project-deletion [role="alert"] { color: var(--lp-error); }
+.project-deletion p, .project-deletion dl, .project-deletion dd { margin: 0; }
+.project-deletion dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+}
+.project-deletion dt { color: var(--lp-text-secondary); }
+.project-deletion dd { white-space: pre-wrap; }
+.project-deletion code { white-space: inherit; overflow-wrap: anywhere; }
+.project-deletion input { min-width: 0; width: 100%; box-sizing: border-box; }
+@media (max-width: 720px), (pointer: coarse) {
+  .project-deletion input { min-height: 44px; }
+}

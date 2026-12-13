@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [永久删除项目群](./2026-12-13-project-deletion.md)
+
 - 2026-12-13 · [停用宣传入口](./2026-12-13-retired-marketing.md)
 
 - 2026-12-13 · [旧项目归档限制](./2026-12-13-archived-projects.md)

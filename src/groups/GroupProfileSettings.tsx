@@ -3,9 +3,11 @@ import { AvatarFields, useAvatarDraft } from "../accounts/AvatarFields";
 import { ButtonGroup, FormField, UiButton } from "../components/ui";
 import type { Group } from "../types";
 import { checkedGroupInput, createDirectory, type GroupIdentity, type GroupProfile, type GroupProfileClient, type Profiles } from "./groupProfiles";
+import { canDeleteProject } from "./groupDeletion";
+import { ProjectDeletion } from "./ProjectDeletion";
 import "./groupProfile.css";
 
-type Directory = Pick<ReturnType<typeof createDirectory>, "reload" | "save"> & { profiles: Profiles };
+type Directory = Pick<ReturnType<typeof createDirectory>, "reload" | "save"> & { profiles: Profiles; onDeleted?: (groupId: string) => void };
 export const GroupDirectory = createContext<Directory | null>(null);
 
 export function useGroupDirectory(client: GroupProfileClient, enabled: boolean, groups: Group[]): Directory {
@@ -49,6 +51,9 @@ export function GroupProfileSettings({ group }: { group: Group }) {
         {editable && !editing && <UiButton type="button" onClick={() => { setEditing(true); setSaved(false); }}>编辑群资料</UiButton>}
       </div>
       {saved && <p role="status">群资料已保存。</p>}
+      {!editing && directory.onDeleted && canDeleteProject(group, profile) &&
+        <ProjectDeletion key={JSON.stringify([group.id, group.name, group.workspacePath, !!group.archived])}
+          group={group} onDeleted={directory.onDeleted} />}
       {editing && editable && profile && <GroupProfileForm initial={profile} cancel={() => setEditing(false)}
         save={async input => {
           await directory.save(group.id, input);

@@ -38,6 +38,10 @@ pub(crate) fn visible(c: &Connection, user: &str, payload: &str) -> bool {
         return false;
     };
     match (event.kind, event.group_id, event.user_id) {
+        // Membership no longer exists at delivery. Only the server-created
+        // notification addressed to this former viewer can cross this boundary.
+        ("group_deleted", Some(id), Some(viewer)) => !id.is_empty() && viewer == user,
+        ("group_deleted", _, _) => false,
         ("presence", None, Some(peer)) => shares_group(c, user, peer),
         (_, Some(id), _) if !id.is_empty() => {
             db::user_can_access_group(c, user, id).unwrap_or(false)
@@ -66,6 +70,14 @@ mod tests {
         }
         assert!(!visible(&c, "u", r#"{"kind":"message_delta"}"#));
         assert!(!visible(&c, "u", "invalid"));
+        let deleted = r#"{"kind":"group_deleted","groupId":"gone","userId":"u"}"#;
+        assert!(visible(&c, "u", deleted));
+        assert!(!visible(&c, "v", deleted));
+        assert!(!visible(
+            &c,
+            "v",
+            r#"{"kind":"group_deleted","groupId":"g"}"#
+        ));
         let writer = db::open_db(&p).unwrap();
         writer
             .execute("UPDATE members SET roster_hidden=1 WHERE id='a'", [])
