@@ -145,6 +145,7 @@ export interface RunDelivery {
 }
 
 export interface TaskRun {
+  contextReads?: Array<{ kind: "knowledge" | "history"; count: number }>;
   cliSession?: "new" | "resumed" | "rebuilt" | "unavailable" | "isolated" | null;
   id: string;
   groupId: string;

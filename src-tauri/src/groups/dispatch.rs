@@ -202,6 +202,9 @@ pub(super) fn send_in_tx(
                         }
                     }
                     if version.is_some() && auth_user.as_deref() == Some(actor) {
+                        if mentions.len() <= 1 && mentions.iter().all(|id| id == &agent_id) {
+                            super::knowledge::lookup::grant(tx, &run, web_user).map_err(Storage)?;
+                        }
                         super::git_actions::grant(tx, &run, web_user).map_err(Storage)?;
                     }
                 }

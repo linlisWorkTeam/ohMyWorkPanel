@@ -1354,15 +1354,35 @@ try {
       id, groupId, agentMemberId: "Codex", rootMessageId: "request", outputMessageId: "out-" + id,
       status: "completed", createdAt: 2, startedAt: 2, completedAt: 1236, depth: 0,
     }));
+    // BR-201, BR-204: only server-projected categories and counts, in request order.
+    reopenedProject.runs[0].contextReads = [
+      { kind: "history", count: 0, query: "private-lookup" }, { kind: "knowledge", count: 2 }, { kind: "history", count: 10 },
+    ];
     reopenedProject.messages = reopenedProject.runs.map((run, i) => ({
       id: run.outputMessageId, groupId, senderMemberId: run.agentMemberId, parentRunId: run.id,
       status: "completed", content: i === 0 ? "完成第一项" : "完成第二项", createdAt: i + 3,
+      hasThinking: !i, hasArtifact: !i,
     }));
+    reopenedProject.messages[0].content = JSON.stringify({ v: 1, parts: [
+      { channel: "artifact", text: "private-lookup" },
+      { channel: "final", text: '!context-read {"kind":"history","query":"private-lookup"}' },
+      { channel: "final", text: "完成第一项" },
+    ] });
     await page.reload();
     const first = historical.filter({ hasText: "完成第一项" });
     const second = historical.filter({ hasText: "完成第二项" });
     await first.waitFor();
     if (legacy) await page.setViewportSize({ width: 390, height: 740 });
+    const reads = scope => scope.getByRole("note", { name: "主动检索", exact: true });
+    const verifyReads = async scope => {
+      const summary = reads(scope);
+      assert.equal(await summary.count(), 1, "BR-204: missing the projected lookup summary");
+      assert.deepEqual(await summary.locator("span").allTextContents(), ["用户原文 · 0 条", "项目知识 · 2 条", "用户原文 · 10 条"]);
+      assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.doesNotMatch(await scope.innerText(), /private-lookup|!context-read|思考过程|分析与执行过程|工具日志|中间产物/);
+    };
+    await verifyReads(first);
+    assert.equal(await reads(second).count(), 0);
     // BR-197: trust only the projected state. Raw session handles are not a UI fallback.
     const sessionLabel = scope => scope.getByRole("note", { name: "CLI 会话状态" });
     assert.equal(await sessionLabel(first).count(), 1, "BR-197: show CLI session status for each run");
@@ -1418,11 +1438,13 @@ try {
       : message.locator(".bubble").click();
     await selectRun(first);
     await sessionLabel(details).filter({ hasText: "已新建" }).waitFor();
+    await verifyReads(details);
     await holdResponse("get_run_delivery", "delivery-a");
     await showDelivery(details).click();
     await waitForHeldResponse();
     await selectRun(second);
     await sessionLabel(details).filter({ hasText: "已复用" }).waitFor();
+    assert.equal(await reads(details).count(), 0);
     assert.doesNotMatch(await details.innerText(), /opaque-session-secret/);
     await showDelivery(details).click();
     await delivery.getByText("未提供", { exact: true }).first().waitFor();
@@ -3194,7 +3216,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status and project knowledge in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status, project knowledge and private lookup summaries in both layouts");
 } finally {
   await browser.close();
 }

@@ -98,6 +98,11 @@ pub(super) fn workflow_review(text: &str) -> Option<String> {
 }
 
 pub(crate) fn visible_text(text: &str) -> String {
+    // Quoted replies and interrupted task continuations must not relay
+    // another turn's private lookup instructions or result packets.
+    if super::knowledge::lookup::fragment(text) || text.contains("[CONTEXT_RESULT]") {
+        return String::new();
+    }
     if super::knowledge::control(text) {
         return super::knowledge::preview(text);
     }

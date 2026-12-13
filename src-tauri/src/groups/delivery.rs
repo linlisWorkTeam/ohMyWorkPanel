@@ -1,10 +1,11 @@
 //! Delivery evidence belongs to one attempt and its exact output message.
+pub(crate) mod reads;
 use crate::{
     adapters::evidence::Evidence,
     db::{self, AppResult},
     models::TaskRun,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,7 +28,11 @@ fn add_items(out: &mut Vec<String>, items: &[String]) {
             break;
         }
         let item = item.trim();
-        if !item.is_empty() && item.len() <= MAX_ITEM_BYTES && !out.iter().any(|s| s == item) {
+        if !item.is_empty()
+            && item.len() <= MAX_ITEM_BYTES
+            && !reads::protocol(item)
+            && !out.iter().any(|s| s == item)
+        {
             out.push(item.to_string());
         }
     }
@@ -42,7 +47,7 @@ fn merge(out: &mut Evidence, next: &Evidence) {
     if let Some(diff) = next
         .diff
         .as_ref()
-        .filter(|s| s.len() <= MAX_DIFF_BYTES && !s.trim().is_empty())
+        .filter(|s| s.len() <= MAX_DIFF_BYTES && !s.trim().is_empty() && !reads::protocol(s))
     {
         out.diff = Some(diff.clone());
     }
@@ -171,15 +176,30 @@ pub(crate) fn get(conn: &Connection, id: &str) -> AppResult<Delivery> {
     let mut statement = conn.prepare(
         "SELECT e.kind,e.payload FROM run_events e
          JOIN messages m ON m.parent_run_id=e.run_id AND m.id=?2 AND m.group_id=?3 AND m.sender_member_id=?4
-         WHERE e.run_id=?1 AND e.kind IN ('delivery_adapter','delivery_reported')
-           AND (e.kind='delivery_adapter' OR m.status='completed')
+         WHERE e.run_id=?1 AND e.kind IN ('delivery_adapter','delivery_reported','context_read')
+           AND (e.kind<>'delivery_reported' OR m.status='completed')
          ORDER BY e.seq,e.rowid"
     ).map_err(|e|e.to_string())?;
     let mut rows = statement
         .query(params![id, output, run.group_id, run.agent_member_id])
         .map_err(|e| e.to_string())?;
+    let mut reads = 0;
+    let mut previous_tokens = 0u64;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        let payload: String = row.get(1).map_err(|e| e.to_string())?;
+        let Ok(payload) = row.get::<_, String>(1) else {
+            continue;
+        };
+        let kind: String = row.get(0).map_err(|e| e.to_string())?;
+        if kind == "context_read" {
+            if reads < reads::MAX_READS && reads::receipt(&payload, output).is_some() {
+                reads += 1;
+                previous_tokens =
+                    previous_tokens.saturating_add(result.adapter.tokens.unwrap_or(0));
+                result.adapter = Evidence::default();
+                result.reported = Evidence::default();
+            }
+            continue;
+        }
         if payload.len() > MAX_EVENT_BYTES {
             continue;
         }
@@ -192,18 +212,40 @@ pub(crate) fn get(conn: &Connection, id: &str) -> AppResult<Delivery> {
         {
             continue;
         }
-        let kind: String = row.get(0).map_err(|e| e.to_string())?;
         if kind == "delivery_adapter" {
             merge(&mut result.adapter, &stored.evidence);
         } else if stored.evidence.tokens.is_none() {
             merge(&mut result.reported, &stored.evidence);
         }
     }
+    if previous_tokens > 0 {
+        result.adapter.tokens =
+            Some(previous_tokens.saturating_add(result.adapter.tokens.unwrap_or(0)));
+    }
+    // Do not publish intermediate tool evidence from an unanswered query.
+    let (content, completed): (String, bool) = conn
+        .query_row(
+            "SELECT content,status='completed' FROM messages WHERE id=?1 AND parent_run_id=?2
+            AND group_id=?3 AND sender_member_id=?4",
+            params![output, id, run.group_id, run.agent_member_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if (reads > 0 && !completed) || reads::protocol(&content) {
+        result.adapter = Evidence {
+            tokens: result.adapter.tokens,
+            ..Default::default()
+        };
+        result.reported = Evidence::default();
+    }
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
+    mod reads;
     use super::*;
     use crate::groups::{completion, conversation, handoff};
     use crate::message_content::apply_channel_delta;

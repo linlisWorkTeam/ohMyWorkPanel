@@ -78,24 +78,47 @@ function hasReport(text: string) {
 
 const knowledgeTarget = /^(请(?:修改|删除)项目知识) \S+ \d+(?=\r?\n[\s\S]*\S)/;
 
-function visibleOutput(message: Message, sender?: Member) {
+const lookupControl = "!context-read";
+
+// A partial lookup can arrive before a run refresh. Hide the whole affected
+// channel, including any JSON on following lines, even for a malformed request.
+function lookupFragment(text: string, streaming: boolean) {
+  return text.split("\n").some(line => {
+    const start = line.trimStart();
+    return start.startsWith(lookupControl) || (streaming && start !== "" && lookupControl.startsWith(start));
+  });
+}
+
+function possibleLookup(message: Message) {
+  return message.content.includes(message.status === "streaming" ? "!" : lookupControl);
+}
+
+function visibleOutput(message: Message, sender: Member | undefined, lookedUp: boolean) {
   const { content } = message;
   if (!message.parentRunId && sender?.kind === "user" && knowledgeTarget.test(content)) {
     return { ...message, content: content.replace(knowledgeTarget, "$1") };
   }
+  if (sender?.kind === "user") return message;
   const rework = content.includes("!rework");
-  if ((!message.parentRunId && (!rework || sender?.kind === "user")) ||
-      (!rework && !hasReport(content))) return message;
+  const scanLookup = (message.parentRunId || sender) && possibleLookup(message);
+  const report = rework || (message.parentRunId && hasReport(content));
+  if (!lookedUp && !scanLookup && !report) return message;
+
   const doc = parseMessageContent(content);
+  const fragment = (text: string) => lookupFragment(text, message.status === "streaming");
+  const control = scanLookup && (doc ? doc.parts.some(part => fragment(part.text)) : fragment(content));
+  if (!lookedUp && !control && !report) return message;
+  const finalOnly = lookedUp || control || rework;
   if (doc) {
-    if (rework) doc.parts = doc.parts.filter(part => part.channel === "final");
+    if (finalOnly) doc.parts = doc.parts.filter(part =>
+      part.channel === "final" && !(control && fragment(part.text)));
     for (const part of doc.parts) {
       if (part.channel === "final") part.text = hideControlLines(part.text);
     }
   }
   return {
-    ...message, content: doc ? JSON.stringify(doc) : hideControlLines(content),
-    ...(rework ? { hasThinking: false, hasArtifact: false } : {}),
+    ...message, content: doc ? JSON.stringify(doc) : control ? "" : hideControlLines(content),
+    ...(finalOnly ? { hasThinking: false, hasArtifact: false } : {}),
   };
 }
 
@@ -103,7 +126,10 @@ export function messagesForDisplay(
   messages: Message[], members: Member[], reworks?: GroupState["reworks"], runs: TaskRun[] = [],
 ): Message[] {
   const decisions = new Set(runs.filter(run => reworks?.[run.id]?.decision).map(run => run.outputMessageId));
-  if (!decisions.size && !messages.some(m => m.content.startsWith("[引用消息 ") ||
+  const reads = runs.filter(run => run.contextReads?.length);
+  const readOutputs = new Set(reads.map(run => run.outputMessageId));
+  const readRuns = new Set(reads.map(run => run.id));
+  if (!decisions.size && !reads.length && !messages.some(m => possibleLookup(m) || m.content.startsWith("[引用消息 ") ||
     knowledgeTarget.test(m.content) || m.content.includes("!rework") || (m.parentRunId && (hasReport(m.content) || reworks?.[m.parentRunId]?.decision)))) {
     return messages;
   }
@@ -113,7 +139,8 @@ export function messagesForDisplay(
     if (decisions.has(message.id) || (message.parentRunId && reworks?.[message.parentRunId]?.decision)) {
       return { ...message, content: "管理员决策", hasThinking: false, hasArtifact: false };
     }
-    const visible = visibleOutput(message, senders.get(message.senderMemberId));
+    const lookedUp = readOutputs.has(message.id) || (!!message.parentRunId && readRuns.has(message.parentRunId));
+    const visible = visibleOutput(message, senders.get(message.senderMemberId), lookedUp);
     const content = displayReply(visible.content, id => authors.get(id));
     return content === visible.content ? visible : { ...visible, content };
   });

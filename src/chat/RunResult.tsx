@@ -12,6 +12,20 @@ type Props = {
   detail?: boolean;
 };
 
+function ContextReads({ reads }: { reads: TaskRun["contextReads"] }) {
+  if (!Array.isArray(reads)) return null;
+  const entries = reads.filter(row => (row?.kind === "knowledge" || row?.kind === "history") &&
+    Number.isInteger(row.count) && row.count >= 0 && row.count <= 10);
+  if (!entries.length) return null;
+  return (
+    <div role="note" aria-label="主动检索" className="run-context-reads">
+      <strong>主动检索</strong>
+      {entries.map(({ kind, count }, index) =>
+        <span key={index}>{kind === "knowledge" ? "项目知识" : "用户原文"} · {count} 条</span>)}
+    </div>
+  );
+}
+
 export function RunResult({ run, scope, onOpenRun, detail = false }: Props) {
   const entry = scope.reworks?.[run.id];
   const original = entry && entry.originalRunId !== run.id
@@ -23,6 +37,7 @@ export function RunResult({ run, scope, onOpenRun, detail = false }: Props) {
     <>
       <RunVersion runId={run.id} />
       <CliSessionStatus state={run.cliSession} detail={detail} />
+      <ContextReads reads={run.contextReads} />
       {entry && (!decision || detail || entry.feedback || showLink) && (
         <div className="run-rework">
           {decision ? detail && <strong>管理员决策</strong> :

@@ -1,9 +1,10 @@
+import { checkContextReads } from "./context-reads.mjs";
 import assert from "node:assert/strict";
 import console from "node:console";
 
 // Use the ordinary dispatch path with the manager and loopback provider
 // already configured by the project fixture. Never edit application data.
-export async function checkKnowledge(rig, { groupId, group, manager }) {
+export async function checkKnowledge(rig, { groupId, group, manager, worker }) {
   const { api, requests, replies, hold, waiting, takeReply, waitForQueue, stop, restart, login } = rig;
   let token = await login();
   const path = "/api/experiences?groupId=" + groupId + "&query=ci-knowledge";
@@ -39,6 +40,7 @@ export async function checkKnowledge(rig, { groupId, group, manager }) {
   const [note] = await read();
   assert.equal(note.sourceMemberId, manager);
   assert.equal(note.content, first.content);
+  await checkContextReads(rig, token, { groupId, group, manager, worker });
   const update = "请修改项目知识 " + note.id + " " + note.updatedAt + "\n补充平台要求。";
   await apply(update, "update", { ...first, content: "Windows 和 Linux 都使用离线安装包。" }, "项目知识已修改");
   const [changed] = await read();

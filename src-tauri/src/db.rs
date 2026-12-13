@@ -770,30 +770,67 @@ fn knowledge_projection(
     }))
 }
 
+// The list and lazy channel APIs must agree about private workflow output.
+// Conceal a lookup immediately, but never let an auxiliary query bypass a
+// more restrictive rule for the final reply.
+fn private_projection(
+    conn: &Connection,
+    receipts: &crate::groups::delivery::reads::Receipts,
+    group: &str,
+    message: &str,
+    parent: Option<&str>,
+    content: &str,
+    completed: bool,
+) -> AppResult<Option<String>> {
+    use crate::groups::delivery::reads;
+    let reading = receipts.contains(message, parent)
+        || reads::guarded(conn, group, message, parent, content)?;
+    if reading && !completed {
+        return Ok(Some("上下文检索尚未完成。".into()));
+    }
+    if parent.is_none() && !reading {
+        return Ok(None);
+    }
+    let text = crate::message_content::extract_channel_text(content, "final");
+    if reading && reads::protocol(&text) {
+        return Ok(Some("未生成有效的检索答复。".into()));
+    }
+    if let Some(id) = parent {
+        let private = crate::groups::collaboration::public(conn, id, &text)?
+            .or(crate::goals::scheduler_adapter::public(conn, id, &text)?)
+            .or(knowledge_projection(conn, id, &text, completed)?);
+        if private.is_some() {
+            return Ok(private);
+        }
+    }
+    Ok(reading.then(|| crate::groups::handoff::visible_text(&text)))
+}
+
 pub fn project_messages_for_client(
     conn: &Connection,
     mut messages: Vec<Message>,
 ) -> AppResult<Vec<Message>> {
     crate::groups::review_cards::conceal(conn, &mut messages)?;
+    let receipts = crate::groups::delivery::reads::Receipts::load(
+        conn,
+        messages.iter().filter_map(|m| m.parent_run_id.as_deref()),
+    )?;
     messages
         .into_iter()
         .map(|mut message| {
-            if let Some(id) = message.parent_run_id.as_deref() {
-                let text = crate::message_content::extract_channel_text(&message.content, "final");
-                if let Some(visible) = crate::groups::collaboration::public(conn, id, &text)?
-                    .or(crate::goals::scheduler_adapter::public(conn, id, &text)?)
-                    .or(knowledge_projection(
-                        conn,
-                        id,
-                        &text,
-                        message.status == "completed",
-                    )?)
-                {
-                    message.content = visible;
-                    message.has_artifact = false;
-                    message.has_thinking = false;
-                    return Ok(message);
-                }
+            if let Some(visible) = private_projection(
+                conn,
+                &receipts,
+                &message.group_id,
+                &message.id,
+                message.parent_run_id.as_deref(),
+                &message.content,
+                message.status == "completed",
+            )? {
+                message.content = visible;
+                message.has_artifact = false;
+                message.has_thinking = false;
+                return Ok(message);
             }
             if let Some(id) = message
                 .parent_run_id
@@ -854,22 +891,24 @@ pub fn get_message_channel_text(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|_| "消息不存在。".to_string())?;
-    if let Some(id) = parent.as_deref() {
-        let text = crate::message_content::extract_channel_text(&content, "final");
-        if let Some(visible) = crate::groups::collaboration::public(connection, id, &text)?
-            .or(crate::goals::scheduler_adapter::public(
-                connection, id, &text,
-            )?)
-            .or(knowledge_projection(connection, id, &text, completed)?)
-        {
-            return Ok(
-                if crate::message_content::normalize_channel(channel) == "final" {
-                    visible
-                } else {
-                    String::new()
-                },
-            );
-        }
+    let receipts =
+        crate::groups::delivery::reads::Receipts::load(connection, parent.as_deref().into_iter())?;
+    if let Some(visible) = private_projection(
+        connection,
+        &receipts,
+        group_id,
+        message_id,
+        parent.as_deref(),
+        &content,
+        completed,
+    )? {
+        return Ok(
+            if crate::message_content::normalize_channel(channel) == "final" {
+                visible
+            } else {
+                String::new()
+            },
+        );
     }
     if let Some(id) = parent.as_deref().filter(|_| !completed) {
         if holds_workflow_output(connection, id)? {
@@ -908,16 +947,8 @@ pub fn run_from_row(row: &Row<'_>) -> rusqlite::Result<TaskRun> {
         completed_at: row.get(13)?,
         phase: row.get(14).ok().flatten(),
         phase_updated_at: row.get(15).ok().flatten(),
-        cli_session: row
-            .get::<_, Option<String>>("cli_session")
-            .ok()
-            .flatten()
-            .filter(|v| {
-                matches!(
-                    v.as_str(),
-                    "new" | "resumed" | "rebuilt" | "isolated" | "unavailable"
-                )
-            }),
+        context_reads: Vec::new(),
+        cli_session: None,
     })
 }
 
@@ -1952,20 +1983,19 @@ pub fn get_runs_recent(
     let limit = limit.clamp(1, 500);
     let mut stmt = connection
         .prepare(
-            "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at,
-              (SELECT CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.state') END
-               FROM run_events e WHERE e.run_id=t.id AND e.kind='cli_session' ORDER BY e.rowid DESC LIMIT 1) AS cli_session FROM (
+            "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM (
                SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at,rowid AS queued_order
                FROM task_runs WHERE group_id=?1
                ORDER BY created_at DESC, queued_order DESC LIMIT ?2
              ) AS t ORDER BY created_at ASC, queued_order ASC",
         )
         .map_err(|e| e.to_string())?;
-    let rows = stmt
+    let mut rows = stmt
         .query_map(params![group_id, limit], run_from_row)
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
+    crate::groups::delivery::reads::project(connection, &mut rows)?;
     Ok(rows)
 }
 
