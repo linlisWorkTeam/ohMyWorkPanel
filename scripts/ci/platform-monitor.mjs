@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { accountPages, button, secret } from "./account-fixture.mjs";
 import { seedProjects } from "./project-fixture.mjs";
@@ -38,6 +39,44 @@ export async function verifyPlatformMonitor() {
         const page = await open(admin, legacy);
         const nav = legacy ? page.locator(".sidebar-link").filter({ hasText: "可观测" }) : page.getByTitle("可观测", { exact: true });
         await nav.click();
+        const logs = page.getByRole("region", { name: "平台日志" });
+        await logs.getByLabel("级别", { exact: true }).selectOption("warn");
+        await logs.getByLabel("日志来源").fill("run_phase");
+        const phase = legacy ? "preparing" : "streaming";
+        await logs.getByLabel("搜索日志").fill(phase);
+        await button(logs, "查询日志").click();
+        await logs.getByText("没有匹配的日志。").waitFor();
+        const writer = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"));
+        try {
+          writer.exec("PRAGMA busy_timeout=5000");
+          const message = "run=00000000-0000-4000-a000-000000000010 phase=" + phase + " +5ms total=7ms";
+          const row = writer.prepare("INSERT INTO logs VALUES(?, 'warn', 'run_phase', ?, ?, ?)");
+          writer.exec("BEGIN IMMEDIATE");
+          for (let i = 0; i < 501; i++) row.run("watch-" + phase + i, message, "PRIVATE_FIXTURE", Date.now());
+          writer.exec("COMMIT");
+        } finally {
+          writer.close();
+        }
+        await logs.getByText("phase=" + phase, { exact: false }).first().waitFor({ timeout: 12000 });
+        assert.equal(await logs.getByText("PRIVATE_FIXTURE").count(), 0);
+        await button(logs, "下一页日志").click();
+        await logs.getByText(/第 51 至 100 条/).waitFor();
+        const [download] = await Promise.all([page.waitForEvent("download"), button(logs, "导出筛选结果").click()]);
+        const content = await readFile(await download.path(), "utf8");
+        assert.equal(content.includes("PRIVATE_FIXTURE"), false);
+        const rows = JSON.parse(content);
+        assert.equal(rows.length, 501);
+        assert.equal(new Set(rows.map(row => row.id)).size, 501);
+        assert.ok(rows.every(row => row.message.includes("phase=" + phase) && row.details === null));
+        await logs.getByText(/已生成 501 条/).waitFor();
+        page.once("dialog", dialog => dialog.dismiss());
+        await button(logs, "清空所有日志").click();
+        await logs.getByText(/第 51 至 100 条/).waitFor();
+        page.once("dialog", dialog => dialog.accept());
+        await button(logs, "清空所有日志").click();
+        await logs.getByText("没有匹配的日志。").waitFor();
+        await button(logs, "重置筛选").click();
+        await logs.getByText("logs cleared by user", { exact: true }).waitFor();
         if (legacy) await button(page, "指标").click();
         const report = page.getByRole("region", { name: "全局任务监控" });
         const alerts = report.getByRole("region", { name: "监控告警" });
@@ -74,6 +113,16 @@ export async function verifyPlatformMonitor() {
         const { totals } = await api("/api/metrics/runs?from=1775865600000&to=1776124800000&by=global", { token: admin.token });
         assert.equal(totals.runs, 2);
         assert.equal(totals.unknownRuns, 2);
+        await report.getByLabel("统计维度").selectOption("task");
+        await button(report, "查询统计").click();
+        await report.locator("summary").filter({ hasText: "run-report-a" }).click();
+        await button(report, "查看执行链").click();
+        const chain = report.getByRole("region", { name: "任务执行链" });
+        await chain.getByText("未确认需求关联，仅展示当前运行。").waitFor();
+        await chain.getByText("运行 ID · run-report-a").waitFor();
+        assert.equal(await chain.getByText(marker).count(), 0);
+        await button(report, "收起执行链").click();
+        assert.equal(await chain.count(), 0);
         await page.close();
       }
       assert.deepEqual(errors, []);

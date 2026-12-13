@@ -124,3 +124,15 @@ pub(super) async fn save_limits(
     tx.commit().map_err(|_| unavailable())?;
     Ok(Json(result))
 }
+
+pub(super) async fn trace(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<Json<monitor::trace::Trace>, Failure> {
+    with_admin(&state, &session, |tx| {
+        monitor::trace::trace(tx, &id)
+            .map_err(|_| unavailable())?
+            .ok_or((StatusCode::NOT_FOUND, "未找到运行。".into()))
+    })
+}

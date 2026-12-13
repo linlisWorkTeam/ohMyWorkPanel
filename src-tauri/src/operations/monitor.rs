@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 pub mod alerts;
 mod identity;
+pub mod trace;
 pub(crate) use identity::capture_model;
 
 const PAGE: usize = 20;

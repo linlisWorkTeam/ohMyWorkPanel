@@ -86,6 +86,7 @@ pub(super) async fn request_method(
         let result: serde_json::Value = serde_json::from_str(data).unwrap();
         if method == "POST"
             && path != "/api/presence/heartbeat"
+            && path != "/api/logs/search"
             && !path.ends_with("/model-catalog")
             && !path.ends_with("/detect")
         {

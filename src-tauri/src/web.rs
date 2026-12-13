@@ -1821,34 +1821,52 @@ async fn get_preset_roles_web(
 // account role in the same database transaction as the requested operation.
 fn with_platform_logs<T>(
     state: &AppState,
-    user: &str,
+    session: &crate::auth::WebSession,
     operation: impl FnOnce(&rusqlite::Connection) -> crate::db::AppResult<T>,
 ) -> Result<Json<T>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    require_admin(&tx, user).map_err(map_acl_err)?;
+    session
+        .check(&tx)
+        .map_err(|err| (session::session_error(err), "当前会话已失效。".into()))?;
+    require_admin(&tx, &session.claims.sub).map_err(map_acl_err)?;
     let value = operation(&tx).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     tx.commit()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(value))
 }
 
+async fn search_logs_web(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
+    Json(query): Json<logger::search::Query>,
+) -> Result<Json<logger::search::Page>, (StatusCode, String)> {
+    if !query.valid() {
+        return Err((StatusCode::BAD_REQUEST, "请检查搜索长度和分页参数。".into()));
+    }
+    tokio::task::spawn_blocking(move || {
+        with_platform_logs(&state, &session, |conn| logger::search::page(conn, &query))
+    })
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "日志读取失败。".into()))?
+}
+
 async fn list_logs_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
     axum::extract::Query(q): axum::extract::Query<LogQuery>,
 ) -> Result<Json<Vec<LogEntry>>, (StatusCode, String)> {
-    with_platform_logs(&state, &claims.sub, |conn| logger::query_logs(conn, &q))
+    with_platform_logs(&state, &session, |conn| logger::query_logs(conn, &q))
 }
 
 async fn count_logs_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
     axum::extract::Query(q): axum::extract::Query<LogQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    with_platform_logs(&state, &claims.sub, |conn| {
+    with_platform_logs(&state, &session, |conn| {
         let count = logger::count_logs(conn, q.level.as_deref(), q.source.as_deref())?;
         Ok(serde_json::json!({"count":count}))
     })
@@ -1856,13 +1874,9 @@ async fn count_logs_web(
 
 async fn clear_logs_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
 ) -> Result<Json<()>, (StatusCode, String)> {
-    with_platform_logs(&state, &claims.sub, |conn| {
-        logger::clear_logs(conn)?;
-        logger::info(conn, "logs", "logs cleared by user", None);
-        Ok(())
-    })
+    with_platform_logs(&state, &session, logger::clear_and_record)
 }
 
 // === Shared Memory (Experiences) ===
@@ -3030,6 +3044,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/metrics/host", get(monitor::host))
         .route("/api/metrics/runs", get(monitor::runs))
+        .route("/api/metrics/runs/{id}/trace", get(monitor::trace))
         .route("/api/metrics/latest", get(monitor::latest))
         // Agent Config（一键导入 / 导出 / 自检 / 安装；仅管理员）
         .route("/api/agent-config/status", get(agent_config_status_web))
@@ -3198,6 +3213,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/waves/{wave_id}/pause", post(pause_wave_web))
         .route("/api/waves/{wave_id}/advance", post(advance_wave_web))
         // Logs
+        .route("/api/logs/search", post(search_logs_web))
         .route("/api/logs", get(list_logs_web))
         .route("/api/logs/count", get(count_logs_web))
         .route("/api/logs", delete(clear_logs_web))

@@ -232,6 +232,11 @@ try {
       case "host_metrics":
         return { ts: Date.now(), cpuPct: 12.5, memory: { available: 1024, total: 4096 },
           disk: null, receivedPerSec: 0, sentPerSec: 2048 };
+      case "monitor_trace":
+        assert.equal(args.runId, "monitored-run");
+        return { linked: true, nodes: [{ id: args.runId, member: "历史执行成员", status: "completed",
+          role: "delegate", parent: "earlier-request", retryOf: "previous-run", createdAt: 100, startedAt: 120,
+          completedAt: 130, phases: [{ name: "streaming", at: 125 }] }] };
       case "platform_report": {
         const { from, to, by, offset } = args.window;
         assert.ok(from < to && offset === 0);
@@ -239,6 +244,15 @@ try {
           knownTokens: 29, unknownRuns: 3, knownUsdMicros: 1234, incompleteCosts: 2 };
         return { totals, totalRows: by === "global" ? 0 : 1, rows: by === "global" ? [] :
           [{ id: "monitored-run", name: "历史执行成员", lastAt: from, counts: totals }] };
+      }
+      case "export_logs":
+        assert.equal(args.query.snapshot, "mock-snapshot");
+        assert.equal("path" in args, false);
+        return null;
+      case "search_logs": {
+        const rows = [{ id: "platform", level: "info", source: "platform", message: "全局日志样本", createdAt: 1 }];
+        const entries = args.query.text === "empty-filter" ? [] : rows;
+        return { entries, total: entries.length, snapshot: "mock-snapshot", expired: false };
       }
       case "list_logs": return [{ id: "platform", level: "info", source: "platform", message: "全局日志样本", createdAt: 1 }];
       case "count_logs": return 1;
@@ -1188,9 +1202,21 @@ try {
     await composer.fill("");
     // BR-215: group access, including queue management, never grants global logs.
     if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
+    const traceCheckpoint = calls.length;
     const platformLogs = legacy ? page.locator(".sidebar-link").filter({ hasText: "可观测" }) : page.getByTitle("可观测", { exact: true });
     await platformLogs.click();
     await page.getByText("全局日志样本", { exact: true }).waitFor();
+    const logs = page.getByRole("region", { name: "平台日志" });
+    await button("导出筛选结果").click();
+    await logs.getByText("已取消导出。").waitFor();
+    await logs.getByLabel("搜索日志").fill("empty-filter");
+    await button("查询日志").click();
+    await logs.getByText("没有匹配的日志。").waitFor();
+    await button("重置筛选").click();
+    await logs.getByText("全局日志样本", { exact: true }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await logs.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.setViewportSize({ width: 1800, height: 980 });
     if (legacy) await button("指标").click();
     const monitor = page.getByRole("region", { name: "全局任务监控" });
     const alerts = monitor.getByRole("region", { name: "监控告警" });
@@ -1223,6 +1249,13 @@ try {
     await button("查询统计").click();
     await monitor.locator("summary").filter({ hasText: "monitored-run" }).click();
     await monitor.locator("details").getByText("3 次用量未知").waitFor();
+    assert.ok(!calls.slice(traceCheckpoint).includes("monitor_trace"));
+    await button("查看执行链").click();
+    const trace = monitor.getByRole("region", { name: "任务执行链" });
+    await trace.getByText("重试来源 · previous-run").waitFor();
+    await trace.getByText(/输出中 · /).waitFor();
+    await trace.getByText("父运行 · earlier-request").waitFor();
+    assert.equal(calls.slice(traceCheckpoint).filter(name => name === "monitor_trace").length, 1);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await monitor.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.setViewportSize({ width: 1800, height: 980 });
@@ -1246,7 +1279,7 @@ try {
       assert.equal(await page.locator(".sideLink").filter({ hasText: "日志" }).count(), 0);
     }
     assert.doesNotMatch(await page.locator("body").innerText(), /全局日志样本|清空所有日志|刷新日志/);
-    assert.deepEqual(calls.slice(logsCheckpoint).filter(cmd => /^((list|count|clear)_logs|platform_report|host_metrics|runtime_metrics|monitor_alerts|save_monitor_limits)$/.test(cmd)), []);
+    assert.deepEqual(calls.slice(logsCheckpoint).filter(cmd => /^((list|count|clear|search|export)_logs|monitor_trace|platform_report|host_metrics|runtime_metrics|monitor_alerts|save_monitor_limits)$/.test(cmd)), []);
     logsOwner.authUserId = ownerAccount;
     await page.evaluate(() => globalThis.localStorage.removeItem("ohmyworkpanel_auth_user"));
     if (!legacy) await page.setViewportSize({ width: 390, height: 740 });

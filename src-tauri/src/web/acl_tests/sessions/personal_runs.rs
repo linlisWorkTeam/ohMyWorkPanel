@@ -556,3 +556,173 @@ async fn monitor_alerts_are_admin_only_persist_thresholds_and_never_stop_tasks()
         .unwrap();
     assert_eq!(status, "running");
 }
+
+#[tokio::test]
+async fn platform_log_privacy_redacts_legacy_text_and_rejects_revoked_sessions() {
+    use super::account_management::request_method;
+    let (_file, state, c) = fixture().await;
+    let (admin, guest) = tokens(&state).await;
+    let marker = "PRIVATE_FIXTURE_VALUE";
+    c.execute(
+        "INSERT INTO logs VALUES(?1,'info','auth',?1,?1,1)",
+        [marker],
+    )
+    .unwrap();
+    let path = "/api/logs";
+    request(&state, &guest, path, Value::Null, 403).await;
+    let logs = page(&state, &admin, path).await;
+    assert!(!logs.to_string().contains(marker));
+    assert!(logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["message"] == "login failed"));
+    let tx = c.unchecked_transaction().unwrap();
+    crate::auth::revoke_session(&tx, "u-admin").unwrap();
+    tx.commit().unwrap();
+    request(&state, &admin, path, Value::Null, 401).await;
+    request(&state, &admin, "/api/logs/count", Value::Null, 401).await;
+    request_method(&state, &admin, "DELETE", path, Value::Null, 401).await;
+    assert!(c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM logs WHERE id=?1)",
+            [marker],
+            |r| r.get::<_, bool>(0)
+        )
+        .unwrap());
+}
+
+#[tokio::test]
+async fn platform_log_search_uses_visible_text_and_pins_history_across_new_writes() {
+    let (_file, state, c) = fixture().await;
+    let (admin, guest) = tokens(&state).await;
+    let path = "/api/logs/search";
+    request(&state, &guest, path, json!({}), 403).await;
+    for n in 0..57 {
+        c.execute("INSERT INTO logs VALUES(?1,'warn','auth','wrong password for user: PRIVATE_FIXTURE',NULL,1234)",[format!("fixture-{n}")]).unwrap();
+    }
+    let mut filter = json!({"source":"AuT","text":"LOGIN FAILED","level":"warn"});
+    let first = request(&state, &admin, path, filter.clone(), 200).await;
+    assert_eq!(first["total"], 57);
+    assert_eq!(first["entries"].as_array().unwrap().len(), 50);
+    assert!(!first.to_string().contains("PRIVATE_FIXTURE"));
+    for text in ["PRIVATE_FIXTURE", "%", "_"] {
+        let result = request(
+            &state,
+            &admin,
+            path,
+            json!({"text":text,"level":"warn","source":"auth"}),
+            200,
+        )
+        .await;
+        assert_eq!(result["total"], 0);
+    }
+    crate::logger::warn(&c, "auth", "other", None);
+    assert_eq!(
+        request(&state, &admin, path, filter.clone(), 200).await["total"],
+        58
+    );
+    filter["snapshot"] = first["snapshot"].clone();
+    filter["offset"] = json!(50);
+    let second = request(&state, &admin, path, filter.clone(), 200).await;
+    assert_eq!(second["total"], 57);
+    assert_eq!(second["entries"].as_array().unwrap().len(), 7);
+    let mut seen = std::collections::HashSet::new();
+    for page in [&first, &second] {
+        for row in page["entries"].as_array().unwrap() {
+            assert!(seen.insert(row["id"].as_str().unwrap()));
+        }
+    }
+    crate::logger::clear_logs(&c).unwrap();
+    crate::logger::warn(&c, "auth", "after", None);
+    let expired = request(&state, &admin, path, filter, 200).await;
+    assert_eq!(expired["expired"], true);
+    assert_eq!(expired["entries"], json!([]));
+}
+
+#[tokio::test]
+async fn log_cleanup_rolls_back_if_any_delete_or_receipt_is_ignored() {
+    use super::account_management::request_method;
+    let (_file, state, c) = fixture().await;
+    let (admin, guest) = tokens(&state).await;
+    let path = "/api/logs";
+    crate::logger::warn(&c, "auth", "fixture", None);
+    let before = page(&state, &admin, path).await;
+    assert!(before.as_array().unwrap().len() > 1);
+    request_method(&state, &guest, "DELETE", path, Value::Null, 403).await;
+    for event in ["DELETE", "INSERT"] {
+        c.execute_batch(&format!(
+            "CREATE TRIGGER blocked BEFORE {event} ON logs BEGIN SELECT RAISE(IGNORE); END;"
+        ))
+        .unwrap();
+        request_method(&state, &admin, "DELETE", path, Value::Null, 500).await;
+        assert_eq!(page(&state, &admin, path).await, before);
+        c.execute_batch("DROP TRIGGER blocked;").unwrap();
+    }
+    request_method(&state, &admin, "DELETE", path, Value::Null, 200).await;
+    let after = page(&state, &admin, path).await;
+    assert_eq!(after.as_array().unwrap().len(), 1);
+    assert_eq!(after[0]["source"], "logs");
+}
+
+#[tokio::test]
+async fn monitor_trace_reuses_request_boundary_and_never_returns_raw_events() {
+    let (_file, state, c) = fixture().await;
+    let (admin, guest) = tokens(&state).await;
+    let path = "/api/metrics/runs/child/trace";
+    request(&state, &guest, path, Value::Null, 403).await;
+    request(&state, &admin, path, Value::Null, 404).await;
+    for id in ["first", "second", "other", "legacy"] {
+        insert(&c, id, 100, false);
+        if id != "legacy" {
+            db::insert_run_event(&c, id, "user_dispatch", "{}").unwrap();
+        }
+    }
+    c.execute_batch("UPDATE task_runs SET root_message_id='in-first' WHERE id='second';
+        INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,created_at)
+        VALUES('child','g','out-first','a','first',1,'failed',200),
+          ('retry','g','out-first','a','first',1,'running',300),
+          ('bad','g','out-other','a','first',1,'running',201);
+        INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,group_kind)
+        VALUES('elsewhere','foreign','','n',1,'project');
+        INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,created_at)
+        VALUES('cross','elsewhere','out-first','a','first',1,'running',400);").unwrap();
+    for id in ["child", "retry", "bad", "cross"] {
+        db::insert_run_event(
+            &c,
+            id,
+            "delegated",
+            r#"{"userRunId":"first","secret":"PRIVATE"}"#,
+        )
+        .unwrap();
+    }
+    db::insert_run_event(&c, "retry", "retry_of", r#"{"runId":"child"}"#).unwrap();
+    db::insert_run_event(&c, "second", "retry_of", r#"{"runId":"other"}"#).unwrap();
+    db::insert_run_event(&c, "child", "phase", r#"{"phase":"PRIVATE"}"#).unwrap();
+    db::insert_run_event(
+        &c,
+        "child",
+        "phase",
+        r#"{"phase":"streaming","note":"PRIVATE"}"#,
+    )
+    .unwrap();
+    let trace = page(&state, &admin, path).await;
+    assert_eq!(trace["linked"], true);
+    let nodes = trace["nodes"].as_array().unwrap();
+    assert_eq!(
+        nodes
+            .iter()
+            .map(|n| n["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["first", "second", "child", "retry"]
+    );
+    assert_eq!(nodes[2]["parent"], "first");
+    assert_eq!(nodes[2]["phases"].as_array().unwrap().len(), 1);
+    assert_eq!(nodes[2]["phases"][0]["name"], "streaming");
+    assert_eq!(nodes[3]["retryOf"], "child");
+    assert!(nodes[1]["retryOf"].is_null());
+    assert!(!trace.to_string().to_lowercase().contains("private"));
+    let legacy = page(&state, &admin, "/api/metrics/runs/legacy/trace").await;
+    assert_eq!(legacy["linked"], false);
+    assert_eq!(legacy["nodes"].as_array().unwrap().len(), 1);
+}
