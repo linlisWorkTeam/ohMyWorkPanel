@@ -2514,9 +2514,15 @@ try {
     author.authUserId = "other-user";
     const listsBefore = calls.filter(name => name === "list_waiting_requests").length;
     await page.reload();
+    // On reload the shell can mount before this group's history and editor.
+    await bubbles.filter({ hasText: "已核对上一版本" }).waitFor();
+    await composer.click();
+    const sendsBefore = calls.filter(name => name === "send_message").length;
     await composer.fill("无本人身份");
+    assert.equal(await composer.inputValue(), "无本人身份");
     await composer.press("Enter");
     await page.getByRole("alert").filter({ hasText: "没有活动版本" }).waitFor();
+    assert.equal(calls.filter(name => name === "send_message").length, sendsBefore + 1);
     assert.equal(await waitingTrigger.count(), 0);
     assert.equal(await savePrivate.count(), 0);
     assert.equal(calls.filter(name => name === "list_waiting_requests").length, listsBefore);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
 import { assertNoHostConfiguration, verifySharedConfiguration } from "./invited-configuration.mjs";
+import { verifyRemovalQueue } from "./removal-queue.mjs";
 import { verifyLegacyProjects } from "./legacy-projects.mjs";
 import { withWebServer } from "./web-fixture.mjs";
 
@@ -446,3 +447,4 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
 });
 
 await verifyLegacyProjects();
+await verifyRemovalQueue();

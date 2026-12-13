@@ -116,6 +116,7 @@ pub(crate) fn prepare_removal(
         .map_err(|e| e.to_string())?;
     }
     if kind == "user" {
+        super::queue::withdrawal::cancel_member(tx, group_id, member_id)?;
         super::waiting::forget(tx, member_id)?;
     } else {
         super::conversation::session::forget_member(tx, group_id, member_id)?;

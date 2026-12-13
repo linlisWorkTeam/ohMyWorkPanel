@@ -331,6 +331,7 @@ pub(super) fn paused(c: &Connection, group: &str) -> AppResult<bool> {
 }
 
 mod readiness;
+pub(crate) mod withdrawal;
 pub(crate) use readiness::{isolated_ids, next};
 
 pub(crate) fn write_instruction(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
