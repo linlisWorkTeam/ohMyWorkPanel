@@ -21,10 +21,11 @@ export function accounts({ api, login, token, shared }) {
   return provision;
 }
 
-export function accountPages({ browser, origin, errors, marker, groupId }) {
+export function accountPages({ browser, origin, errors, marker, groupId, onRequest }) {
   const loginPath = "/api/auth/login";
   async function open(person, legacy, archived = false) {
     const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1800, height: 980 } });
+    if (onRequest) page.on("request", onRequest);
     page.setDefaultTimeout(15000);
     page.on("pageerror", e => errors.push(e.name));
     await page.route("**/*", route => new URL(route.request().url()).origin === origin

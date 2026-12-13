@@ -1,3 +1,10 @@
+# 项目宣传功能已停用
+
+旧版入口、旧卡片及生成、修订、审批和导出操作已停用。历史数据保留。请勿按下文操作。参见 [BR-309](../reference/business-baseline/06-agents.md#br-309)。
+
+<details>
+<summary>旧版说明，仅供历史查阅</summary>
+
 # Self-Marketing 参考
 
 ## 状态
@@ -64,3 +71,5 @@ Writer 返回 `DraftBundle`，必须恰好覆盖 `xiaohongshu`、`x`、`zhihu`�
 - Campaign 运行态和审核记录保存在 SQLite `content_campaigns`；项目配置仍属于项目仓库。
 
 Web 路由见 [Web API 索引](../api-web.md)，实现规格与边界见 [Self-Marketing MVP 设计规格](../superpowers/specs/2026-09-01-self-marketing-mvp.md)。
+
+</details>

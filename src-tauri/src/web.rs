@@ -2806,142 +2806,10 @@ async fn ops_deploy_canary_web(
     Ok(Json(json!({ "ok": true, "job": ops::ops_job_snapshot() })))
 }
 
-// === Self-Marketing ===
-
-fn require_claims_actor(
-    conn: &rusqlite::Connection,
-    claims: &Claims,
-    group_id: &str,
-    member_id: &str,
-) -> Result<(), (StatusCode, String)> {
-    require_group_access(conn, &claims.sub, group_id).map_err(map_acl_err)?;
-    let active: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM members WHERE id=?1 AND group_id=?2 AND is_active=1",
-            params![member_id, group_id],
-            |row| row.get(0),
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    if active != 1 {
-        return Err((StatusCode::FORBIDDEN, "actor not in group".into()));
-    }
-    if !is_admin_user(conn, &claims.sub).unwrap_or(false) {
-        let owned: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM members WHERE id=?1 AND group_id=?2 AND auth_user_id=?3 AND is_active=1",
-                params![member_id, group_id, claims.sub],
-                |row| row.get(0),
-            )
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        if owned != 1 {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "只能以本人成员身份操作 Campaign".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-async fn create_marketing_campaign_web(
-    State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
-    Path(group_id): Path<String>,
-    Json(input): Json<crate::marketing::CreateCampaignInput>,
-) -> Result<Json<crate::marketing::ContentCampaign>, (StatusCode, String)> {
-    if input.group_id != group_id {
-        return Err((StatusCode::BAD_REQUEST, "groupId 与路由不一致".into()));
-    }
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_claims_actor(&conn, &claims, &input.group_id, &input.requested_by)?;
-    drop(conn);
-    // 优先走内核服务；未装载时回退自由函数。
-    let created = crate::plugins::require_marketing_service()
-        .map_err(kernel_unavailable)?
-        .create(&state.db_path, state.sched.clone(), input);
-    created.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn list_marketing_campaigns_web(
-    State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
-    Path(group_id): Path<String>,
-) -> Result<Json<Vec<crate::marketing::ContentCampaign>>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
-    // 优先走内核服务；未装载时回退自由函数。
-    let campaigns = crate::plugins::require_marketing_service()
-        .map_err(kernel_unavailable)?
-        .list(&state.db_path, &group_id);
-    campaigns
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn get_marketing_campaign_web(
-    State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
-    Path(campaign_id): Path<String>,
-) -> Result<Json<crate::marketing::ContentCampaign>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let campaign = crate::plugins::require_marketing_service()
-        .map_err(kernel_unavailable)?
-        .get(&state.db_path, &campaign_id)
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &campaign.group_id).map_err(map_acl_err)?;
-    Ok(Json(campaign))
-}
-
-async fn revise_marketing_campaign_web(
-    State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
-    Path(campaign_id): Path<String>,
-    Json(input): Json<crate::marketing::ReviseCampaignInput>,
-) -> Result<Json<crate::marketing::ContentCampaign>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let campaign = crate::marketing::get_campaign(&conn, &campaign_id)
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_claims_actor(&conn, &claims, &campaign.group_id, &input.actor_member_id)?;
-    drop(conn);
-    // 优先走内核服务；未装载时回退自由函数。
-    let revised = crate::plugins::require_marketing_service()
-        .map_err(kernel_unavailable)?
-        .revise(&state.db_path, state.sched.clone(), &campaign_id, input);
-    revised.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn approve_marketing_campaign_web(
-    State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
-    Path(campaign_id): Path<String>,
-    Json(input): Json<crate::marketing::ApproveCampaignInput>,
-) -> Result<Json<crate::marketing::ContentCampaign>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let campaign = crate::marketing::get_campaign(&conn, &campaign_id)
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_claims_actor(&conn, &claims, &campaign.group_id, &input.actor_member_id)?;
-    drop(conn);
-    // 优先走内核服务；未装载时回退自由函数。
-    let approved = crate::plugins::require_marketing_service()
-        .map_err(kernel_unavailable)?
-        .approve(&state.db_path, &campaign_id, input);
-    approved.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn export_marketing_campaign_web(
-    State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
-    Path(campaign_id): Path<String>,
-) -> Result<Json<crate::marketing::CampaignExport>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let campaign = crate::marketing::get_campaign(&conn, &campaign_id)
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    require_group_access(&conn, &claims.sub, &campaign.group_id).map_err(map_acl_err)?;
-    // 优先走内核服务；未装载时回退自由函数。
-    let exported = crate::plugins::require_marketing_service()
-        .map_err(kernel_unavailable)?
-        .export(&state.db_path, &campaign_id);
-    exported.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+// Keep old URLs out of the SPA fallback. Do not parse, look up or expose
+// campaign data, even when the caller still has group access.
+async fn retired_campaign_web(_: ClaimsExtractor) -> (StatusCode, &'static str) {
+    (StatusCode::GONE, crate::marketing::RETIRED)
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -3164,23 +3032,23 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Self-Marketing
         .route(
             "/api/groups/{group_id}/marketing/campaigns",
-            get(list_marketing_campaigns_web).post(create_marketing_campaign_web),
+            get(retired_campaign_web).post(retired_campaign_web),
         )
         .route(
             "/api/marketing/campaigns/{campaign_id}",
-            get(get_marketing_campaign_web),
+            get(retired_campaign_web),
         )
         .route(
             "/api/marketing/campaigns/{campaign_id}/revise",
-            post(revise_marketing_campaign_web),
+            post(retired_campaign_web),
         )
         .route(
             "/api/marketing/campaigns/{campaign_id}/approve",
-            post(approve_marketing_campaign_web),
+            post(retired_campaign_web),
         )
         .route(
             "/api/marketing/campaigns/{campaign_id}/export",
-            get(export_marketing_campaign_web),
+            get(retired_campaign_web),
         )
         // 群组级 Goal（P3 自治循环）
         .route(
@@ -5628,14 +5496,12 @@ mod acl_tests {
     }
 
     #[tokio::test]
-    async fn scoped_user_cannot_impersonate_marketing_actor() {
-        let (_file, state) = test_state().await;
-        let conn = crate::db::open_db(&state.db_path).unwrap();
-        assert!(matches!(
-            require_claims_actor(&conn, &claims("u-scoped", "bob").0, "g", "am"),
-            Err((StatusCode::FORBIDDEN, _))
-        ));
-        assert!(require_claims_actor(&conn, &claims("u-scoped", "bob").0, "g", "sm").is_ok());
+    async fn retired_campaign_endpoints_deny_members_and_platform_administrators() {
+        for actor in [claims("u-scoped", "bob"), claims("seed-user-root", "root")] {
+            let (status, reason) = retired_campaign_web(actor).await;
+            assert_eq!(status, StatusCode::GONE);
+            assert_eq!(reason, crate::marketing::RETIRED);
+        }
     }
 
     #[tokio::test]

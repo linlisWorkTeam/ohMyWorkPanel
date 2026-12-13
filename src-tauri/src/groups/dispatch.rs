@@ -58,6 +58,21 @@ fn insert_message(
     Ok(message)
 }
 
+// Older clients send the retired command through ordinary chat. Only
+// inspect the first token of the request, never the quoted message itself.
+pub(super) fn reject_retired_command(content: &str) -> Result<(), SendError> {
+    let text = content.trim_start();
+    let body = if super::conversation::quote_id(text).is_some() {
+        text.split_once('\n').map_or("", |(_, body)| body)
+    } else {
+        text
+    };
+    if body.split_whitespace().next() == Some("/market") {
+        return Err(SendError::Invalid("该命令已停用。".into()));
+    }
+    Ok(())
+}
+
 pub(crate) fn send(
     conn: &mut Connection,
     group_id: &str,
@@ -120,6 +135,7 @@ pub(super) fn send_in_tx(
     {
         return Err(Denied("只能以本人成员身份发言".into()));
     }
+    reject_retired_command(&content)?;
     let message = insert_message(tx, group_id, sender, content)?;
     for mentioned in mentions {
         tx.execute(
@@ -267,6 +283,71 @@ mod tests {
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap()
+    }
+
+    #[test]
+    fn retired_command_never_becomes_a_message_or_model_request() {
+        let (_file, mut conn) = setup();
+        conn.execute(
+            "UPDATE members SET auth_user_id='seed-user-root' WHERE id='owner'",
+            [],
+        )
+        .unwrap();
+        for kind in ["project", "chat"] {
+            conn.execute("UPDATE groups SET group_kind=?1 WHERE id='g'", [kind])
+                .unwrap();
+            for (actor, text) in [
+                (None, "/market"),
+                (None, "   /market  plan\nnext "),
+                (Some("seed-user-root"), "[引用消息 q]\n/market"),
+                (
+                    Some("seed-user-root"),
+                    "  [引用消息 q]\r\n\t/market\t--draft",
+                ),
+            ] {
+                let result = send(
+                    &mut conn,
+                    "g",
+                    "owner",
+                    text.into(),
+                    &["claude".into()],
+                    actor,
+                );
+                assert!(
+                    matches!(result, Err(SendError::Invalid(ref reason)) if reason == "该命令已停用。"),
+                    "{kind}: {result:?}"
+                );
+            }
+        }
+        let counts: (i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM messages WHERE group_id='g'),
+                    (SELECT COUNT(*) FROM mentions),
+                    (SELECT COUNT(*) FROM task_runs WHERE group_id='g'),
+                    (SELECT COUNT(*) FROM run_events)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(counts, (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn retired_command_does_not_match_paths_or_discussion() {
+        let (_file, mut conn) = setup();
+        for text in [
+            "解释 /market 命令",
+            "/marketplace",
+            "/market/docs",
+            "/market.md",
+            "/MARKET",
+            "[引用消息 q]\n请检查 /market",
+            "第一段\n/market",
+        ] {
+            let sent = post(&mut conn, "owner", text, &["claude"]);
+            assert_eq!(sent.result.message.content, text);
+            assert_eq!(queued(&conn, &sent.result.message), ["claude"]);
+        }
     }
 
     #[test]

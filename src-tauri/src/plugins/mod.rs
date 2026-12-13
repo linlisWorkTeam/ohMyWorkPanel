@@ -19,7 +19,6 @@ pub fn registry() -> PluginRegistry {
     extension_host::register(&mut registry);
     adapter_catalog::register(&mut registry);
     workflow::register(&mut registry);
-    marketing::register(&mut registry);
     registry
 }
 
@@ -29,7 +28,6 @@ pub fn builtin_manifests() -> Vec<PluginManifest> {
         extension_host::manifest(),
         adapter_catalog::manifest(),
         workflow::manifest(),
-        marketing::manifest(),
     ]
 }
 
@@ -154,7 +152,6 @@ mod tests {
                 extension_host::PLUGIN_ID,
                 adapter_catalog::PLUGIN_ID,
                 workflow::PLUGIN_ID,
-                marketing::PLUGIN_ID
             ]
         );
         assert!(ctx
@@ -176,7 +173,8 @@ mod tests {
         assert!(extension_host_service().is_some());
         assert!(adapter_catalog_service().is_some());
         assert!(workflow_service().is_some());
-        assert!(marketing_service().is_some());
+        assert!(marketing_service().is_none());
+        assert!(!registry().contains(marketing::ENTRY));
     }
 
     #[test]

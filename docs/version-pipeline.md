@@ -187,7 +187,9 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B33 旧项目管理入口（进行中）** 旧版路线图、功能、子任务和编排也遵守归档只读约束。紧接着按 BR-309 关闭宣传入口，避免仍能从归档群发起生成。
+**B38 停用项目宣传入口（进行中）** 按 BR-309 先处理与归档写入交叉的宣传功能。两种布局、命令、旧卡片和旧接口都不能触发新工作。保留历史数据。
+
+**B33 旧项目管理入口（[PR #77](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/77)）** 旧版路线图、功能、子任务和编排也遵守归档只读约束。紧接着按 BR-309 关闭宣传入口，避免仍能从归档群发起生成。
 
 **B33 归档群的操作与历史（[PR #76](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/76)）** 核对归档群的执行控制、版本、目标和任务历史。仅允许按原权限查阅，恢复后重新判断权限和任务状态。
 
@@ -300,16 +302,9 @@ status: active
 
 实施与边界见 [CI 与构建产出件](ci-build.md)。不改变灰度和生产审批流程。
 
-### 阶段 8 — **v2.2.0（待合并）** Self-Marketing MVP（轨道 H）
+### 阶段 8 — 项目宣传（已停用）
 
-> 让工作群基于绑定仓库的可追溯证据生成对外内容，先在群聊里审核；本阶段不连接发布平台。Spec：[`specs/2026-09-01-self-marketing-mvp.md`](superpowers/specs/2026-09-01-self-marketing-mvp.md)。
-
-| 切片 | 内容 | 状态 |
-|---|---|---|
-| M1 上下文 | README / CHANGELOG / docs / commit / diff 的受限快照与证据引用 | ✅ 已实现并通过隔离数据目录验收 |
-| M2 编排 | Content Brief → 五渠道草稿 → 事实/风格校验，允许 `no_content` | ✅ 真实 Codex Planner/Writer 五渠道抽样通过 |
-| M3 审核 | 群聊发起、查看、要求修改、批准、Markdown 导出 | ✅ revision=1、零阻断项、批准与导出通过；桌面 Web 可视验收零控制台错误 |
-| M4 发布 | 平台 OAuth、自动发布、指标回流 | Backlog；明确不进 MVP |
+[原方案](superpowers/specs/2026-09-01-self-marketing-mvp.md)仅作历史记录。按 [BR-309](reference/business-baseline/06-agents.md#br-309) 停用对外入口，不向平台发布内容。
 
 ### 阶段 9 — **Agent 游乐园（愿景程序，2026-10-21 立项）**
 
@@ -340,7 +335,6 @@ status: active
 | **E 质量** | 门禁绿 + 策略文档同步 | 纯函数/调度单测；补缺口见 testing-strategy | 用真 CLI smoke 替代门禁 |
 | **F 工作流 V1.3.0** | Git Tag 版本 + Ask + Wave | 见阶段 5 设计文 | 一次做完 S1–S4；自动无审批 promote |
 | **G 自举运行时** | 借 DSH 自举能力：会话可回放/分叉、能力可热载/可回滚、subagent 跨进程委派；**自举只由预制不可改的两级自举 Agent 执行（ohMyWorkPanel 组 `linlis-super-harness` 完整 / 普通群极简 `bootstrap-dsh`）** | 群聊治理层（决策卡/审批）先行；两级 `system_locked` 不可修改；完整自举写回权只挂 `linlis-super-harness`；DSH 进程隔离 + 锁版本；自举动作必须经群聊人类批准 | 把 dsh 内核寄生进 ohMyWorkPanel；agent 自我批准/绕过灰度；普通 Agent 或极简 bootstrap-dsh 拥有面板自举写回权 |
-| **H 项目传播** | 工作群内的证据化 Self-Marketing | 仓库快照、Content Brief、五渠道草稿、确定性校验、人类审核与导出 | 自动发布、增长分析、营销 CRM、无证据卖点、把未提交改动默认当成已发布事实 |
 
 ### 轨道 D — 聊天群（已对齐的方向，待拍板开工）
 
@@ -367,7 +361,7 @@ status: active
 8. **Agent 配置一键导入（I1，轨道 A / 发布打包）**：代码已落地（阶段 5.1）；下一步 ECS canary `:8081` 部署 + 群公告 →（批）promote 生产；顺带验证「服务器导出 → 新机一键导入」端到端与前端壳冒烟（`release-checklist.md §F`）。
 9. **CLI 适配器 Manifest（轨道 A）**：SSOT accepted — `specs/2026-08-21-cli-adapter-manifest.md`。**P0 已灰度 `:8081`**（查表 + `GET /api/adapters`）；P0.1+ 未开工。
 10. **Connecter 远程 Agent Provider（轨道 A）**：`connecter-remote` 通过 WorkPanel service dispatch API 调度跨设备 Runner；最新 `main` 移植与门禁已完成，仅部署 `:8081` canary，并以 ECS UI 直接 `@Codex-Windows11` 验收。
-11. **Self-Marketing MVP（轨道 H）**：v2.2.0 切片 M1–M3 已实现并通过本机真实 Agent、群聊 UI、灰度构建与 Connecter 远程 Agent 联合验收；等待 PR 合并。仅生成、校验、群聊审核与导出，自动发布和数据反馈留到后续阶段。
+11. 项目宣传入口已按 BR-309 停用。
 
 ---
 

@@ -199,6 +199,7 @@ pub(crate) fn save(
         return Err(Denied("只能以本人成员身份暂存需求。".into()));
     }
     let g = project(&tx, group)?;
+    dispatch::reject_retired_command(&input.content)?;
     if workflow::versions::current(&tx, group)
         .map_err(Invalid)?
         .is_some()
@@ -282,6 +283,7 @@ pub(crate) fn send(
     let mut inbox = Inbox::open(&tx, group, user.unwrap_or("seed-user-root"))?;
     let saved = inbox.take(id)?;
     let g = project(&tx, group)?;
+    dispatch::reject_retired_command(&saved.request.content)?;
     // Check the group first. A guessed foreign ID must not disclose whether
     // that version exists or has already shipped.
     let fresh: bool = tx.query_row(
@@ -394,6 +396,41 @@ mod tests {
                     (SELECT count(*) FROM task_runs WHERE group_id='g'), (SELECT count(*) FROM run_events)",
             [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
         assert_eq!(counts, (1, 0, 0, 0));
+    }
+
+    #[test]
+    fn retired_command_is_rejected_before_saving_or_checking_version_availability() {
+        let (_file, mut c) = fixture();
+        let mut input = request(&["b"]);
+        input.content = "/market".into();
+        let result = save(&mut c, "g", GUEST, input.clone());
+        assert!(matches!(result, Err(Invalid(reason)) if reason == "该命令已停用。"));
+        next(&c);
+        input.content = "[引用消息 q]\n/market plan".into();
+        let result = save(&mut c, "g", GUEST, input);
+        assert!(matches!(result, Err(Invalid(reason)) if reason == "该命令已停用。"));
+        assert!(list(&c, "g", GUEST).unwrap().is_empty());
+        unsent(&c);
+    }
+
+    #[test]
+    fn retired_command_in_a_legacy_draft_is_not_consumed_after_restart() {
+        let (file, mut c) = fixture();
+        let saved = save(&mut c, "g", GUEST, request(&["b"])).unwrap();
+        let mut legacy = Inbox::open(&c, "g", "u").unwrap();
+        legacy.entries[0].request.content = "[引用消息 q]\r\n /market --draft".into();
+        legacy.persist(&c).unwrap();
+        let before = db::get_setting_str(&c, &key("guest")).unwrap().unwrap();
+        next(&c);
+        drop(c);
+        let mut c = db::open_db(file.path()).unwrap();
+        let result = send(&mut c, "g", GUEST, &saved.id, "v2");
+        assert!(matches!(result, Err(Invalid(reason)) if reason == "该命令已停用。"));
+        assert_eq!(
+            db::get_setting_str(&c, &key("guest")).unwrap().as_deref(),
+            Some(before.as_str())
+        );
+        unsent(&c);
     }
 
     #[test]

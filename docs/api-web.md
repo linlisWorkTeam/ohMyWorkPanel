@@ -133,17 +133,9 @@
 
 群状态和运行列表中的 `TaskRun.cliSession` 是可选的会话状态。取值为 `new`（新建）、`resumed`（复用）、`rebuilt`（失效后重建）、`unavailable`（无法复用）或 `isolated`（独立执行）。Web Runner 使用隔离主目录。成员、运行列表与群状态均不返回底层会话标识。详见[会话范围](reference/cli.md#普通对话的会话)。
 
-## Self-Marketing
+## 已停用的宣传接口
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET/POST | `/api/groups/{group_id}/marketing/campaigns` | 列出或创建 campaign；POST body 中 `groupId` 必须与路径一致 |
-| GET | `/api/marketing/campaigns/{campaign_id}` | 读取冻结 Brief、草稿、校验和审核状态 |
-| POST | `/api/marketing/campaigns/{campaign_id}/revise` | body `{ actorMemberId, feedback }`；基于原 Brief 重写 |
-| POST | `/api/marketing/campaigns/{campaign_id}/approve` | body `{ actorMemberId }`；阻断校验存在时拒绝 |
-| GET | `/api/marketing/campaigns/{campaign_id}/export` | 返回 `{ filename, markdown }`；不写入工作区、不发布 |
-
-使用流程、权限和 schema 见 [`reference/self-marketing.md`](reference/self-marketing.md)。
+项目宣传功能已停用。已登录的旧客户端请求原有列表、发起、详情、修订、批准和导出接口会收到 HTTP 410，不会读取或生成草稿。旧 `/market` 命令不能作为普通聊天请求发送。原有记录保留在本地数据库。
 
 ## 设置 / OCR / 预设角色
 

@@ -1,3 +1,10 @@
+# 项目宣传功能已停用
+
+旧版入口、旧卡片及生成、修订、审批和导出操作已停用。历史数据保留。请勿按下文操作。参见 [BR-309](../reference/business-baseline/06-agents.md#br-309)。
+
+<details>
+<summary>旧版说明，仅供历史查阅</summary>
+
 # 在群聊中生成项目宣传草稿
 
 Self-Marketing 把项目最近的 Git 进展整理成一个可追溯的 Content Brief，再生成小红书、X、知乎、B 站脚本和 GitHub Release 五类草稿。它只生成和审核内容，不会登录或发布到外部平台。
@@ -38,3 +45,5 @@ docs/marketing/
 `project-context.md` 记录项目定位、目标用户和能力边界；`brand-guide.md` 记录语气、禁用承诺和术语。可在 Brand Guide 中写一行 `禁用词：词一，词二` 追加确定性检查。渠道文件只写结构和语气要求，不应复制可能过期的产品事实。
 
 采集器不会读取 `.env*`、凭据/密钥文件、锁文件、依赖目录和构建产物；单条命令、文件、证据数和总差异范围均有上限。完整数据契约见 [Self-Marketing 参考](../reference/self-marketing.md)。
+
+</details>

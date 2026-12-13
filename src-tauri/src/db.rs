@@ -2282,6 +2282,9 @@ pub(crate) fn retry_run_in_tx(
         return Ok(None);
     };
 
+    if crate::marketing::retirement::registered(conn, run_id)? {
+        return Err(crate::marketing::RETIRED.into());
+    }
     let terminated: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind='queue_terminated')",

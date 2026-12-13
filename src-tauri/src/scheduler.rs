@@ -184,6 +184,7 @@ fn try_claim_next(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let settings = get_settings_from(&tx)?;
+    *blocked |= crate::marketing::retirement::close_active(&tx, group_id)?;
     let (run_id, agent_id) = loop {
         let Some((run_id, agent_id)) =
             plan_queued_starts(&tx, group_id, settings.max_concurrent_runs)?
@@ -193,7 +194,9 @@ fn try_claim_next(
         };
         // Approval, retry or completion can enqueue descendants after removal.
         // Recheck before reserving output, applying rules or starting a worker.
-        if crate::groups::queue::withdrawal::retire_unavailable(&tx, group_id, &run_id)? {
+        if crate::marketing::retirement::intercept(&tx, group_id, &run_id)?
+            || crate::groups::queue::withdrawal::retire_unavailable(&tx, group_id, &run_id)?
+        {
             *blocked = true;
             continue;
         }
@@ -539,7 +542,7 @@ mod conversation_context_tests {
     }
 
     #[test]
-    fn internal_marker_requires_registered_stage_and_group() {
+    fn retired_marketing_never_expands_even_a_registered_snapshot() {
         let (_file, state) = fixture();
         let conn = open_db(&state.db_path).unwrap();
         let snapshot = serde_json::json!({
@@ -565,7 +568,7 @@ mod conversation_context_tests {
                 .root_task
                 .contains("protected-repo")
         };
-        assert!(expanded("independent"));
+        assert!(!expanded("independent"));
         assert!(!expanded("bot"));
         conn.execute("UPDATE content_campaigns SET group_id='else'", [])
             .unwrap();
@@ -853,8 +856,6 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         Some(frozen) => frozen.root.clone(),
         None => conversation::input(&conn, &run)?,
     };
-    // Self-Marketing keeps the visible root message compact and expands its frozen,
-    // evidence-bounded prompt only inside the scheduler.
     let continuation = crate::groups::continuation::context(&conn, &run)?;
     // Controls follow the visible answer. Truncating the end would let a
     // reviewer approve a Wave without ever seeing the actual plan.
@@ -870,11 +871,8 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             truncate_chars(&root_raw, 8_000_usize.saturating_sub(extra.chars().count())),
             extra
         )
-    } else if isolated {
-        truncate_chars(&root_raw, 8_000)
     } else {
-        crate::marketing::expand_internal_prompt(&conn, &run, &root_raw)
-            .unwrap_or_else(|| truncate_chars(&root_raw, 8_000))
+        truncate_chars(&root_raw, 8_000)
     };
     let mut collaboration_instructions = if group.group_kind == "project" {
         conversation::instructions(&conn, &run, &members)?
@@ -2031,7 +2029,6 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
                 state.clone(),
             );
         }
-        crate::marketing::on_run_terminal(state, run_id, false, Some(error));
         if !ordinary {
             if let Some((route_group_id, routed_runs)) =
                 crate::routing::route_failed_run(state, run_id, error)
@@ -2129,7 +2126,6 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
                     state.clone(),
                 );
             }
-            crate::marketing::on_run_terminal(state, &context.run.id, true, None);
         }
     }
 }
@@ -2148,6 +2144,7 @@ mod wave_tests;
 #[cfg(test)]
 mod tests {
     use super::plan_queued_starts;
+    mod retirement;
     use crate::db::{init_db, open_db};
     use rusqlite::params;
 

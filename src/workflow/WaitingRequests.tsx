@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { displayReply } from "../chat/chatUi";
+import { isRetiredCommand } from "../marketing/retired";
 import { Modal, UiButton } from "../components/ui";
 import type { GroupState, ProjectVersion, VersionBoard, Waiting, WaitingInput } from "../types";
 import { currentVersion } from "./versionOwnership";
@@ -101,7 +102,7 @@ export default function WaitingRequests({ state, actor, notice, onStored, onDism
     setError("");
     try {
       if (action === "save") {
-        if (notice?.input?.senderMemberId !== actor || notice.groupId !== groupId) return;
+        if (notice?.input?.senderMemberId !== actor || notice.groupId !== groupId || isRetiredCommand(notice.input.content)) return;
         const saved = await api.saveWaitingRequest(groupId, notice.input);
         if (generation.current !== token || saved.groupId !== groupId || saved.senderMemberId !== actor) return;
         setItems(previous => [saved, ...previous.filter(row => row.id !== saved.id)]);
@@ -111,7 +112,7 @@ export default function WaitingRequests({ state, actor, notice, onStored, onDism
       }
       if (!item || item.groupId !== groupId || item.senderMemberId !== actor) return;
       if (action === "send") {
-        if (!version || !canSend) return;
+        if (!version || !canSend || isRetiredCommand(item.content)) return;
         await api.sendWaitingRequest(groupId, item.id, version.id);
       } else {
         await api.removeWaitingRequest(groupId, item.id);
@@ -144,7 +145,7 @@ export default function WaitingRequests({ state, actor, notice, onStored, onDism
     {notice && (
       <div role="alert" className="version-send-notice">
         <span>{notice.message}草稿已保留。</span>
-        {actor && notice.input && notice.input.senderMemberId === actor &&
+        {actor && notice.input && notice.input.senderMemberId === actor && !isRetiredCommand(notice.input.content) &&
           <UiButton type="button" disabled={disabled} onClick={() => void write("save")}>暂存需求</UiButton>}
         <UiButton type="button" disabled={busy} onClick={onVersions}>前往版本</UiButton>
         <UiButton type="button" disabled={busy} onClick={onDismiss}>关闭</UiButton>
@@ -179,7 +180,8 @@ export default function WaitingRequests({ state, actor, notice, onStored, onDism
                     <UiButton type="button" disabled={busy} variant="danger"
                       onClick={() => void write("remove", item)}>确认撤销</UiButton>
                   </> : <>
-                    {canSend && <UiButton type="button" disabled={disabled} variant="primary"
+                    {isRetiredCommand(item.content) ? <span>该命令已停用。</span> :
+                      canSend && <UiButton type="button" disabled={disabled} variant="primary"
                       onClick={() => void write("send", item)}>确认发送</UiButton>}
                     <UiButton type="button" disabled={busy} onClick={() => setRemoving(item.id)}>撤销暂存</UiButton>
                   </>}

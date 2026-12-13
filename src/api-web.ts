@@ -15,7 +15,7 @@ import type {
   InvitePreview,
   Goal, CreateGoalInput, GoalAcceptanceInput, GoalChangeInput,
 } from "./types";
-import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
+import { disabledCampaigns, isRetiredCommand, rejectRetiredCommand } from "./marketing/retired";
 
 import { RUN_PAGE_SIZE, type RunHistory } from "./accounts/runHistory";
 import { checkedProfile, type MemberProfile, type Profile } from "./accounts/profile";
@@ -280,33 +280,13 @@ export const api = {
     content: string,
     mentionMemberIds: string[],
   ) =>
+    isRetiredCommand(content) ? rejectRetiredCommand() :
     apiFetch<{ message: Message; runIds: string[] }>("/api/messages", {
       method: "POST",
       body: JSON.stringify({ groupId, senderMemberId, content, mentionMemberIds }),
     }),
 
-  createMarketingCampaign: (input: CreateCampaignInput) =>
-    apiFetch<ContentCampaign>(`/api/groups/${encodeURIComponent(input.groupId)}/marketing/campaigns`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  listMarketingCampaigns: (groupId: string) =>
-    apiFetch<ContentCampaign[]>(`/api/groups/${encodeURIComponent(groupId)}/marketing/campaigns`),
-  getMarketingCampaign: (campaignId: string) =>
-    apiFetch<ContentCampaign>(`/api/marketing/campaigns/${encodeURIComponent(campaignId)}`),
-  reviseMarketingCampaign: (campaignId: string, actorMemberId: string, feedback: string) =>
-    apiFetch<ContentCampaign>(`/api/marketing/campaigns/${encodeURIComponent(campaignId)}/revise`, {
-      method: "POST",
-      body: JSON.stringify({ actorMemberId, feedback }),
-    }),
-  approveMarketingCampaign: (campaignId: string, actorMemberId: string) =>
-    apiFetch<ContentCampaign>(`/api/marketing/campaigns/${encodeURIComponent(campaignId)}/approve`, {
-      method: "POST",
-      body: JSON.stringify({ actorMemberId }),
-    }),
-  exportMarketingCampaign: (campaignId: string) =>
-    apiFetch<CampaignExport>(`/api/marketing/campaigns/${encodeURIComponent(campaignId)}/export`),
-
+  ...disabledCampaigns,
   getRunDelivery: (runId: string) =>
     apiFetch<import("./types").RunDelivery>(`/api/runs/${encodeURIComponent(runId)}/delivery`, { method: "GET" }),
 

@@ -89,7 +89,6 @@ import type { SceneViewProps } from "./scene/SceneView";
 import { GoalStrip, GoalWorkspace } from "./goals/GoalStrip";
 import { pendingChange, projectGoals } from "./goals/goalState";
 import { useGoalList } from "./goals/useGoalList";
-import { MarketingPage } from "./marketing/MarketingPage";
 import { ObservabilityPage } from "./observability/ObservabilityPage";
 import { MemberDetail } from "./members/MemberDetail";
 import { RunDetails } from "./members/RunDetails";
@@ -121,7 +120,6 @@ import { listContributions } from "./contrib/registry";
 import { readDockGeom, writeDockGeom, type DockGeom } from "./contrib/dockGeom";
 import { SLASH_COMMANDS } from "./contrib/slash";
 import type { UiContribution } from "./contrib/types";
-import { MarketingLaunchForm } from "./marketing/MarketingMessage";
 
 type NewMember = {
   kind: "agent" | "user" | "chatbot";
@@ -239,7 +237,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     setJoinableUsers([]);
   }, [current?.group.id, current?.group.archived]);
   const [showCreate, setShowCreate] = useState(false);
-  const [showMarketing, setShowMarketing] = useState(false);
   const [showMembers, setShowMembers] = useState(() =>
     typeof window === "undefined" || window.matchMedia("(min-width: 1081px)").matches,
   );
@@ -257,12 +254,11 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const unreadJumpRef = useRef(0);
   const [requestedView, setMainView] = useState<string>("chat");
   const archived = !!current?.group.archived;
-  const mainView = archived && ["extensions", "marketing", "dsh"].includes(requestedView) ? "chat" : requestedView;
+  const mainView = archived && ["extensions", "dsh"].includes(requestedView) ? "chat" : requestedView;
   useEffect(() => {
     if (!archived) return;
     setShowArchived(true);
     setSelectedMemberId(null);
-    setShowMarketing(false);
     setQuote(null);
     setVersionBlock(null);
   }, [archived, current?.group.id]);
@@ -801,16 +797,15 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         event.preventDefault();
         setShowMembers((open) => !open);
       } else if (event.key === "Escape") {
-        if (showCreate || showAddMember || showMarketing) event.preventDefault();
+        if (showCreate || showAddMember) event.preventDefault();
         setShowCreate(false);
         setShowAddMember(false);
-        setShowMarketing(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frame.toggleLeft, showCreate, showAddMember, showMarketing]);
+  }, [frame.toggleLeft, showCreate, showAddMember]);
 
   useEffect(() => {
     const check = () => {
@@ -1094,17 +1089,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
 
   const send = async () => {
     if (archived || !current || !composer.trim() || sending) return;
-    if (!quote && composer.trim() === "/market") {
-      if (current.group.groupKind === "chat") {
-        setError("Self-Marketing 需要绑定 Git 工作区的项目群");
-        return;
-      }
-      setComposer("");
-      setQuote(null);
-      setSlashOpen(false);
-      setShowMarketing(true);
-      return;
-    }
     setSending(true);
     try {
       await sendRequest(composer);
@@ -1496,12 +1480,11 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     ...(!isChatGroup ? [{ id: "versions", label: "交付" } as GroupNavItem] : []),
     ...(knowledgePage ? [{ id: "knowledge", label: "项目知识" }] : []),
     ...(goalLabel ? [{ id: "goals", label: goalLabel } as GroupNavItem] : []),
-    ...(!archived && !isChatGroup ? [{ id: "marketing", label: "内容" } as GroupNavItem] : []),
     { id: "scene", label: "场景" },
     ...(!archived ? [{ id: "extensions", label: "扩展" } as GroupNavItem] : []),
   ];
   const activeGroupNav =
-    mainView === "knowledge" || mainView === "goals" || mainView === "versions" || mainView === "scene" || mainView === "marketing" || mainView === "extensions"
+    mainView === "knowledge" || mainView === "goals" || mainView === "versions" || mainView === "scene" || mainView === "extensions"
       ? mainView
       : mainView === "chat"
         ? "chat"
@@ -1754,13 +1737,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           knowledgePage
         ) : mainView === "goals" ? (
           goalPage
-        ) : !isChatGroup && mainView === "marketing" ? (
-          <MarketingPage
-            groupId={current.group.id}
-            members={members}
-            senderMemberId={senderMemberId}
-            canManage={isAdmin || Boolean(senderMemberId && current.group.ownerMemberId === senderMemberId)}
-          />
         ) : !isChatGroup && mainView === "versions" ? (
           <DeliveryPage key={"versions-" + current.group.id}
             isAdmin={isAdmin}
@@ -1806,7 +1782,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
               playingMessageId={playingMessageId}
               onPlayVoice={playMessageVoice}
               onQuote={archived ? undefined : (reply) => { setQuote(reply); composerRef.current?.focus(); }}
-              onMarketingError={(message) => setError(message)}
               onOpenRun={openRun}
               onReview={(run, decision) => void changeRunReview(run, decision)}
             />
@@ -1841,7 +1816,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       ) : groups.length === 0 && groupsLoaded ? (
         emptyHome ?? <EmptyHome canCreate={isAdmin} onCreate={() => setShowCreate(true)} />
       ) : <div className="loading">正在打开本地群聊…</div>}
-      composer={archived && mainView === "chat" ? <ArchivedNotice /> : current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "marketing" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
+      composer={archived && mainView === "chat" ? <ArchivedNotice /> : current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
           {slashOpen && (
             <div className="mention-menu slash-menu">
               {SLASH_COMMANDS.map((c) => (
@@ -1884,20 +1859,10 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                   {voiceBusy ? "…" : "🎙"}
                 </button>
               )}
-              {!isChatGroup && (
-                <button
-                  type="button"
-                  className="tool-btn"
-                  title="根据最近项目进展生成宣传内容"
-                  onClick={() => setShowMarketing(true)}
-                >
-                  ◇
-                </button>
-              )}
               <button
                 type="button"
                 className="tool-btn spacer"
-                title="斜杠命令 /board /approve /wave /market"
+                title="斜杠命令 /board /approve /wave"
                 onClick={() => {
                   setComposer((v) => (v.startsWith("/") ? v : v ? v : "/"));
                   setSlashOpen(true);
@@ -2330,7 +2295,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                 <tr><td><code>Ctrl/⌘ + 1</code></td><td>左栏展开 / 折叠为控制轨</td></tr>
                 <tr><td><code>Ctrl/⌘ + 2</code></td><td>打开或关闭右栏</td></tr>
                 <tr><td><code>@</code></td><td>提及成员</td></tr>
-                <tr><td><code>/</code></td><td>/board /approve /wave /market</td></tr>
+                <tr><td><code>/</code></td><td>/board /approve /wave</td></tr>
               </tbody>
             </table>
           </details>
@@ -2345,22 +2310,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     {createGroupDialog}
     {releasingBannerText(wsLink.state, wsLink.elapsedMs) && (
       <Toast tone="warning" stacked={Boolean(error)}>{releasingBannerText(wsLink.state, wsLink.elapsedMs)}</Toast>
-    )}
-    {showMarketing && !archived && current && senderMemberId && !isChatGroup && (
-      <Modal title="生成项目宣传内容" onClose={() => setShowMarketing(false)}>
-        <MarketingLaunchForm
-          groupId={current.group.id}
-          requestedBy={senderMemberId}
-          members={members}
-          onCancel={() => setShowMarketing(false)}
-          onError={(message) => setError(message)}
-          onCreated={() => {
-            setShowMarketing(false);
-            forceScrollGroupId.current = current.group.id;
-            void refresh(current.group.id);
-          }}
-        />
-      </Modal>
     )}
     {error && <Toast tone="danger" onClose={() => setError(null)}>{error}</Toast>}
     {updateNotice && updateNotice.hasUpdate && updateNotice.latestVersion && (

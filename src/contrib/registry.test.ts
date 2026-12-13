@@ -52,7 +52,6 @@ describe("contrib registry", () => {
       "/board",
       "/approve",
       "/wave",
-      "/market",
     ]);
   });
 
