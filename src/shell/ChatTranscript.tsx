@@ -1,5 +1,6 @@
 import { Fragment, memo, useState, type JSX } from "react";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
+import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { MessagePartsBody, TypingIndicator } from "../components/furniture";
 import { PHASE_LABEL, dayLabel, time } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
@@ -125,7 +126,6 @@ const TranscriptRow = memo(function TranscriptRow({
   const playing = playingMessageId === message.id;
   const failed = run?.status === "failed";
   const marketingMarker = parseMarketingMarker(message.content);
-  const senderName = sender?.displayName ?? "已移除成员";
   const showSpeak = Boolean(!decision && voiceUxEnabled && hasContent && !responding && onPlayVoice);
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -202,10 +202,10 @@ const TranscriptRow = memo(function TranscriptRow({
         className={own ? "wp-av me" : "wp-av"}
         style={{ background: sender?.avatarColor ?? "var(--lp-text-tertiary)" }}
       >
-        {sender?.displayName.slice(0, 1) ?? "?"}
+        <ProfileAvatar member={sender} />
       </div>
       <div className="wp-col">
-        <div className="wp-who">{senderName}{whoExtra}</div>
+        <div className="wp-who"><ProfileName member={sender} />{whoExtra}</div>
         <div
           className={bubClass}
           title={isVoice ? "点击播放" : undefined}

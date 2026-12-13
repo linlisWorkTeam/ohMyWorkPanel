@@ -102,6 +102,7 @@ fn retire(
                 .collect::<rusqlite::Result<Vec<_>>>()
         })
         .map_err(|_| UNAVAILABLE)?;
+    super::super::profile::clear(&tx, target)?;
     auth::retire_account(&tx, target).map_err(|_| UNAVAILABLE)?;
     let changed =
         crate::groups::queue::withdrawal::cancel_account(&tx, target).map_err(|_| UNAVAILABLE)?;

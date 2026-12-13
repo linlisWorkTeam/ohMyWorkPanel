@@ -26,6 +26,9 @@
 | `POST /api/admin/accounts/{id}/enabled` | 平台管理员提交 `{enabled: false}` 禁用他人账号，提交 `{enabled: true}` 启用。禁用撤销登录，保留成员关系及历史。各群运行中的任务继续，等待中的本人任务取消。启用后必须重新登录。 |
 | `POST /api/admin/accounts/{id}/delete` | 管理员删除他人账号。提交 `{username}`，须与目标登录名相符。 |
 | `POST /api/account/close` | 本人提交 `{currentPassword}` 注销。最后一位有效管理员不能注销，返回 409。 |
+| `GET /api/account/profile` | 读取本人昵称和头像。默认返回 `{"nickname":"","avatar":null}`。 |
+| `PUT /api/account/profile` | 提交完整的 `{nickname, avatar}`，返回保存结果。昵称最多 32 个字符。头像为 64 × 64 的 PNG 数据 URL，图片数据不超过 32 KiB。空昵称与 null 头像恢复默认。 |
+| `GET /api/groups/{id}/account-profiles` | 查看当前群有效人类成员的非默认资料，返回 `{memberId, nickname, avatar}` 数组。 |
 | `POST /api/account/password` | 当前用户修改本人密码，提交 `{currentPassword, newPassword}`。 |
 
 删除和注销会永久撤销登录并保留原有历史。成员姓名标注「已删除」，原登录名不能重新注册。运行中的任务继续，等待中的本人任务取消。

@@ -1,4 +1,5 @@
 import { useEffect, useState, type JSX } from "react";
+import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { modelsForAdapter } from "../agents/agentModels";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { memberRosterAction } from "../members/memberForm";
@@ -206,12 +207,12 @@ function RosterRow({
         className="wp-m-av"
         style={{ background: member.avatarColor ?? "var(--lp-text-tertiary)" }}
       >
-        {member.displayName.slice(0, 1)}
+        <ProfileAvatar member={member} />
         <i className={`dot ${dotClass}`.trim()} />
       </div>
       <div className="wp-m-meta">
         <div className="wp-m-name">
-          {member.displayName}
+          <ProfileName member={member} />
           {member.id === group.ownerMemberId && <em className="lead">群主</em>}
           {isAdmin && (
             <em className="lead">{group.groupKind === "chat" ? "默认响应" : "管理员"}</em>

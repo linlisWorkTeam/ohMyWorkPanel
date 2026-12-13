@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { webAccounts } from "../api";
 import { Badge, ButtonGroup, FormField, Modal, PageSection, UiButton } from "../components/ui";
 import { performAccountAction, type AccountAction, type AccountClient, type AccountSummary } from "./accountActions";
+import { ProfileDialog } from "./ProfileDialog";
 import "./accountSettings.css";
 
 type Open = (action: AccountAction) => void;
@@ -14,11 +15,12 @@ export function AccountSettings({ isAdmin }: { isAdmin: boolean }) {
 
 function WebAccountSettings({ client, isAdmin }: { client: AccountClient; isAdmin: boolean }) {
   const [action, setAction] = useState<AccountAction>();
+  const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
   const [revision, setRevision] = useState(0);
 
   function open(next: AccountAction) {
-    if (action) return;
+    if (action || editing) return;
     setNotice("");
     setAction(next);
   }
@@ -27,6 +29,7 @@ function WebAccountSettings({ client, isAdmin }: { client: AccountClient; isAdmi
     <div className="account-settings">
       <PageSection title="我的账号" aria-label="我的账号">
         <ButtonGroup align="start">
+          <UiButton type="button" onClick={() => { setNotice(""); setEditing(true); }}>编辑资料</UiButton>
           <UiButton type="button" onClick={() => open({ kind: "change" })}>修改密码</UiButton>
           <UiButton type="button" onClick={() => open({ kind: "close" })}>注销账号</UiButton>
         </ButtonGroup>
@@ -34,6 +37,12 @@ function WebAccountSettings({ client, isAdmin }: { client: AccountClient; isAdmi
       {notice && <p role="status">{notice}</p>}
       {isAdmin && (
         <AccountDirectory client={client} open={open} revision={revision} refresh={() => setRevision(n => n + 1)} />
+      )}
+      {editing && createPortal(
+        <ProfileDialog client={client} close={() => setEditing(false)} saved={() => {
+          setEditing(false);
+          setNotice("资料已保存。");
+        }} />, document.body,
       )}
       {action && createPortal(
         <AccountDialog client={client} action={action} close={() => setAction(undefined)}

@@ -35,12 +35,23 @@ pub(super) async fn request(
     data: serde_json::Value,
     expected: u16,
 ) -> serde_json::Value {
+    let method = if data.is_null() { "GET" } else { "POST" };
+    request_method(state, token, method, path, data, expected).await
+}
+
+pub(super) async fn request_method(
+    state: &Arc<AppState>,
+    token: &str,
+    method: &str,
+    path: &str,
+    data: serde_json::Value,
+    expected: u16,
+) -> serde_json::Value {
     let (mut client, server) = tokio::io::duplex(8192);
     let app = build_router(state.clone());
     let task = tokio::spawn(async move {
         axum::serve(OneRequest(Some(server)), app).await.unwrap();
     });
-    let method = if data.is_null() { "GET" } else { "POST" };
     let body = if data.is_null() {
         String::new()
     } else {

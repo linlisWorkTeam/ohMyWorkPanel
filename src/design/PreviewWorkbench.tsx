@@ -5,6 +5,7 @@
 
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { createPortal } from "react-dom";
 import { Modal } from "../components/ui";
 import { versionSendError } from "../workflow/versionOwnership";
@@ -391,10 +392,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     const displayText = partsToPlainText(projected.content);
                     return (
                       <article key={message.id} className={`message${own ? " user" : ""}`}>
-                        <div className={`avatar ${avatarTone}`}>{sender?.displayName.slice(0, 1) ?? "?"}</div>
+                        <div className={`avatar ${avatarTone}`}><ProfileAvatar member={sender} /></div>
                         <div className="messageBody">
                           <div className="messageMeta">
-                            <strong>{sender?.displayName ?? "已移除成员"}</strong>
+                            <strong><ProfileName member={sender} /></strong>
                             <small>{roleLabel(sender)}</small>
                             {sender?.adapter && <span className="tag">{sender.adapter}</span>}
                             <time>{timeLabel(message.createdAt)}</time>
@@ -601,9 +602,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   const online = Boolean(person.authUserId && onlineUserIds?.has(person.authUserId));
                   return (
                     <button type="button" key={person.id} className="memberRow" onClick={() => { setMemberView(person); onMember(person); }}>
-                      <div className={`avatar ${index === 0 ? "you" : ""}`}>{person.displayName.slice(0, 1)}</div>
+                      <div className={`avatar ${index === 0 ? "you" : ""}`}><ProfileAvatar member={person} /></div>
                       <div className="memberInfo">
-                        {person.displayName}
+                        <ProfileName member={person} />
                         <small>{person.invitePending ? "邀请未接受" : roleLabel(person) + (online ? " · 在线" : " · 离线")}</small>
                       </div>
                     </button>
