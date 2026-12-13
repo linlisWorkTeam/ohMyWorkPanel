@@ -1,9 +1,11 @@
 //! A project must keep an active CLI administrator. A chat can have an
 //! optional default responder, stored in the same column.
+mod report;
+pub(crate) mod transfer;
 use super::{guide_access, team};
 use crate::adapters::AdapterKind;
 use crate::db::{self, AppResult};
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 fn writable_member_kind(
     conn: &Connection,
@@ -32,28 +34,23 @@ pub(crate) fn require_open(tx: &Transaction<'_>, group_id: &str) -> AppResult<()
 
 #[cfg(any(feature = "gui", test))]
 pub(crate) fn set(conn: &Connection, group_id: &str, member_id: Option<&str>) -> AppResult<()> {
-    set_as(conn, group_id, member_id, None)
+    let tx = Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    assign(&tx, group_id, member_id)?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
-pub(crate) fn set_as(
-    conn: &Connection,
+pub(crate) fn assign(
+    tx: &Transaction<'_>,
     group_id: &str,
     member_id: Option<&str>,
-    actor: Option<&str>,
 ) -> AppResult<()> {
-    // Serialize against soft removal and purge so a checked member cannot
-    // disappear between validation and assignment.
-    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    if let Some(user) = actor {
-        db::require_admin(&tx, user)?;
-    }
-    require_open(&tx, group_id)?;
-    let group = db::get_group(&tx, group_id)?;
+    require_open(tx, group_id)?;
+    let group = db::get_group(tx, group_id)?;
     let project = group.group_kind == "project";
     let mut warm_agent = None;
     if let Some(id) = member_id {
-        let kind = writable_member_kind(&tx, group_id, id, true)?;
+        let kind = writable_member_kind(tx, group_id, id, true)?;
         if project {
             let adapter = tx
                 .query_row(
@@ -80,13 +77,19 @@ pub(crate) fn set_as(
     } else if project {
         return Err("项目群必须指定管理员 Agent。".into());
     }
+    if project && group.admin_member_id.as_deref() == member_id {
+        return Ok(());
+    }
     if group.admin_member_id.as_deref() != member_id {
         if project {
-            crate::workflow::ask::manager_changed(&tx, group_id)?;
+            if let (Some(from), Some(to)) = (group.admin_member_id.as_deref(), member_id) {
+                transfer::record(tx, group_id, from, to)?;
+            }
+            crate::workflow::ask::manager_changed(tx, group_id)?;
         }
         // Chat admins decide A2A disclosures. Reassignment must not
         // resurrect an authorization from the same person's earlier term.
-        crate::workflow::approval::manager_changed(&tx, group_id)?;
+        crate::workflow::approval::manager_changed(tx, group_id)?;
     }
     tx.execute(
         "UPDATE groups SET admin_member_id=?1 WHERE id=?2",
@@ -100,14 +103,21 @@ pub(crate) fn set_as(
     )
     .map_err(|e| e.to_string())?;
     if let Some(id) = warm_agent {
-        tx.execute(
-            "UPDATE agent_profiles SET keep_alive=1, warm_status='warming', updated_at=?1
+        let activated = tx
+            .execute(
+                "UPDATE agent_profiles SET keep_alive=1, warm_status='warming', updated_at=?1
              WHERE member_id=?2",
-            params![db::now(), id],
-        )
-        .map_err(|e| e.to_string())?;
+                params![db::now(), id],
+            )
+            .map_err(|e| e.to_string())?;
+        if project && activated != 1 {
+            return Err("未能启用新管理员。".into());
+        }
     }
-    tx.commit().map_err(|e| e.to_string())
+    if db::get_group(tx, group_id)?.admin_member_id.as_deref() != member_id {
+        return Err("未能更新管理员。".into());
+    }
+    Ok(())
 }
 
 /// Validate both deletion paths before touching membership, tasks, or invites.
@@ -286,7 +296,16 @@ mod tests {
         tx.commit().unwrap();
         assert!(!db::get_member(&conn, "a").unwrap().is_active);
         db::hard_delete_member(&conn, "project", "a").unwrap();
-        assert!(db::get_member(&conn, "a").is_err());
+        // The old administrator now owns the handoff message. Hard removal
+        // hides the member while preserving the author, just like other history.
+        assert!(!db::get_member(&conn, "a").unwrap().is_active);
+        assert!(!db::get_members(&conn, "project")
+            .unwrap()
+            .iter()
+            .any(|m| m.id == "a"));
+        assert_eq!(db::group_state(&conn, "project").unwrap().handoffs.len(), 1);
+        db::hard_delete_member(&conn, "project", "inactive").unwrap();
+        assert!(db::get_member(&conn, "inactive").is_err());
     }
 
     #[test]
@@ -323,5 +342,52 @@ mod tests {
             .unwrap()
             .admin_member_id
             .is_none());
+    }
+
+    #[test]
+    fn a_project_change_records_one_public_transfer_per_term_even_after_restart() {
+        let (file, c) = setup();
+        let group = || db::group_state(&c, "project").unwrap();
+        super::set(&c, "project", Some("a")).unwrap();
+        assert!(group().handoffs.is_empty());
+        super::set(&c, "project", Some("b")).unwrap();
+        super::set(&c, "project", Some("b")).unwrap();
+        let state = group();
+        assert_eq!(state.handoffs.len(), 1);
+        let card = &state.handoffs[0];
+        assert_eq!(card.source_member_id, "a");
+        assert_eq!(card.target_member_id, "b");
+        assert_eq!(card.status, "delivered");
+        assert_eq!(card.fields.as_ref().unwrap().objective, "项目管理员交接");
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(card.source_message_id, state.messages[0].id);
+        assert!(db::get_runs(&c, "project").unwrap().is_empty());
+        assert!(db::group_state(&c, "chat").unwrap().handoffs.is_empty());
+        drop(c);
+        let c = db::open_db(file.path()).unwrap();
+        super::set(&c, "project", Some("a")).unwrap();
+        assert_eq!(db::group_state(&c, "project").unwrap().handoffs.len(), 2);
+        c.execute("INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+          SELECT 'fake',group_id,sender_member_id,content,status,created_at FROM messages WHERE id=?1",
+          [&card.source_message_id]).unwrap();
+        assert_eq!(db::group_state(&c, "project").unwrap().handoffs.len(), 2);
+    }
+
+    #[test]
+    fn a_silent_handoff_failure_leaves_the_current_admin_in_office() {
+        for sql in [
+          "CREATE TRIGGER refuse BEFORE UPDATE OF keep_alive ON agent_profiles WHEN NEW.keep_alive=1 BEGIN SELECT RAISE(IGNORE); END;",
+          "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN SELECT RAISE(IGNORE); END;",
+          "CREATE TRIGGER refuse BEFORE INSERT ON app_settings WHEN NEW.key GLOB 'manager.a2a.*' BEGIN SELECT RAISE(IGNORE); END;",
+          "CREATE TRIGGER refuse BEFORE UPDATE OF admin_member_id ON groups BEGIN SELECT RAISE(IGNORE); END;",
+        ] {
+            let (_file,c)=setup();
+            c.execute_batch(sql).unwrap();
+            assert!(super::set(&c,"project",Some("b")).is_err(),"{sql}");
+            let state=db::group_state(&c,"project").unwrap();
+            assert_eq!(state.group.admin_member_id.as_deref(),Some("a"));
+            assert!(state.handoffs.is_empty());
+            assert!(state.messages.is_empty());
+        }
     }
 }

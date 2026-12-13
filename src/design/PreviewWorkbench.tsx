@@ -21,6 +21,7 @@ import { GuideNextStep } from "../accounts/AgentSetup";
 import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
+import { ProjectAdminAction } from "../members/projectAdmin";
 import { CliSessionHint } from "../agents/CliSession";
 import { RunResult } from "../chat/RunResult";
 import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
@@ -71,6 +72,8 @@ export type PreviewWorkbenchProps = {
   quote: ReplyQuote | null;
   onQuote: (quote: ReplyQuote | null) => void;
   onSend: (text: string) => Promise<void> | void;
+  onAdmin?: (id: string | null) => Promise<string | undefined>;
+  adminBusy?: boolean;
   onMember: (member: Member) => void;
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
   queuePanel: React.ReactNode;
@@ -764,6 +767,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           {isAdmin && <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>}
           <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${memberView.model || "项目默认模型"}`} readOnly /></label>
           <CliSessionHint member={memberView} />
+          {isAdmin && group && props.onAdmin && (
+            <ProjectAdminAction key={memberView.id} member={memberView} group={group} onAdmin={props.onAdmin} busy={props.adminBusy} />
+          )}
           <button type="button" className="primary" onClick={() => setMemberView(null)}>关闭</button>
         </PreviewDialog>
       )}

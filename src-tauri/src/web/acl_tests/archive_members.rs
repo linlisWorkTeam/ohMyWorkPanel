@@ -79,10 +79,11 @@ async fn archive_members_stop_reassignment_agent_removal_and_purge_but_keep_user
     let (_file, state, conn) = archived().await;
     let actor = || claims("u-admin", "admin_u");
     let member = |id: &str| Path(("g".to_string(), id.to_string()));
+    let session = admin_session(&state);
     let reassign = || {
         set_admin_web(
             State(state.clone()),
-            actor(),
+            session.clone(),
             Path("g".into()),
             Json(json!({"memberId":"next"})),
         )

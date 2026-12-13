@@ -34,6 +34,7 @@ import {
   mergeCliAdapters,
   type CliAdapterOption,
 } from "./agents/adaptersCatalog";
+import { createAdminSetter, protectedAdmin } from "./members/projectAdmin";
 import { canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
 import { CloudStartup } from "./accounts/CloudStartup";
 import type { CloudAuth } from "./accounts/cloudSetup";
@@ -358,6 +359,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     () => typeof document === "undefined" || document.visibilityState === "visible",
   );
   const [sending, setSending] = useState(false);
+  const [adminBusy, setAdminBusy] = useState(false);
+  const [submitAdmin] = useState(() => createAdminSetter(api.setAdmin, setAdminBusy));
   const [detecting, setDetecting] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [slashOpen, setSlashOpen] = useState(false);
@@ -1408,7 +1411,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   );
   const removeMember = async (member: Member) => {
     if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
-    if (!current) return;
+    if (!current || protectedAdmin(current.group, member)) return;
     const action = memberRosterAction(member);
     if (action === "revoke") {
       try { await revokeInvite(member); } catch (reason) { setError(readError(reason)); }
@@ -1426,15 +1429,23 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     try { await api.removeMember(current.group.id, member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
   };
   const setAdmin = async (memberId: string | null) => {
-    if (!isAdmin || archived || current?.group.id !== currentGroupIdRef.current) return;
-    if (!current) return;
+    if (!isAdmin || !current || archived) return;
+    const { group } = current;
+    const request = selectionVersion.current;
+    const isCurrent = () => request === selectionVersion.current && currentGroupIdRef.current === group.id;
     try {
-      const request = selectionVersion.current;
-      const state = await api.setAdmin(current.group.id, memberId);
-      if (selectionVersion.current === request && currentGroupIdRef.current === state.group.id) {
-        setCurrent(prev => prev?.group.id === state.group.id && !prev.group.archived ? state : prev);
-      }
-    } catch (reason) { setError(readError(reason)); }
+      const state = await submitAdmin({ group, members, memberId, isCurrent, confirm: question => window.confirm(question) });
+      if (!state || !isCurrent()) return;
+      ++selectionVersion.current;
+      setCurrent(prev => prev?.group.id === group.id && !prev.group.archived
+        ? { ...state, messages: mergeHotWithOlder(prev.messages, state.messages) } : prev);
+      setGroups(prev => prev.map(g => g.id === group.id ? { ...g, adminMemberId: memberId } : g));
+    } catch (reason) {
+      if (!isCurrent()) return;
+      const message = readError(reason);
+      if (previewDesign) return message;
+      setError(message);
+    }
   };
   const detect = async (member: Member) => {
     if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
@@ -1563,6 +1574,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         goalStrip={goalStrip}
         pendingGoalChange={pendingGoalChange}
         senderMemberId={senderMemberId}
+        adminBusy={adminBusy}
+        onAdmin={setAdmin}
         isAdmin={isAdmin}
         onSelectGroup={selectGroup}
         onCreateGroup={() => setShowCreate(true)}
@@ -1968,6 +1981,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           detectingId={detecting}
           onlineUserIds={onlineUserIds}
           askMode={adminInAsk}
+          adminBusy={adminBusy}
           onAdmin={setAdmin}
           onRemove={removeMember}
           onDetect={detect}
@@ -2173,6 +2187,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onlineUserIds={onlineUserIds}
           onClose={() => setSelectedMemberId(null)}
           onDetect={(member) => void detect(member)}
+          adminBusy={adminBusy}
           onAdmin={(memberId) => void setAdmin(memberId)}
           onRemove={(member) => void removeMember(member)}
           onModel={(member, model) => void changeMemberModel(member, model)}

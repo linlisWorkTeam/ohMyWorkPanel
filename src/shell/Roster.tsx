@@ -2,6 +2,7 @@ import { useEffect, useState, type JSX } from "react";
 import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { modelsForAdapter } from "../agents/agentModels";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
+import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { memberRosterAction } from "../members/memberForm";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import type { Group, Member, TaskRun } from "../types";
@@ -13,6 +14,7 @@ export type RosterProps = {
   detectingId?: string | null;
   onlineUserIds?: ReadonlySet<string>;
   askMode?: boolean;
+  adminBusy?: boolean;
   onAdmin: (id: string | null) => void;
   canInvite?: boolean;
   canManageMembers: boolean;
@@ -47,6 +49,7 @@ function RosterRow({
   detectingId,
   onlineUserIds,
   askMode,
+  adminBusy,
   onAdmin,
   canInvite,
   canManageMembers,
@@ -98,13 +101,11 @@ function RosterRow({
       onSelect: () => onDetect(member),
     });
   }
-  if (canManageMembers && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  const assignment = canManageMembers && adminAction(group, member);
+  if (assignment) {
     items.push({
-      id: "admin",
-      label: isAdmin
-        ? (group.groupKind === "chat" ? "撤销默认响应" : "撤销管理")
-        : (group.groupKind === "chat" ? "设为默认响应" : "设管理"),
-      onSelect: () => onAdmin(isAdmin ? null : member.id),
+      id: "admin", label: assignment.label, disabled: adminBusy,
+      onSelect: () => onAdmin(assignment.id),
     });
   }
   if (canManageMembers && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
@@ -164,7 +165,8 @@ function RosterRow({
       danger: true,
       onSelect: () => onRemove(member),
     });
-  } else if (canManageMembers && !member.invitePending && !member.systemLocked && member.id !== group.ownerMemberId) {
+  } else if (canManageMembers && !member.invitePending && !member.systemLocked &&
+      member.id !== group.ownerMemberId && !protectedAdmin(group, member)) {
     items.push({
       id: "remove",
       label: rosterAction === "delete" ? "删除" : "移除",

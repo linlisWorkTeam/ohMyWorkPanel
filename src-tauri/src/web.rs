@@ -1118,21 +1118,37 @@ async fn accept_invite_web(
 
 async fn set_admin_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
     Path(group_id): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<GroupState>, (StatusCode, String)> {
-    let member_id = body
-        .get("memberId")
-        .or_else(|| body.get("member_id"))
-        .and_then(|v| v.as_str());
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    crate::groups::admin::set_as(&conn, &group_id, member_id, Some(&claims.sub))
-        .map_err(member_change_error)?;
-    group_state(&conn, &group_id)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+    let mut conn = message_connection(&state)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    session
+        .check(&tx)
+        .map_err(|err| (session::session_error(err), "当前会话已失效。".into()))?;
+    require_admin(&tx, &session.claims.sub).map_err(map_acl_err)?;
+    let member_id = match body.get("memberId").or_else(|| body.get("member_id")) {
+        Some(serde_json::Value::String(s)) => Some(s.as_str()),
+        Some(serde_json::Value::Null) => None,
+        _ => return Err((StatusCode::BAD_REQUEST, "请选择有效成员。".into())),
+    };
+    crate::groups::admin::assign(&tx, &group_id, member_id).map_err(member_change_error)?;
+    let next = group_state(&tx, &group_id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    tx.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    web_emit(
+        &state.tx,
+        &group_id,
+        "group_updated",
+        None,
+        None,
+        None,
+        None,
+    );
+    Ok(Json(next))
 }
 
 #[derive(Debug, Deserialize)]
@@ -3415,6 +3431,17 @@ mod acl_tests {
     /// - 用户 u-admin（is_admin=1）↔ 成员 am（群主/管理员）
     /// - 用户 u-scoped（is_admin=0）↔ 成员 sm（普通成员）
     /// - 用户 u-alone：无任何群成员身份
+    fn admin_session(state: &AppState) -> axum::Extension<Arc<crate::auth::WebSession>> {
+        let mut login = open_db(&state.db_path).unwrap();
+        let _ = crate::auth::initialize_web_signing_key(&login);
+        let token = crate::auth::finish_login(&mut login, "u-admin", "admin_u", "x")
+            .unwrap()
+            .unwrap()
+            .0;
+        let session = crate::auth::WebSession::authenticate(&login, &token).unwrap();
+        axum::Extension(Arc::new(session))
+    }
+
     async fn test_state() -> (NamedTempFile, Arc<AppState>) {
         test_state_with_file(NamedTempFile::new().unwrap()).await
     }
@@ -5236,9 +5263,19 @@ mod acl_tests {
              UPDATE groups SET admin_member_id='lead' WHERE id='g';",
         )
         .unwrap();
+        let previous = admin_session(&state);
+        let session = admin_session(&state);
+        let stale = set_admin_web(
+            State(state.clone()),
+            previous,
+            Path("g".into()),
+            Json(serde_json::json!({"memberId":"lead"})),
+        )
+        .await;
+        assert!(matches!(stale, Err((StatusCode::UNAUTHORIZED, _))));
         let cleared = set_admin_web(
             State(state.clone()),
-            admin(),
+            session,
             Path("g".into()),
             Json(serde_json::json!({"memberId":null})),
         )

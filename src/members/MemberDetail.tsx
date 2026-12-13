@@ -5,6 +5,7 @@
 import { useState } from "react";
 
 import { CliSessionHint } from "../agents/CliSession";
+import { ProjectAdminAction, protectedAdmin } from "./projectAdmin";
 import { modelsForAdapter } from "../agents/agentModels";
 import { queueCounts, runsForAgentActive } from "./queueCounts";
 import type { Group, Member, TaskRun } from "../types";
@@ -38,6 +39,7 @@ interface MemberDetailProps {
   onlineUserIds?: ReadonlySet<string>;
   onClose: () => void;
   onDetect: (member: Member) => void;
+  adminBusy?: boolean;
   onAdmin: (memberId: string | null) => void;
   canInvite?: boolean;
   isAdmin: boolean;
@@ -55,6 +57,7 @@ export function MemberDetail({
   onlineUserIds,
   onClose,
   onDetect,
+  adminBusy,
   onAdmin,
   canInvite,
   isAdmin,
@@ -188,17 +191,8 @@ export function MemberDetail({
       )}
 
       {writable && !formerUser && <div className="member-detail-actions">
-        {isOwner && member.kind === "agent" && (
-          <button
-            type="button"
-            className="pm-btn sm"
-            disabled={locked}
-            onClick={() => onAdmin(isAdminAgent ? null : member.id)}
-          >
-            {isAdminAgent ? "取消管理员" : "设为管理员"}
-          </button>
-        )}
-        {member.invitePending ? (
+        <ProjectAdminAction member={member} group={group} onAdmin={onAdmin} busy={adminBusy} />
+        {!protectedAdmin(group, member) && (member.invitePending ? (
           canInvite && <button type="button" className="pm-btn sm danger" onClick={() => onRemove(member)}>撤销邀请</button>
         ) : <button
           type="button"
@@ -210,10 +204,10 @@ export function MemberDetail({
           }}
         >
           移出群
-        </button>}
+        </button>)}
       </div>}
 
-      {writable && !formerUser && <p className="member-detail-hint">
+      {writable && !formerUser && !protectedAdmin(group, member) && <p className="member-detail-hint">
         {member.invitePending ? "对方尚未接受邀请。" : "永久删除仍在成员菜单中执行（需二次确认）；此处只移出当前群。"}
       </p>}
     </div>
