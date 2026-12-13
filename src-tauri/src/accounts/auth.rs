@@ -158,6 +158,16 @@ fn session_key(user_id: &str) -> String {
     format!("web_session_sha256:{user_id}")
 }
 
+pub(crate) fn revoke_session(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Result<(), String> {
+    let key = session_key(user_id);
+    tx.execute("DELETE FROM app_settings WHERE key=?1", [&key])
+        .map_err(|e| e.to_string())?;
+    if crate::db::get_setting_str(tx, &key)?.is_some() {
+        return Err("无法撤销登录会话。".into());
+    }
+    Ok(())
+}
+
 fn fingerprint(token: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(token.as_bytes()))
@@ -214,7 +224,7 @@ pub(crate) fn finish_login(
 // Hold only the signed claims and a digest on long-lived sockets.
 pub(crate) struct WebSession {
     pub claims: Claims,
-    digest: String,
+    pub(super) digest: String,
 }
 
 #[derive(Debug, Clone, Copy)]

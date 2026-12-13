@@ -15,6 +15,7 @@ import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./mar
 
 /** Desktop/Tauri builds do not require JWT login. */
 export const requiresAuth = false;
+export const webAccounts: import("./accounts/accountActions").AccountClient | null = null;
 export function setAuthToken(_token: string | null) {}
 export function getAuthToken(): string | null {
   return null;

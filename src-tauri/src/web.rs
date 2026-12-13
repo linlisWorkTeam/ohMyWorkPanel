@@ -37,6 +37,7 @@ use crate::presence::PresenceRegistry;
 use crate::scheduler::{self, SchedulerState};
 use crate::workflow::access::Kickoff;
 
+mod account_management;
 mod project_management;
 use project_management::*;
 mod session;
@@ -347,16 +348,19 @@ const HTTP_PRESENCE_TTL_MS: i64 = 90_000;
 
 async fn heartbeat_presence_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    if claims.sub.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "missing user".into()));
-    }
+    let claims = &session.claims;
     let conn = message_connection(&state)?;
-    let first = state.presence.touch_http(&claims.sub, HTTP_PRESENCE_TTL_MS);
-    if first {
-        emit_presence(&state.tx, &claims.sub, true);
-    }
+    state
+        .presence
+        .record(
+            &conn,
+            &session,
+            crate::presence::Activity::Heartbeat(HTTP_PRESENCE_TTL_MS),
+            || emit_presence(&state.tx, &claims.sub, true),
+        )
+        .map_err(|e| (session::session_error(e), "无法确认当前会话。".to_string()))?;
     Ok(Json(json!({
         "ok": true,
         "ttlMs": HTTP_PRESENCE_TTL_MS,
@@ -2822,6 +2826,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     let protected = Router::new()
         .route("/api/auth/verify", get(verify))
+        .route("/api/admin/accounts", get(account_management::list))
+        .route(
+            "/api/admin/accounts/{id}/password",
+            post(account_management::reset),
+        )
+        .route(
+            "/api/admin/accounts/{id}/logout",
+            post(account_management::logout),
+        )
+        .route("/api/account/password", post(account_management::change))
         // Groups
         .route("/api/groups", get(list_groups))
         .route("/api/groups", post(create_group_web))
