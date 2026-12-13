@@ -10,7 +10,12 @@ import "./goals.css";
 
 type Props = { group: Group; members?: Member[]; feed: GoalList; canManage: boolean };
 
-export function GoalsPage({ group, members, feed, canManage }: Props) {
+export function GoalsPage(props: Props) {
+  return <GoalHistory key={JSON.stringify([props.group.id, !!props.group.archived])}
+    {...props} canManage={props.canManage && !props.group.archived} />;
+}
+
+function GoalHistory({ group, members, feed, canManage }: Props) {
   const project = projectGoals(group);
   const [selectedId, select] = useState<string>();
   const [creating, setCreating] = useState(false);
@@ -51,7 +56,7 @@ export function GoalsPage({ group, members, feed, canManage }: Props) {
   // Changing group or account unmounts this page. Never let a late mutation
   // select or refresh another group's objective.
   const act: GoalAction = async action => {
-    if (busy || !active.current) return;
+    if (busy || !active.current || (action && !canManage)) return;
     setBusy(true);
     setError("");
     try {
@@ -77,14 +82,14 @@ export function GoalsPage({ group, members, feed, canManage }: Props) {
   return (
     <PageShell role="region" aria-label={title} className="goal-workspace">
       <PageHeader title={title}
-        description={open ? "由管理员 Agent 推进，每群同时执行一个目标。" : "仅保留历史记录，管理者可终止尚未结束的目标。"}
+        description={group.archived ? "本群已归档，仅可查看目标历史。" : open ? "由管理员 Agent 推进，每群同时执行一个目标。" : "仅保留历史记录，管理者可终止尚未结束的目标。"}
         actions={<>
           <UiButton disabled={busy} onClick={() => void act()}>刷新目标</UiButton>
           {canCreate && !creating && <UiButton variant="primary" disabled={busy || !feed.loaded}
             onClick={() => { setError(""); setCreating(true); }}>新建目标</UiButton>}
         </>} />
       {(error || feed.error) && <p className="goal-error" role="alert">{error || feed.error}</p>}
-      {versionError && <p className="goal-error" role="alert">暂时无法核对版本。仍可创建独立目标，请刷新后重试。</p>}
+      {versionError && <p className="goal-error" role="alert">暂时无法核对版本。{canCreate && "仍可创建独立目标，"}请刷新后重试。</p>}
       {!feed.loaded ? <p role="status">正在读取目标…</p> : (
         <div className="goal-layout">
           <aside className="goal-library" aria-label="目标列表">
@@ -102,7 +107,7 @@ export function GoalsPage({ group, members, feed, canManage }: Props) {
             : selected ? <GoalDetail key={selected.id} goal={selected} members={members} project={open} versions={versions}
               canManage={canManage} busy={busy} act={act} occupied={items.some(g => g.id !== selected.id && occupiesSlot(g))} />
             : !feed.error && <PageSection title="这个群还没有目标">
-              <p>{canCreate ? "创建草稿，核对设置后再启动。" : "请联系群创建者或平台管理员。"}</p>
+              {!group.archived && <p>{canCreate ? "创建草稿，核对设置后再启动。" : "请联系群创建者或平台管理员。"}</p>}
             </PageSection>}
         </div>
       )}

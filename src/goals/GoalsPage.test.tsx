@@ -28,7 +28,7 @@ describe("goal lifecycle", () => {
     const reader = view(ready, false);
     expect(reader).toContain("&lt;b&gt;正确&lt;/b&gt;");
     expect(reader).not.toMatch(/新建目标|终止目标|通过终验|批准本轮|退回|private-id/);
-    for (const context of [{ groupKind: "chat" }, { isSystem: true }, { archived: true }]) {
+    for (const context of [{ groupKind: "chat" }, { isSystem: true }]) {
       const history = view(ready, true, context);
       expect(history).toContain("终止目标");
       expect(history).not.toMatch(/新建目标|启动目标|通过终验|退回|批准本轮/);
@@ -36,6 +36,15 @@ describe("goal lifecycle", () => {
     }
     expect(view(goal, true)).toContain("新建目标");
     expect(view(goal, true)).toContain("启动目标");
+  });
+
+  it("preserves evidence but prevents even termination in archived groups with stale management privileges", () => {
+    for (const groupKind of ["chat", "project"]) {
+      const history = view(ready, true, { archived: true, groupKind });
+      expect(history).toContain("&lt;b&gt;正确&lt;/b&gt;");
+      expect(history).not.toMatch(/可终止|终止目标|新建目标|通过终验|批准本轮|退回|解除绑定/);
+      expect(history).toContain("本群已归档，仅可查看目标历史。");
+    }
   });
 
   it("requires a decision tied to the latest round and non-empty evidence, independently of round approval", () => {

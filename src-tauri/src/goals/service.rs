@@ -49,7 +49,9 @@ pub(crate) fn can_manage_conn(c: &Connection, user: &str, group: &str) -> AppRes
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    Ok(registered && (db::is_admin_user(c, user)? || rules::creator(c, group, Some(user))?))
+    Ok(registered
+        && (db::is_admin_user(c, user)? || rules::creator(c, group, Some(user))?)
+        && !db::group_archived(c, group).map_err(|_| "群不存在或不可访问。")?)
 }
 
 pub fn can_manage(path: &Path, user: &str, group: &str) -> AppResult<bool> {
@@ -59,7 +61,7 @@ pub fn can_manage(path: &Path, user: &str, group: &str) -> AppResult<bool> {
 fn authorize(c: &Connection, user: Option<&str>, group: &str) -> AppResult<()> {
     guide_access::require_visible(c, group)?;
     if !can_manage_conn(c, user.unwrap_or("seed-user-root"), group)? {
-        return Err("只有群主或平台管理员可以操作目标。".into());
+        return Err("只有群主或平台管理员可以操作未归档群的目标。".into());
     }
     Ok(())
 }

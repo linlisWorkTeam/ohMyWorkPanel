@@ -103,7 +103,7 @@ const TranscriptRow = memo(function TranscriptRow({
   members,
   runs,
   viewerMemberId,
-  canChangeRun,
+  canChangeRun: allowed,
   onRun,
   voiceUxEnabled,
   playingMessageId,
@@ -113,6 +113,8 @@ const TranscriptRow = memo(function TranscriptRow({
   onOpenRun,
   onReview,
 }: ChatTranscriptProps & { message: GroupState["messages"][number] }) {
+  const archived = !!cardScope?.group.archived;
+  const canChangeRun = (run: TaskRun) => !archived && allowed(run);
   const sender = members.find((member) => member.id === message.senderMemberId);
   const run = runs.find((candidate) => candidate.outputMessageId === message.id);
   const decision = reworks?.[run?.id ?? message.parentRunId ?? ""]?.decision;
@@ -133,7 +135,7 @@ const TranscriptRow = memo(function TranscriptRow({
   const hold = useLongPress(openMenu);
 
   const copySource = message.content || run?.errorMessage || "";
-  const quote = !decision && !responding && !marketingMarker && onQuote ? quoteForMessage(message, sender) : null;
+  const quote = !archived && !decision && !responding && !marketingMarker && onQuote ? quoteForMessage(message, sender) : null;
   const items: ActionItem[] = [
     { id: "copy", label: "复制", onSelect: () => void copyText(copySource) },
   ];
@@ -167,7 +169,8 @@ const TranscriptRow = memo(function TranscriptRow({
   ].filter(Boolean).join(" ");
 
   const body = marketingMarker ? (
-    <MarketingMessage marker={marketingMarker} actorMemberId={viewerMemberId} onError={onMarketingError} />
+    <MarketingMessage key={String(archived)} marker={marketingMarker} actorMemberId={viewerMemberId}
+      archived={archived} onError={onMarketingError} />
   ) : showParts ? (
     <>
       {(message.hasThinking || message.hasArtifact) && (

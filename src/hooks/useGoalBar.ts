@@ -45,7 +45,7 @@ export function useGoalBar(group: Group | undefined, view: string, bindings?: Re
       .then(board => { if (token === request.current) setValue(summary(board, id)); })
       .catch(() => { if (token === request.current) setValue(null); });
     return () => { request.current = null; };
-  }, [id, view, ids]);
+  }, [id, view, ids, group?.archived]);
   // A manual version check from the waiting list supersedes in-flight summaries.
   const acceptBoard = (board: VersionBoard) => {
     if (!id) return;

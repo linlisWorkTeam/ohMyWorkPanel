@@ -45,10 +45,12 @@ async function copyText(value: string) {
 
 export function MarketingMessage({
   marker,
+  archived,
   actorMemberId,
   onError,
 }: {
   marker: MarketingMarker;
+  archived?: boolean;
   actorMemberId: string | null;
   onError?: (message: string) => void;
 }) {
@@ -60,15 +62,17 @@ export function MarketingMessage({
         : "Channel Writer 正在生成五渠道草稿";
     return <div className="marketing-progress"><span className="marketing-pulse" />{label}</div>;
   }
-  return <MarketingCampaignCard campaignId={marker.campaignId} actorMemberId={actorMemberId} onError={onError} />;
+  return <MarketingCampaignCard campaignId={marker.campaignId} archived={archived} actorMemberId={actorMemberId} onError={onError} />;
 }
 
 export function MarketingCampaignCard({
   campaignId,
+  archived,
   actorMemberId,
   onError,
 }: {
   campaignId: string;
+  archived?: boolean;
   actorMemberId: string | null;
   onError?: (message: string) => void;
 }) {
@@ -110,11 +114,11 @@ export function MarketingCampaignCard({
 
   const errors = campaign.validation.filter((finding) => finding.severity === "error");
   const warnings = campaign.validation.filter((finding) => finding.severity === "warning");
-  const canRevise = Boolean(actorMemberId && ["awaiting_user", "changes_requested"].includes(campaign.status));
-  const canApprove = Boolean(actorMemberId && campaign.status === "awaiting_user" && errors.length === 0);
+  const canRevise = Boolean(!archived && actorMemberId && ["awaiting_user", "changes_requested"].includes(campaign.status));
+  const canApprove = Boolean(!archived && actorMemberId && campaign.status === "awaiting_user" && errors.length === 0);
 
   const revise = async () => {
-    if (!actorMemberId || !feedback.trim()) return;
+    if (archived || !actorMemberId || !feedback.trim()) return;
     setBusy(true);
     try {
       setCampaign(await api.reviseMarketingCampaign(campaign.id, actorMemberId, feedback.trim()));
@@ -127,7 +131,7 @@ export function MarketingCampaignCard({
   };
 
   const approve = async () => {
-    if (!actorMemberId) return;
+    if (archived || !actorMemberId) return;
     setBusy(true);
     try {
       setCampaign(await api.approveMarketingCampaign(campaign.id, actorMemberId));
@@ -139,6 +143,7 @@ export function MarketingCampaignCard({
   };
 
   const exportDrafts = async () => {
+    if (archived) return;
     setBusy(true);
     try {
       const bundle = await api.exportMarketingCampaign(campaign.id);
@@ -238,7 +243,7 @@ export function MarketingCampaignCard({
       )}
       <footer className="marketing-actions">
         {canApprove && <button type="button" disabled={busy} onClick={() => void approve()}>批准内容</button>}
-        {campaign.status === "approved" && <button type="button" disabled={busy} onClick={() => void exportDrafts()}>导出 Markdown</button>}
+        {!archived && campaign.status === "approved" && <button type="button" disabled={busy} onClick={() => void exportDrafts()}>导出 Markdown</button>}
       </footer>
     </article>
   );

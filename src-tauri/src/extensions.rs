@@ -211,15 +211,18 @@ pub fn set_extension_enabled(
     extension_id: &str,
     enabled: bool,
 ) -> AppResult<()> {
-    ensure_extensions_table(conn)?;
-    conn.execute(
+    crate::db::edit_group_config(conn, || {
+        crate::db::require_config_writable(conn, group_id)?;
+        ensure_extensions_table(conn)?;
+        conn.execute(
         "INSERT INTO group_extensions(group_id, extension_id, enabled, updated_at)
          VALUES(?1,?2,?3,?4)
          ON CONFLICT(group_id, extension_id) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at",
         params![group_id, extension_id, if enabled { 1 } else { 0 }, now()],
     )
     .map_err(|e| e.to_string())?;
-    Ok(())
+        Ok(())
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -428,6 +431,8 @@ pub fn set_group_extension_enabled(
     ext_id: &str,
     enabled: bool,
 ) -> AppResult<ExtensionStatus> {
+    // Reject stale controls before discovery or any health check.
+    crate::db::require_config_writable(conn, group_id)?;
     ensure_extensions_table(conn)?;
     let disc = find_extension(ext_id)?;
     if enabled {
@@ -524,10 +529,28 @@ mod tests {
         let file = tempfile::NamedTempFile::new().unwrap();
         init_db(file.path()).unwrap();
         let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at)
+                 VALUES('g1','group','.','owner',1)",
+        )
+        .unwrap();
         ensure_extensions_table(&conn).unwrap();
         assert!(!is_extension_enabled(&conn, "g1", PANELLIVE_ID).unwrap());
         set_extension_enabled(&conn, "g1", PANELLIVE_ID, true).unwrap();
         assert!(is_extension_enabled(&conn, "g1", PANELLIVE_ID).unwrap());
+        conn.execute("UPDATE groups SET archived=1 WHERE id='g1'", [])
+            .unwrap();
+        assert_eq!(
+            set_extension_enabled(&conn, "g1", PANELLIVE_ID, false).unwrap_err(),
+            crate::db::ARCHIVED_CONFIG
+        );
+        assert!(is_extension_enabled(&conn, "g1", PANELLIVE_ID).unwrap());
+        assert_eq!(
+            set_group_extension_enabled(&conn, "g1", "missing-ci-extension", true).unwrap_err(),
+            crate::db::ARCHIVED_CONFIG
+        );
+        conn.execute("UPDATE groups SET archived=0 WHERE id='g1'", [])
+            .unwrap();
         set_extension_enabled(&conn, "g1", PANELLIVE_ID, false).unwrap();
         assert!(!is_extension_enabled(&conn, "g1", PANELLIVE_ID).unwrap());
     }

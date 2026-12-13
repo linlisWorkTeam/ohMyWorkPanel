@@ -98,7 +98,15 @@ impl Versions<'_> {
     pub async fn board(&self, group_id: &str) -> Result<VersionBoard, Error> {
         let group = self.group(group_id)?;
         let service = require_workflow_service().map_err(Error::Kernel)?;
-        let mut board = if self.user.is_some() {
+        let board = if group.archived {
+            // Several groups can share a workspace. A historical reader must
+            // not inspect another project's current Git state through it.
+            service.board_with_git(
+                self.path,
+                &group,
+                crate::git_inspect::GitSnapshot::unavailable("群已归档，仅显示版本历史。"),
+            )
+        } else if self.user.is_some() {
             let git = flow::git_binding::web_snapshot(&group, self.path)
                 .await
                 .unwrap_or_else(|_| {
@@ -106,24 +114,34 @@ impl Versions<'_> {
                         "Web Git 暂不可用，请检查项目授权和仓库。仍可管理版本。",
                     )
                 });
-            // Do not return a stale workspace snapshot if somebody moved the project.
-            let current = self.group(group_id)?;
-            if current.workspace_path != group.workspace_path {
-                return Err(Error::Invalid("工作区已变更，请刷新版本页。".into()));
-            }
-            service.board_with_git(self.path, &current, git)
+            service.board_with_git(self.path, &group, git)
         } else {
             service.board(self.path, &group)
         }
         .map_err(Error::Storage)?;
+        self.checked_board(&group, board)
+    }
+
+    // Git inspection may outlive a change of membership, workspace or archive
+    // state. Bind the response and its management flag to one fresh snapshot.
+    fn checked_board(&self, group: &Group, mut board: VersionBoard) -> Result<VersionBoard, Error> {
         let conn = db::open_db(self.path).map_err(Error::Storage)?;
-        board.can_manage = is_manager(&conn, &group, self.user).map_err(Error::Storage)?;
-        // Directory sharing never grants access to another group's name.
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| Error::Storage(e.to_string()))?;
         if let Some(user) = self.user {
-            if !db::is_admin_user(&conn, user).map_err(Error::Storage)? {
+            db::require_group_access(&tx, user, &group.id).map_err(Error::Denied)?;
+            if !db::is_admin_user(&tx, user).map_err(Error::Storage)? {
                 board.workspace_shared_with.clear();
             }
         }
+        let current = db::get_group(&tx, &group.id).map_err(Error::NotFound)?;
+        if current.workspace_path != group.workspace_path || current.archived != group.archived {
+            return Err(Error::Invalid(
+                "群状态或工作区已变更，请刷新版本页。".into(),
+            ));
+        }
+        board.can_manage = is_manager(&tx, &current, self.user).map_err(Error::Storage)?;
         Ok(board)
     }
 
@@ -464,4 +482,48 @@ pub(super) fn enqueue_precheck(
     db::insert_run_event(conn, &id, "user_dispatch", "{}")?;
     crate::groups::queue::write_instruction(conn, &id, &prompt)?;
     Ok(id)
+}
+
+#[cfg(test)]
+#[test]
+fn archived_history_rechecks_late_board_membership_and_archive_state() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    db::init_db(file.path()).unwrap();
+    let c = db::open_db(file.path()).unwrap();
+    c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at)
+      VALUES('g','G','shared','u',1);
+    INSERT INTO users(id,username,password_hash,created_at,is_admin) VALUES('owner','owner','x',1,0);
+    INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+      VALUES('u','g','user','owner','','',1,'owner');").unwrap();
+    let access = Versions {
+        path: file.path(),
+        user: Some("owner"),
+    };
+    let group = access.group("g").unwrap();
+    let board = flow::board_with_git(
+        file.path(),
+        &group,
+        crate::git_inspect::GitSnapshot::unavailable("offline"),
+    )
+    .unwrap();
+    assert!(
+        access
+            .checked_board(&group, board.clone())
+            .unwrap()
+            .can_manage
+    );
+    c.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+        .unwrap();
+    assert!(matches!(
+        access.checked_board(&group, board.clone()),
+        Err(Error::Invalid(_))
+    ));
+    c.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+        .unwrap();
+    c.execute("UPDATE members SET is_active=0 WHERE id='u'", [])
+        .unwrap();
+    assert!(matches!(
+        access.checked_board(&group, board),
+        Err(Error::Denied(_))
+    ));
 }

@@ -37,6 +37,13 @@ export async function verifyArchive() {
       token: user.token, status, body: { groupId: group.id, senderMemberId: user.id, content, mentionMemberIds: ids },
     });
     const first = await send(marker);
+    const message = "/api/messages/" + first.message.id;
+    const vote = (vote, status = 200) => api(message + "/vote", {
+      token: user.token, body: { member_id: user.id, vote }, status, label: "BR-262 vote",
+    });
+    const feedback = () => api(message + "/feedback?member_id=" + encodeURIComponent(user.id), { token: user.token });
+    const initial = await vote("up");
+    assert.equal(initial.up, 1);
     let calls = 0;
     let disconnected = false;
     const provider = createServer(async (req, res) => {
@@ -94,14 +101,46 @@ export async function verifyArchive() {
       await page.getByText("本群已归档，仅可查看历史。", { exact: true }).first().waitFor();
       await page.getByText(marker, { exact: true }).first().waitFor();
       assert.deepEqual(await status(), ["cancelled", "cancelled"]);
+      await api("/api/a2a/dispatch", {
+        token: user.token, body: { groupId: group.id, skill: "missing-ci-extension.start" },
+        status: 403, label: "BR-262 dispatch",
+      });
+      await api(base + "/extensions/missing-ci-extension", {
+        token: owner.token, method: "PUT", body: { enabled: true }, status: 403, label: "BR-262 toggle",
+      });
+      await api(base + "/queue", {
+        token: owner.token, body: { groupId: group.id, action: "clear" }, status: 403, label: "BR-262 clear",
+      });
+      await api("/api/runs/" + active + "/phases", { token: user.token });
+      await api("/api/runs/" + active + "/retry", {
+        token: owner.token, method: "POST", status: 403, label: "BR-262 retry",
+      });
+      await vote("down", 403);
+      await vote(null, 403);
+      assert.deepEqual(await feedback(), initial, "Archived feedback must remain readable and unchanged");
       await send("no plain messages", [], 403);
       await send("@Archive Bot no new runs", [bot.id], 403);
       await apply(user, { archived: false }, 403);
+      const checkHistory = async (view, legacy) => {
+        await view.getByRole(legacy ? "tab" : "button", { name: /^历史(?:\s*2)?$/ }).click();
+        const history = view.getByRole("region", { name: "任务历史", exact: true });
+        for (const id of [active, waiting]) {
+          await button(history, "查看运行 " + id).getByText(/已取消/).waitFor();
+        }
+        await button(history, "查看运行 " + waiting).click();
+        if (legacy) await view.locator('.run-details [data-status="cancelled"]').waitFor();
+        else await view.getByRole("heading", { name: /· 执行详情$/ }).waitFor();
+        assert.equal(await view.getByRole("button", { name: /重试（新建执行）|取消运行|管理队列/ }).count(), 0);
+      };
+      await checkHistory(page, false);
       await page.close();
       const legacy = await open(owner, true, true);
+      await checkHistory(legacy, true);
       await legacy.locator(selector).click();
       await button(legacy.getByRole("dialog", { name: "恢复群组", exact: true }), "确认恢复").click();
       await until(async () => !(await api(base, { token: user.token })).group.archived, "Expected restore");
+      assert.deepEqual(await feedback(), initial);
+      assert.equal((await vote(null)).up, 0);
       await send("normal message after restore");
       assert.equal(calls, 1);
       assert.deepEqual(errors, []);
@@ -110,6 +149,7 @@ export async function verifyArchive() {
       await stop();
       await start();
       assert.deepEqual(await status(), ["cancelled", "cancelled"]);
+      assert.equal((await feedback()).up, 0);
       const after = await api(base, { token: user.token });
       assert.ok(after.messages.some(m => m.id === first.message.id && m.content === marker));
       assert.ok(after.messages.some(m => m.content === "normal message after restore"));

@@ -141,3 +141,21 @@ async fn hidden_and_nonhuman_member_rows_do_not_grant_feedback() {
         forbidden(vote(&state, "u-scoped", "out", "sm", Some("up")).await);
     }
 }
+
+#[tokio::test]
+async fn archived_feedback_is_readable_but_cannot_be_changed_or_cleared() {
+    let (_file, state, conn) = queue_fixture().await;
+    let mine = |value| vote(&state, "u-scoped", "out", "sm", value);
+    let _ = mine(Some("up")).await.unwrap();
+    conn.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+        .unwrap();
+    forbidden(mine(Some("down")).await);
+    forbidden(mine(None).await);
+    assert!(crate::db::vote_message(&conn, "out", "sm", None).is_err());
+    let saved = read(&state, "u-scoped", "out", "sm").await.unwrap().0;
+    assert_eq!(json!(saved), json!({"up":1,"down":0,"myVote":"up"}));
+    forbidden(read(&state, "u-alone", "out", "sm").await);
+    conn.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+        .unwrap();
+    assert_eq!(mine(None).await.unwrap().up, 0);
+}

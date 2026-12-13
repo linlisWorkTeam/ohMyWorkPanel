@@ -8,6 +8,7 @@ import type { GroupState, Member, TaskRun } from "../types";
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "排队中",
+  awaiting_review: "待审阅",
   running: "运行中",
   completed: "已完成",
   failed: "失败",
@@ -17,6 +18,10 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 
+
+export function runStatusLabel(status: string) {
+  return STATUS_LABEL[status] ?? status;
+}
 
 const REVIEW_LABEL: Record<string, string> = {
   pending: "待审阅",
@@ -66,7 +71,7 @@ export function RunDetails({ canChange, scope, onOpenRun, run, member, parent, o
       </header>
 
       <dl className="run-details-grid">
-        <div><dt>状态</dt><dd data-status={run.status}>{STATUS_LABEL[run.status] ?? run.status}</dd></div>
+        <div><dt>状态</dt><dd data-status={run.status}>{runStatusLabel(run.status)}</dd></div>
         <div><dt>阶段</dt><dd>{run.phase ? (PHASE_LABEL[run.phase] ?? run.phase) : "—"}</dd></div>
         <div><dt>审阅</dt><dd>{run.reviewStatus ? (REVIEW_LABEL[run.reviewStatus] ?? run.reviewStatus) : "—"}</dd></div>
         <div><dt>耗时</dt><dd>{elapsed > 0 ? `${Math.round(elapsed / 1000)}s` : "—"}</dd></div>
@@ -78,7 +83,7 @@ export function RunDetails({ canChange, scope, onOpenRun, run, member, parent, o
 
       {parent && (
         <p className="run-details-hint">
-          父运行：{parent.id.slice(0, 12)}…（{STATUS_LABEL[parent.status] ?? parent.status}）
+          父运行：{parent.id.slice(0, 12)}…（{runStatusLabel(parent.status)}）
         </p>
       )}
       <RunResult run={run} scope={scope} onOpenRun={onOpenRun} detail />

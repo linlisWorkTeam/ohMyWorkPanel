@@ -34,10 +34,10 @@ pub fn apply(path: &Path, goal_id: &str, user: Option<&str>, action: Action) -> 
             return Err("目标已结束。".into());
         }
         if !matches!(action, Action::Abort) {
-            // A stale binding can still be paused or switched off. Archived,
-            // chat and guide groups only permit terminating a historical goal.
+            // Authorization has rejected all actions on archived groups. Chat
+            // and guide groups still allow retiring a legacy goal.
             let group = db::get_group(c, &g.group_id)?;
-            if group.group_kind != "project" || group.is_system || group.archived {
+            if group.group_kind != "project" || group.is_system {
                 return Err("仅未归档的项目群可推进目标。".into());
             }
             guide_access::require_mutable(c, &g.group_id)?;

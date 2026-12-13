@@ -4,6 +4,7 @@ import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayout
 import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
 import { LeaveGroup } from "./groups/LeaveGroup";
 import { ArchiveControl, ArchivedNotice } from "./groups/ArchiveControl";
+import { ArchivedRuns } from "./groups/ArchivedRuns";
 import { ArchivedAccess } from "./groups/ArchivedAccess";
 import { GroupAvatar, GroupDirectory, useGroupDirectory } from "./groups/GroupProfileSettings";
 import { projectGroup } from "./groups/groupProfiles";
@@ -394,7 +395,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   // P2: goal bar——把当前版本/Wave 上移成 chat 视图常驻条（仅项目群）
   const [goalBar, acceptBoard] = useGoalBar(current?.group, mainView, current?.versionBindings);
   const adminInAsk = !!goalBar?.adminInAsk;
-  const goals = useGoalList(current?.group.id, authUser?.userId);
+  const goals = useGoalList(current?.group.id, authUser?.userId, archived);
 
   const scrollMessagesToBottom = (force = false) => {
     const node = messageListRef.current;
@@ -981,7 +982,10 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     setGroups(prev => prev.map(g => g.id === updated.id ? { ...g, ...updated } : g));
     if (currentGroupIdRef.current !== updated.id) return;
     ++selectionVersion.current;
-    setCurrent(prev => prev?.group.id === updated.id ? { ...prev, group: { ...prev.group, ...updated } } : prev);
+    // A restore response contains no task state. Keep the old snapshot read-only until refresh succeeds.
+    if (updated.archived) {
+      setCurrent(prev => prev?.group.id === updated.id ? { ...prev, group: { ...prev.group, ...updated } } : prev);
+    }
     void refresh(updated.id).catch(reason => setError(readError(reason)));
   };
   const changeMemberModel = async (member: Member, model: string) => {
@@ -1273,7 +1277,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     dockable: true,
     order: 80,
   }));
-  const rightTabs = listContributions(extendTabs, "right-tab");
+  const rightTabs = listContributions(extendTabs, "right-tab")
+    .map(tab => archived && tab.id === "core.queue" ? { ...tab, title: "历史" } : tab);
   const dockedView = extTabViews.find((view) => view.viewKey === dock.dockedId) ?? null;
   const extPaneView = extTabViews.find((view) => view.viewKey === rightPanelTab && view.viewKey !== dock.dockedId) ?? null;
   const persistDock = (next: DockGeom) => {
@@ -2141,7 +2146,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           </>}
           <div><button type="button" className="quiet-button" onClick={() => setShowAddMember(false)}>取消</button><button type="submit">添加</button></div>
         </form> : isAdmin && !archived ? <button className="add-member-button" onClick={() => { setNewMember(emptyMember); setShowAddMember(true); }}>＋ 邀请成员</button> : null}
-      </> : rightPanelTab === "core.queue" ? <RunQueuePane canChangeRun={canChangeRun} runs={current.runs} members={members} onCancel={(run) => void changeRun(run, "cancel")} onReview={(run, decision) => void changeRunReview(run, decision)} />
+      </> : rightPanelTab === "core.queue" ? archived ? <ArchivedRuns state={current} onOpen={openRun} />
+      : <RunQueuePane canChangeRun={canChangeRun} runs={current.runs} members={members} onCancel={(run) => void changeRun(run, "cancel")} onReview={(run, decision) => void changeRunReview(run, decision)} />
       : rightPanelTab === "core.details" ? (selectedRun ? (
         <RunDetails
           canChange={canChangeRun(selectedRun)}

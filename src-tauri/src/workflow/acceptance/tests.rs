@@ -130,6 +130,32 @@ pub(crate) fn approve_fixture(c: &mut Connection, version_id: &str, sender: &str
 }
 
 #[test]
+fn archived_history_retains_recorded_decision_and_rechecks_the_report_after_restore() {
+    let (_file, mut c, g) = fixture();
+    let first = act(&c, &g, "recheck", None, None).unwrap();
+    respond(&mut c, first.run_id.as_deref().unwrap(), PASS);
+    let rejected = act(
+        &c,
+        &g,
+        "reject",
+        Some(&first.report_id),
+        Some("missing docs"),
+    )
+    .unwrap();
+    c.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+        .unwrap();
+    let archived = status(&c, &g);
+    assert_eq!(archived.status, rejected.status);
+    assert_eq!(archived.reason, rejected.reason);
+    assert_eq!(archived.decided_by, rejected.decided_by);
+    assert!(act(&c, &g, "recheck", Some(&first.report_id), None).is_err());
+    c.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+        .unwrap();
+    admin::set(&c, "g", Some("b")).unwrap();
+    assert_eq!(status(&c, &g).status, "stale");
+}
+
+#[test]
 fn rejection_recheck_approval_and_release_are_distinct_and_bound_to_one_report() {
     let (file, mut c, g) = fixture();
     let first = act(&c, &g, "recheck", None, None).unwrap();

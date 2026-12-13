@@ -56,7 +56,7 @@ export function DeliveryPage({ group, members, senderMemberId, isAdmin, onError,
       <div className="delivery-body">
         {tab === "roadmap" ? (
           <PmPanel
-            key={group.id}
+            key={JSON.stringify([group.id, !!group.archived])}
             canManage={canManageRoadmap(group, isAdmin, isCreator)}
             groupId={group.id}
             members={members}

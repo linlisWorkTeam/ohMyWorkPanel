@@ -33,7 +33,12 @@ interface Props {
   onGotoChat?: () => void;
 }
 
-export function VersionView({ group, members, senderMemberId, onError, onGotoChat }: Props) {
+export function VersionView(props: Props) {
+  // Discard active confirmations and re-read permissions on both archive and restore.
+  return <VersionHistory key={JSON.stringify([props.group.id, !!props.group.archived])} {...props} />;
+}
+
+function VersionHistory({ group, members, senderMemberId, onError, onGotoChat }: Props) {
   const [board, setBoard] = useState<VersionBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -86,7 +91,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
   }, [board?.waves, group.id]);
 
   const run = async (key: string, fn: () => Promise<void>, report = onError) => {
-    if (busy) return;
+    if (busy || group.archived || !board?.canManage) return;
     const generation = Symbol();
     request.current = generation;
     setBusy(key);
@@ -119,7 +124,8 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
       setDraft({ name: "", what: "", who: "", how: "", oneLiner: "" });
     });
 
-  if (loading) return <div className="version-view loading">加载版本页…</div>;
+  const readOnly = group.archived && <p>本群已归档，仅可查看版本历史。</p>;
+  if (loading) return <div className="version-view loading">{readOnly}加载版本页…</div>;
   if (!board) return <div className="version-view empty-chat">无法加载版本板</div>;
 
   const admin = members.find((member) => member.id === board.adminMemberId);
@@ -182,8 +188,9 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
             </UiButton>
           </>}
         </>}
-        {!active && !conflicts.length && <p>创建下一版本后，可以回到协作重新发送需求。</p>}
-        {!board.canManage && <p>仅群创建者和平台管理员可以管理版本。</p>}
+        {readOnly}
+        {!group.archived && !active && !conflicts.length && <p>创建下一版本后，可以回到协作重新发送需求。</p>}
+        {!group.archived && !board.canManage && <p>仅群创建者和平台管理员可以管理版本。</p>}
         {canCreate && <>
           <FormField label="版本名称">
             <input value={draft.name} placeholder="例如 v1.3.0" onChange={event => setDraft({ ...draft, name: event.target.value })} />
@@ -208,7 +215,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
                 await api.acceptVersionSuggestion(group.id, suggestion.runId);
                 setDraft({ name: "", what: "", who: "", how: "", oneLiner: "" });
               })}>采用建议并新建</UiButton>}
-            <UiButton type="button" disabled={!!busy} onClick={() => setIgnoredSuggestion(suggestion.runId)}>暂时忽略</UiButton>
+            {!group.archived && <UiButton type="button" disabled={!!busy} onClick={() => setIgnoredSuggestion(suggestion.runId)}>暂时忽略</UiButton>}
           </div>
         </section>
       )}
@@ -217,7 +224,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
           多个项目群指向同一工作区时，Git Tag 时间线会看起来一样；左侧版本列表仍只属于本群。
         </div>
       )}
-      {!board.adminMemberId && (
+      {!group.archived && !board.adminMemberId && (
         <div className="version-banner warn">请先在成员面板设置管理员 Agent，否则无法 Ask / 执行 Wave。</div>
       )}
       {board.git.error && <div className="version-banner warn">{board.git.error}</div>}
