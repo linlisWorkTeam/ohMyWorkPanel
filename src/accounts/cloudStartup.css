@@ -1,0 +1,30 @@
+.auth-screen.cloud-startup {
+  block-size: 100dvh;
+  min-height: 0;
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cloud-startup .ui-page.auth-card {
+  width: min(448px, 100%);
+  margin: auto;
+  min-height: max-content;
+  overflow-wrap: anywhere;
+  background: var(--lp-bg-panel);
+}
+.cloud-startup .ui-page-header {
+  padding: 0 0 14px;
+  background: var(--lp-bg-panel);
+}
+.cloud-startup .ui-page-heading p { font-size: 14px; line-height: 1.6; }
+.cloud-startup form { display: grid; gap: 16px; }
+.cloud-startup .ui-form-field { grid-template-columns: minmax(0, 1fr); }
+.cloud-startup .ui-form-control input { min-width: 0; padding: 10px; }
+.cloud-startup input, .cloud-startup .ui-button { min-height: 44px; }
+.cloud-startup code { user-select: text; }
+@media (max-width: 720px), (pointer: coarse) {
+  .auth-screen.cloud-startup { padding: 12px; }
+  .cloud-startup .ui-page.auth-card { padding: 20px 16px; }
+}
+@container (max-width: 360px) {
+  .cloud-startup form { gap: 12px; }
+}

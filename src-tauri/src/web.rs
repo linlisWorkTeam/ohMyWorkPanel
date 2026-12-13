@@ -13,7 +13,7 @@ use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-use crate::accounts::events as audience;
+use crate::accounts::{events as audience, web_setup};
 use crate::adapters::runner::{RunnerWorkspace, WorkspaceUpdate};
 use crate::auth::Claims;
 use crate::db::{
@@ -206,6 +206,49 @@ fn kernel_unavailable(e: String) -> (StatusCode, String) {
     (StatusCode::SERVICE_UNAVAILABLE, e)
 }
 
+async fn setup_status_web(
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let required =
+        web_setup::required(&conn).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "required": required })),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetupRequest {
+    code: String,
+    password: String,
+}
+
+async fn setup_admin_web(
+    State(state): State<Arc<AppState>>,
+    payload: Result<Json<SetupRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<serde_json::Value>, (StatusCode, &'static str)> {
+    use web_setup::ClaimError;
+    // Avoid reflecting user-supplied fields through JSON parse errors.
+    let Json(request) = payload.map_err(|_| (StatusCode::BAD_REQUEST, "管理员设置请求无效。"))?;
+    tokio::task::spawn_blocking(move || {
+        web_setup::claim(&state.db_path, &request.code, &request.password)
+    })
+    .await
+    .unwrap_or(Err(ClaimError::Unavailable))
+    .map_err(|error| match error {
+        ClaimError::AlreadySet => (StatusCode::CONFLICT, "管理员设置已关闭。"),
+        ClaimError::InvalidCode => (StatusCode::FORBIDDEN, "设置码无效或已更换。"),
+        ClaimError::WeakPassword => (
+            StatusCode::BAD_REQUEST,
+            "管理员密码至少需要 16 字节且不能全为空白。",
+        ),
+        ClaimError::Unavailable => (StatusCode::INTERNAL_SERVER_ERROR, "无法保存管理员设置。"),
+    })?;
+    Ok(Json(json!({ "required": false })))
+}
+
 async fn register(
     State(state): State<Arc<AppState>>,
     Json(input): Json<RegisterInput>,
@@ -217,6 +260,9 @@ async fn register(
         ));
     }
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if web_setup::required(&conn).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))? {
+        return Err((StatusCode::FORBIDDEN, "请先完成管理员设置。".into()));
+    }
     if conn
         .query_row(
             "SELECT id FROM users WHERE username=?1",
@@ -3080,6 +3126,10 @@ async fn export_marketing_campaign_web(
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     let auth_routes = Router::new()
+        .route(
+            "/api/auth/setup",
+            get(setup_status_web).post(setup_admin_web),
+        )
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
         .route("/api/health", get(health_web))

@@ -6,7 +6,9 @@
 
 | 路径 | 鉴权 |
 |---|---|
-| `POST /api/auth/register`、`POST /api/auth/login` | 公开 |
+| `GET /api/auth/setup` | 仅返回 `{required: boolean}`，表示是否等待设置云端管理员。 |
+| `POST /api/auth/setup` | 提交 `{code, password}`，仅首次设置有效。成功后按原流程登录 root。无效密码返回 400，设置码错误返回 403，已设置返回 409。 |
+| `POST /api/auth/register`、`POST /api/auth/login` | 公开，待设置期间禁止注册。 |
 | 其余 `/api/*`、`/ws` | `Authorization: Bearer <JWT>`（login 返回） |
 
 字段命名：JSON 多为 **camelCase**。

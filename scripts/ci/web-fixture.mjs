@@ -14,7 +14,7 @@ export async function withWebServer(test) {
   const passwordFile = join(dir, "bootstrap");
   let child, closed, origin;
 
-  async function start({ password, expectInvalidPassword = false } = {}) {
+  async function start({ password, directPassword, expectInvalidPassword = false, expectInvalidConfig = false } = {}) {
     assert.ok(!child, "Stop the current server before restarting");
     const env = {
       ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -27,6 +27,8 @@ export async function withWebServer(test) {
       OHMYWORKPANEL_WEB_DIST: dist,
       OHMYWORKPANEL_DATA_DIR: join(dir, "data"),
     };
+    if (directPassword !== undefined) env.OHMYWORKPANEL_ADMIN_PASSWORD = directPassword;
+    const invalid = expectInvalidPassword || expectInvalidConfig;
     if (password !== undefined) {
       await writeFile(passwordFile, password + "\r\n", { mode: 0o600 });
       env.OHMYWORKPANEL_ADMIN_PASSWORD_FILE = passwordFile;
@@ -39,7 +41,7 @@ export async function withWebServer(test) {
     const lines = createInterface({ input: child.stdout });
     let diagnostic = "";
     child.stderr.setEncoding("utf8").on("data", chunk => {
-      if (expectInvalidPassword) diagnostic = (diagnostic + chunk).slice(0, 4096);
+      if (invalid) diagnostic = (diagnostic + chunk).slice(0, 4096);
     });
     await once(child, "spawn");
     const timeout = setTimeout(() => child.kill(), 30000);
@@ -47,13 +49,13 @@ export async function withWebServer(test) {
       for await (const line of lines) {
         const match = line.match(/^ohMyWorkPanel Web Server -> (http:\/\/127\.0\.0\.1:\d+)$/);
         if (match) {
-          assert.ok(!expectInvalidPassword, "Weak bootstrap password accepted");
+          assert.ok(!invalid, "Invalid bootstrap configuration accepted");
           origin = match[1];
           return origin;
         }
       }
       const code = await closed;
-      assert.ok(expectInvalidPassword && code && diagnostic.includes("管理员引导密码至少需要 16 字节"),
+      assert.ok(invalid && code && diagnostic.includes(expectInvalidPassword ? "管理员引导密码至少需要 16 字节" : "管理员"),
         "Unexpected exit before binding loopback, status " + code);
     } finally {
       clearTimeout(timeout);

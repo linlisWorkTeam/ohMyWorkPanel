@@ -12,6 +12,13 @@ pub(super) const LOCKED_PASSWORD: &str = "!";
 const JWT_KEY_SETTING: &str = "web_jwt_signing_key";
 static JWT_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 
+pub(crate) fn validate_bootstrap_password(password: &str) -> Result<(), String> {
+    if password.len() < 16 || password.trim().is_empty() {
+        return Err("管理员引导密码至少需要 16 字节且不能全为空白。".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn ensure_seed_admin(conn: &Connection, password: Option<&str>) -> Result<(), String> {
     let existing: Option<(String, bool)> = conn
         .query_row(
@@ -32,10 +39,10 @@ pub(crate) fn ensure_seed_admin(conn: &Connection, password: Option<&str>) -> Re
     }
 
     let new_hash = match password {
-        Some(password) if password.len() >= 16 && !password.trim().is_empty() => {
+        Some(password) => {
+            validate_bootstrap_password(password)?;
             hash_password(password)?
         }
-        Some(_) => return Err("管理员引导密码至少需要 16 字节且不能全为空白。".into()),
         None => LOCKED_PASSWORD.to_string(),
     };
 
