@@ -1,4 +1,5 @@
-import type { Report, WindowQuery } from "./observability/report";
+import type { AlertReport, Limits, LimitEdit } from "./observability/alerts";
+import type { HostMetrics, Report, RuntimeMetrics, WindowQuery } from "./observability/report";
 import type { SceneHistory } from "./scene/history";
 import type { SceneRoom } from "./scene/room";
 import { mergeCliAdapters } from "./agents/adaptersCatalog";
@@ -221,6 +222,12 @@ export const api = {
     apiFetch<GroupProfile>(`/api/groups/${encodeURIComponent(groupId)}/profile`, {
       ...profileOptions, method: "PUT", body: JSON.stringify(checkedGroupInput(input)),
     }),
+  getRuntimeMetrics: () => apiFetch<RuntimeMetrics>("/api/metrics/runtime", profileOptions),
+  getMonitorAlerts: () => apiFetch<AlertReport>("/api/metrics/alerts", profileOptions),
+  saveMonitorLimits: (edit: LimitEdit) => apiFetch<Limits>("/api/metrics/alerts", {
+    ...profileOptions, method: "PUT", body: JSON.stringify(edit),
+  }),
+  getHostMetrics: () => apiFetch<HostMetrics>("/api/metrics/host", profileOptions),
   platformReport: (window: WindowQuery) =>
     {
       const query = new URLSearchParams(Object.entries(window).map(([key, value]) => [key, String(value)]));

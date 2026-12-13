@@ -2,6 +2,9 @@ import { useState } from "react";
 import { api } from "../api";
 import { ButtonGroup, FormField, UiButton } from "../components/ui";
 import { dateText, outcomeRate, reportDates, type Counts, type Dimension, type Period, type Report } from "./report";
+import { HostResources } from "./HostResources";
+import { RuntimeHealth } from "./RuntimeHealth";
+import { MonitorAlerts } from "./MonitorAlerts";
 import "./report.css";
 
 const dimensions: Record<Dimension, string> = { global: "全局", group: "群", agent: "Agent", task: "任务运行",
@@ -97,6 +100,9 @@ export function PlatformReport() {
     select(previous => ({ ...previous, ...change }));
   }
   return <section className="platform-report" aria-label="全局任务监控">
+    <MonitorAlerts />
+    <HostResources />
+    <RuntimeHealth />
     <h3>全局任务监控</h3>
     <p>按运行创建时间统计全部群，使用本地日期。重试产生的新运行独立计数。</p>
     <div className="report-query">

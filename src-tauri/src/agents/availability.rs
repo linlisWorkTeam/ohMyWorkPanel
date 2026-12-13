@@ -149,7 +149,7 @@ impl Probe {
 }
 
 /// This is a file lookup only. Never invoke --version with a writer lock.
-fn cli_present(adapter: &str, configured: Option<&str>, web: bool) -> bool {
+pub(crate) fn cli_present(adapter: &str, configured: Option<&str>, web: bool) -> bool {
     let Ok(names) = manifest::candidates(adapter) else {
         return false;
     };

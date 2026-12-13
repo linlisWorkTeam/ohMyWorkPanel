@@ -16,6 +16,7 @@ struct Online {
     http_until: i64,
     // A late close from a replaced session must never decrement its successor.
     digest: String,
+    claims: Option<super::auth::Claims>,
 }
 
 impl Online {
@@ -58,6 +59,7 @@ impl PresenceRegistry {
         if entry.digest != session.digest {
             *entry = Online {
                 digest: session.digest.clone(),
+                claims: Some(session.claims.clone()),
                 ..Default::default()
             };
         }
@@ -139,6 +141,22 @@ impl PresenceRegistry {
         let was = entry.active(now);
         entry.http_until = now.saturating_add(ttl_ms);
         !was
+    }
+
+    // Copy one candidate per user. Never hold the presence lock during
+    // database revalidation, or acquire it while holding a read transaction.
+    pub(crate) fn candidates(&self) -> Vec<WebSession> {
+        let now = now_ms();
+        self.entries()
+            .values()
+            .filter(|entry| entry.active(now))
+            .filter_map(|entry| {
+                Some(WebSession {
+                    claims: entry.claims.clone()?,
+                    digest: entry.digest.clone(),
+                })
+            })
+            .collect()
     }
 
     pub fn online_user_ids(&self) -> Vec<String> {

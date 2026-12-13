@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Overview } from "./PlatformReport";
-import { dateText, outcomeRate, reportDates, type Counts } from "./report";
+import { dateText, outcomeRate, pollMonitor, reportDates, type Counts } from "./report";
 
 describe("platform report", () => {
   it("uses local midnight boundaries, Monday weeks and an inclusive final date", () => {
@@ -31,4 +31,27 @@ describe("platform report", () => {
     expect(outcomeRate(counts, "completed")).toBe("66.7%");
     expect(outcomeRate(counts, "failed")).toBe("33.3%");
   });
+});
+
+it("refreshes after failures without overlapping reads or publishing after exit", async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (value: number) => void;
+    const pending = new Promise<number>(resolve => { finish = resolve; });
+    const fetch = vi.fn().mockRejectedValueOnce(new Error("offline")).mockReturnValue(pending);
+    const publish = vi.fn();
+    const stop = pollMonitor(fetch, publish);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(publish).toHaveBeenCalledWith(null);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    stop();
+    finish(3);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

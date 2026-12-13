@@ -3023,6 +3023,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/agent-models", get(get_agent_models_web))
         .route("/api/adapters", get(list_cli_adapters_web))
         .route("/api/agent-models/refresh", post(refresh_agent_models_web))
+        .route("/api/metrics/runtime", get(monitor::runtime))
+        .route(
+            "/api/metrics/alerts",
+            get(monitor::alerts).put(monitor::save_limits),
+        )
+        .route("/api/metrics/host", get(monitor::host))
         .route("/api/metrics/runs", get(monitor::runs))
         .route("/api/metrics/latest", get(monitor::latest))
         // Agent Config（一键导入 / 导出 / 自检 / 安装；仅管理员）

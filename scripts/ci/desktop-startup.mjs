@@ -220,6 +220,18 @@ try {
         return state = { step: "ready", username: state.username,
           guideAccess: codexKeySet || confirmedClis.length ? "project" : botConfigured ? "chat" : "empty",
         };
+      case "monitor_alerts":
+        return { limits: { cpu: 90, memory: 90, disk: 90, networkMib: 100, tokens: 1000, usdMicros: 500000 },
+          active: ["tokens", "usdMicros"], missing: ["disk"], knownTokens: 1000,
+          knownUsdMicros: 500000, unknownRuns: 0, incompleteCosts: 0 };
+      case "runtime_metrics":
+        return { onlineUsers: null, runnerSupported: true, tools: [
+          { id: "codex", name: "Codex CLI", installed: true, members: 4, blocked: 1 },
+          { id: "opencode", name: "OpenCode", installed: false, members: 2, blocked: 0 },
+        ] };
+      case "host_metrics":
+        return { ts: Date.now(), cpuPct: 12.5, memory: { available: 1024, total: 4096 },
+          disk: null, receivedPerSec: 0, sentPerSec: 2048 };
       case "platform_report": {
         const { from, to, by, offset } = args.window;
         assert.ok(from < to && offset === 0);
@@ -1181,6 +1193,22 @@ try {
     await page.getByText("全局日志样本", { exact: true }).waitFor();
     if (legacy) await button("指标").click();
     const monitor = page.getByRole("region", { name: "全局任务监控" });
+    const alerts = monitor.getByRole("region", { name: "监控告警" });
+    await alerts.getByText("Token、估算费用已达到提醒阈值").waitFor();
+    await button("查看和修改阈值").click();
+    await alerts.getByLabel("估算费用（美元）").fill("0.0000001");
+    assert.ok(await button("保存阈值").isDisabled());
+    await alerts.getByLabel("估算费用（美元）").fill("0.000001");
+    assert.ok(await button("保存阈值").isEnabled());
+    await alerts.getByRole("button", { name: "取消修改" }).click();
+    const runtime = monitor.getByRole("region", { name: "执行环境" });
+    for (const label of ["本机单用户", "4 名成员，1 名受阻", "默认位置未检测到", "已检测到文件"]) {
+      await runtime.getByText(label, { exact: true }).waitFor();
+    }
+    const host = monitor.getByRole("region", { name: "面板主机" });
+    for (const label of ["12.5%", "75.0%", "未提供", "0 B/s", "2.0 KiB/s"]) {
+      await host.getByText(label, { exact: true }).waitFor();
+    }
     await button("查询统计").click();
     await monitor.getByText("66.7%", { exact: true }).waitFor();
     await monitor.getByText("78 ms", { exact: true }).waitFor();
@@ -1218,7 +1246,7 @@ try {
       assert.equal(await page.locator(".sideLink").filter({ hasText: "日志" }).count(), 0);
     }
     assert.doesNotMatch(await page.locator("body").innerText(), /全局日志样本|清空所有日志|刷新日志/);
-    assert.deepEqual(calls.slice(logsCheckpoint).filter(cmd => /^((list|count|clear)_logs|platform_report)$/.test(cmd)), []);
+    assert.deepEqual(calls.slice(logsCheckpoint).filter(cmd => /^((list|count|clear)_logs|platform_report|host_metrics|runtime_metrics|monitor_alerts|save_monitor_limits)$/.test(cmd)), []);
     logsOwner.authUserId = ownerAccount;
     await page.evaluate(() => globalThis.localStorage.removeItem("ohmyworkpanel_auth_user"));
     if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
