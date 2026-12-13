@@ -67,7 +67,7 @@ async function apiFetch<T>(
   return value;
 }
 
-function accountPost(path: string, body: Record<string, string>) {
+function accountPost(path: string, body: Record<string, string | boolean>) {
   return apiFetch<null>(path, {
     method: "POST", cache: "no-store", redirect: "error", body: JSON.stringify(body),
   });
@@ -78,6 +78,7 @@ export const webAccounts: AccountClient = {
   change: (currentPassword, newPassword) => accountPost("/api/account/password", { currentPassword, newPassword }),
   reset: (id, newPassword) => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/password`, { newPassword }),
   logout: id => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/logout`, {}),
+  setEnabled: (id, enabled) => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/enabled`, { enabled }),
 };
 
 export const api = {

@@ -154,6 +154,32 @@ pub fn validate_jwt(token: &str) -> Result<Claims, String> {
     Ok(token_data.claims)
 }
 
+fn status_key(user_id: &str) -> String {
+    format!("web_account_status:{user_id}")
+}
+
+pub(crate) fn account_disabled(conn: &Connection, user_id: &str) -> Result<bool, String> {
+    Ok(crate::db::get_setting_str(conn, &status_key(user_id))?.as_deref() == Some("disabled"))
+}
+
+pub(crate) fn set_disabled(
+    tx: &rusqlite::Transaction<'_>,
+    user_id: &str,
+    disabled: bool,
+) -> Result<(), String> {
+    let key = status_key(user_id);
+    if disabled {
+        crate::db::set_setting_str(tx, &key, "disabled")?;
+    } else {
+        tx.execute("DELETE FROM app_settings WHERE key=?1", [key])
+            .map_err(|e| e.to_string())?;
+    }
+    if account_disabled(tx, user_id)? != disabled {
+        return Err("无法保存账号状态。".into());
+    }
+    Ok(())
+}
+
 fn session_key(user_id: &str) -> String {
     format!("web_session_sha256:{user_id}")
 }
@@ -204,6 +230,9 @@ pub(crate) fn finish_login(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
+    if account_disabled(&tx, user_id)? {
+        return Ok(None);
+    }
     let role: Option<bool> = tx
         .query_row(
             "SELECT is_admin FROM users WHERE id=?1 AND username=?2 AND password_hash=?3",
@@ -249,8 +278,14 @@ impl WebSession {
         let current: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM app_settings a JOIN users u ON u.id=?1
-               WHERE a.key=?2 AND a.value=?3)",
-                params![self.claims.sub, session_key(&self.claims.sub), self.digest],
+               WHERE a.key=?2 AND a.value=?3
+                 AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key=?4 AND value='disabled'))",
+                params![
+                    self.claims.sub,
+                    session_key(&self.claims.sub),
+                    self.digest,
+                    status_key(&self.claims.sub)
+                ],
                 |row| row.get(0),
             )
             .map_err(|_| SessionError::Unavailable)?;

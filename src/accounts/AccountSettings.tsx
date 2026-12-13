@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { webAccounts } from "../api";
 import { Badge, ButtonGroup, FormField, Modal, PageSection, UiButton } from "../components/ui";
@@ -18,6 +18,7 @@ function WebAccountSettings({ client, isAdmin }: { client: AccountClient; isAdmi
   const [revision, setRevision] = useState(0);
 
   function open(next: AccountAction) {
+    if (action) return;
     setNotice("");
     setAction(next);
   }
@@ -84,6 +85,7 @@ export function AccountRow({ account, open }: { account: AccountSummary; open: O
       <div className="account-info">
         <strong>{account.username}</strong>
         {account.isSelf && <Badge>本人</Badge>}
+        {account.disabled && <Badge tone="warning">已禁用</Badge>}
         {account.isAdmin && <Badge tone="accent">平台管理员</Badge>}
         <Badge tone={account.online ? "success" : "neutral"}>{account.online ? "在线" : "离线"}</Badge>
       </div>
@@ -91,6 +93,11 @@ export function AccountRow({ account, open }: { account: AccountSummary; open: O
         <ButtonGroup>
           <UiButton type="button" onClick={() => open({ kind: "reset", account })}>重置密码</UiButton>
           <UiButton type="button" onClick={() => open({ kind: "logout", account })}>强制登出</UiButton>
+          {account.disabled ? (
+            <UiButton type="button" onClick={() => open({ kind: "enable", account })}>启用账号</UiButton>
+          ) : (
+            <UiButton type="button" onClick={() => open({ kind: "disable", account })}>禁用账号</UiButton>
+          )}
         </ButtonGroup>
       )}
     </article>
@@ -101,17 +108,21 @@ const labels = {
   change: ["修改密码", "确认修改"],
   reset: ["重置密码", "确认重置"],
   logout: ["强制登出", "确认登出"],
+  disable: ["禁用账号", "确认禁用"],
+  enable: ["启用账号", "确认启用"],
 };
 
 export function AccountDialog({ client, action, close, complete }: {
   client: AccountClient; action: AccountAction; close: () => void; complete: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   const [error, setError] = useState("");
   const [title, confirm] = labels[action.kind];
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (submitting.current) return;
+    submitting.current = true;
     const form = event.currentTarget;
     setError("");
     setBusy(true);
@@ -121,13 +132,24 @@ export function AccountDialog({ client, action, close, complete }: {
       complete(message);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "操作失败，请重试。");
-    } finally { setBusy(false); }
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   }
 
   return (
     <Modal title={title} onClose={() => { if (!busy) close(); }}>
       <form className="account-dialog" method="post" onSubmit={submit}>
-        {action.kind === "logout" ? (
+        {action.kind === "disable" ? (
+          <>
+            <p>确认禁用 <strong>{action.account.username}</strong>？禁用后将立即撤销登录会话，账号无法访问工作台或加入新群。</p>
+            <p>所有群里由该账号发起的等待任务都会取消，运行中的任务继续执行。保留历史消息、执行记录和群成员关系。</p>
+            <p>重新启用后需重新登录，已取消的任务不会恢复。</p>
+          </>
+        ) : action.kind === "enable" ? (
+          <p>确认启用 <strong>{action.account.username}</strong>？对方需要重新登录，只能访问仍有权限的群。原会话和已取消的等待任务不会恢复。</p>
+        ) : action.kind === "logout" ? (
           <p>确认强制登出 <strong>{action.account.username}</strong>？即使账号离线，现有会话也会失效，对方需要重新登录。</p>
         ) : (
           <>
@@ -149,7 +171,7 @@ export function AccountDialog({ client, action, close, complete }: {
         {error && <div role="alert">{error}</div>}
         <ButtonGroup>
           <UiButton type="button" disabled={busy} onClick={close}>取消</UiButton>
-          <UiButton type="submit" variant={action.kind === "logout" ? "danger" : "primary"} disabled={busy}>
+          <UiButton type="submit" variant={action.kind === "logout" || action.kind === "disable" ? "danger" : "primary"} disabled={busy}>
             {busy ? "处理中…" : confirm}
           </UiButton>
         </ButtonGroup>

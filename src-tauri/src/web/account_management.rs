@@ -31,6 +31,12 @@ pub(super) struct Account {
     is_admin: bool,
     online: bool,
     is_self: bool,
+    disabled: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Enabled {
+    enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -80,13 +86,19 @@ pub(super) async fn list(
     require_admin(&tx, &session)?;
     let online = state.presence.online_user_ids();
     let mut query = tx
-        .prepare("SELECT id,username,is_admin FROM users ORDER BY username,id")
+        .prepare(
+            "SELECT id,username,is_admin,EXISTS(
+                SELECT 1 FROM app_settings WHERE key='web_account_status:'||users.id AND value='disabled'
+             ) FROM users ORDER BY username,id",
+        )
         .map_err(|_| UNAVAILABLE)?;
     let rows = query
         .query_map([], |row| {
             let id: String = row.get(0)?;
+            let disabled: bool = row.get(3)?;
             Ok(Account {
-                online: online.binary_search(&id).is_ok(),
+                disabled,
+                online: !disabled && online.binary_search(&id).is_ok(),
                 is_self: id == session.claims.sub,
                 id,
                 username: row.get(1)?,
@@ -228,6 +240,37 @@ pub(super) async fn logout(
     Extension(updates): Extension<SessionUpdates>,
     Path(target): Path<String>,
 ) -> Outcome<Json<()>> {
+    change_access(state, session, updates, target, Access::Logout)
+}
+
+pub(super) async fn set_enabled(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Extension(updates): Extension<SessionUpdates>,
+    Path(target): Path<String>,
+    Json(input): Json<Enabled>,
+) -> Outcome<Json<()>> {
+    let action = if input.enabled {
+        Access::Enable
+    } else {
+        Access::Disable
+    };
+    change_access(state, session, updates, target, action)
+}
+
+enum Access {
+    Logout,
+    Disable,
+    Enable,
+}
+
+fn change_access(
+    state: Arc<AppState>,
+    session: Arc<WebSession>,
+    updates: SessionUpdates,
+    target: String,
+    action: Access,
+) -> Outcome<Json<()>> {
     let mut conn = db::open_db(&state.db_path).map_err(|_| UNAVAILABLE)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -243,12 +286,35 @@ pub(super) async fn logout(
     if !exists {
         return Err(MISSING);
     }
+    // Replayed enable requests must not revoke a fresh login. During an
+    // actual transition, keep the account blocked until late work from
+    // previously running tasks has also been withdrawn.
+    let changed = match action {
+        Access::Logout => Vec::new(),
+        Access::Disable => {
+            auth::set_disabled(&tx, &target, true).map_err(|_| UNAVAILABLE)?;
+            crate::groups::queue::withdrawal::cancel_account(&tx, &target)
+                .map_err(|_| UNAVAILABLE)?
+        }
+        Access::Enable => {
+            if !auth::account_disabled(&tx, &target).map_err(|_| UNAVAILABLE)? {
+                return Ok(Json(()));
+            }
+            let groups = crate::groups::queue::withdrawal::cancel_account(&tx, &target)
+                .map_err(|_| UNAVAILABLE)?;
+            auth::set_disabled(&tx, &target, false).map_err(|_| UNAVAILABLE)?;
+            groups
+        }
+    };
     auth::revoke_session(&tx, &target).map_err(|_| UNAVAILABLE)?;
     state
         .presence
         .clear_on_commit(&target, tx, || emit_presence(&state.tx, &target, false))
         .map_err(|_| UNAVAILABLE)?;
     updates.send_replace(());
+    for group in changed {
+        crate::groups::queue_access::refresh(state.sched.clone(), group);
+    }
     Ok(Json(()))
 }
 

@@ -4,6 +4,7 @@ export interface AccountSummary {
   isAdmin: boolean;
   online: boolean;
   isSelf: boolean;
+  disabled: boolean;
 }
 
 export interface AccountClient {
@@ -11,9 +12,10 @@ export interface AccountClient {
   change(currentPassword: string, newPassword: string): Promise<null>;
   reset(id: string, newPassword: string): Promise<null>;
   logout(id: string): Promise<null>;
+  setEnabled(id: string, enabled: boolean): Promise<null>;
 }
 
-export type AccountAction = { kind: "change" } | { kind: "reset" | "logout"; account: AccountSummary };
+export type AccountAction = { kind: "change" } | { kind: "reset" | "logout" | "disable" | "enable"; account: AccountSummary };
 
 /** Only a completed operation should clear the form. Never reflect backend text or the submitted values. */
 export async function performAccountAction(client: AccountClient, action: AccountAction, data: FormData) {
@@ -28,6 +30,18 @@ export async function performAccountAction(client: AccountClient, action: Accoun
     }
   }
 
+  if (action.kind === "disable" || action.kind === "enable") {
+    const enabled = action.kind === "enable";
+    if (action.account.disabled !== enabled) throw new Error("账号状态已变化，请刷新账号。");
+    try {
+      await client.setEnabled(action.account.id, enabled);
+      return enabled ? "账号已启用，对方需要重新登录。" : "账号已禁用，登录会话和等待任务已撤销。";
+    } catch {
+      throw new Error("无法确认账号状态，请刷新账号后重试。");
+    }
+  }
+
+  if (action.kind !== "change" && action.kind !== "reset") throw new Error("不支持此操作。");
   const current = String(data.get("currentPassword") ?? "");
   const next = String(data.get("newPassword") ?? "");
   if (action.kind === "change" && !current) throw new Error("请输入当前密码。");

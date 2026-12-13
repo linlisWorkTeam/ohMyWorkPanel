@@ -730,7 +730,9 @@ async fn add_member_web(
                     input.login_password.as_deref(),
                 )
                 .map_err(|e| {
-                    let status = if e.contains("已被占用") || e.contains("已是本群") {
+                    let status = if e.contains("已禁用") {
+                        StatusCode::FORBIDDEN
+                    } else if e.contains("已被占用") || e.contains("已是本群") {
                         StatusCode::CONFLICT
                     } else if e.contains("不存在") {
                         StatusCode::NOT_FOUND
@@ -990,7 +992,9 @@ async fn accept_invite_web(
 ) -> Result<Json<Member>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let member = crate::db::accept_invite(&conn, &token, &claims.sub).map_err(|e| {
-        let status = if e.contains("已是本群") {
+        let status = if e.contains("已禁用") {
+            StatusCode::FORBIDDEN
+        } else if e.contains("已是本群") {
             StatusCode::CONFLICT
         } else if e.contains("过期")
             || e.contains("无效")
@@ -1402,6 +1406,7 @@ fn require_feedback_member(
              JOIN members m ON m.group_id=msg.group_id
              JOIN users u ON u.id=m.auth_user_id
              WHERE msg.id=?1 AND m.id=?2 AND u.id=?3
+               AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key='web_account_status:'||u.id AND value='disabled')
                AND m.kind='user' AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0",
             params![message_id, member_id, claims.sub],
             |row| row.get::<_, String>(0),
@@ -2834,6 +2839,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/admin/accounts/{id}/logout",
             post(account_management::logout),
+        )
+        .route(
+            "/api/admin/accounts/{id}/enabled",
+            post(account_management::set_enabled),
         )
         .route("/api/account/password", post(account_management::change))
         // Groups
