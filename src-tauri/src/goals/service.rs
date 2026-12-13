@@ -121,6 +121,7 @@ pub(crate) fn validate_run(c: &Connection, g: &Goal) -> AppResult<GoalActor> {
 pub(crate) fn pause_invalid(c: &Connection, g: &Goal, reason: &str) -> AppResult<()> {
     let mut current = current_active(c, g)?;
     current.pause()?;
+    super::work::cancel(&mut current);
     current.generation = id();
     current.pause_reason = Some(reason.into());
     store::save_goal_conn(c, &current)
@@ -137,6 +138,7 @@ pub(crate) fn finish_round(
 ) -> AppResult<()> {
     validate_run(c, g)?;
     let mut current = snapshot(c, &g.id)?;
+    let tokens = tokens.saturating_add(std::mem::take(&mut current.work_tokens));
     let outcome = current.record_observed(verdict, tokens, now(), summary.into(), evidence)?;
     if outcome == RoundOutcome::Paused {
         if let Some(text) = reason.filter(|s| !s.trim().is_empty()) {

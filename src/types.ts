@@ -238,6 +238,7 @@ export interface QueueItem {
   error: string | null;
   priority: boolean;
   collaborationPriority?: CollaborationCard["priority"] | "resume";
+  goalPriority?: GoalPriority;
   resumable?: boolean;
   conflictKeywords?: string[];
   reviewDecision?: boolean;
@@ -825,7 +826,22 @@ export interface GoalAcceptanceInput {
   decision: "accept" | "return";
 }
 
+export type GoalPriority = "high" | "normal" | "low";
+
+export interface GoalStep {
+  roundIndex: number;
+  plan: string;
+  priority: GoalPriority;
+  action: "plan" | "assign" | "retry" | "reassign";
+  memberId?: string | null;
+  instruction?: string | null;
+  runId?: string | null;
+  status: "planned" | "running" | "completed" | "failed" | "cancelled";
+  summary?: string | null;
+}
+
 export interface Goal {
+  work?: { plan: string; priority: GoalPriority; history: GoalStep[] } | null;
   id: string;
   versionId?: string | null;
   inFlightRunId?: string | null;

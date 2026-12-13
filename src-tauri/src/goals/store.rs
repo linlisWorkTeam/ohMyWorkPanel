@@ -304,6 +304,9 @@ pub(crate) fn load_goal_conn(
     }
 
     Ok(Some(Goal {
+        work: state.work,
+        work_tokens: state.work_tokens,
+        work_owner: state.work_owner,
         generation: state.generation,
         web_user: state.web_user,
         version_id: state.version_id,
@@ -333,6 +336,12 @@ pub(crate) fn load_goal_conn(
 /// Bind the value to both IDs so a copied setting cannot authorize another goal.
 #[derive(Default, Serialize, Deserialize)]
 struct State {
+    #[serde(default)]
+    work: Option<super::work::GoalWork>,
+    #[serde(default)]
+    work_tokens: u64,
+    #[serde(default)]
+    work_owner: Option<(String, String)>,
     id: String,
     group: String,
     version_id: Option<String>,
@@ -359,6 +368,9 @@ impl State {
 
 fn save_state(c: &Connection, g: &Goal) -> AppResult<()> {
     let state = State {
+        work: g.work.clone(),
+        work_tokens: g.work_tokens,
+        work_owner: g.work_owner.clone(),
         id: g.id.clone(),
         group: g.group_id.clone(),
         version_id: g.version_id.clone(),

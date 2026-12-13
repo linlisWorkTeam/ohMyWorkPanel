@@ -1944,37 +1944,52 @@ async fn get_roadmap_state_web(
 
 // === Logs ===
 
+// Global logs contain execution context across groups. Resolve the live
+// account role in the same database transaction as the requested operation.
+fn with_platform_logs<T>(
+    state: &AppState,
+    user: &str,
+    operation: impl FnOnce(&rusqlite::Connection) -> crate::db::AppResult<T>,
+) -> Result<Json<T>, (StatusCode, String)> {
+    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_admin(&tx, user).map_err(map_acl_err)?;
+    let value = operation(&tx).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    tx.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(value))
+}
+
 async fn list_logs_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     axum::extract::Query(q): axum::extract::Query<LogQuery>,
 ) -> Result<Json<Vec<LogEntry>>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    logger::query_logs(&conn, &q).map(Json).map_err(|e| {
-        logger::error(&conn, "logs", &format!("failed to query logs: {e}"), None);
-        (StatusCode::INTERNAL_SERVER_ERROR, e)
-    })
+    with_platform_logs(&state, &claims.sub, |conn| logger::query_logs(conn, &q))
 }
 
 async fn count_logs_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     axum::extract::Query(q): axum::extract::Query<LogQuery>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let count = logger::count_logs(&conn, q.level.as_deref(), q.source.as_deref())
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(serde_json::json!({"count": count})))
+    with_platform_logs(&state, &claims.sub, |conn| {
+        let count = logger::count_logs(conn, q.level.as_deref(), q.source.as_deref())?;
+        Ok(serde_json::json!({"count":count}))
+    })
 }
 
 async fn clear_logs_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
 ) -> Result<Json<()>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    logger::clear_logs(&conn).map_err(|e| {
-        logger::error(&conn, "logs", &format!("failed to clear logs: {e}"), None);
-        (StatusCode::INTERNAL_SERVER_ERROR, e)
-    })?;
-    logger::info(&conn, "logs", "logs cleared by user", None);
-    Ok(Json(()))
+    with_platform_logs(&state, &claims.sub, |conn| {
+        logger::clear_logs(conn)?;
+        logger::info(conn, "logs", "logs cleared by user", None);
+        Ok(())
+    })
 }
 
 // === Shared Memory (Experiences) ===

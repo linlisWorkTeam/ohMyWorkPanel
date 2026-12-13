@@ -216,8 +216,8 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
     const sortable = !failed && manager && !busy;
     const collaboration = isolated(item);
     const goal = goalRunIds?.includes(runId);
-    const priorityName = item.collaborationPriority && Object.hasOwn(priorityNames, item.collaborationPriority)
-      ? priorityNames[item.collaborationPriority] : "";
+    const tier = item.collaborationPriority ?? item.goalPriority;
+    const priorityName = tier && Object.hasOwn(priorityNames, tier) ? priorityNames[tier] : "";
     const samePriority = (other?: QueueItem) => other && waitingPriority(item) === waitingPriority(other);
     const above = waiting[index - 1];
     const below = waiting[index + 1];
@@ -239,7 +239,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
           <strong>{index + 1}. {name(item.agentMemberId)}</strong>
           <span>{name(item.requesterMemberId)} 发起</span>
           {priority && <Badge tone="accent">手动插队</Badge>}
-          {goal && <Badge tone="accent">目标任务</Badge>}
+          {goal && <Badge tone="accent">目标任务{priorityName && " · " + priorityName}</Badge>}
           {collaboration && <Badge tone="accent">跨群协作{priorityName && " · " + priorityName}</Badge>}
           {item.reviewDecision && <Badge tone="accent">管理员决策</Badge>}
           {item.waveStage && <Badge tone="accent">{item.waveStage === "plan" ? "管理员规划" :

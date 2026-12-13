@@ -1169,7 +1169,13 @@ async fn run_agent(
     token: &Arc<AtomicBool>,
 ) -> AppResult<()> {
     let adapter_name = context.agent.adapter.as_deref().unwrap_or("mock");
-    let isolated = exchange::isolated(&open_db(&state.db_path)?, &context.run.id)?;
+    let (isolated, goal) = {
+        let c = open_db(&state.db_path)?;
+        (
+            exchange::isolated(&c, &context.run.id)?,
+            goal_round::before_execution(&c, &context.run.id)?,
+        )
+    };
     if isolated && adapters::connecter_remote::is_connecter_remote(adapter_name) {
         return Err("跨群协作不支持远程执行器。".into());
     }
@@ -1330,7 +1336,7 @@ async fn run_agent(
         // Live short replies: tighter completion budget (TTS < 50 汉字).
         // Non-live: allow longer narrative (e.g. TRPG scene openers).
         let max_tokens = if live_block.is_empty() { 1024 } else { 128 };
-        let (text, evidence) = chatbot::run_chatbot_controlled(
+        let (text, mut evidence) = chatbot::run_chatbot_controlled(
             adapter_name,
             api_url.as_deref(),
             &api_key,
@@ -1344,6 +1350,9 @@ async fn run_agent(
         .map_err(|e| {
             if isolated {
                 return "协作模型未能完成此次请求。".into();
+            }
+            if goal {
+                return goal_round::public_error(&e).into();
             }
             // 诊断事件：失败时把 provider/model/apiUrl 落进 run_events，便于桌面端日志排障
             let _ = insert_run_event(
@@ -1364,6 +1373,12 @@ async fn run_agent(
             return Ok(());
         }
         if !isolated {
+            if goal {
+                evidence = adapters::evidence::Evidence {
+                    tokens: evidence.tokens,
+                    ..Default::default()
+                };
+            }
             crate::groups::delivery::record(&conn, &context.run, &evidence)?;
         }
         emit_phase(state, &context.group.id, &context.run.id, "streaming");
@@ -1504,6 +1519,14 @@ async fn run_agent(
         if isolated || token.load(Ordering::SeqCst) {
             return Ok(());
         }
+        let evidence = if goal {
+            adapters::evidence::Evidence {
+                tokens: evidence.tokens,
+                ..Default::default()
+            }
+        } else {
+            evidence
+        };
         crate::groups::delivery::record(&open_db(&state.db_path)?, &context.run, &evidence)
     };
     let result = adapters::run_streaming(
@@ -1800,7 +1823,7 @@ fn append_delta(
         Some(value) => value,
         None => return Ok(()),
     };
-    let isolated = exchange::isolated(&conn, &run.id)?;
+    let isolated = exchange::isolated(&conn, &run.id)? || goal_round::related(&conn, &run.id)?;
     if isolated && crate::message_content::normalize_channel(channel) != "final" {
         return Ok(());
     }
@@ -1852,7 +1875,12 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
     let isolated = open_db(&state.db_path)
         .and_then(|c| exchange::isolated(&c, run_id))
         .unwrap_or(true);
-    let error = if isolated {
+    let goal = open_db(&state.db_path)
+        .and_then(|c| goal_round::related(&c, run_id))
+        .unwrap_or(true);
+    let error = if goal {
+        goal_round::public_error(error)
+    } else if isolated {
         "跨群协作未完成。"
     } else {
         error
@@ -1862,9 +1890,6 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
     if let Ok(Some((run, ordinary))) = result {
         let group_id = run.group_id;
         let message_id = run.output_message_id;
-        let goal = open_db(&state.db_path)
-            .and_then(|c| goal_round::related(&c, run_id))
-            .unwrap_or(false);
         if goal {
             emit(state, ChatEvent::bare("refresh", &group_id));
         }

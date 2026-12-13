@@ -8,6 +8,7 @@ pub mod runtime;
 pub mod scheduler_adapter;
 pub mod service;
 pub mod store;
+pub(crate) mod work;
 
 use serde::{Deserialize, Serialize};
 
@@ -160,6 +161,16 @@ pub struct Goal {
     pub pause_reason: Option<String>,
     #[serde(default)]
     pub in_flight_run_id: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "work::public"
+    )]
+    pub work: Option<work::GoalWork>,
+    #[serde(skip)]
+    work_tokens: u64,
+    #[serde(skip)]
+    work_owner: Option<(String, String)>,
     #[serde(skip)]
     pub(crate) generation: String,
     #[serde(skip)]
@@ -197,6 +208,9 @@ impl Goal {
             acceptance: None,
             pause_reason: None,
             in_flight_run_id: None,
+            work: None,
+            work_tokens: 0,
+            work_owner: None,
             reminder: Reminder::default(),
             group_id: group_id.into(),
             objective: objective.into(),

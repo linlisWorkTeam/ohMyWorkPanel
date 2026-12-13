@@ -2,19 +2,16 @@
 //! The enqueue transaction and the final review transaction share the same
 //! immutable round ticket. No polling or in-process reservation is required.
 
-use super::{autopilot::AutopilotPolicy, driver, service, store, Goal, GoalStatus};
+use super::{autopilot::AutopilotPolicy, driver, service, store, work, Goal, GoalStatus};
 use crate::db::{self, AppResult};
 use crate::event_sender::EventSender;
 use crate::models::TaskRun;
 use crate::scheduler::SchedulerState;
 use rusqlite::{params, Connection};
+mod assignment;
 #[cfg(test)]
 pub(crate) mod round_tests;
 mod ticket;
-
-fn message(goal: &Goal) -> String {
-    format!("目标第 {} 轮\n{}", goal.rounds.len() + 1, goal.objective)
-}
 
 fn key(goal_id: &str) -> String {
     format!("goal.inflight.{goal_id}")
@@ -89,38 +86,7 @@ fn enqueue(
                 return Err("请由目标启动者推进，或先暂停再由本人恢复。".into());
             }
         }
-        match service::validate_run(c, &goal) {
-            Err(reason) => service::pause_invalid(c, &goal, &reason)?,
-            Ok(actor) => {
-                let root = db::id();
-                let content = message(&goal);
-                c.execute(
-                    "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
-                  VALUES(?1,?2,?3,?4,'completed',?5)",
-                    params![
-                        root,
-                        goal.group_id,
-                        actor.sender_member_id,
-                        content,
-                        db::now()
-                    ],
-                )
-                .map_err(|e| e.to_string())?;
-                let run = db::create_task_run(
-                    c,
-                    &goal.group_id,
-                    &root,
-                    &actor.driver_member_id,
-                    None,
-                    0,
-                )?;
-                if let Some(version) = &goal.version_id {
-                    crate::groups::version_binding::bind(c, &run, version)?;
-                }
-                ticket::record(c, &goal, actor, &root, &run)?;
-                db::set_setting_str(c, &key(id), &run)?;
-            }
-        }
+        assignment::begin(c, &goal)?;
         service::snapshot(c, id).map(Some)
     })?;
     if let Some(goal) = &queued {
@@ -200,8 +166,19 @@ pub(crate) fn ready(c: &Connection, id: &str) -> AppResult<bool> {
     let Some(ticket) = ticket::read(c, id)? else {
         return Ok(true);
     };
-    if ticket.validate(c).is_ok() {
-        return Ok(true);
+    if let Ok(g) = ticket.validate(c) {
+        if ticket.executable(c, &g)? {
+            return Ok(true);
+        }
+        retire_attempt(c, &ticket.run)?;
+        assignment::respond(
+            c,
+            &g,
+            &ticket.run,
+            false,
+            "受托成员已失效，本次委派未完成。",
+        )?;
+        return Ok(false);
     }
     ticket.pause(c, "目标、权限、版本或管理员已变化，请确认后继续。")?;
     retire_attempt(c, &ticket.run)?;
@@ -209,12 +186,48 @@ pub(crate) fn ready(c: &Connection, id: &str) -> AppResult<bool> {
 }
 
 /// Repeat validation when constructing the isolated prompt, after claim.
+pub(crate) fn before_execution(c: &Connection, id: &str) -> AppResult<bool> {
+    let Some(ticket) = ticket::read(c, id)? else {
+        return Ok(false);
+    };
+    let goal = ticket.validate(c)?;
+    if !ticket.executable(c, &goal)? {
+        return Err("受托成员已不可用。".into());
+    }
+    Ok(true)
+}
+
+/// Match the private instruction that will actually be executed, never
+/// a visible placeholder or the prompt's own workflow control examples.
+pub(crate) fn instruction(c: &Connection, id: &str) -> AppResult<Option<String>> {
+    let Some(ticket) = ticket::read(c, id)?.filter(|t| t.run == id) else {
+        return Ok(None);
+    };
+    let g = ticket.validate(c)?;
+    if ticket.worker() {
+        assignment::instruction(&g, id).map(Some)
+    } else {
+        Ok(Some(g.objective))
+    }
+}
+
 pub(crate) fn prompt(c: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
     let Some(ticket) = ticket::read(c, &run.id)? else {
         return Ok(None);
     };
     let goal = ticket.validate(c)?;
-    Ok((ticket.run == run.id).then(|| driver::build_round_prompt(&goal)))
+    if !ticket.executable(c, &goal)? {
+        return Err("受托成员已不可用。".into());
+    }
+    if ticket.run != run.id {
+        return Ok(None);
+    }
+    let instruction = if ticket.worker() {
+        assignment::worker_prompt(&goal, &run.id)?
+    } else {
+        driver::administrator_prompt(c, &goal)?
+    };
+    Ok(Some(instruction))
 }
 
 pub(crate) fn fail(c: &Connection, id: &str, reason: &str) -> AppResult<bool> {
@@ -222,6 +235,21 @@ pub(crate) fn fail(c: &Connection, id: &str, reason: &str) -> AppResult<bool> {
         return Ok(false);
     };
     if ticket.run == id {
+        // An explicit user stop or restart pauses the Goal. Failed execution
+        // and rejected work instead require an explicit manager decision.
+        if ticket.worker()
+            && c.query_row(
+                "SELECT status IN ('failed','changes_requested') FROM task_runs WHERE id=?1",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(|e| e.to_string())?
+        {
+            if let Ok(goal) = ticket.validate(c) {
+                assignment::respond(c, &goal, id, false, reason)?;
+                return Ok(true);
+            }
+        }
         ticket.pause(c, reason)?;
     } else {
         // Retiring a superseded review after a manual decision must not
@@ -255,21 +283,77 @@ pub(crate) fn publish(c: &Connection, run: &TaskRun, text: &str) -> AppResult<bo
     {
         return Err("目标尚未完成审查。".into());
     }
-    let decision = driver::judge_final(text);
-    let tokens = crate::groups::delivery::get(c, &run.id)?
-        .adapter
-        .tokens
-        .unwrap_or_default();
-    let summary: String = text.trim().chars().take(2000).collect();
-    service::finish_round(
-        c,
-        &goal,
-        decision.verdict,
-        &summary,
-        tokens,
-        decision.evidence,
-        decision.reason,
-    )?;
-    clear(c, &goal.id, &run.id)?;
+    if ticket.worker() {
+        if ticket.executable(c, &goal)? {
+            assignment::respond(c, &goal, &run.id, true, text)?;
+        } else {
+            assignment::respond(c, &goal, &run.id, false, "受托人已失效，本次结果未采用。")?;
+        }
+    } else {
+        assignment::administrator(c, &goal, &run.id, text)?;
+    }
     Ok(true)
+}
+
+/// Reviewers see the readable proposal, without promoting an assignee's
+/// untrusted completion marker to a manager decision.
+pub(crate) fn review_input(c: &Connection, id: &str, text: &str) -> AppResult<Option<String>> {
+    let Some(attempt) = ticket::read(c, id)? else {
+        return Ok(None);
+    };
+    Ok(Some(if attempt.worker() || id == attempt.run {
+        work::worker_summary(text)
+    } else {
+        work::summary(text)
+    }))
+}
+
+/// Only settled final prose and readable plans are public. Keep streaming
+/// fragments out of both the live channel and incremental history queries.
+pub(crate) fn public(c: &Connection, id: &str, text: &str) -> AppResult<Option<String>> {
+    let Some(attempt) = ticket::read(c, id)? else {
+        return Ok(None);
+    };
+    let status = c
+        .query_row("SELECT status FROM task_runs WHERE id=?1", [id], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(Some(match status.as_str() {
+        "completed" | "awaiting_review" | "changes_requested" => {
+            if attempt.worker() || attempt.run != id {
+                work::worker_summary(text)
+            } else {
+                work::summary(text)
+            }
+        }
+        "running" | "queued" => "正在处理目标任务。".into(),
+        _ => "本次目标任务未完成。".into(),
+    }))
+}
+
+/// A failed provider may include a raw command, HTTP response or local path.
+/// Return a useful category to the manager, never the original diagnostic.
+pub(crate) fn public_error(error: &str) -> &'static str {
+    let value = error.to_lowercase();
+    if ["401", "403", "鉴权", "权限", "api key"]
+        .iter()
+        .any(|k| value.contains(k))
+    {
+        "执行身份或权限无效。"
+    } else if value.contains("429") || value.contains("限流") {
+        "服务限流，请稍后再试。"
+    } else if ["timed out", "timeout", "超时"]
+        .iter()
+        .any(|k| value.contains(k))
+    {
+        "任务执行超时。"
+    } else if ["连接失败", "connect", "503"]
+        .iter()
+        .any(|k| value.contains(k))
+    {
+        "执行服务连接失败。"
+    } else {
+        "目标任务执行失败，请核实运行环境。"
+    }
 }

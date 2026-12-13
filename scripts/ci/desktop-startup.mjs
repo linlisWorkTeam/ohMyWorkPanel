@@ -44,6 +44,20 @@ try {
     goal.rounds.push({ index, evidence, verdict: progress ? "progress" : "goal_met", tokensUsed: 24, finishedAt: 2 + index,
       summary: progress ? "已检查构建" : "请核查测试结果" });
     goal.status = progress ? "awaiting_approval" : "awaiting_acceptance";
+    if (progress) {
+      const plan = "复查失败后调整离线验收步骤";
+      goal.work = {
+        plan, priority: "high",
+        history: [
+          { roundIndex: 0, plan: "检查网络", priority: "normal", action: "assign", memberId: "departed-id",
+            status: "failed", summary: "离线请求被拒绝", instruction: "private-input" },
+          { roundIndex: 1, plan, priority: "high", action: "reassign", memberId: "Codex",
+            status: "planned", instruction: "private-command", runId: "private-run-id" },
+        ],
+      };
+    } else if (index === 1) {
+      Object.assign(goal.work.history.at(-1), { status: "completed", summary: "<img>成员公开回执" });
+    }
     if (!progress) goal.acceptance = { decisionId: "private-token-" + index, roundIndex: index, evidence };
   };
   let gitOps;
@@ -197,6 +211,10 @@ try {
         return state = { step: "ready", username: state.username,
           guideAccess: codexKeySet || confirmedClis.length ? "project" : botConfigured ? "chat" : "empty",
         };
+      case "list_logs": return [{ id: "platform", level: "info", source: "platform", message: "全局日志样本", createdAt: 1 }];
+      case "count_logs": return 1;
+      case "clear_logs": throw new Error("Unexpected log deletion");
+      case "query_experiences": return [];
       case "bootstrap":
         if (reopenedProject) return { groups: [reopenedProject.group, createdStates.get("group-1").group] };
         // Resuming setup after creating a chat must still open the tutorial first.
@@ -974,6 +992,35 @@ try {
     const composer = legacy ? page.locator(".wp-composer textarea") : draft;
     const bubbles = page.locator(legacy ? ".wp-bub" : ".bubble");
     await bubbles.filter({ hasText: "已核对" }).waitFor();
+    // BR-215: group access, including queue management, never grants global logs.
+    if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
+    const platformLogs = legacy ? page.locator(".sidebar-link").filter({ hasText: "可观测" }) : page.getByTitle("可观测", { exact: true });
+    await platformLogs.click();
+    await page.getByText("全局日志样本", { exact: true }).waitFor();
+    const logsCheckpoint = calls.length;
+    const logsOwner = reopenedProject.members.find(m => m.id === reopenedProject.group.ownerMemberId);
+    const ownerAccount = logsOwner.authUserId;
+    logsOwner.authUserId = "guest";
+    await page.evaluate(() => globalThis.localStorage.setItem("ohmyworkpanel_auth_user",
+      JSON.stringify({ userId: "guest", username: "受邀成员", isAdmin: false })));
+    await page.reload();
+    await bubbles.filter({ hasText: "已核对" }).waitFor();
+    if (legacy) {
+      await platformLogs.click();
+      await page.getByRole("navigation", { name: "可观测分区" }).waitFor();
+      assert.equal(await button("日志").count(), 0);
+      assert.equal(await button("经验").count(), 1);
+    } else {
+      assert.equal(await platformLogs.count(), 0, "BR-215: members cannot open platform logs");
+      assert.equal(await page.locator(".sideLink").filter({ hasText: "日志" }).count(), 0);
+    }
+    assert.doesNotMatch(await page.locator("body").innerText(), /全局日志样本|清空所有日志|刷新日志/);
+    assert.deepEqual(calls.slice(logsCheckpoint).filter(cmd => /^(list|count|clear)_logs$/.test(cmd)), []);
+    logsOwner.authUserId = ownerAccount;
+    await page.evaluate(() => globalThis.localStorage.removeItem("ohmyworkpanel_auth_user"));
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    await page.reload();
+    await bubbles.filter({ hasText: "已核对" }).waitFor();
     const sendProject = async (text, expected) => {
       await composer.fill(text);
       await composer.press("Enter");
@@ -1583,10 +1630,54 @@ try {
     await finishRound();
     await goalButton("批准本轮").waitFor();
     assert.equal(await goalButton("通过终验").count(), 0);
+    const goalPlan = goalStats.getByRole("region", { name: "管理员计划" });
+    assert.equal(await goalPlan.count(), 1, "BR-184: show the administrator's plan and intended delegation");
+    assert.match(await goalPlan.innerText(), /复查失败后调整离线验收步骤/);
+    assert.match(await goalPlan.innerText(), /高优先级/);
+    assert.match(await goalPlan.innerText(), /改派.*Codex/);
+    assert.match(await goalPlan.innerText(), /批准本轮后/);
+    const goalHistory = goalStats.locator("details").filter({ hasText: "计划与委派记录" });
+    if (legacy) await page.setViewportSize({ width: 390, height: 740 });
+    const toggleHistory = goalHistory.locator("summary");
+    await toggleHistory.focus();
+    await page.keyboard.press("Enter");
+    await goalHistory.getByText("离线请求被拒绝", { exact: true }).waitFor();
+    assert.match(await goalHistory.innerText(), /委派.*已移除成员/);
+    assert.match(await goalHistory.innerText(), /普通优先级/);
+    // WCAG AA, sampled from computed colors on the opaque plan surface.
+    const planContrast = await goalPlan.evaluate(root => {
+      function luminance(color) {
+        const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+        if (!rgb) throw new Error("Expected an opaque sRGB color: " + color);
+        const [r, g, b] = rgb.slice(1).map(value => Number(value) / 255)
+          .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const bg = luminance(globalThis.getComputedStyle(root).backgroundColor);
+      const ratio = color => {
+        const fg = luminance(color);
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      };
+      const summary = globalThis.getComputedStyle(root.querySelector("summary"));
+      return {
+        text: Math.min(...Array.from(root.querySelectorAll("h3,p,strong,span,summary"),
+          node => ratio(globalThis.getComputedStyle(node).color))),
+        outline: ratio(summary.outlineColor), width: parseFloat(summary.outlineWidth),
+      };
+    });
+    assert.ok(planContrast.text >= 4.5 && planContrast.outline >= 3 && planContrast.width >= 2,
+      "Goal history contrast/focus " + JSON.stringify(planContrast));
+    assert.doesNotMatch(await goalStats.innerText(), /private-|departed-id/);
+    assert.ok(await goalPage.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await toggleHistory.evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    await toggleHistory.click();
+    if (legacy) await page.setViewportSize({ width: 1800, height: 980 });
     await goalButton("批准本轮").click();
+    await goalPlan.getByText(/点击“推进一轮”/).waitFor();
     await finishRound();
     await goalButton("退回").waitFor();
     assert.equal(await goalButton("批准本轮").count(), 0);
+    assert.match(await goalPlan.innerText(), /<img>成员公开回执/);
     assert.match(await goalStats.innerText(), /<img>第 2 轮验收/);
     assert.doesNotMatch(await goalStats.innerText(), /private-token|in-flight/);
     assert.equal(await goalStats.locator("img").count(), 0);
@@ -1615,11 +1706,21 @@ try {
     assert.equal(goalActions.at(-1).args.input.versionId, "goal-bound");
     assert.equal(goalRows[0].autoAdvance, true);
     assert.match(await goalStats.innerText(), /本期目标版本/);
-    Object.assign(goalRows[0], { status: "paused", pauseReason: "进程重新启动，请确认后继续" });
+    const worker = { roundIndex: 0, memberId: "Codex", priority: "low", plan: "检查外部依赖" };
+    Object.assign(goalRows[0], { status: "paused", pauseReason: "进程重新启动，请确认后继续",
+      work: { plan: "重试下载", priority: "low", history: [
+        { ...worker, action: "assign", status: "failed", summary: "网络不可用" },
+        { ...worker, action: "retry", status: "cancelled", plan: "重试下载" },
+      ] },
+    });
     const beforeResume = goalActions.length;
     await page.reload();
     await goalTab();
     await goalStats.getByText(/进程重新启动/).waitFor();
+    assert.match(await goalPlan.innerText(), /重试.*Codex.*已取消/);
+    assert.match(await goalPlan.innerText(), /低优先级/);
+    await toggleHistory.click();
+    await goalHistory.getByText("网络不可用", { exact: true }).waitFor();
     assert.ok(await goalCheck("自动推进").isChecked());
     assert.equal(goalActions.length, beforeResume);
     versionBoard.activeVersionId = null;
@@ -2839,7 +2940,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history and platform log permissions in both layouts");
 } finally {
   await browser.close();
 }

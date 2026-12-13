@@ -26,6 +26,11 @@ async function prepare({ api, tmp, stop, restart, providerUrl }) {
     token, body: { groupId, roleDescription: "CI", ...member },
   });
   const { id: manager } = await add({ kind: "agent", adapter: "mock", displayName: "Goal Manager" });
+  const workers = [];
+  for (const displayName of ["Goal Worker A", "Goal Worker B"]) {
+    const worker = await add({ kind: "agent", adapter: "mock", displayName });
+    workers.push(worker.id);
+  }
   const { id: transport } = await add({
     kind: "chatbot", chatbotProvider: "custom", displayName: "Goal HTTP",
     apiUrl: providerUrl, apiKey: randomBytes(24).toString("hex"), model: "deepseek-v4.1-flash",
@@ -36,13 +41,13 @@ async function prepare({ api, tmp, stop, restart, providerUrl }) {
     const result = config.prepare(`UPDATE agent_profiles SET (adapter,api_url,api_key,model)=(
       SELECT adapter,api_url,api_key,model FROM agent_profiles WHERE member_id=?
         AND adapter='chatbot-custom' AND api_url=? AND model='deepseek-v4.1-flash'
-      ) WHERE member_id=? AND adapter='mock'`).run(transport, providerUrl, manager);
-    assert.equal(result.changes, 1);
+      ) WHERE member_id IN (?,?,?) AND adapter='mock'`).run(transport, providerUrl, manager, ...workers);
+    assert.equal(result.changes, 3);
     config.prepare("UPDATE groups SET admin_member_id=? WHERE id=?").run(manager, groupId);
   } finally {
     config.close();
   }
-  return restart();
+  return { token: await restart(), workers };
 }
 
 async function checkReadOnlyMember(api, token, goalId, receipt) {
@@ -73,7 +78,8 @@ async function checkReadOnlyMember(api, token, goalId, receipt) {
 
 export async function checkGoals(rig) {
   const { api, stop, restart, requests, waitForQueue, replies, hold, waiting, takeReply } = rig;
-  let token = await prepare(rig);
+  const seed = await prepare(rig);
+  let token = seed.token;
   const create = (props, status = 200) => api(group + "/goals", {
     token, body: { groupId, objective: "ci-goal-verify", ...props }, status,
   });
@@ -174,5 +180,95 @@ export async function checkGoals(rig) {
   await post("start", 200, {}, other.id);
   assert.equal((await post("abort", 200, {}, other.id)).status, "aborted");
   await post("start", 400, {}, other.id);
+  await checkAssignments(rig, token, seed.workers);
   console.log("Goals OK: manager, single flight, evidence, user acceptance, replay and cold restart");
+}
+
+// Keep failure/retry/redirect observable through the actual HTTP runtime.
+// A worker cannot mark the goal complete even when it includes a verdict.
+async function checkAssignments(rig, token, workers) {
+  const { api, requests, replies, hold, waiting, takeReply, waitForQueue } = rig;
+  const { id } = await api(group + "/goals", {
+    token, body: { groupId, objective: "ci-goal-assign" },
+  });
+  const path = "/api/goals/" + id;
+  const post = (action, body = {}) => api(path + "/" + action, { token, body });
+  const wait = (ready) => waitForQueue(token, ready, path);
+  const issue = (action, memberId) => "!goal-plan " + JSON.stringify({
+    plan: "ci-plan-" + action, priority: "high", action,
+    memberId, instruction: "ci-worker-" + action,
+  }) + "\n[GOAL:DELEGATE]";
+  await post("start");
+  const count = requests.length;
+  const [a, b] = workers;
+  replies.push(issue("assign", a), rig.failure, issue("retry", a), rig.failure,
+    issue("reassign", b), "[EVIDENCE] ci-worker-output\n[GOAL:MET]", hold);
+  await post("advance");
+  const review = await wait((g) => waiting() || g.status !== "active" || !g.inFlightRunId);
+  assert.ok(waiting(), "BR-185: the manager must inspect the worker result");
+  assert.equal(review.status, "active");
+  assert.equal(review.work.priority, "high");
+  const tasks = review.work.history.filter((h) => h.memberId);
+  assert.deepEqual(tasks.map(({ memberId, status }) => [memberId, status]), [
+    [a, "failed"], [a, "failed"], [b, "completed"],
+  ]);
+  assert.equal(new Set(tasks.map((entry) => entry.runId)).size, 3);
+  const prompts = requests.slice(count).map(({ body }) => body.messages.at(-1).content);
+  assert.equal(prompts.length, 7);
+  assert.ok(prompts[0].includes(a) && prompts[0].includes(b));
+  for (const [index, action] of [[1, "assign"], [3, "retry"], [5, "reassign"]]) {
+    assert.ok(prompts[index].includes("ci-worker-" + action));
+  }
+  assert.ok(prompts[6].includes("ci-worker-output"));
+  takeReply()("[EVIDENCE] ci-reviewed\n[GOAL:MET]");
+  const done = await wait((g) => g.status === "awaiting_acceptance");
+  assert.deepEqual(done.acceptance.evidence, ["ci-reviewed"]);
+  assert.equal((await post("acceptance", {
+    goalId: id, decision: "accept", decisionId: done.acceptance.decisionId,
+  })).status, "completed");
+  assert.deepEqual(replies, []);
+  const view = await api(group, { token });
+  const rejectInternal = (item) => {
+    const raw = JSON.stringify(item);
+    assert.ok(!raw.includes("!goal-plan") && !raw.includes("ci-worker-reassign"),
+      "private dispatch data escaped the public projection");
+  };
+  rejectInternal(view);
+  rejectInternal(done);
+  rejectInternal(await api(group + "/goals", { token }));
+  const job = view.runs.find((run) => run.id === tasks[2].runId);
+  assert.equal(job.agentMemberId, b);
+  const result = view.messages.find((message) => message.id === job.outputMessageId);
+  assert.ok(result);
+  assert.doesNotMatch(result.content, /\[GOAL:MET\]/);
+  const parts = async (message, channel) => api(group + "/messages/" + message + "/parts/" + channel, { token });
+  for (const message of [job.rootMessageId, job.outputMessageId]) {
+    rejectInternal(await parts(message, "final"));
+    for (const channel of ["thinking", "artifact"]) {
+      assert.equal((await parts(message, channel)).text, "");
+    }
+  }
+  const staged = await api(group + "/goals", {
+    token, body: { groupId, objective: "ci-goal-confirm", requireApprovalEachRound: true },
+  });
+  const next = "/api/goals/" + staged.id;
+  const change = (action) => api(next + "/" + action, { token, body: {} });
+  const watch = (status) => waitForQueue(token, (goal) => goal.status === status, next);
+  const before = requests.length;
+  replies.push(issue("assign", a), rig.failure, issue("reassign", b));
+  await change("start");
+  await change("advance");
+  const pending = await watch("awaiting_approval");
+  assert.equal(requests.length, before + 3);
+  assert.equal(pending.work.history.at(-1).status, "planned");
+  await change("approve");
+  assert.equal(requests.length, before + 3);
+  replies.push("ci-checked-after-approval", "[EVIDENCE] ci-reviewed-after-approval\n[GOAL:MET]");
+  await change("advance");
+  const approved = await watch("awaiting_acceptance");
+  assert.deepEqual(approved.acceptance.evidence, ["ci-reviewed-after-approval"]);
+  assert.equal(requests.length, before + 5);
+  await change("abort");
+  assert.deepEqual(replies, []);
+  console.log("Goal assignments OK: plan, failure, retry, reassign, review, human decision");
 }

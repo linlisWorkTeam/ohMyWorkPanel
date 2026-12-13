@@ -100,3 +100,35 @@
 @media (max-width: 720px), (pointer: coarse) {
   .goal-workspace :is(button, .goal-option) { min-width: 44px; min-height: 44px; }
 }
+
+.goal-workspace .goal-plan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  padding: 12px;
+  background: var(--lp-bg-elev);
+  color: var(--lp-text-primary);
+}
+.goal-plan .goal-meta h3, .goal-plan .goal-meta strong {
+  color: var(--lp-text-primary);
+}
+.goal-plan .goal-meta h3 { margin-inline-end: auto; }
+.goal-plan .goal-content { white-space: pre-wrap; max-height: 12rem; overflow: auto; }
+.goal-plan summary {
+  cursor: pointer;
+  padding-block: 11px;
+  min-height: 44px;
+  font-weight: 600;
+}
+.goal-plan summary::marker { color: var(--lp-text-primary); }
+.goal-workspace :is(summary, button, textarea, input):focus-visible {
+  outline: 2px solid var(--lp-text-primary);
+  outline-offset: 2px;
+}
+.goal-plan li {
+  padding-block: 10px;
+  border-top: 1px solid var(--lp-border-l1);
+}
+.goal-plan li p { margin-top: 4px; }

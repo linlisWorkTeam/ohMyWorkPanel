@@ -149,6 +149,15 @@ await withWebServer(async ({ start, stop, login, api }) => {
   await api(members, { token, body: { ...userInput(target.id, "Forbidden"), invite: true }, status: 403 });
   await send(token, target.ownerMemberId, "Impersonation", 403);
   assert.ok(Array.isArray(await api(base + "/goals", { token })));
+  // Platform logs include run context from other groups.
+  const logs = "/api/logs";
+  assert.ok(Array.isArray(await api(logs, { token: admin.token })));
+  const count = await api(logs + "/count", { token: admin.token });
+  assert.equal(typeof count.count, "number");
+  await api(logs, { token, status: 403 });
+  await api(logs + "/count", { token, status: 403 });
+  await api(logs, { token, method: "DELETE", status: 403 });
+  await api(logs, { token: admin.token, method: "DELETE" });
   await api(base + "/goals", { token, status: 403, body: { groupId: target.id, objective: "denied" } });
   assert.deepEqual(await api(base + "/git-actions", { token }), { canManage: false, items: [] });
   for (const decision of ["approve", "reject"]) {

@@ -1363,7 +1363,7 @@ export function App() {
   const selectedMember = members.find((member) => member.id === selectedMemberId) ?? null;
   const goalLabel = !current ? null : projectGoals(current.group) ? "目标" : goals.items.length ? "历史目标" : null;
   const goalPage = current && goalLabel ? (
-    <GoalWorkspace key={current.group.id} group={current.group} canManage={managesQueue} feed={goals} />
+    <GoalWorkspace key={current.group.id} group={current.group} members={members} canManage={managesQueue} feed={goals} />
   ) : null;
   const goalStrip = <GoalStrip goals={goals.items} onOpen={() => setMainView("goals")} />;
   const groupNavItems: GroupNavItem[] = [
@@ -1602,7 +1602,7 @@ export function App() {
             members={members}
             ownerId={current?.group.ownerMemberId ?? null}
             isAdmin={isAdmin}
-            onError={(msg) => setError(msg)}
+            onError={setError}
           />
         ) : mainView === "scene" ? (
           <SceneSlot
@@ -2051,7 +2051,7 @@ export function App() {
             {isAdmin && <button type="button" onClick={() => setDetailInner("logs")}>日志<small>运行与排障</small></button>}
           </div>
         ) : detailInner === "experiences" ? <ExperiencePanel groupId={current.group.id} members={members} ownerId={current.group.ownerMemberId} onError={(msg) => setError(msg)} />
-        : <LogsPanel onError={(msg) => setError(msg)} />}
+        : <LogsPanel isAdmin={isAdmin} onError={setError} />}
       </div>
       )
       : rightPanelTab === "core.settings" ? (
