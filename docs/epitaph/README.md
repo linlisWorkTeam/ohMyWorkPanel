@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [受邀成员与服务器配置](./2026-12-13-invited-configuration.md)
+
 - 2026-12-13 · [Git 文件锁释放](./2026-12-13-git-lock-lifetime.md)
 
 - 2026-12-13 · [受邀注册与撤销](./2026-12-13-invited-registration.md)

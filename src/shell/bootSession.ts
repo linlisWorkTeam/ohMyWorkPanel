@@ -41,19 +41,14 @@ export type BootContext = {
 
 export async function bootSession(ctx: BootContext, options: BootOptions): Promise<void> {
   const { api } = ctx;
-  if (options.verify && api.verify) {
-    try {
-      const me = await api.verify();
-      if (!ctx.isDisposed()) {
-        ctx.onUser({
-          userId: me.sub,
-          username: me.username,
-          isAdmin: Boolean(me.isAdmin ?? me.is_admin),
-        });
-      }
-    } catch {
-      /* keep cached user */
-    }
+  let isAdmin = !options.verify;
+  if (options.verify) {
+    // Cached identity alone must never enable administrative controls.
+    if (!api.verify) throw new Error("无法验证用户身份。");
+    const me = await api.verify();
+    if (ctx.isDisposed()) return;
+    isAdmin = (me.isAdmin ?? me.is_admin) === true;
+    ctx.onUser({ userId: me.sub, username: me.username, isAdmin });
   }
 
   const boot = await api.bootstrap();
@@ -78,6 +73,10 @@ export async function bootSession(ctx: BootContext, options: BootOptions): Promi
     ctx.onEmpty();
   }
 
+  if (!isAdmin) {
+    if (!ctx.isDisposed()) ctx.onReady();
+    return;
+  }
   try {
     ctx.onSettings(await api.getSettings());
   } catch {

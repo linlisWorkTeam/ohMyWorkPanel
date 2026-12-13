@@ -14,6 +14,7 @@ export type RosterProps = {
   askMode?: boolean;
   onAdmin: (id: string | null) => void;
   canInvite?: boolean;
+  canManageMembers: boolean;
   onRemove: (member: Member) => void;
   onDetect: (member: Member) => void;
   onModel: (member: Member, model: string) => void;
@@ -29,7 +30,7 @@ export function Roster(props: RosterProps): JSX.Element {
   const { members } = props;
   return (
     <div className="wp-roster">
-      <p className="wp-roster-hint">右键或长按成员：检测 / 设管理 / 移除（行上不摊按钮）</p>
+      {props.canManageMembers && <p className="wp-roster-hint">右键或长按成员：检测 / 设管理 / 移除（行上不摊按钮）</p>}
       {members.map((member) => (
         <RosterRow key={member.id} {...props} member={member} />
       ))}
@@ -46,6 +47,7 @@ function RosterRow({
   askMode,
   onAdmin,
   canInvite,
+  canManageMembers,
   onRemove,
   onDetect,
   onModel,
@@ -86,7 +88,7 @@ function RosterRow({
   const stateKind = detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
   const rosterAction = memberRosterAction(member);
   const items: ActionItem[] = [];
-  if (member.kind === "agent") {
+  if (canManageMembers && member.kind === "agent") {
     items.push({
       id: "detect",
       label: detecting ? "检测中" : "检测",
@@ -94,7 +96,7 @@ function RosterRow({
       onSelect: () => onDetect(member),
     });
   }
-  if ((member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (canManageMembers && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
     items.push({
       id: "admin",
       label: isAdmin
@@ -103,7 +105,7 @@ function RosterRow({
       onSelect: () => onAdmin(isAdmin ? null : member.id),
     });
   }
-  if ((member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (canManageMembers && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
     items.push({
       id: "edit-api-key",
       label: "编辑 API Key…",
@@ -116,7 +118,7 @@ function RosterRow({
       },
     });
   }
-  if (member.kind === "chatbot" && !member.systemLocked) {
+  if (canManageMembers && member.kind === "chatbot" && !member.systemLocked) {
     items.push({
       id: "edit-api-url",
       label: "编辑 API 地址…",
@@ -129,7 +131,7 @@ function RosterRow({
       },
     });
   }
-  if (modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (canManageMembers && modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
     const children: ActionItem[] = modelOptions.map((model) => ({
       id: `model:${model}`,
       label: member.model === model ? `${model} ✓` : model,
@@ -150,17 +152,17 @@ function RosterRow({
       children,
     });
   }
-  if (member.kind === "agent" && member.adapter === "dsh") {
+  if (canManageMembers && member.kind === "agent" && member.adapter === "dsh") {
     items.push({ id: "dsh", label: "跳转 DSH Web", onSelect: () => onOpenDsh?.(member) });
   }
-  if (member.invitePending && canInvite) {
+  if (canManageMembers && member.invitePending && canInvite) {
     items.push({
       id: "revoke-invite",
       label: "撤销邀请",
       danger: true,
       onSelect: () => onRemove(member),
     });
-  } else if (!member.invitePending && !member.systemLocked && member.id !== group.ownerMemberId) {
+  } else if (canManageMembers && !member.invitePending && !member.systemLocked && member.id !== group.ownerMemberId) {
     items.push({
       id: "remove",
       label: rosterAction === "delete" ? "删除" : "移除",

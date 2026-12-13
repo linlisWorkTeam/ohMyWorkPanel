@@ -242,6 +242,7 @@ export function App() {
   const [showArchived, setShowArchived] = useState(false);
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => loadAuthUser());
+  const isAdmin = !requiresAuth || authUser?.isAdmin === true;
   const [showAddMember, setShowAddMember] = useState(false);
   const [newMember, setNewMember] = useState<NewMember>(emptyMember);
   const [joinableUsers, setJoinableUsers] = useState<{ id: string; username: string }[]>([]);
@@ -444,6 +445,10 @@ export function App() {
     setAuthToken(null);
     saveAuthUser(null);
     setAuthUser(null);
+    setShowAddMember(false);
+    setNewMember(emptyMember);
+    setMainView("chat");
+    setSettings(null);
     setInvitation(null);
     setVersionBlock(null);
     setComposer("");
@@ -886,7 +891,6 @@ export function App() {
   const chatbotTaken = chatbotSlotTaken(current?.group, members);
   const isChatGroup = current?.group.groupKind === "chat";
   const isGuideGroup = guide && isChatGroup && current?.group.isSystem;
-  const isAdmin = authUser?.isAdmin ?? !requiresAuth;
   const senderMemberId = current
     ? resolveSenderMemberId(members, current.group.ownerMemberId, authUser?.userId, isAdmin)
     : null;
@@ -938,6 +942,7 @@ export function App() {
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberModel = async (member: Member, model: string) => {
+    if (!isAdmin) return;
     try {
       const updated = await api.updateMemberModel(member.id, model || null);
       setCurrent((prev) => {
@@ -947,6 +952,7 @@ export function App() {
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberApiKey = async (member: Member, apiKey: string) => {
+    if (!isAdmin) return;
     try {
       const updated = await api.setMemberApiKey(member.id, apiKey || null);
       setCurrent((prev) => {
@@ -956,6 +962,7 @@ export function App() {
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberApiUrl = async (member: Member, apiUrl: string) => {
+    if (!isAdmin) return;
     try {
       const updated = await api.setMemberApiUrl(member.id, apiUrl || null);
       setCurrent((prev) => {
@@ -965,6 +972,7 @@ export function App() {
     } catch (reason) { setError(readError(reason)); }
   };
   const handleOcr = async () => {
+    if (!isAdmin) return;
     try {
       const selected = await open({
         multiple: false,
@@ -1242,7 +1250,7 @@ export function App() {
   );
 
   const addMember = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); if (!current) return;
+    event.preventDefault(); if (!isAdmin || !current) return;
     if (newMember.kind === "user" && !canSubmitUserMember(newMember.userAddMode, {
       loginUsername: newMember.loginUsername,
       loginPassword: newMember.loginPassword,
@@ -1320,6 +1328,7 @@ export function App() {
     </>
   );
   const removeMember = async (member: Member) => {
+    if (!isAdmin) return;
     if (!current) return;
     const action = memberRosterAction(member);
     if (action === "revoke") {
@@ -1338,6 +1347,7 @@ export function App() {
     try { await api.removeMember(current.group.id, member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
   };
   const setAdmin = async (memberId: string | null) => {
+    if (!isAdmin) return;
     if (!current) return;
     try {
       const state = await api.setAdmin(current.group.id, memberId);
@@ -1345,6 +1355,7 @@ export function App() {
     } catch (reason) { setError(readError(reason)); }
   };
   const detect = async (member: Member) => {
+    if (!isAdmin) return;
     if (detecting) return;
     setDetecting(member.id);
     try { await api.detectAgent(member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
@@ -1384,7 +1395,7 @@ export function App() {
     try { await api.setRunReview(run.id, decision); await refresh(current.group.id); } catch (reason) { setError(readError(reason)); }
   };
   const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); if (!settings) return;
+    event.preventDefault(); if (!isAdmin || !settings) return;
     try { setSettings(await api.updateSettings(settings)); } catch (reason) { setError(readError(reason)); }
   };
 
@@ -1454,6 +1465,7 @@ export function App() {
     const workbench = (
       <PreviewWorkbench
         invitationControl={invitationControl}
+        accountName={requiresAuth ? authUser?.username : desktopUsername || undefined}
         groups={groups}
         archived={archivedGroups}
         current={current && { ...current, messages: allMessages }}
@@ -1651,6 +1663,7 @@ export function App() {
           />
         ) : mainView === "settings" ? (
           <SettingsPage
+            isAdmin={isAdmin}
             sendKeyMode={sendKeyMode}
             onSendKeyModeChange={(mode) => { setSendKeyMode(mode); saveSendKeyMode(mode); }}
             onError={(msg) => setError(msg)}
@@ -1690,9 +1703,9 @@ export function App() {
             onError={setError}
             onGotoChat={() => setMainView("chat")}
           />
-        ) : mainView === "dsh" ? (
+        ) : isAdmin && mainView === "dsh" ? (
             <DSHView onClose={() => setMainView("chat")} />
-        ) : mainView === "agent-config" ? (
+        ) : isAdmin && mainView === "agent-config" ? (
           <AgentConfigView
             onError={(msg) => setError(msg)}
             onStatusChange={setAgentCfgImported}
@@ -1789,7 +1802,7 @@ export function App() {
             tools={<>
               <button type="button" className="tool-btn" title="提及成员（输入 @ 亦可）" onClick={insertAt}>@</button>
               <CollaborationHelp />
-              <button type="button" className="tool-btn" disabled={ocrRunning || ocrPasting} title={ocrPasting ? "正在识别粘贴的图片…" : "从图片识别文字"} onClick={() => void handleOcr()}>{ocrPasting ? "…" : "🖼"}</button>
+              {isAdmin && <button type="button" className="tool-btn" disabled={ocrRunning || ocrPasting} title={ocrPasting ? "正在识别粘贴的图片…" : "从图片识别文字"} onClick={() => void handleOcr()}>{ocrPasting ? "…" : "🖼"}</button>}
               {liveReady && (
                 <button
                   type="button"
@@ -1877,6 +1890,7 @@ export function App() {
           </div>
         )}
         <Roster
+          canManageMembers={isAdmin}
           canInvite={canInvite}
           canChangeRun={canChangeRun}
           members={members}
@@ -1901,7 +1915,7 @@ export function App() {
           onOpenDsh={() => setMainView("dsh")}
         />
         {invitationControl}
-        {showAddMember ? <form className="add-member-form" onSubmit={addMember}>
+        {isAdmin && showAddMember ? <form className="add-member-form" onSubmit={addMember}>
           <p className="member-form-legend">成员类型</p>
           <select
             value={addMemberKind}
@@ -2080,6 +2094,7 @@ export function App() {
         />
       ) : selectedMember && !isGuideGroup ? (
         <MemberDetail
+          isAdmin={isAdmin}
           canInvite={canInvite}
           member={selectedMember}
           group={current!.group}
@@ -2222,7 +2237,7 @@ export function App() {
           <GroupSettingsView
             group={current.group}
             members={members}
-            canManage={isAdmin || Boolean(senderMemberId && current.group.ownerMemberId === senderMemberId)}
+            isAdmin={isAdmin}
             onGroupPatch={(g) => {
               setCurrent((prev) => prev?.group.id === g.id ? { ...prev, group: { ...prev.group, ...g } } : prev);
               setGroups((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...g } : x)));

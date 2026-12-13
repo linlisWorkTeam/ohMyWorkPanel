@@ -65,6 +65,23 @@ describe("bootSession", () => {
     ]);
   });
 
+  it("does not load server administration settings for invited users", async () => {
+    const { ctx, calls } = context();
+    ctx.api.verify = async () => ({ sub: "invited", username: "invited", is_admin: false });
+    await bootSession(ctx, { verify: true, presence: true, models: true });
+    expect(calls).toEqual(["user", "groups", "online", "first", "refresh", "firstLoaded", "ready"]);
+    expect(ctx.api.getSettings).not.toHaveBeenCalled();
+    expect(ctx.api.getAgentModels).not.toHaveBeenCalled();
+    expect(ctx.api.getPresetRoles).not.toHaveBeenCalled();
+  });
+
+  it("does not rely on a cached administrator identity after failed verification", async () => {
+    const { ctx, calls } = context();
+    ctx.api.verify = async () => { throw new Error("offline"); };
+    await expect(bootSession(ctx, { verify: true, presence: true, models: true })).rejects.toThrow("offline");
+    expect(calls).toEqual([]);
+  });
+
   it("skips verify/presence/models for desktop options", async () => {
     const { ctx, calls } = context();
     await bootSession(ctx, { verify: false, presence: false, models: false });

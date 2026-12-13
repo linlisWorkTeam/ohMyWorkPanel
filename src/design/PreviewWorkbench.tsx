@@ -57,6 +57,7 @@ export type PreviewWorkbenchProps = {
   pendingGoalChange: boolean;
   senderMemberId: string | null;
   isAdmin: boolean;
+  accountName?: string;
   onSelectGroup: (group: Group) => void;
   onCreateGroup: () => void;
   onView: (view: string) => void;
@@ -145,7 +146,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     onRefresh,
   } = props;
 
-  const view = !isAdmin && props.view === "observability" ? "chat" : props.view;
+  const view = !isAdmin && ["observability", "agent-config"].includes(props.view) ? "chat" : props.view;
+  const accountName = props.accountName || (isAdmin ? "管理员" : "群成员");
   const guide = useContext(DesktopGuide);
   const [light, setLight] = useState(false);
   const [phone, setPhone] = useState(false);
@@ -283,11 +285,11 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <nav className="rail">
           <div className="logo">w<span>•</span></div>
           <button type="button" className={`railItem${view === "chat" ? " selected" : ""}`} title="工作台" onClick={() => onView("chat")}>▦</button>
-          <button type="button" className={`railItem${view === "agent-config" ? " selected" : ""}`} title="Agent 环境" onClick={() => onView("agent-config")}>♧</button>
+          {isAdmin && <button type="button" className={`railItem${view === "agent-config" ? " selected" : ""}`} title="Agent 环境" onClick={() => onView("agent-config")}>♧</button>}
           {isAdmin && <button type="button" className={`railItem${view === "observability" ? " selected" : ""}`} title="可观测" onClick={() => onView("observability")}>▥</button>}
           <div className="railBottom">
             <button type="button" className={`railItem${view === "settings" ? " selected" : ""}`} title="设置" onClick={onOpenSettings}>⚙</button>
-            <div className="avatar you">L</div>
+            <div className="avatar you">{accountName.slice(0, 1)}</div>
           </div>
         </nav>
 
@@ -314,13 +316,13 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             })}
           </div>
           <div className="sideHeading sub">工作台</div>
-          <button type="button" className="sideLink" onClick={() => onView("agent-config")}>♧ Agent 环境 <em>{agents.length}</em></button>
+          {isAdmin && <button type="button" className="sideLink" onClick={() => onView("agent-config")}>♧ Agent 环境 <em>{agents.length}</em></button>}
           {isAdmin && <button type="button" className="sideLink" onClick={() => onView("observability")}>▥ 平台日志</button>}
           <div className="sidebarFooter">
             <div className="server"><span className="dot" /> 本地服务运行中 <small>v2.1.2</small></div>
             <div className="profile">
-              <div className="avatar you">L</div>
-              <div>Ling Li<small>平台管理员</small></div>
+              <div className="avatar you">{accountName.slice(0, 1)}</div>
+              <div>{accountName}<small>{isAdmin ? "平台管理员" : "群成员"}</small></div>
               <button type="button" onClick={onOpenSettings}>⋯</button>
             </div>
           </div>
@@ -332,7 +334,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             <div className="projectIcon">◈</div>
             <div>
               <h1>{group?.name ?? "未选择群"} <span>{isChatGroup ? "聊天群" : "项目群"}</span></h1>
-              <p>{isGuideGroup ? "引导群 · 未绑定工作目录" : `⌁ ${group?.workspacePath ?? "/workspace"}`}</p>
+              <p>{isGuideGroup ? "引导群 · 未绑定工作目录" : !isAdmin ? "使用群内已配置的 Agent" : `⌁ ${group?.workspacePath ?? "/workspace"}`}</p>
             </div>
             <div className="headRight">
               <span className="connected"><span className="dot" /> {connected ? "已连接" : "连接中"}</span>
@@ -500,7 +502,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       <button type="button" title="提及成员" onClick={() => setMentionOpen(true)}>＠</button>
                       <button type="button" title="命令菜单" onClick={() => setCommandsOpen(true)}>/</button>
                       <CollaborationHelp />
-                      <button type="button" title="OCR" onClick={() => showToast("OCR 入口示意：提取图片文字后填入草稿")}>▧</button>
+                      {isAdmin && <button type="button" title="OCR" onClick={() => showToast("OCR 入口示意：提取图片文字后填入草稿")}>▧</button>}
                       <span style={{ height: 12, width: 1, background: "var(--border)" }} />
                       <small>默认响应：{agents.find((a) => a.id === group?.adminMemberId)?.displayName ?? "未设置"}</small>
                       <button type="button" className="send" disabled={!group || sending} onClick={() => void send()}>发送 ↑</button>
@@ -514,6 +516,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
               </>
             ) : (() => {
               const pageProps = {
+                isAdmin,
                 group,
                 members,
                 runs,
@@ -683,7 +686,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div className="buttonRow">
             {!isChatGroup && <button type="button" className="secondary" onClick={() => { onView("versions"); setCommandsOpen(false); }}>/ 交付</button>}
             {props.goalLabel && <button type="button" className="secondary" onClick={() => { onView("goals"); setCommandsOpen(false); }}>/ {props.goalLabel}</button>}
-            <button type="button" className="secondary" onClick={() => { onView("agent-config"); setCommandsOpen(false); }}>/ Agent 环境</button>
+            {isAdmin && <button type="button" className="secondary" onClick={() => { onView("agent-config"); setCommandsOpen(false); }}>/ Agent 环境</button>}
           </div>
         </PreviewDialog>
       )}
@@ -720,7 +723,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>
           </div>
           <p>角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
-          <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>
+          {isAdmin && <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>}
           <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${memberView.model || "项目默认模型"}`} readOnly /></label>
           <CliSessionHint member={memberView} />
           <button type="button" className="primary" onClick={() => setMemberView(null)}>关闭</button>

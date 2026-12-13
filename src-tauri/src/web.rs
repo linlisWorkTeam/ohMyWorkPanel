@@ -206,6 +206,16 @@ fn map_acl_err(e: String) -> (StatusCode, String) {
     }
 }
 
+// Check the current database role on every request, including sessions issued before a demotion.
+fn admin_connection(
+    state: &AppState,
+    claims: &Claims,
+) -> Result<rusqlite::Connection, (StatusCode, String)> {
+    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
+    Ok(conn)
+}
+
 /// 插件内核未装载：显式 503，而不是悄悄回退到另一套实现。
 fn kernel_unavailable(e: String) -> (StatusCode, String) {
     (StatusCode::SERVICE_UNAVAILABLE, e)
@@ -1247,10 +1257,11 @@ struct MemberModelBody {
 
 async fn put_member_model_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(member_id): Path<String>,
     Json(body): Json<MemberModelBody>,
 ) -> Result<Json<Member>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let conn = admin_connection(&state, &claims)?;
     crate::db::assert_member_mutable(&conn, &member_id).map_err(map_acl_err)?;
     crate::db::set_member_model(&conn, &member_id, body.model.as_deref())
         .map_err(|e| (StatusCode::NOT_FOUND, e))?;
@@ -1275,7 +1286,7 @@ async fn put_member_workspace_web(
     Path(member_id): Path<String>,
     Json(body): Json<MemberWorkspaceBody>,
 ) -> Result<Json<Member>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let conn = admin_connection(&state, &claims)?;
     crate::db::assert_member_mutable(&conn, &member_id).map_err(map_acl_err)?;
     let member = conn
         .query_row(
@@ -1287,7 +1298,6 @@ async fn put_member_workspace_web(
     if member.kind != "agent" {
         return Err((StatusCode::BAD_REQUEST, "仅 Agent 可设置工作区".into()));
     }
-    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
     let group = db_get_group(&conn, &member.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     let root = std::path::Path::new(&group.workspace_path);
     let resolved = if body.workspace_path.trim().is_empty() {
@@ -1668,8 +1678,10 @@ async fn get_settings_web(
 
 async fn update_settings_web(
     State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Json(settings): Json<RuntimeSettings>,
 ) -> Result<Json<RuntimeSettings>, (StatusCode, String)> {
+    let conn = admin_connection(&state, &claims)?;
     if settings.max_concurrent_runs < 1
         || settings.run_timeout_seconds < 30
         || settings.context_message_limit < 5
@@ -1686,7 +1698,6 @@ async fn update_settings_web(
             "heartbeat settings out of range".into(),
         ));
     }
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     for (key, value) in [
         ("max_concurrent_runs", settings.max_concurrent_runs),
         ("run_timeout_seconds", settings.run_timeout_seconds),
@@ -1825,8 +1836,11 @@ async fn list_active_runs_web(
 // === OCR ===
 
 async fn ocr_image_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Json(input): Json<serde_json::Value>,
 ) -> Result<Json<String>, (StatusCode, String)> {
+    admin_connection(&state, &claims)?;
     let path = input
         .get("imagePath")
         .or_else(|| input.get("image_path"))
@@ -2189,8 +2203,11 @@ pub fn start_scheduler_background(state: SchedulerState) {
 }
 
 async fn list_server_dir_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<DirListing>, (StatusCode, String)> {
+    admin_connection(&state, &claims)?;
     let path = q.get("path").map(|s| s.as_str()).unwrap_or("/");
     fs_browse::list_server_dir(path)
         .map(Json)
@@ -2205,8 +2222,11 @@ struct MkdirBody {
 }
 
 async fn create_server_dir_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Json(body): Json<MkdirBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    admin_connection(&state, &claims)?;
     let path = fs_browse::create_server_dir(&body.parent, &body.name)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({
@@ -3693,6 +3713,8 @@ async fn decide_goal_change_web(
 
 #[cfg(test)]
 mod acl_tests {
+    mod server_permissions;
+
     use super::*;
     use crate::auth::Claims;
     use tempfile::NamedTempFile;
