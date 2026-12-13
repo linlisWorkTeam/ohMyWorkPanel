@@ -280,7 +280,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => (!requiresAuth || getAuthToken()) ? loadAuthUser() : null);
   const isAdmin = authUser ? authUser.isAdmin === true : !requiresAuth;
-  const profiles = useGroupProfiles(webAccounts, current?.group.id, authUser?.userId);
+  const profiles = useGroupProfiles(webAccounts, session === "ready" ? current?.group.id : undefined, authUser?.userId,
+    !requiresAuth || authUser ? api : undefined);
   const [showAddMember, setShowAddMember] = useState(false);
   const [newMember, setNewMember] = useState<NewMember>(emptyMember);
   const [joinableUsers, setJoinableUsers] = useState<{ id: string; username: string }[]>([]);
@@ -2214,6 +2215,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onClose={() => setSelectedMemberId(null)}
           onDetect={(member) => void detect(member)}
           adminBusy={adminBusy}
+          onRefresh={() => refresh(current?.group.id)}
           onAdmin={(memberId) => void setAdmin(memberId)}
           onRemove={removeMember}
           onModel={(member, model) => void changeMemberModel(member, model)}

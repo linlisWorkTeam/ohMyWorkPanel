@@ -81,6 +81,8 @@ impl Fixture {
 #[test]
 fn target_and_return_are_fresh_nonresumable_and_only_receive_their_own_material() {
     let mut f = Fixture::new();
+    db::set_setting_str(&f.c, "worker.prompt.a", "source-only-prompt").unwrap();
+    db::set_setting_str(&f.c, "worker.prompt.b", "target-only-prompt").unwrap();
     let (request, id) = f.request();
     assert!(try_claim_next(&mut f.c, "h", &mut false, Some(false))
         .unwrap()
@@ -97,6 +99,8 @@ fn target_and_return_are_fresh_nonresumable_and_only_receive_their_own_material(
         "unrelated-source",
         "please ask Target",
         "private-role",
+        "source-only-prompt",
+        "target-only-prompt",
         "ambient-target",
         "private-memory",
         "private-path",
@@ -122,6 +126,7 @@ fn target_and_return_are_fresh_nonresumable_and_only_receive_their_own_material(
         !back.prompt.contains("target-only-evidence") && !back.prompt.contains("unrelated-source")
     );
     assert!(back.recent_chat.is_empty() && back.continued);
+    assert!(!back.prompt.contains("-only-prompt"));
 }
 
 #[test]

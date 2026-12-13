@@ -27,6 +27,7 @@ pub mod desktop;
 pub mod goals;
 pub mod group_profiles;
 pub mod lifecycle;
+pub mod worker_profiles;
 pub use goals::*;
 pub mod workflow;
 pub use workflow::*;

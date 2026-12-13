@@ -9,6 +9,7 @@ use crate::groups::conversation::session;
 use crate::groups::{collaboration as exchange, conversation, knowledge};
 mod collaboration;
 mod context_reads;
+mod worker_prompt;
 use crate::logger;
 use crate::memory;
 use crate::message_content::{apply_channel_delta, parts_to_plain_text};
@@ -990,7 +991,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         None
     };
 
-    let collaboration_instructions = match review_block.as_deref() {
+    let mut collaboration_instructions = match review_block.as_deref() {
         Some(review)
             if agent.kind == "chatbot"
                 || agent
@@ -1066,6 +1067,16 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         && agent.kind != "chatbot"
         && !chatbot::is_chatbot_adapter(adapter_name)
         && !adapters::connecter_remote::is_connecter_remote(adapter_name);
+    // Use the same instruction boundary for fresh and resumed CLI turns
+    // and the ChatBot system role. Private protocols bypass it entirely.
+    if !omit_ambient
+        && original.is_none()
+        && review_block.is_none()
+        && !git.as_ref().is_some_and(|(_, private)| *private)
+        && !adapters::connecter_remote::is_connecter_remote(adapter_name)
+    {
+        worker_prompt::prepend(&conn, &run, &mut collaboration_instructions)?;
+    }
     let workspace_label = if unbound {
         "未绑定项目目录，仅进行对话，不要读取或修改本地文件。"
     } else if local_cli && matches!(&state.event_sender, EventSender::Web(_)) {
@@ -1314,13 +1325,11 @@ async fn run_agent(
         let api_key = get_agent_api_key(&conn, &context.agent.id)?
             .filter(|k| !k.trim().is_empty())
             .ok_or_else(|| "聊天机器人未配置 API Key。".to_string())?;
-        let root = if context.root_task.trim().is_empty() {
+        let root = if context.root_task.trim().is_empty() && !worker_prompt::private(context) {
             extract_root_from_prompt(&context.prompt)
         } else {
             context.root_task.clone()
         };
-        let ann = context.group.announcement.trim();
-        let role = truncate_chars(context.agent.role_description.trim(), 4000);
         let workflow_step = isolated || conversation::workflow_context(&conn, &context.run)?;
         let live_block = crate::live_prompt::live_prompt_suffix(
             !workflow_step && state.is_live_active(&context.group.id),
@@ -1328,34 +1337,7 @@ async fn run_agent(
             &context.agent.id,
             context.group.admin_member_id.as_deref(),
         );
-        // 人设（role_description）必须进 system：否则 chatbot 只剩空壳昵称，无法做剧本/NPC。
-        let system = if isolated && !ann.is_empty() && context.run.parent_run_id.is_some() {
-            format!("{ann}\n{}", context.collaboration_instructions)
-        } else if isolated {
-            context.collaboration_instructions.clone()
-        } else if workflow_step {
-            format!(
-                "你是「{}」。职责：{}。不要调用工具、不要改代码或文件。\n{}\n{}",
-                context.agent.display_name, role, ann, context.collaboration_instructions
-            )
-        } else {
-            format!(
-            "你是群聊机器人「{}」。不要调用工具、不要改代码/文件。结合下方群聊上下文（最近原文 + 必要时的历史摘要）理解指代与话题；不要编造摘要里没有的事实。{}{}{}{}",
-            context.agent.display_name,
-            if role.is_empty() {
-                "\n只做轻量对话，回答简洁。".to_string()
-            } else {
-                format!("\n职责/人设：{role}")
-            },
-            if ann.is_empty() {
-                String::new()
-            } else {
-                format!("\n群公告：{ann}")
-            },
-            live_block,
-            context.collaboration_instructions
-        )
-        };
+        let system = worker_prompt::chatbot_system(context, isolated, workflow_step, &live_block);
         let model = context.agent.model.as_deref();
         let api_url = crate::db::get_agent_api_url(&conn, &context.agent.id)?;
         let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
@@ -1421,6 +1403,10 @@ async fn run_agent(
             }
             if goal || goal_round::intervention::granted(&conn, &context.run.id).unwrap_or(true) {
                 return goal_round::public_error(&e).into();
+            }
+            // A provider error may quote its request, including system messages.
+            if worker_prompt::private(context) {
+                return "聊天机器人请求失败，请检查成员配置和服务状态。".into();
             }
             // 诊断事件：失败时把 provider/model/apiUrl 落进 run_events，便于桌面端日志排障
             let _ = insert_run_event(
@@ -1659,7 +1645,15 @@ async fn run_agent(
     }
     .await;
     hb_stop.store(true, Ordering::Relaxed);
-    let captured = result?;
+    // Stderr can contain the original CLI invocation. Keep retry detection
+    // above intact, but don't publish a private prompt through a failed run.
+    let captured = result.map_err(|error| {
+        if worker_prompt::private(context) {
+            "成员执行失败，请检查 CLI 配置和运行环境。".to_string()
+        } else {
+            error
+        }
+    })?;
     if !token.load(Ordering::SeqCst) {
         let c = open_db(&state.db_path)?;
         // A lookup isn't an answer. It must not become the durable
@@ -1740,7 +1734,11 @@ fn short_resume_prompt(context: &ExecutionContext) -> String {
         800,
     );
     // Resume sessions keep the Live constraint if the prepared prompt had it.
-    let live_block = if context.prompt.contains("【PanelLive") {
+    let prepared = context
+        .prompt
+        .split_once(worker_prompt::HEADER)
+        .map_or(context.prompt.as_str(), |(before, _)| before);
+    let live_block = if prepared.contains("【PanelLive") {
         format!("\n\n{}", crate::live_prompt::PANELLIVE_LLM_PROMPT_FALLBACK)
     } else {
         String::new()

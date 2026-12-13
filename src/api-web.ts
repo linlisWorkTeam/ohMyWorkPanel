@@ -1,5 +1,6 @@
 import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
+import { workerProfiles } from "./members/workerProfile";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
@@ -142,6 +143,15 @@ export const api = {
   },
 
   // Groups
+  ...workerProfiles({
+    list: groupId => apiFetch(`/api/groups/${encodeURIComponent(groupId)}/worker-profiles`, profileOptions),
+    get: (groupId, memberId) =>
+      apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/profile`, profileOptions),
+    update: (groupId, memberId, input) =>
+      apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/profile`, {
+        ...profileOptions, method: "PUT", body: JSON.stringify(input),
+      }),
+  }),
   listGroupProfiles: () => apiFetch<GroupProfile[]>("/api/group-profiles", profileOptions),
   updateGroupProfile: async (groupId: string, input: GroupIdentity) =>
     apiFetch<GroupProfile>(`/api/groups/${encodeURIComponent(groupId)}/profile`, {

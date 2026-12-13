@@ -44,6 +44,7 @@ mod lifecycle;
 mod personal_runs;
 mod profile;
 mod project_management;
+mod worker_profiles;
 use project_management::*;
 mod session;
 pub use session::ClaimsExtractor;
@@ -2892,6 +2893,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/groups/{id}/account-profiles", get(profile::group))
         // Groups
         .route("/api/group-profiles", get(group_profiles::list))
+        .route(
+            "/api/groups/{id}/worker-profiles",
+            get(worker_profiles::list),
+        )
+        .route(
+            "/api/groups/{id}/members/{member_id}/profile",
+            get(worker_profiles::get).put(worker_profiles::update),
+        )
         .route("/api/groups/{id}/profile", put(group_profiles::update))
         .route("/api/groups", get(list_groups))
         .route("/api/groups", post(create_group_web))

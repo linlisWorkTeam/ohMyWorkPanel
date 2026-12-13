@@ -25,6 +25,8 @@ import { canRemoveWorker } from "../members/retirement";
 import { availableMember } from "../members/memberForm";
 import { WorkerRemoval, type RemoveMember } from "../members/WorkerRemoval";
 import { ProjectAdminAction } from "../members/projectAdmin";
+import { roleSummary } from "../members/workerProfile";
+import { WorkerProfileEditor } from "../members/WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
 import { RunResult } from "../chat/RunResult";
 import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
@@ -100,8 +102,8 @@ function dayLabel(ts: number): string {
 
 function roleLabel(member: Member | undefined): string {
   if (!member) return "";
-  if (member.roleDescription === "owner") return "群主";
-  return member.roleDescription || member.adapter || "";
+  if (member.kind === "user" && member.roleDescription === "owner") return "群主";
+  return roleSummary(member.roleDescription) || member.adapter || "";
 }
 
 function renderContent(content: string, members: Member[]) {
@@ -377,7 +379,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
               <button type="button" className="icon" title="群公告" aria-label="群公告" disabled={!group} onClick={() => setNoticeOpen(true)}>⚑</button>
               <button type="button" className="membersBtn" onClick={toggleRight}>
                 {agents.slice(0, 3).map((a, index) => (
-                  <span key={a.id} className={`tinyAv ${AVATAR_TONES[index % 4]}`}>{a.displayName.slice(0, 1)}</span>
+                  <span key={a.id} className={`tinyAv ${AVATAR_TONES[index % 4]}`}><ProfileAvatar member={a} /></span>
                 ))}
                 <span>{activeMembers.length} 位成员</span>
               </button>
@@ -620,7 +622,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   const active = activeRuns.find((run) => run.agentMemberId === agent.id);
                   return (
                     <button type="button" key={agent.id} className="memberRow" onClick={() => { setMemberView(agent); onMember(agent); }}>
-                      <div className={`avatar ${AVATAR_TONES[(index % 3) + 1]}`}>{agent.displayName.slice(0, 1)}</div>
+                      <div className={`avatar ${AVATAR_TONES[(index % 3) + 1]}`}><ProfileAvatar member={agent} /></div>
                       <div className="memberInfo">
                         {agent.displayName}
                         {agent.id === group?.adminMemberId && <span className="tag">管理员</span>}
@@ -776,16 +778,18 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <PreviewDialog onClose={() => setMemberView(null)}>
           <div className="modalTop"><h2>{memberView.displayName} · 成员详情</h2><button type="button" onClick={() => setMemberView(null)}>×</button></div>
           <div className="buttonRow">
+            <span className="avatar"><ProfileAvatar member={memberView} /></span>
             {memberView.runtimeStatus === "retiring"
               ? <span role="status" className="tag amber">待移除 · 当前任务继续执行</span>
               : !memberView.isActive ? <span className="tag">已停用</span>
               : <span className="tag green">● {memberView.kind === "agent" ? (memberView.runtimeStatus === "ready" ? "就绪" : "待检测") : "成员"}</span>}
             <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>
           </div>
-          <p>角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
+          <p className="worker-role">角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
           {isAdmin && <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>}
           <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${memberView.model || "项目默认模型"}`} readOnly /></label>
           <CliSessionHint member={memberView} />
+          {group && <WorkerProfileEditor group={group} member={memberView} isAdmin={isAdmin} runs={runs} onRefresh={onRefresh} />}
           {isAdmin && group && props.onAdmin && (
             <ProjectAdminAction key={memberView.id} member={memberView} group={group} onAdmin={props.onAdmin} busy={props.adminBusy} />
           )}

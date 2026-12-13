@@ -3,6 +3,7 @@ import type { ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
+import { desktopWorkerProfiles } from "./members/workerProfile";
 import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
 import type {
   AddMemberResult, AgentGitDecision, AgentGitView, GroupRules, GroupRulesInput, GroupState, Member, MessageChannelPart, MessagePage, QueueAction, PresetRole, RuntimeSettings,
@@ -28,6 +29,7 @@ export function onUnauthorized(_listener: () => void): () => void {
 }
 
 export const api = {
+  ...desktopWorkerProfiles(invoke),
   listGroupProfiles: () => invoke<GroupProfile[]>("list_group_profiles_cmd"),
   updateGroupProfile: async (groupId: string, input: GroupIdentity) =>
     invoke<GroupProfile>("update_group_profile_cmd", { groupId, ...checkedGroupInput(input) }),
