@@ -1,4 +1,21 @@
-import type { Feature, FeatureTask, RoadmapItem, RoadmapOrchestration } from "../types";
+import type { Feature, FeatureTask, Group, RoadmapItem, RoadmapOrchestration, RoadmapState } from "../types";
+
+export function canManageRoadmap(group: Group, isAdmin: boolean, isCreator: boolean) {
+  return (group.groupKind ?? "project") === "project" && !group.archived && !group.isSystem && (isAdmin || isCreator);
+}
+
+/** Boards may share one workspace. Only display records belonging to this group. */
+export function projectRoadmap(groupId: string, state: RoadmapState): RoadmapState {
+  if (state.groupId !== groupId) throw new Error("项目群已切换，请刷新路线图。");
+  const features = state.features.filter(feature => feature.groupId === groupId);
+  const featureIds = new Set(features.map(feature => feature.id));
+  return {
+    groupId,
+    items: state.items.filter(item => item.groupId === groupId),
+    features,
+    tasks: state.tasks.filter(task => featureIds.has(task.featureId)),
+  };
+}
 
 export const ORCH_STATUS_LABEL: Record<string, string> = {
   running: "执行中",

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { boundWorkForItem, pickDefaultAssigneeId, seedChecklistTitles } from "./roadmapUi";
+import { projectRoadmap, boundWorkForItem, pickDefaultAssigneeId, seedChecklistTitles } from "./roadmapUi";
 import { Badge, PageShell, type BadgeTone } from "../components/ui";
 import type {
   Member, Feature, FeatureTask, RoadmapItem, RoadmapState,
@@ -36,13 +36,14 @@ function timeAgo(ts: number) {
 // ── main panel ──
 
 interface PmPanelProps {
+  canManage: boolean;
   groupId: string;
   members: Member[];
   adminMemberId?: string | null;
   onError: (msg: string) => void;
 }
 
-export function PmPanel({ groupId, members, adminMemberId, onError }: PmPanelProps) {
+export function PmPanel({ canManage, groupId, members, adminMemberId, onError }: PmPanelProps) {
   const [tab, setTab] = useState<"roadmap" | "features">("roadmap");
   const [state, setState] = useState<RoadmapState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,7 +54,7 @@ export function PmPanel({ groupId, members, adminMemberId, onError }: PmPanelPro
     else setRefreshing(true);
     try {
       const s = await api.getRoadmapState(groupId);
-      setState(s);
+      setState(projectRoadmap(groupId, s));
     } catch (e: unknown) {
       onError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -65,9 +66,10 @@ export function PmPanel({ groupId, members, adminMemberId, onError }: PmPanelPro
   useEffect(() => { void load(); }, [load]);
 
   const refreshSoft = () => void load(true);
+  const active = members.filter(member => member.groupId === groupId && member.isActive && !member.invitePending);
 
   if (loading) return <div className="pm-loading">加载中…</div>;
-  if (!state) return <div className="pm-loading">无法加载项目管理数据</div>;
+  if (state?.groupId !== groupId) return <div className="pm-loading">无法加载项目管理数据</div>;
 
   return (
     <PageShell className="pm-panel" density="compact">
@@ -77,10 +79,11 @@ export function PmPanel({ groupId, members, adminMemberId, onError }: PmPanelPro
         {refreshing && <span className="pm-refreshing" title="刷新中">同步中…</span>}
       </nav>
       <div className="pm-body">
+        {!canManage && <p className="pm-muted">只读 · 仅群创建者和平台管理员可管理未归档项目。</p>}
         {tab === "roadmap" ? (
-          <RoadmapView groupId={groupId} items={state.items} features={state.features} tasks={state.tasks} members={members} adminMemberId={adminMemberId} onUpdate={refreshSoft} onError={onError} />
+          <RoadmapView canManage={canManage} groupId={groupId} items={state.items} features={state.features} tasks={state.tasks} members={active} adminMemberId={adminMemberId} onUpdate={refreshSoft} onError={onError} />
         ) : (
-          <FeatureKanban groupId={groupId} features={state.features} tasks={state.tasks} members={members} roadmapItems={state.items} onUpdate={refreshSoft} onError={onError} />
+          <FeatureKanban canManage={canManage} groupId={groupId} features={state.features} tasks={state.tasks} members={active} roadmapItems={state.items} onUpdate={refreshSoft} onError={onError} />
         )}
       </div>
     </PageShell>
@@ -89,7 +92,8 @@ export function PmPanel({ groupId, members, adminMemberId, onError }: PmPanelPro
 
 // ── Roadmap View ──
 
-function RoadmapView({ groupId, items, features, tasks, members, adminMemberId, onUpdate, onError }: {
+export function RoadmapView({ canManage, groupId, items, features, tasks, members, adminMemberId, onUpdate, onError }: {
+  canManage: boolean;
   groupId: string; items: RoadmapItem[]; features: Feature[]; tasks: FeatureTask[]; members: Member[];
   adminMemberId?: string | null;
   onUpdate: () => void; onError: (m: string) => void;
@@ -102,17 +106,21 @@ function RoadmapView({ groupId, items, features, tasks, members, adminMemberId, 
   const grouped = statusOrder.map((s) => ({ status: s, items: items.filter((i) => i.status === s) }));
 
   const handleCreate = async (input: CreateRoadmapItemInput) => {
+    if (!canManage) return;
     try { await api.createRoadmapItem(input); setShowForm(false); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const handleUpdate = async (id: string, input: UpdateRoadmapItemInput) => {
+    if (!canManage) return;
     try { await api.updateRoadmapItem(id, input); setEditing(null); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const handleDelete = async (id: string) => {
+    if (!canManage) return;
     if (!confirm("确定删除此路线图项？")) return;
     try { await api.deleteRoadmapItem(id); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
 
   const seedChecklist = async (item: RoadmapItem) => {
+    if (!canManage) return;
     const work = boundWorkForItem(item.id, features, tasks);
     if (work.totalTasks > 0) {
       onError("该项已有 checklist，无需生成。");
@@ -150,12 +158,12 @@ function RoadmapView({ groupId, items, features, tasks, members, adminMemberId, 
     }
   };
 
-  if (items.length === 0 && !showForm) {
+  if (items.length === 0 && (!canManage || !showForm)) {
     return (
       <div className="pm-empty">
         <p>还没有路线图项</p>
-        <p className="pm-empty-hint">创建后到「功能看板」把功能绑定到该项并添加 checklist，即可在上方 Roadmap 条一键启动 Agent。</p>
-        <button className="pm-btn primary" onClick={() => setShowForm(true)}>＋ 创建路线图项</button>
+        {canManage && <p className="pm-empty-hint">创建路线图项后，可在功能看板中绑定功能并添加子任务。</p>}
+        {canManage && <button className="pm-btn primary" onClick={() => setShowForm(true)}>＋ 创建路线图项</button>}
       </div>
     );
   }
@@ -164,15 +172,15 @@ function RoadmapView({ groupId, items, features, tasks, members, adminMemberId, 
     <div className="roadmap-view">
       <div className="pm-section-header">
         <span className="pm-count">共 {items.length} 项</span>
-        <button className="pm-btn primary sm" onClick={() => setShowForm(true)}>＋ 新建</button>
+        {canManage && <button className="pm-btn primary sm" onClick={() => setShowForm(true)}>＋ 新建</button>}
       </div>
-      {showForm && <RoadmapForm groupId={groupId} onSubmit={handleCreate} onCancel={() => setShowForm(false)} />}
+      {canManage && showForm && <RoadmapForm groupId={groupId} onSubmit={handleCreate} onCancel={() => setShowForm(false)} />}
       {grouped.map((g) => g.items.length > 0 && (
         <div key={g.status} className="roadmap-group">
           <h4 className="roadmap-group-title">{STATUS_LABEL[g.status] || g.status}</h4>
           {g.items.map((item) => {
             const work = boundWorkForItem(item.id, features, tasks);
-            return editing?.id === item.id ? (
+            return canManage && editing?.id === item.id ? (
               <RoadmapForm key={item.id} groupId={groupId} initial={item} onSubmit={(input) => handleUpdate(item.id, input)} onCancel={() => setEditing(null)} />
             ) : (
               <div key={item.id} className="roadmap-card">
@@ -194,7 +202,7 @@ function RoadmapView({ groupId, items, features, tasks, members, adminMemberId, 
                   {item.targetDate && <span>📅 {item.targetDate}</span>}
                   <span className="pm-muted">{timeAgo(item.createdAt)}</span>
                 </div>
-                <div className="roadmap-card-actions">
+                {canManage && <div className="roadmap-card-actions">
                   {work.totalTasks === 0 && (
                     <button
                       className="pm-btn primary sm"
@@ -207,7 +215,7 @@ function RoadmapView({ groupId, items, features, tasks, members, adminMemberId, 
                   )}
                   <button className="pm-link" onClick={() => setEditing(item)}>编辑</button>
                   <button className="pm-link danger" onClick={() => handleDelete(item.id)}>删除</button>
-                </div>
+                </div>}
               </div>
             );
           })}
@@ -248,18 +256,22 @@ function RoadmapForm({ groupId, initial, onSubmit, onCancel }: {
 
 const STATUSES = ["backlog", "in_progress", "review", "done"];
 
-function FeatureKanban({ groupId, features, tasks, members, roadmapItems, onUpdate, onError }: {
+export function FeatureKanban({ canManage, groupId, features, tasks, members, roadmapItems, onUpdate, onError }: {
+  canManage: boolean;
   groupId: string; features: Feature[]; tasks: FeatureTask[]; members: Member[]; roadmapItems: RoadmapItem[]; onUpdate: () => void; onError: (m: string) => void;
 }) {
   const [showForm, setShowForm] = useState(false);
 
   const handleCreate = async (input: CreateFeatureInput) => {
+    if (!canManage) return;
     try { await api.createFeature(input); setShowForm(false); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const handleUpdateFeature = async (id: string, input: UpdateFeatureInput) => {
+    if (!canManage) return;
     try { await api.updateFeature(id, input); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const handleDeleteFeature = async (id: string) => {
+    if (!canManage) return;
     if (!confirm("确定删除此功能？所有任务也会被删除。")) return;
     try { await api.deleteFeature(id); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
@@ -268,21 +280,23 @@ function FeatureKanban({ groupId, features, tasks, members, roadmapItems, onUpda
     <div className="kanban-view">
       <div className="pm-section-header">
         <span className="pm-count">共 {features.length} 个功能</span>
-        <button className="pm-btn primary sm" onClick={() => setShowForm(true)}>＋ 新建功能</button>
+        {canManage && <button className="pm-btn primary sm" onClick={() => setShowForm(true)}>＋ 新建功能</button>}
       </div>
-      <p className="pm-flow-hint">编排路径：绑定路线图 → 指派 Agent（或设群管理员 Agent）→ 添加 checklist → 在上方 Roadmap 条点「启动」。</p>
-      {showForm && <FeatureForm groupId={groupId} members={members} roadmapItems={roadmapItems} onSubmit={handleCreate} onCancel={() => setShowForm(false)} />}
+      {canManage && <p className="pm-flow-hint">将功能绑定到本群路线图，选择执行 Agent 并添加子任务。</p>}
+      {canManage && showForm && <FeatureForm groupId={groupId} members={members} roadmapItems={roadmapItems} onSubmit={handleCreate} onCancel={() => setShowForm(false)} />}
       <div className="kanban-board">
         {STATUSES.map((status) => (
           <div
             key={status}
             className="kanban-col"
-            onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
-            onDrop={(e) => {
+            onDragOver={!canManage ? undefined : (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}
+            onDrop={!canManage ? undefined : (e) => {
               e.preventDefault();
               const featureId = e.dataTransfer.getData("text/feature-id");
               const from = e.dataTransfer.getData("text/feature-status");
-              if (featureId && from !== status) handleUpdateFeature(featureId, { status });
+              if (from !== status && features.some(feature => feature.id === featureId && feature.groupId === groupId)) {
+                void handleUpdateFeature(featureId, { status });
+              }
             }}
           >
             <h4 className="kanban-col-title">{STATUS_LABEL[status] || status}
@@ -291,6 +305,7 @@ function FeatureKanban({ groupId, features, tasks, members, roadmapItems, onUpda
             <div className="kanban-cards">
               {features.filter((f) => f.status === status).map((feature) => (
                 <FeatureCard
+                  canManage={canManage}
                   key={feature.id}
                   feature={feature}
                   featureTasks={tasks.filter((t) => t.featureId === feature.id)}
@@ -310,11 +325,12 @@ function FeatureKanban({ groupId, features, tasks, members, roadmapItems, onUpda
   );
 }
 
-function FeatureCard({ feature, featureTasks, members, roadmapItems, onUpdate, onError, onDelete, onStatusChange }: {
+function FeatureCard({ canManage, feature, featureTasks, members, roadmapItems, onUpdate, onError, onDelete, onStatusChange }: {
+  canManage: boolean;
   feature: Feature; featureTasks: FeatureTask[]; members: Member[]; roadmapItems: RoadmapItem[];
   onUpdate: () => void; onError: (m: string) => void; onDelete: () => void; onStatusChange: (s: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!canManage);
   const [editing, setEditing] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
 
@@ -324,6 +340,7 @@ function FeatureCard({ feature, featureTasks, members, roadmapItems, onUpdate, o
   const bindOk = Boolean(roadmap) && featureTasks.length > 0 && Boolean(assignee);
 
   const handleAddTask = async () => {
+    if (!canManage) return;
     if (!newTaskTitle.trim()) return;
     try {
       await api.createFeatureTask({ featureId: feature.id, title: newTaskTitle.trim() });
@@ -332,17 +349,19 @@ function FeatureCard({ feature, featureTasks, members, roadmapItems, onUpdate, o
     } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const handleToggleTask = async (task: FeatureTask) => {
+    if (!canManage) return;
     try { await api.updateFeatureTask(task.id, { done: !task.done }); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
   const handleDeleteTask = async (taskId: string) => {
+    if (!canManage) return;
     try { await api.deleteFeatureTask(taskId); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
   };
 
   return (
     <div
       className={`feature-card ${bindOk ? "ready" : "needs-bind"}`}
-      draggable
-      onDragStart={(e) => {
+      draggable={canManage}
+      onDragStart={!canManage ? undefined : (e) => {
         e.dataTransfer.setData("text/feature-id", feature.id);
         e.dataTransfer.setData("text/feature-status", feature.status);
         e.dataTransfer.effectAllowed = "move";
@@ -368,24 +387,26 @@ function FeatureCard({ feature, featureTasks, members, roadmapItems, onUpdate, o
       </div>
       {feature.description && <p className="feature-card-desc">{feature.description}</p>}
 
-      <div className="feature-status-jump">
+      {canManage && <div className="feature-status-jump">
         {STATUSES.filter((s) => s !== feature.status).map((s) => (
           <button key={s} className="pm-link sm" onClick={() => onStatusChange(s)}>→ {STATUS_LABEL[s]}</button>
         ))}
-      </div>
+      </div>}
 
       {expanded && (
         <div className="feature-tasks">
           {featureTasks.map((task) => (
             <div key={task.id} className="feature-task-row">
               <label className="feature-task-label">
-                <input type="checkbox" checked={task.done} onChange={() => handleToggleTask(task)} />
+                {canManage ? <input type="checkbox" checked={task.done} onChange={() => handleToggleTask(task)} /> : (
+                  <span>{task.done ? "已完成" : "待完成"}</span>
+                )}
                 <span className={task.done ? "done" : ""}>{task.title}</span>
               </label>
-              <button className="pm-link danger sm" onClick={() => handleDeleteTask(task.id)}>✕</button>
+              {canManage && <button className="pm-link danger sm" onClick={() => handleDeleteTask(task.id)}>✕</button>}
             </div>
           ))}
-          <div className="feature-task-add">
+          {canManage && <div className="feature-task-add">
             <input
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
@@ -394,15 +415,16 @@ function FeatureCard({ feature, featureTasks, members, roadmapItems, onUpdate, o
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleAddTask(); } }}
             />
             <button className="pm-btn primary sm" disabled={!newTaskTitle.trim()} onClick={() => void handleAddTask()}>添加</button>
-          </div>
+          </div>}
         </div>
       )}
 
-      <div className="feature-card-actions">
+      {canManage && <div className="feature-card-actions">
         <button className="pm-link sm" onClick={() => setEditing(true)}>编辑</button>
         <button className="pm-link danger sm" onClick={onDelete}>删除</button>
-      </div>
-      {editing && <FeatureForm groupId={feature.groupId} members={members} roadmapItems={roadmapItems} initial={feature} onSubmit={async (input) => {
+      </div>}
+      {canManage && editing && <FeatureForm groupId={feature.groupId} members={members} roadmapItems={roadmapItems} initial={feature} onSubmit={async (input) => {
+        if (!canManage) return;
         try { await api.updateFeature(feature.id, input); setEditing(false); onUpdate(); } catch (e: unknown) { onError(e instanceof Error ? e.message : String(e)); }
       }} onCancel={() => setEditing(false)} />}
     </div>
@@ -417,8 +439,8 @@ function FeatureForm({ groupId, members, roadmapItems, initial, onSubmit, onCanc
   const [status, setStatus] = useState(initial?.status ?? "backlog");
   const [priority, setPriority] = useState(initial?.priority ?? "medium");
   const [area, setArea] = useState(initial?.area ?? "");
-  const [assigneeId, setAssigneeId] = useState(initial?.assigneeMemberId ?? "");
-  const [roadmapItemId, setRoadmapItemId] = useState(initial?.targetRoadmapItemId ?? "");
+  const [assigneeId, setAssigneeId] = useState(members.find(m => m.id === initial?.assigneeMemberId)?.id ?? "");
+  const [roadmapItemId, setRoadmapItemId] = useState(roadmapItems.find(r => r.id === initial?.targetRoadmapItemId)?.id ?? "");
   const agents = members.filter((m) => m.isActive && (m.kind === "agent" || m.kind === "chatbot"));
   return (
     <div className="pm-inline-form">

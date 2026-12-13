@@ -117,6 +117,10 @@ pub fn list_orchestrations(
     Ok(rows)
 }
 
+mod ownership;
+pub(crate) use ownership::belongs;
+use ownership::{authorize, require_bound, DENIED};
+
 fn active_orch_for_item(
     conn: &Connection,
     roadmap_item_id: &str,
@@ -162,13 +166,8 @@ fn load_bound_work(
     for f in &features {
         tasks.extend(get_feature_tasks(conn, &f.id)?);
     }
-    if next_checklist(&features, &tasks).is_none() {
-        // Allow start only if there is work; if all done, still error.
-        let any_tasks = !tasks.is_empty();
-        if !any_tasks {
-            return Err("关联功能下还没有 checklist 子任务。".into());
-        }
-        return Err("该路线图项下的 checklist 已全部完成。".into());
+    if tasks.is_empty() {
+        return Err("关联功能下还没有 checklist 子任务。".into());
     }
     Ok((features, tasks))
 }
@@ -190,93 +189,124 @@ fn build_prompt(
     )
 }
 
-fn dispatch_current(
-    conn: &Connection,
-    group: &Group,
-    orch: &mut RoadmapOrchestration,
-    roadmap_title: &str,
-    feature: &Feature,
-    task: &FeatureTask,
-    agent: &Member,
-) -> AppResult<String> {
-    let content = build_prompt(roadmap_title, feature, task, agent);
-    let msg_id = id();
-    let created = now();
-    conn.execute(
-        "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at) VALUES(?1,?2,?3,NULL,?4,'completed',?5)",
-        params![msg_id, group.id, group.owner_member_id, content, created],
-    )
-    .map_err(|e| e.to_string())?;
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO mentions(message_id,member_id) VALUES(?1,?2)",
-        params![msg_id, agent.id],
-    );
-    let run_id = create_task_run(conn, &group.id, &msg_id, &agent.id, None, 0)?;
-    let ts = now();
-    orch.cursor_feature_id = Some(feature.id.clone());
-    orch.cursor_task_id = Some(task.id.clone());
-    orch.current_run_id = Some(run_id.clone());
-    orch.status = "running".into();
-    orch.error_message = None;
-    orch.updated_at = ts;
-    conn.execute(
-        "UPDATE roadmap_orchestrations SET status=?1,cursor_feature_id=?2,cursor_task_id=?3,current_run_id=?4,error_message=NULL,updated_at=?5 WHERE id=?6",
+fn write_one(result: rusqlite::Result<usize>) -> AppResult<()> {
+    match result {
+        Ok(1) => Ok(()),
+        Ok(_) => Err("编排数据已变更，请刷新。".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn save(c: &Connection, orch: &mut RoadmapOrchestration) -> AppResult<()> {
+    orch.updated_at = now();
+    write_one(c.execute(
+        "UPDATE roadmap_orchestrations
+         SET status=?1,cursor_feature_id=?2,cursor_task_id=?3,current_run_id=?4,
+             error_message=?5,updated_at=?6
+         WHERE id=?7 AND group_id=?8 AND roadmap_item_id=?9",
         params![
             orch.status,
             orch.cursor_feature_id,
             orch.cursor_task_id,
             orch.current_run_id,
+            orch.error_message,
             orch.updated_at,
-            orch.id
+            orch.id,
+            orch.group_id,
+            orch.roadmap_item_id
         ],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(run_id)
+    ))
 }
 
-pub fn start_roadmap_item(
-    db_path: &std::path::Path,
-    roadmap_item_id: &str,
-    tx: &broadcast::Sender<String>,
-    sched: SchedulerState,
-) -> AppResult<RoadmapOrchestration> {
-    let conn = open_db(db_path)?;
-    ensure_orchestrations_table(&conn)?;
-    let (group_id, roadmap_title, item_status): (String, String, String) = conn
+fn dispatch_next(
+    c: &Connection,
+    group: &Group,
+    orch: &mut RoadmapOrchestration,
+    user: Option<&str>,
+) -> AppResult<bool> {
+    let (features, tasks) = load_bound_work(c, &group.id, &orch.roadmap_item_id)?;
+    let Some((feature, task)) = next_checklist(&features, &tasks) else {
+        return Ok(false);
+    };
+    let agent_id = resolve_assignee(feature, group.admin_member_id.as_deref())?;
+    let members = get_members(c, &group.id)?;
+    if !members
+        .iter()
+        .any(|m| m.id == group.owner_member_id && m.is_active && m.kind == "user")
+    {
+        return Err(DENIED.into());
+    }
+    let agent = members
+        .iter()
+        .find(|m| m.id == agent_id && m.is_active && matches!(m.kind.as_str(), "agent" | "chatbot"))
+        .ok_or_else(|| DENIED.to_string())?;
+    let title: String = c
         .query_row(
-            "SELECT group_id,title,status FROM roadmap_items WHERE id=?1",
-            params![roadmap_item_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            "SELECT title FROM roadmap_items WHERE id=?1 AND group_id=?2",
+            params![orch.roadmap_item_id, group.id],
+            |r| r.get(0),
         )
-        .map_err(|_| "路线图项不存在。".to_string())?;
-    if item_status == "done" {
+        .map_err(|_| DENIED.to_string())?;
+    let message = id();
+    write_one(c.execute(
+        "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
+           VALUES(?1,?2,?3,NULL,?4,'completed',?5)",
+        params![
+            message,
+            group.id,
+            group.owner_member_id,
+            build_prompt(&title, feature, task, agent),
+            now()
+        ],
+    ))?;
+    write_one(c.execute(
+        "INSERT INTO mentions(message_id,member_id) VALUES(?1,?2)",
+        params![message, agent.id],
+    ))?;
+    let run = create_task_run(c, &group.id, &message, &agent.id, None, 0)?;
+    ownership::record(c, &run, user)?;
+    orch.cursor_feature_id = Some(feature.id.clone());
+    orch.cursor_task_id = Some(task.id.clone());
+    orch.current_run_id = Some(run);
+    orch.status = "running".into();
+    orch.error_message = None;
+    Ok(true)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Start,
+    Pause,
+    Resume,
+    Cancel,
+}
+
+fn start_or_resume(c: &Connection, group: &Group, item: &str) -> AppResult<RoadmapOrchestration> {
+    let done: bool = c
+        .query_row(
+            "SELECT status='done' FROM roadmap_items WHERE id=?1 AND group_id=?2",
+            params![item, group.id],
+            |r| r.get(0),
+        )
+        .map_err(|_| DENIED.to_string())?;
+    if done {
         return Err("该路线图项已完成。".into());
     }
-    if let Some(existing) = active_orch_for_item(&conn, roadmap_item_id)? {
+    if let Some(existing) = active_orch_for_item(c, item)? {
+        if existing.group_id != group.id {
+            return Err(DENIED.into());
+        }
+        require_bound(c, &existing)?;
         if existing.status == "running" {
             return Err("该路线图项已有进行中的编排。".into());
         }
-        // paused → treat start as resume
-        drop(conn);
-        return resume_orchestration(db_path, &existing.id, tx, sched);
+        return Ok(existing);
     }
-    let group = get_group(&conn, &group_id)?;
-    let (features, tasks) = load_bound_work(&conn, &group_id, roadmap_item_id)?;
-    let (feature, task) =
-        next_checklist(&features, &tasks).ok_or_else(|| "没有可执行的 checklist。".to_string())?;
-    let agent_id = resolve_assignee(feature, group.admin_member_id.as_deref())?;
-    let members = get_members(&conn, &group_id)?;
-    let agent = members
-        .iter()
-        .find(|m| m.id == agent_id && m.is_active && (m.kind == "agent" || m.kind == "chatbot"))
-        .ok_or_else(|| "指派的成员不是可用的 Agent/聊天机器人。".to_string())?
-        .clone();
-
     let ts = now();
-    let mut orch = RoadmapOrchestration {
+    let orch = RoadmapOrchestration {
         id: id(),
-        group_id: group_id.clone(),
-        roadmap_item_id: roadmap_item_id.to_string(),
+        group_id: group.id.clone(),
+        roadmap_item_id: item.into(),
         status: "running".into(),
         cursor_feature_id: None,
         cursor_task_id: None,
@@ -285,28 +315,149 @@ pub fn start_roadmap_item(
         created_at: ts,
         updated_at: ts,
     };
-    conn.execute(
-        "INSERT INTO roadmap_orchestrations(id,group_id,roadmap_item_id,status,cursor_feature_id,cursor_task_id,current_run_id,error_message,created_at,updated_at) VALUES(?1,?2,?3,?4,NULL,NULL,NULL,NULL,?5,?6)",
-        params![orch.id, orch.group_id, orch.roadmap_item_id, orch.status, orch.created_at, orch.updated_at],
-    )
-    .map_err(|e| e.to_string())?;
-    let _ = conn.execute(
-        "UPDATE roadmap_items SET status='in_progress' WHERE id=?1",
-        params![roadmap_item_id],
-    );
-    dispatch_current(
-        &conn,
-        &group,
-        &mut orch,
-        &roadmap_title,
-        feature,
-        task,
-        &agent,
-    )?;
-    emit_orch(tx, &orch);
-    drop(conn);
-    scheduler::schedule_group(sched, group_id);
+    write_one(c.execute(
+        "INSERT INTO roadmap_orchestrations(id,group_id,roadmap_item_id,status,created_at,updated_at)
+         VALUES(?1,?2,?3,'running',?4,?4)",
+        params![orch.id,group.id,item,ts],
+    ))?;
+    write_one(c.execute(
+        "UPDATE roadmap_items SET status='in_progress' WHERE id=?1 AND group_id=?2",
+        params![item, group.id],
+    ))?;
     Ok(orch)
+}
+
+fn continue_work(
+    c: &Connection,
+    group: &Group,
+    orch: &mut RoadmapOrchestration,
+    user: Option<&str>,
+) -> AppResult<()> {
+    if let Some(run) = &orch.current_run_id {
+        // A pause stops chaining. It does not cancel the current worker.
+        let status: String = c
+            .query_row(
+                "SELECT status FROM task_runs WHERE id=?1 AND group_id=?2",
+                params![run, group.id],
+                |r| r.get(0),
+            )
+            .map_err(|_| DENIED.to_string())?;
+        if status == "completed" {
+            return advance(c, group, orch, user);
+        }
+        if matches!(status.as_str(), "queued" | "running" | "awaiting_review") {
+            ownership::record(c, run, user)?;
+            orch.status = "running".into();
+            orch.error_message = None;
+            return Ok(());
+        }
+    }
+    if !dispatch_next(c, group, orch, user)? {
+        return Err("该路线图项下的 checklist 已全部完成。".into());
+    }
+    Ok(())
+}
+
+fn control(
+    path: &std::path::Path,
+    entity: &str,
+    events: &broadcast::Sender<String>,
+    sched: Option<SchedulerState>,
+    user: Option<&str>,
+    action: Action,
+) -> AppResult<RoadmapOrchestration> {
+    let mut conn = open_db(path)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    ensure_orchestrations_table(&tx)?;
+    let query = if action == Action::Start {
+        "SELECT group_id FROM roadmap_items WHERE id=?1"
+    } else {
+        "SELECT group_id FROM roadmap_orchestrations WHERE id=?1"
+    };
+    let group_id: String = tx
+        .query_row(query, [entity], |r| r.get(0))
+        .map_err(|_| "路线图项或编排不存在。".to_string())?;
+    let group = get_group(&tx, &group_id).map_err(|_| DENIED.to_string())?;
+    authorize(&tx, &group, user)?;
+    let mut orch = if action == Action::Start {
+        start_or_resume(&tx, &group, entity)?
+    } else {
+        let orch = get_orchestration(&tx, entity)?;
+        require_bound(&tx, &orch)?;
+        orch
+    };
+    match action {
+        Action::Pause => {
+            if orch.status != "running" {
+                return Err("只有进行中的编排可以暂停。".into());
+            }
+            orch.status = "paused".into();
+            orch.error_message = Some("已手动暂停。".into());
+        }
+        Action::Cancel => {
+            if matches!(orch.status.as_str(), "completed" | "cancelled") {
+                return Err("编排已结束。".into());
+            }
+            orch.status = "cancelled".into();
+            orch.current_run_id = None;
+            orch.error_message = None;
+        }
+        Action::Resume if !matches!(orch.status.as_str(), "paused" | "failed") => {
+            return Err("只有暂停/失败的编排可以继续。".into());
+        }
+        Action::Start | Action::Resume => continue_work(&tx, &group, &mut orch, user)?,
+    }
+    save(&tx, &mut orch)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    emit_orch(events, &orch);
+    if let Some(sched) = sched.filter(|_| orch.status == "running") {
+        scheduler::schedule_group(sched, group_id);
+    }
+    Ok(orch)
+}
+
+pub(crate) fn start_roadmap_item_web(
+    db_path: &std::path::Path,
+    roadmap_item_id: &str,
+    tx: &broadcast::Sender<String>,
+    sched: SchedulerState,
+    user: &str,
+) -> AppResult<RoadmapOrchestration> {
+    control(
+        db_path,
+        roadmap_item_id,
+        tx,
+        Some(sched),
+        Some(user),
+        Action::Start,
+    )
+}
+
+pub fn start_roadmap_item(
+    db_path: &std::path::Path,
+    roadmap_item_id: &str,
+    tx: &broadcast::Sender<String>,
+    sched: SchedulerState,
+) -> AppResult<RoadmapOrchestration> {
+    control(
+        db_path,
+        roadmap_item_id,
+        tx,
+        Some(sched),
+        None,
+        Action::Start,
+    )
+}
+
+pub(crate) fn pause_orchestration_web(
+    db_path: &std::path::Path,
+    orch_id: &str,
+    tx: &broadcast::Sender<String>,
+    user: &str,
+) -> AppResult<RoadmapOrchestration> {
+    control(db_path, orch_id, tx, None, Some(user), Action::Pause)
 }
 
 pub fn pause_orchestration(
@@ -314,22 +465,16 @@ pub fn pause_orchestration(
     orch_id: &str,
     tx: &broadcast::Sender<String>,
 ) -> AppResult<RoadmapOrchestration> {
-    let conn = open_db(db_path)?;
-    ensure_orchestrations_table(&conn)?;
-    let mut orch = get_orchestration(&conn, orch_id)?;
-    if orch.status != "running" {
-        return Err("只有进行中的编排可以暂停。".into());
-    }
-    orch.status = "paused".into();
-    orch.error_message = Some("已手动暂停。".into());
-    orch.updated_at = now();
-    conn.execute(
-        "UPDATE roadmap_orchestrations SET status=?1,error_message=?2,updated_at=?3 WHERE id=?4",
-        params![orch.status, orch.error_message, orch.updated_at, orch.id],
-    )
-    .map_err(|e| e.to_string())?;
-    emit_orch(tx, &orch);
-    Ok(orch)
+    control(db_path, orch_id, tx, None, None, Action::Pause)
+}
+
+pub(crate) fn cancel_orchestration_web(
+    db_path: &std::path::Path,
+    orch_id: &str,
+    tx: &broadcast::Sender<String>,
+    user: &str,
+) -> AppResult<RoadmapOrchestration> {
+    control(db_path, orch_id, tx, None, Some(user), Action::Cancel)
 }
 
 pub fn cancel_orchestration(
@@ -337,22 +482,24 @@ pub fn cancel_orchestration(
     orch_id: &str,
     tx: &broadcast::Sender<String>,
 ) -> AppResult<RoadmapOrchestration> {
-    let conn = open_db(db_path)?;
-    ensure_orchestrations_table(&conn)?;
-    let mut orch = get_orchestration(&conn, orch_id)?;
-    if matches!(orch.status.as_str(), "completed" | "cancelled") {
-        return Err("编排已结束。".into());
-    }
-    orch.status = "cancelled".into();
-    orch.current_run_id = None;
-    orch.updated_at = now();
-    conn.execute(
-        "UPDATE roadmap_orchestrations SET status='cancelled',current_run_id=NULL,updated_at=?1 WHERE id=?2",
-        params![orch.updated_at, orch.id],
+    control(db_path, orch_id, tx, None, None, Action::Cancel)
+}
+
+pub(crate) fn resume_orchestration_web(
+    db_path: &std::path::Path,
+    orch_id: &str,
+    tx: &broadcast::Sender<String>,
+    sched: SchedulerState,
+    user: &str,
+) -> AppResult<RoadmapOrchestration> {
+    control(
+        db_path,
+        orch_id,
+        tx,
+        Some(sched),
+        Some(user),
+        Action::Resume,
     )
-    .map_err(|e| e.to_string())?;
-    emit_orch(tx, &orch);
-    Ok(orch)
 }
 
 pub fn resume_orchestration(
@@ -361,46 +508,7 @@ pub fn resume_orchestration(
     tx: &broadcast::Sender<String>,
     sched: SchedulerState,
 ) -> AppResult<RoadmapOrchestration> {
-    let conn = open_db(db_path)?;
-    ensure_orchestrations_table(&conn)?;
-    let mut orch = get_orchestration(&conn, orch_id)?;
-    if orch.status != "paused" && orch.status != "failed" {
-        return Err("只有暂停/失败的编排可以继续。".into());
-    }
-    let group = get_group(&conn, &orch.group_id)?;
-    let roadmap_title: String = conn
-        .query_row(
-            "SELECT title FROM roadmap_items WHERE id=?1",
-            params![orch.roadmap_item_id],
-            |r| r.get(0),
-        )
-        .map_err(|_| "路线图项不存在。".to_string())?;
-    let (features, tasks) = load_bound_work(&conn, &orch.group_id, &orch.roadmap_item_id)?;
-    let (feature, task) = next_checklist(&features, &tasks).ok_or_else(|| {
-        // All done while paused
-        "无剩余 checklist，请取消或等待完成收尾。".to_string()
-    })?;
-    let agent_id = resolve_assignee(feature, group.admin_member_id.as_deref())?;
-    let members = get_members(&conn, &orch.group_id)?;
-    let agent = members
-        .iter()
-        .find(|m| m.id == agent_id && m.is_active && (m.kind == "agent" || m.kind == "chatbot"))
-        .ok_or_else(|| "指派的成员不是可用的 Agent/聊天机器人。".to_string())?
-        .clone();
-    let group_id = orch.group_id.clone();
-    dispatch_current(
-        &conn,
-        &group,
-        &mut orch,
-        &roadmap_title,
-        feature,
-        task,
-        &agent,
-    )?;
-    emit_orch(tx, &orch);
-    drop(conn);
-    scheduler::schedule_group(sched, group_id);
-    Ok(orch)
+    control(db_path, orch_id, tx, Some(sched), None, Action::Resume)
 }
 
 /// Called when a task_run reaches a terminal status.
@@ -413,130 +521,101 @@ pub fn on_run_terminal(
     sched: SchedulerState,
 ) {
     let result = (|| -> AppResult<()> {
-        let conn = open_db(db_path)?;
-        ensure_orchestrations_table(&conn)?;
-        let mut orch = match conn
+        let mut conn = open_db(db_path)?;
+        let write = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        ensure_orchestrations_table(&write)?;
+        let Some(mut orch) = write
             .query_row(
                 &format!("{ORCH_SELECT} WHERE current_run_id=?1 AND status='running'"),
-                params![run_id],
+                [run_id],
                 orch_from_row,
             )
             .optional()
             .map_err(|e| e.to_string())?
-        {
-            Some(o) => o,
-            None => return Ok(()),
+        else {
+            return Ok(());
         };
-        if !succeeded {
+        require_bound(&write, &orch)?;
+        let group = get_group(&write, &orch.group_id)?;
+        let actor = ownership::controller(&write, run_id)?;
+        authorize(&write, &group, actor.as_deref())?;
+        if succeeded {
+            advance(&write, &group, &mut orch, actor.as_deref())?;
+        } else {
             orch.status = "failed".into();
             orch.error_message = Some(
                 error
                     .unwrap_or("任务失败，编排已暂停，可点「继续」重试。")
                     .into(),
             );
-            orch.updated_at = now();
-            conn.execute(
-                "UPDATE roadmap_orchestrations SET status=?1,error_message=?2,updated_at=?3 WHERE id=?4",
-                params![orch.status, orch.error_message, orch.updated_at, orch.id],
-            )
-            .map_err(|e| e.to_string())?;
-            emit_orch(tx, &orch);
-            return Ok(());
         }
-
-        if let Some(task_id) = orch.cursor_task_id.clone() {
-            let _ = conn.execute(
-                "UPDATE feature_tasks SET done=1 WHERE id=?1",
-                params![task_id],
-            );
-        }
-        if let Some(feature_id) = orch.cursor_feature_id.clone() {
-            let remaining: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM feature_tasks WHERE feature_id=?1 AND done=0",
-                    params![feature_id],
-                    |r| r.get(0),
-                )
-                .unwrap_or(1);
-            if remaining == 0 {
-                let _ = conn.execute(
-                    "UPDATE features SET status='done',updated_at=?1 WHERE id=?2",
-                    params![now(), feature_id],
-                );
-            }
-        }
-
-        let group = get_group(&conn, &orch.group_id)?;
-        let roadmap_title: String = conn
-            .query_row(
-                "SELECT title FROM roadmap_items WHERE id=?1",
-                params![orch.roadmap_item_id],
-                |r| r.get(0),
-            )
-            .unwrap_or_else(|_| "路线图".into());
-        let (features, tasks) = match load_bound_work(&conn, &orch.group_id, &orch.roadmap_item_id)
-        {
-            Ok(v) => v,
-            Err(_) => {
-                // no remaining work
-                orch.status = "completed".into();
-                orch.current_run_id = None;
-                orch.updated_at = now();
-                conn.execute(
-                    "UPDATE roadmap_orchestrations SET status='completed',current_run_id=NULL,updated_at=?1 WHERE id=?2",
-                    params![orch.updated_at, orch.id],
-                )
-                .map_err(|e| e.to_string())?;
-                let _ = conn.execute(
-                    "UPDATE roadmap_items SET status='done' WHERE id=?1",
-                    params![orch.roadmap_item_id],
-                );
-                emit_orch(tx, &orch);
-                return Ok(());
-            }
-        };
-        let Some((feature, task)) = next_checklist(&features, &tasks) else {
-            orch.status = "completed".into();
-            orch.current_run_id = None;
-            orch.updated_at = now();
-            conn.execute(
-                "UPDATE roadmap_orchestrations SET status='completed',current_run_id=NULL,updated_at=?1 WHERE id=?2",
-                params![orch.updated_at, orch.id],
-            )
-            .map_err(|e| e.to_string())?;
-            let _ = conn.execute(
-                "UPDATE roadmap_items SET status='done' WHERE id=?1",
-                params![orch.roadmap_item_id],
-            );
-            emit_orch(tx, &orch);
-            return Ok(());
-        };
-        let agent_id = resolve_assignee(feature, group.admin_member_id.as_deref())?;
-        let members = get_members(&conn, &orch.group_id)?;
-        let agent = members
-            .iter()
-            .find(|m| m.id == agent_id && m.is_active && (m.kind == "agent" || m.kind == "chatbot"))
-            .ok_or_else(|| "指派的成员不可用。".to_string())?
-            .clone();
-        let group_id = orch.group_id.clone();
-        dispatch_current(
-            &conn,
-            &group,
-            &mut orch,
-            &roadmap_title,
-            feature,
-            task,
-            &agent,
-        )?;
+        save(&write, &mut orch)?;
+        write.commit().map_err(|e| e.to_string())?;
         emit_orch(tx, &orch);
-        drop(conn);
-        scheduler::schedule_group(sched, group_id);
+        if orch.status == "running" {
+            scheduler::schedule_group(sched, group.id);
+        }
         Ok(())
     })();
     if let Err(e) = result {
         eprintln!("orchestrator on_run_terminal: {e}");
     }
 }
+
+// A worker can finish after pause committed but before a manager resumes.
+// Consume exactly the same durable success as the normal callback.
+fn advance(
+    c: &Connection,
+    group: &Group,
+    orch: &mut RoadmapOrchestration,
+    user: Option<&str>,
+) -> AppResult<()> {
+    let completed: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND group_id=?2
+         AND status='completed' AND (review_status IS NULL OR review_status='approved'))",
+            params![orch.current_run_id, group.id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !completed {
+        return Err("任务尚未完成或审查尚未通过。".into());
+    }
+    mark_done(c, orch)?;
+    if !dispatch_next(c, group, orch, user)? {
+        orch.status = "completed".into();
+        orch.current_run_id = None;
+        orch.error_message = None;
+        write_one(c.execute(
+            "UPDATE roadmap_items SET status='done' WHERE id=?1 AND group_id=?2",
+            params![orch.roadmap_item_id, group.id],
+        ))?;
+    }
+    Ok(())
+}
+
+fn mark_done(c: &Connection, orch: &RoadmapOrchestration) -> AppResult<()> {
+    let (Some(task), Some(feature)) = (&orch.cursor_task_id, &orch.cursor_feature_id) else {
+        return Err(DENIED.into());
+    };
+    write_one(c.execute(
+        "UPDATE feature_tasks SET done=1 WHERE id=?1 AND feature_id=?2",
+        params![task, feature],
+    ))?;
+    c.execute(
+        "UPDATE features SET status='done',updated_at=?1
+         WHERE id=?2 AND group_id=?3 AND target_roadmap_item_id=?4
+           AND NOT EXISTS(SELECT 1 FROM feature_tasks WHERE feature_id=?2 AND done=0)",
+        params![now(), feature, orch.group_id, orch.roadmap_item_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod access_tests;
 
 #[cfg(test)]
 mod tests {

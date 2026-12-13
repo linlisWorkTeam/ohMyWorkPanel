@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
 import { assertNoHostConfiguration, verifySharedConfiguration } from "./invited-configuration.mjs";
+import { verifyLegacyProjects } from "./legacy-projects.mjs";
 import { withWebServer } from "./web-fixture.mjs";
 
 const secret = () => randomBytes(32).toString("hex");
@@ -424,3 +425,5 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   await visible(reloaded, target);
   console.log("Invite OK: closed registration, browser link and code, atomic single use, withdrawal, HTTP and live membership, presence, linked account, removal, restart");
 });
+
+await verifyLegacyProjects();

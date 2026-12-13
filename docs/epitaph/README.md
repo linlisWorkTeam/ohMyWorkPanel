@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [旧项目管理权限](./2026-12-13-legacy-project-access.md)
+
 - 2026-12-13 · [任务归属与消息反馈](./2026-12-13-personal-controls.md)
 
 - 2026-12-13 · [受邀成员与服务器配置](./2026-12-13-invited-configuration.md)

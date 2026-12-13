@@ -5,7 +5,7 @@ import { PmPanel } from "./PmPanel";
 import { GroupRulesView } from "../groups/GroupRulesView";
 import { CliWorkspaceHint } from "../agents/CliSession";
 import { ServerPathPicker } from "../groups/ServerPathPicker";
-import { boundWorkForItem, orchCursorLabel, orchDisplayLabel, orchStartBlockers, activeOrchAlerts, roadmapProgress, agentOrchLane, checklistPct } from "./roadmapUi";
+import { canManageRoadmap, projectRoadmap, boundWorkForItem, orchCursorLabel, orchDisplayLabel, orchStartBlockers, activeOrchAlerts, roadmapProgress, agentOrchLane, checklistPct } from "./roadmapUi";
 import type {
   ChatEvent, Feature, FeatureTask, Group, Member, OpsJobState, ReleaseStatus,
   RoadmapItem, RoadmapOrchestration, TaskRun,
@@ -35,7 +35,12 @@ const STATUS_LABEL: Record<string, string> = {
   done: "完成",
 };
 
-export function ProjectWorkflowView({ group, members, runs, canManage, isAdmin, onGroupPatch, onMemberPatch, onError }: Props) {
+export function ProjectWorkflowView(props: Props) {
+  return <ProjectWorkflow key={props.group.id} {...props} />;
+}
+
+function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatch, onMemberPatch, onError }: Props) {
+  const canEdit = canManageRoadmap(group, isAdmin, canManage);
   const [roadmap, setRoadmap] = useState<RoadmapItem[]>([]);
   const [features, setFeatures] = useState<Feature[]>([]);
   const [tasks, setTasks] = useState<FeatureTask[]>([]);
@@ -57,10 +62,12 @@ export function ProjectWorkflowView({ group, members, runs, canManage, isAdmin, 
         api.getRoadmapState(group.id),
         api.listRoadmapOrchestrations(group.id).catch(() => [] as RoadmapOrchestration[]),
       ]);
-      setRoadmap(state.items);
-      setFeatures(state.features);
-      setTasks(state.tasks);
-      setOrchestrations(orch);
+      const board = projectRoadmap(group.id, state);
+      setRoadmap(board.items);
+      setFeatures(board.features);
+      setTasks(board.tasks);
+      const itemIds = new Set(board.items.map(item => item.id));
+      setOrchestrations(orch.filter(o => o.groupId === group.id && itemIds.has(o.roadmapItemId)));
     } catch (e: unknown) {
       onError(e instanceof Error ? e.message : String(e));
     }
@@ -93,6 +100,7 @@ export function ProjectWorkflowView({ group, members, runs, canManage, isAdmin, 
   }, [orchestrations]);
 
   const runOrch = async (label: string, action: () => Promise<unknown>) => {
+    if (!canEdit) return;
     setOrchBusy(label);
     try {
       await action();
@@ -274,7 +282,7 @@ export function ProjectWorkflowView({ group, members, runs, canManage, isAdmin, 
                         {orch.errorMessage && display.tone === "paused" && orch.errorMessage !== "已手动暂停。" ? ` · ${orch.errorMessage}` : ""}
                       </small>
                     )}
-                    {canManage && item.status !== "done" && (
+                    {canEdit && item.status !== "done" && (
                       <div className="orch-actions">
                         {(!orch || orch.status === "completed" || orch.status === "cancelled") && (
                           <button
@@ -441,7 +449,7 @@ export function ProjectWorkflowView({ group, members, runs, canManage, isAdmin, 
 
       <section className="wf-section wf-board">
         <h2>工作流看板</h2>
-        <PmPanel groupId={group.id} members={members} adminMemberId={group.adminMemberId} onError={onError} />
+        <PmPanel key={group.id} canManage={canEdit} groupId={group.id} members={members} adminMemberId={group.adminMemberId} onError={onError} />
       </section>
     </div>
   );

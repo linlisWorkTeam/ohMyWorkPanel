@@ -17,13 +17,9 @@ use crate::accounts::{events as audience, invites, web_setup};
 use crate::adapters::runner::{RunnerWorkspace, WorkspaceUpdate};
 use crate::auth::Claims;
 use crate::db::{
-    create_feature_db, create_feature_task_db, create_roadmap_item_db, delete_feature_db,
-    delete_feature_task_db, delete_roadmap_item_db, get_feature_tasks, get_features,
-    get_group as db_get_group, get_groups_for_user, get_members, get_messages_before,
-    get_roadmap_items, get_roadmap_state_db, get_runs, get_settings_from, group_state, id,
-    is_admin_user, mark_group_read, member_from_row, now, open_db, require_admin,
-    require_group_access, update_feature_db, update_feature_task_db, update_group_workspace,
-    update_roadmap_item_db,
+    get_group as db_get_group, get_groups_for_user, get_members, get_messages_before, get_runs,
+    get_settings_from, group_state, id, is_admin_user, mark_group_read, member_from_row, now,
+    open_db, require_admin, require_group_access, update_group_workspace,
 };
 use crate::fs_browse::{self, DirListing};
 use crate::groups::{
@@ -36,15 +32,14 @@ use crate::groups::{
     waiting,
 };
 use crate::logger::{self, LogEntry, LogQuery};
-use crate::models::{
-    CreateFeatureInput, CreateFeatureTaskInput, CreateRoadmapItemInput, Experience, Feature,
-    FeatureTask, Group, GroupState, Member, PresetRole, RoadmapItem, RoadmapState, RuntimeSettings,
-    TaskRun, UpdateFeatureInput, UpdateFeatureTaskInput, UpdateRoadmapItemInput,
-};
+use crate::models::{Experience, Group, GroupState, Member, PresetRole, RuntimeSettings, TaskRun};
 use crate::ops;
 use crate::presence::PresenceRegistry;
 use crate::scheduler::{self, SchedulerState};
 use crate::workflow::access::Kickoff;
+
+mod project_management;
+use project_management::*;
 // Helper to emit events to WebSocket clients
 fn web_emit(
     tx: &broadcast::Sender<String>,
@@ -1918,177 +1913,6 @@ async fn get_preset_roles_web(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-// === PM: Roadmap Items ===
-
-async fn list_roadmap_items_web(
-    State(state): State<Arc<AppState>>,
-    Path(group_id): Path<String>,
-) -> Result<Json<Vec<RoadmapItem>>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    get_roadmap_items(&conn, &group_id)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn create_roadmap_item_web(
-    State(state): State<Arc<AppState>>,
-    Json(input): Json<CreateRoadmapItemInput>,
-) -> Result<Json<RoadmapItem>, (StatusCode, String)> {
-    if input.title.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "title required".into()));
-    }
-    create_roadmap_item_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &input,
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn update_roadmap_item_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Json(input): Json<UpdateRoadmapItemInput>,
-) -> Result<Json<RoadmapItem>, (StatusCode, String)> {
-    update_roadmap_item_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &id,
-        &input,
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn delete_roadmap_item_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<()>, (StatusCode, String)> {
-    delete_roadmap_item_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &id,
-    )
-    .map(|_| Json(()))
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-// === PM: Features ===
-
-async fn list_features_web(
-    State(state): State<Arc<AppState>>,
-    Path(group_id): Path<String>,
-) -> Result<Json<Vec<Feature>>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    get_features(&conn, &group_id)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn create_feature_web(
-    State(state): State<Arc<AppState>>,
-    Json(input): Json<CreateFeatureInput>,
-) -> Result<Json<Feature>, (StatusCode, String)> {
-    if input.title.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "title required".into()));
-    }
-    create_feature_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &input,
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn update_feature_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Json(input): Json<UpdateFeatureInput>,
-) -> Result<Json<Feature>, (StatusCode, String)> {
-    update_feature_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &id,
-        &input,
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn delete_feature_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<()>, (StatusCode, String)> {
-    delete_feature_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &id,
-    )
-    .map(|_| Json(()))
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-// === PM: Feature Tasks ===
-
-async fn list_feature_tasks_web(
-    State(state): State<Arc<AppState>>,
-    Path(feature_id): Path<String>,
-) -> Result<Json<Vec<FeatureTask>>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    get_feature_tasks(&conn, &feature_id)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn create_feature_task_web(
-    State(state): State<Arc<AppState>>,
-    Json(input): Json<CreateFeatureTaskInput>,
-) -> Result<Json<FeatureTask>, (StatusCode, String)> {
-    if input.title.trim().is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "title required".into()));
-    }
-    create_feature_task_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &input,
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn update_feature_task_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Json(input): Json<UpdateFeatureTaskInput>,
-) -> Result<Json<FeatureTask>, (StatusCode, String)> {
-    update_feature_task_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &id,
-        &input,
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-async fn delete_feature_task_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<()>, (StatusCode, String)> {
-    delete_feature_task_db(
-        &open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-        &id,
-    )
-    .map(|_| Json(()))
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
-// === PM: Aggregated State ===
-
-async fn get_roadmap_state_web(
-    State(state): State<Arc<AppState>>,
-    Path(group_id): Path<String>,
-) -> Result<Json<RoadmapState>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    get_roadmap_state_db(&conn, &group_id)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
 // === Logs ===
 
 // Global logs contain execution context across groups. Resolve the live
@@ -3043,56 +2867,6 @@ async fn ops_deploy_canary_web(
     Ok(Json(json!({ "ok": true, "job": ops::ops_job_snapshot() })))
 }
 
-// === Roadmap orchestration ===
-
-async fn start_roadmap_item_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<crate::models::RoadmapOrchestration>, (StatusCode, String)> {
-    crate::orchestrator::start_roadmap_item(&state.db_path, &id, &state.tx, state.sched.clone())
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn pause_orchestration_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<crate::models::RoadmapOrchestration>, (StatusCode, String)> {
-    crate::orchestrator::pause_orchestration(&state.db_path, &id, &state.tx)
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn resume_orchestration_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<crate::models::RoadmapOrchestration>, (StatusCode, String)> {
-    crate::orchestrator::resume_orchestration(&state.db_path, &id, &state.tx, state.sched.clone())
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn cancel_orchestration_web(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<crate::models::RoadmapOrchestration>, (StatusCode, String)> {
-    crate::orchestrator::cancel_orchestration(&state.db_path, &id, &state.tx)
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
-}
-
-async fn list_orchestrations_web(
-    State(state): State<Arc<AppState>>,
-    Path(group_id): Path<String>,
-) -> Result<Json<Vec<crate::models::RoadmapOrchestration>>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    crate::orchestrator::ensure_orchestrations_table(&conn)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    crate::orchestrator::list_orchestrations(&conn, &group_id)
-        .map(Json)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
-}
-
 // === Self-Marketing ===
 
 fn require_claims_actor(
@@ -3757,6 +3531,7 @@ async fn decide_goal_change_web(
 #[cfg(test)]
 mod acl_tests {
     mod feedback;
+    mod legacy_pm;
     mod server_permissions;
 
     use super::*;
