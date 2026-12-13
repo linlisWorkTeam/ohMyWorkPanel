@@ -234,6 +234,10 @@ fn try_claim_next(
                     return Ok(None);
                 }
             }
+            if crate::groups::queue_lifecycle::fail_unavailable(&tx, &run_id, &agent_id)? {
+                *blocked = true;
+                continue;
+            }
             if crate::groups::rule_conflicts::prepare(&tx, group_id, &run_id)? {
                 break (run_id, agent_id);
             }
@@ -2148,6 +2152,7 @@ mod wave_tests;
 #[cfg(test)]
 mod tests {
     use super::plan_queued_starts;
+    mod availability;
     mod retired_executors;
     mod retirement;
     use crate::db::{init_db, open_db};

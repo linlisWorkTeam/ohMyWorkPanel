@@ -145,6 +145,26 @@ fn both_cards_and_exactly_one_isolated_followup_survive_restart() {
 }
 
 #[test]
+fn unavailable_origin_after_chatbot_configuration_loss_cannot_receive_a_new_run() {
+    let mut f = Fixture::new();
+    f.c.execute("UPDATE agent_profiles SET adapter='chatbot-deepseek',api_key='fixture' WHERE member_id='a'",[]).unwrap();
+    let (id, run) = f.request();
+    // Older imports may clear a key without recomputing the runtime status.
+    f.c.execute(
+        "UPDATE agent_profiles SET api_key=NULL WHERE member_id='a'",
+        [],
+    )
+    .unwrap();
+    f.finish(&run.id, &accepted(&id));
+    assert_eq!(
+        completion::run_by_id(&f.c, &run.id).unwrap().status,
+        "completed"
+    );
+    assert_eq!(load(&f.c, &id).unwrap().unwrap().status, "unavailable");
+    assert!(wakeups(&f.c, "h", true).unwrap().is_empty());
+}
+
+#[test]
 fn revoked_membership_or_replaced_manager_cannot_return_private_data() {
     for mutation in [
         "UPDATE members SET is_active=0 WHERE id='v'",
@@ -268,6 +288,34 @@ fn require_review(c: &Connection, run: &TaskRun, reviewer: &str) {
         ..Default::default()
     };
     capture(c, run, &config, "review this").unwrap();
+}
+
+#[test]
+fn unavailable_queued_reviewer_does_not_reject_a_private_parent() {
+    let mut f = Fixture::new();
+    let (id, run) = f.request();
+    require_review(&f.c, &run, "r");
+    f.finish(&run.id, &accepted(&id));
+    let review = f.task("review_request");
+    f.c.execute(
+        "UPDATE agent_profiles SET runtime_status='unavailable' WHERE member_id='r'",
+        [],
+    )
+    .unwrap();
+    let tx = f.c.transaction().unwrap();
+    assert!(crate::groups::rules::retire_unavailable_review(&tx, "h", &review.id).unwrap());
+    tx.commit().unwrap();
+    assert_eq!(
+        completion::run_by_id(&f.c, &review.id).unwrap().status,
+        "cancelled"
+    );
+    assert_eq!(
+        completion::run_by_id(&f.c, &run.id).unwrap().status,
+        "awaiting_review"
+    );
+    assert!(wakeups(&f.c, "h", true).unwrap().is_empty());
+    assert!(completion::human_review(&f.c, &run.id, "approved").unwrap());
+    assert_eq!(wakeups(&f.c, "h", true).unwrap(), vec!["g"]);
 }
 
 #[test]

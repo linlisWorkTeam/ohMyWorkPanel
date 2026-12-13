@@ -1180,6 +1180,24 @@ try {
     if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
     await page.reload();
     await bubbles.filter({ hasText: "已核对" }).waitFor();
+    // BR-294. Reject a mixed request as one unit, even when the first
+    // target is ready. Restoring availability must not replay the draft.
+    const unavailable = reopenedProject.members.find(m => m.id === "Codex");
+    const previousStatus = unavailable.runtimeStatus;
+    unavailable.runtimeStatus = "unavailable";
+    await page.reload();
+    await bubbles.filter({ hasText: "已核对" }).waitFor();
+    const blockedDraft = "@Claude Code @Codex blocked-probe";
+    await composer.fill(blockedDraft);
+    await composer.press("Enter");
+    await page.getByText(/不可用/).filter({ hasText: /重新检测/ }).first().waitFor();
+    assert.equal(await composer.inputValue(), blockedDraft);
+    assert.equal(projectRequests.length, start);
+    await composer.fill("");
+    unavailable.runtimeStatus = previousStatus;
+    await page.reload();
+    await bubbles.filter({ hasText: "已核对" }).waitFor();
+    assert.equal(projectRequests.length, start);
     const sendProject = async (text, expected) => {
       await composer.fill(text);
       await composer.press("Enter");

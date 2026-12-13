@@ -135,6 +135,7 @@ pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> App
     match input.action.as_str() {
         "append" => {
             super::retirement::writable(conn, &active.agent_member_id)?;
+            db::require_available_executor(conn, &active.agent_member_id)?;
             let text = input.instruction.as_deref().unwrap_or_default();
             if text.trim().is_empty() || text.contains('\0') || text.chars().count() > 2000 {
                 return Err("追加指令需为 1 至 2000 个字符，不能仅含空白或包含空字符。".into());

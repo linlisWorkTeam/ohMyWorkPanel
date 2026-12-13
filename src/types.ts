@@ -75,7 +75,7 @@ export interface Member {
   isActive: boolean;
   adapter: "mock" | "codex" | "claude-code" | "opencode" | "openclaw" | "cursor" | "dsh" | "chatbot-opencode-go" | "chatbot-deepseek" | "chatbot-custom" | "custom" | string | null;
   executablePath: string | null;
-  runtimeStatus: "unknown" | "ready" | "unavailable" | "retiring" | null;
+  runtimeStatus: "unknown" | "ready" | "unavailable" | "missing" | "disabled" | "retiring" | null;
   tags: string;
   createdAt: number;
   workspacePath?: string | null;

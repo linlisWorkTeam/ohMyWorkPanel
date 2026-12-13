@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { checkWorkerMentions } from "../chat/mentions";
 import { api } from "../api";
 import { liveEntryUrl } from "./extensions";
 import {
@@ -74,6 +75,12 @@ export function LivePanel({
       if (!text) return;
       const responder = resolveLiveResponder(group, members);
       const { content, mentionIds } = buildLiveMentionMessage(text, responder);
+      try {
+        checkWorkerMentions(content, mentionIds, members, group);
+      } catch (reason) {
+        onError?.(reason instanceof Error ? reason.message : "Live 发送失败");
+        return;
+      }
       awaitingReply.current = true;
       void api
         .sendMessage(group.id, senderMemberId, content, mentionIds)

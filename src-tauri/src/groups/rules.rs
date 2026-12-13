@@ -86,7 +86,17 @@ pub(crate) fn assignable(conn: &Connection, group: &str, id: &str) -> AppResult<
     if super::retirement::pending(conn, id)? {
         return Ok(false);
     }
-    available(conn, group, id)
+    Ok(available(conn, group, id)? && can_receive(conn, id)?)
+}
+
+/// A missing executor is an expected reason to hand a new assignment back to
+/// a human. Propagate storage failures instead of publishing partial results.
+pub(crate) fn can_receive(conn: &Connection, id: &str) -> AppResult<bool> {
+    match db::require_available_executor(conn, id) {
+        Ok(()) => Ok(true),
+        Err(reason) if reason == db::UNAVAILABLE || reason == crate::adapters::RETIRED => Ok(false),
+        Err(reason) => Err(reason),
+    }
 }
 
 pub(crate) fn available(conn: &Connection, group: &str, id: &str) -> AppResult<bool> {
@@ -341,12 +351,30 @@ pub(crate) fn retire_unavailable_review(
     let Review::Human(reason) = assign(conn, group, &executor, reviewer)? else {
         return Ok(false);
     };
-    db::cancel_run_in_tx(conn, id)?.ok_or("审查状态已变化。")?;
-    conn.execute(
-        "UPDATE task_runs SET reviewer_member_id=NULL,error_message=?2 WHERE id=?1",
-        params![parent, reason],
-    )
-    .map_err(|e| e.to_string())?;
+    // Losing a reviewer is not a cancellation of their parent's work. A
+    // generic cancellation would also reject an isolated collaboration.
+    let cancelled = conn
+        .execute(
+            "UPDATE task_runs SET status='cancelled',completed_at=?2 WHERE id=?1
+          AND status='queued' AND output_message_id IS NULL AND parent_run_id=?3",
+            params![id, db::now(), parent],
+        )
+        .map_err(|e| e.to_string())?;
+    if cancelled != 1 {
+        return Err("审查状态已变化。".into());
+    }
+    super::review_context::release(conn, id)?;
+    db::insert_run_event(conn, id, "cancelled", "{}")?;
+    let handed_back = conn
+        .execute(
+            "UPDATE task_runs SET reviewer_member_id=NULL,error_message=?2 WHERE id=?1
+          AND status='awaiting_review' AND review_status='pending'",
+            params![parent, reason],
+        )
+        .map_err(|e| e.to_string())?;
+    if handed_back != 1 {
+        return Err("未能转交人工审查。".into());
+    }
     db::insert_run_event(
         conn,
         &parent,

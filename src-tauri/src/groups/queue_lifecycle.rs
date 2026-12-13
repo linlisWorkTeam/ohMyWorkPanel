@@ -27,12 +27,37 @@ pub(crate) fn fail(
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(None);
     }
-    let ordinary = is_ordinary_run(&tx, run_id)?;
-    let isolated = super::collaboration::isolated(&tx, run_id)?;
-    let error = if crate::groups::knowledge::marked(&tx, run_id)? {
+    let ordinary = record_failure(&tx, &run, error)?;
+    super::retirement::settle(&tx, &run.group_id)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(Some((run, ordinary)))
+}
+
+/// Check only before a new claim. A later failed environment probe must
+/// neither stop a running worker nor discard its reply.
+pub(crate) fn fail_unavailable(tx: &Connection, id: &str, member: &str) -> AppResult<bool> {
+    match db::require_available_executor(tx, member) {
+        Ok(()) => Ok(false),
+        Err(reason) if reason == db::UNAVAILABLE => {
+            let run = super::completion::run_by_id(tx, id)?;
+            if run.status != "queued" || run.agent_member_id != member {
+                return Err("任务状态已变化，请刷新。".into());
+            }
+            record_failure(tx, &run, &reason)?;
+            Ok(true)
+        }
+        Err(reason) => Err(reason),
+    }
+}
+
+fn record_failure(tx: &Connection, run: &TaskRun, error: &str) -> AppResult<bool> {
+    let run_id = run.id.as_str();
+    let ordinary = is_ordinary_run(tx, run_id)?;
+    let isolated = super::collaboration::isolated(tx, run_id)?;
+    let error = if crate::groups::knowledge::marked(tx, run_id)? {
         "项目知识维护失败，请检查权限和最新内容后重新发送请求。"
-    } else if crate::goals::scheduler_adapter::related(&tx, run_id)?
-        || crate::goals::scheduler_adapter::intervention::granted(&tx, run_id)?
+    } else if crate::goals::scheduler_adapter::related(tx, run_id)?
+        || crate::goals::scheduler_adapter::intervention::granted(tx, run_id)?
     {
         crate::goals::scheduler_adapter::public_error(error)
     } else if isolated {
@@ -40,31 +65,39 @@ pub(crate) fn fail(
     } else {
         error
     };
-    tx.execute(
+    let changed = tx.execute(
         "UPDATE task_runs SET status='failed',phase='failed',error_message=?1,completed_at=?2,phase_updated_at=?2
-         WHERE id=?3 AND status='running'",
-        params![error,now(),run_id],
+         WHERE id=?3 AND status=?4",
+        params![error,now(),run_id,run.status],
     ).map_err(|e|e.to_string())?;
-    if let Some(message) = &run.output_message_id {
+    if changed != 1 {
+        return Err("任务状态已变化，无法标记失败。".into());
+    }
+    if let Some(message) = run
+        .output_message_id
+        .as_ref()
+        .filter(|_| run.status == "running")
+    {
         tx.execute(
             "UPDATE messages SET status='failed' WHERE id=?1 AND parent_run_id=?2",
             params![message, run_id],
         )
         .map_err(|e| e.to_string())?;
     }
-    super::review_context::discard(&tx, run_id)?;
-    insert_run_event(&tx, run_id, "failed", error)?;
+    super::review_context::discard(tx, run_id)?;
+    insert_run_event(tx, run_id, "failed", error)?;
     if isolated {
-        close_private(&tx, &run)?;
+        close_private(tx, run)?;
     } else if ordinary
-        && !crate::goals::scheduler_adapter::fail(&tx, run_id, error)?
-        && !super::rework::fallback(&tx, run_id, "管理员决策执行失败。")?
+        && !crate::goals::scheduler_adapter::fail(tx, run_id, error)?
+        && !super::rework::fallback(tx, run_id, "管理员决策执行失败。")?
     {
-        insert_run_event(&tx, run_id, "queue_pending", "{}")?;
+        insert_run_event(tx, run_id, "queue_pending", "{}")?;
+        if tx.changes() != 1 {
+            return Err("无法保留任务决策，请稍后重试。".into());
+        }
     }
-    super::retirement::settle(&tx, &run.group_id)?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(Some((run, ordinary)))
+    Ok(ordinary)
 }
 
 fn close_private(c: &Connection, run: &TaskRun) -> AppResult<()> {

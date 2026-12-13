@@ -5,7 +5,7 @@ import { ContextActionMenu, useLongPress, type ActionItem } from "../components/
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
 import { acceptsMemberKey, isLocalAgent, memberConfigKey } from "../members/memberCli";
-import { unsupportedWorker, availableMember, memberRosterAction } from "../members/memberForm";
+import { unsupportedWorker, availableMember, canDetectMember, blockedRuntime, memberRosterAction } from "../members/memberForm";
 import { canRemoveWorker } from "../members/retirement";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import type { Group, Member, TaskRun } from "../types";
@@ -85,7 +85,7 @@ function RosterRow({
   }, [responding]);
   const activeRuns = queueOpen ? runsForAgentActive(runs, member.id) : [];
   const idleRuntime =
-    member.runtimeStatus === "ready" ? "已就绪" : member.runtimeStatus === "unavailable" ? "不可用" : "待检测";
+    member.runtimeStatus === "ready" ? "已就绪" : blockedRuntime(member)?.label ?? "待检测";
   const statusText = member.kind === "agent"
     ? `${member.adapter}${modelName ? ` · ${modelName}` : ""}`
     : member.kind === "chatbot"
@@ -96,15 +96,15 @@ function RosterRow({
   const stateLabel = member.kind === "user"
     ? (online ? "在线" : member.invitePending ? "等待" : "离线")
     : member.runtimeStatus === "retiring" ? "待移除" : !member.isActive ? "已停用" : unsupportedWorker(member) ? "接入已停用" : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
-  const stateKind = unsupportedWorker(member) ? "bad" : detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
+  const stateKind = unsupportedWorker(member) ? "bad" : detecting ? "" : busy ? "busy" : blockedRuntime(member) ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
   const editable = canManageMembers && availableMember(member) && !configuring?.has(member.id) &&
     !(isLocalAgent(member) && (group.isSystem || responding));
   const rosterAction = memberRosterAction(member);
   const items: ActionItem[] = [];
-  if (editable && member.kind === "agent") {
+  if (editable && canDetectMember(member) && !group.isSystem) {
     items.push({
       id: "detect",
-      label: detecting ? "检测中" : "检测",
+      label: detecting ? "检测中" : blockedRuntime(member) ? "重新检测" : "检测",
       disabled: Boolean(detecting),
       onSelect: () => onDetect(member),
     });

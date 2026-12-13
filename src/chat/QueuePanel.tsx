@@ -1,4 +1,4 @@
-import { availableMember } from "../members/memberForm";
+import { availableMember, dispatchableMember, blockedRuntime } from "../members/memberForm";
 import { RunVersion } from "../workflow/VersionScope";
 import { useRef, useState } from "react";
 import { Badge, ButtonGroup, FormField, UiButton } from "../components/ui";
@@ -107,8 +107,12 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
   const name = (id: string) => members.find(m => m.id === id)?.displayName ?? "已移除成员";
   const unavailable = (item: QueueItem) => members.some(member =>
     member.id === item.agentMemberId && !availableMember(member));
+  const offline = (item: QueueItem) => {
+    const worker = members.find(member => member.id === item.agentMemberId);
+    return worker && blockedRuntime(worker);
+  };
   const agents = members.filter(member =>
-    availableMember(member) && !member.systemLocked && (member.kind === "agent" || member.kind === "chatbot"),
+    dispatchableMember(member) && !member.systemLocked && (member.kind === "agent" || member.kind === "chatbot"),
   );
 
   const submit = async (input: Omit<QueueAction, "groupId">) => {
@@ -136,6 +140,10 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
   const controls = (item: QueueItem, failed: boolean) => {
     if (unavailable(item) || !canDecide(item, viewerId, manager)) return null;
     const { runId } = item;
+    const blocked = offline(item);
+    if (blocked && !failed && !item.conflictKeywords?.length) {
+      return <UiButton onClick={() => submit({ action: "cancel", runId })}>取消任务</UiButton>;
+    }
     if (item.reviewDecision || isolated(item) || goalRunIds?.includes(runId)) return failed ? null : (
       <ButtonGroup align="start">
         <UiButton onClick={() => submit({ action: "cancel", runId })}>取消任务</UiButton>
@@ -144,6 +152,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
     const { prefix, body } = splitReply(item.instruction);
     const begin = (mode: Editor["mode"]) => setEditor({ mode, runId, value: mode === "edit" ? body : "" });
     if (item.conflictKeywords?.length) {
+      if (blocked) return <UiButton onClick={() => submit({ action: "cancel_conflict", runId })}>取消任务</UiButton>;
       if (editor?.runId === runId && editor.mode === "edit") return <>
         <FormField label="修改后的指令">
           <textarea rows={3} value={editor.value} onChange={event => setEditor({ ...editor, value: event.target.value })} />
@@ -165,10 +174,13 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
     }
     const administratorOnly = item.waveStage === "plan" || item.waveStage === "check" || item.waveStage === "precheck";
     const alternatives = agents.filter(agent => agent.id !== item.agentMemberId);
-    if (editor?.runId !== runId || (administratorOnly && editor.mode === "agent")) return (
+    if (editor?.runId !== runId || (administratorOnly && editor.mode === "agent") ||
+        (blocked && editor.mode !== "agent" && editor.mode !== "terminate")) return (
       <ButtonGroup align="start">
         {failed ? <>
-          {item.resumable ? (
+          {blocked ? (
+            !administratorOnly && !item.resumable && <UiButton disabled={!alternatives.length} onClick={() => begin("agent")}>更换 Agent</UiButton>
+          ) : item.resumable ? (
             <UiButton variant="primary" onClick={() => submit({ action: "resume", runId })}>恢复执行</UiButton>
           ) : <>
             <UiButton variant="primary" onClick={() => submit({ action: "retry", runId })}>直接重试</UiButton>
@@ -267,10 +279,11 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
           {item.resumable && <p>任务已中断。恢复时会保留原记录，新建关联运行并带上原指令和已产生的输出。已写入的文件不会回滚。</p>}
           {!item.reviewDecision && <AppendedInstructions entries={item.appended} />}
         </>}
+        {offline(item) && <p className="queue-error">{offline(item)?.notice}</p>}
         {controls(item, failed)}
         {manager && !failed && !unavailable(item) && (
           <ButtonGroup align="start">
-            <UiButton variant="primary" onClick={() => submit({ action: "jump", runId })}>插队</UiButton>
+            {!offline(item) && <UiButton variant="primary" onClick={() => submit({ action: "jump", runId })}>插队</UiButton>}
             <UiButton disabled={!samePriority(above)} onClick={() => move(runId, above.runId)}>上移</UiButton>
             <UiButton disabled={!samePriority(below)} onClick={() => move(runId, below.runId)}>下移</UiButton>
           </ButtonGroup>

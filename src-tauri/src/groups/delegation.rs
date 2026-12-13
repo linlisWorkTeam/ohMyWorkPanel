@@ -218,6 +218,9 @@ pub(crate) fn on_completed(
         for id in selected {
             assigned.insert(id.map_err(|e| e.to_string())?);
         }
+        // Validate the full batch before creating a mention or child run.
+        // A worker becoming unavailable must not roll back the original reply.
+        let mut recipients = Vec::new();
         for name in names {
             let Some(agent) = handoff::target(conn, &run.group_id, name)? else {
                 continue;
@@ -225,6 +228,17 @@ pub(crate) fn on_completed(
             if !assigned.insert(agent.clone()) || current.reviewer.as_ref() == Some(&agent) {
                 continue;
             }
+            if !super::rules::can_receive(conn, &agent)? {
+                return db::insert_run_event(
+                    conn,
+                    &run.id,
+                    "delegation_unavailable",
+                    db::UNAVAILABLE,
+                );
+            }
+            recipients.push(agent);
+        }
+        for agent in recipients {
             conn.execute(
                 "INSERT OR IGNORE INTO mentions(message_id,member_id) VALUES(?1,?2)",
                 params![output, agent],
@@ -262,6 +276,14 @@ pub(crate) fn on_completed(
         if let (Some(agent), Some(output)) =
             (admin(conn, &run.group_id)?, nodes[0].output_id.as_deref())
         {
+            if !super::rules::assignable(conn, &run.group_id, &agent)? {
+                return db::insert_run_event(
+                    conn,
+                    &run.id,
+                    "delegation_unavailable",
+                    db::UNAVAILABLE,
+                );
+            }
             let id = db::create_task_run(conn, &run.group_id, output, &agent, Some(&root_id), 1)?;
             db::insert_run_event(conn, &id, "delegation_summary", "{}")?;
         }

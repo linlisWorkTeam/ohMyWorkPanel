@@ -163,6 +163,13 @@ export const api = {
       `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/panel-tools`,
       { ...profileOptions, method: "PUT", body: JSON.stringify(checkedPanelToolInput(input)) },
     )),
+  detectAgent: async (memberId: string) => {
+    const result = await apiFetch<unknown>(`/api/members/${encodeURIComponent(memberId)}/detect`, {
+      ...profileOptions, method: "POST",
+    });
+    if (result !== "ready" && result !== "unavailable") throw new Error("检测状态无效，请重新检测。");
+    return result;
+  },
   ...modelCatalogClient((groupId, memberId, input) =>
     apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/model-catalog`, {
       ...profileOptions, method: "POST", body: JSON.stringify(input),

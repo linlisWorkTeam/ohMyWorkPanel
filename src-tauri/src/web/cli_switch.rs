@@ -234,3 +234,40 @@ pub(super) async fn model_catalog(
     let models = initial.fetch(false).await;
     initial.finish(read()?, models).map(Json).map_err(failure)
 }
+
+pub(super) async fn detect(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path(member): Path<String>,
+    RawQuery(query): RawQuery,
+    body: axum::body::Bytes,
+) -> Result<Json<String>, (StatusCode, &'static str)> {
+    use crate::agents::availability;
+    let mut c = db::open_db(&state.db_path).map_err(|_| failure(Error::Storage))?;
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| failure(Error::Storage))?;
+    authorize(&tx, &session, query)?;
+    if !body.is_empty()
+        && !matches!(serde_json::from_slice(&body), Ok(serde_json::Value::Object(fields)) if fields.is_empty())
+    {
+        return Err(failure(Error::Invalid));
+    }
+    // The web probe performs only local configuration checks and a lookup
+    // under the runner's trusted roots. It never executes a host program.
+    let probe = availability::probe(&tx, &member).map_err(|_| failure(Error::Denied))?;
+    let status = probe
+        .save(&tx, &member, probe.web_ready())
+        .map_err(|_| failure(Error::Storage))?;
+    tx.commit().map_err(|_| failure(Error::Storage))?;
+    web_emit(
+        &state.tx,
+        &probe.group,
+        "group_updated",
+        None,
+        None,
+        None,
+        None,
+    );
+    Ok(Json(status))
+}

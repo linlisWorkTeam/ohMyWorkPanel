@@ -39,7 +39,7 @@ import type { SetEffort } from "./members/effort";
 import { acceptsMemberKey, applyMemberConfig, createMemberWriter, editableCli, hasActiveWork, isLocalAgent,
   memberConfigKey, type SwitchCli } from "./members/memberCli";
 import { createAdminSetter, protectedAdmin } from "./members/projectAdmin";
-import { availableMember, canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
+import { availableMember, canDetectMember, dispatchableMember, canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
 import { createWorkerRemoval } from "./members/retirement";
 import { CloudStartup } from "./accounts/CloudStartup";
 import type { CloudAuth } from "./accounts/cloudSetup";
@@ -989,7 +989,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     );
   };
   const activeMembers = members.filter((member) => member.isActive);
-  const available = activeMembers.filter(availableMember);
+  const available = activeMembers.filter(dispatchableMember);
   const rosterHint = available
     .filter((m) => m.kind === "agent" || m.kind === "chatbot")
     .map((m) => m.displayName)
@@ -1135,7 +1135,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   };
 
   const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers), knowledge = false) => {
-    checkWorkerMentions(text, mentions, members);
     if (archived) throw new Error("本群已归档，不能发送消息。");
     const actor = knowledge ? versionMemberId : senderMemberId;
     if (!current || !actor) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
@@ -1143,6 +1142,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     const attempt = selectionVersion.current;
     const groupId = current.group.id;
     const body = !knowledge && quote ? formatQuotePrefix(quote.id) + text : text;
+    checkWorkerMentions(body, mentions, members, current.group, guide?.access === "chat");
     try {
       await api.sendMessage(groupId, actor, body, mentions);
       if (!knowledge && attempt === selectionVersion.current) setVersionBlock(null);
@@ -1494,11 +1494,19 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     }
   };
   const detect = async (member: Member) => {
-    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
-    if (detecting) return;
+    if (!isAdmin || archived || !current || current.group.isSystem || !canDetectMember(member) ||
+        member.groupId !== currentGroupIdRef.current || configuring.has(member.id) || detecting) return;
+    const attempt = selectionVersion.current;
     setDetecting(member.id);
-    try { await api.detectAgent(member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
-    finally { setDetecting(null); }
+    try {
+      await api.detectAgent(member.id);
+      if (currentGroupIdRef.current === member.groupId) await refresh(member.groupId);
+    } catch (reason) {
+      if (attempt === selectionVersion.current) {
+        if (previewDesign) throw reason;
+        setError(readError(reason));
+      }
+    } finally { setDetecting(null); }
   };
   const managesQueue = current && !archived ? mayManageQueue(current.group.ownerMemberId, senderMemberId, isAdmin) : false;
   const queueAction = async (input: QueueCommand) => {
@@ -1623,6 +1631,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRemove={removeMember}
         adminBusy={adminBusy}
         configuring={configuring}
+        onDetect={detect}
+        detectingId={detecting}
         onModel={changeMemberModel}
         onSetCliLimits={setCliLimits}
         onSetPanelTools={setPanelTools}

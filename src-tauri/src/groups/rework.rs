@@ -298,6 +298,9 @@ fn request(conn: &Connection, parent: &TaskRun, review: &TaskRun, feedback: &str
     let Some(admin) = manager(conn, &parent.group_id)? else {
         return manual(conn, &parent.id, "群管理员不可用，请人工处理。");
     };
+    if !rules::assignable(conn, &parent.group_id, &admin)? {
+        return manual(conn, &parent.id, "群管理员不可用，请人工处理。");
+    }
     if !rules::assignable(conn, &parent.group_id, &parent.agent_member_id)? {
         return manual(conn, &parent.id, "原执行者不可用，请人工处理。");
     }
@@ -493,6 +496,13 @@ pub(super) fn finish_decision(conn: &Connection, run: &TaskRun, text: &str) -> A
             "管理员未提供明确的返工决定。".to_string()
         };
         fallback(conn, &run.id, &reason)?;
+        return Ok(());
+    }
+    // The original worker can become unavailable while the manager is
+    // deciding. Rejecting first would leave no review for a human to settle.
+    let parent = run_by_id(conn, &req.rejected_run_id)?;
+    if !rules::assignable(conn, &parent.group_id, &parent.agent_member_id)? {
+        fallback(conn, &run.id, "原执行者不可用，请人工处理。")?;
         return Ok(());
     }
     if !decide(

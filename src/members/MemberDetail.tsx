@@ -5,6 +5,7 @@
 import { useState } from "react";
 
 import { ProfileAvatar } from "../accounts/MemberProfile";
+import { MemberDetection } from "./MemberDetection";
 import { MemberCliLimits } from "./MemberCliLimits";
 import type { SetCliLimits } from "./cliLimits";
 import { MemberPanelTools } from "./MemberPanelTools";
@@ -15,7 +16,7 @@ import { CliSwitch } from "./CliSwitch";
 import { acceptsMemberKey, isLocalAgent, type SwitchCli } from "./memberCli";
 import { WorkerProfileEditor } from "./WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
-import { unsupportedWorker, availableMember } from "./memberForm";
+import { unsupportedWorker, availableMember, blockedRuntime } from "./memberForm";
 import { WorkerRemoval, type RemoveMember } from "./WorkerRemoval";
 import { ProjectAdminAction, protectedAdmin } from "./projectAdmin";
 import { displayedModel } from "./modelChoice";
@@ -133,7 +134,7 @@ export function MemberDetail({
             <p>
               {KIND_LABEL[member.kind] ?? member.kind}
               {member.adapter ? ` · ${member.adapter}` : ""}
-              {unsupportedWorker(member) ? " · 接入已停用" : member.runtimeStatus ? ` · ${RUNTIME_LABEL[member.runtimeStatus] ?? member.runtimeStatus}` : ""}
+              {unsupportedWorker(member) ? " · 接入已停用" : member.runtimeStatus ? ` · ${blockedRuntime(member)?.label ?? RUNTIME_LABEL[member.runtimeStatus] ?? member.runtimeStatus}` : ""}
             </p>
           </div>
         </div>
@@ -191,13 +192,8 @@ export function MemberDetail({
       <CliSwitch group={group} member={member} runs={runs} isAdmin={isAdmin}
         busy={configBusy || keyBusy || detecting} onSwitchCli={onSwitchCli} />
       <WorkerProfileEditor member={member} group={group} runs={runs} isAdmin={isAdmin} onRefresh={onRefresh} />
-      {writable && member.kind === "agent" && (
-        <div className="member-detail-actions">
-          <button type="button" className="pm-btn sm" disabled={detecting || configBusy} onClick={() => onDetect(member)}>
-            {detecting ? "检测中…" : "检测"}
-          </button>
-        </div>
-      )}
+      <MemberDetection member={member} group={group} isAdmin={isAdmin}
+        detecting={detecting} busy={configBusy || keyBusy} onDetect={onDetect} />
 
       {writable && canSetKey && (
         <div className="member-detail-key">

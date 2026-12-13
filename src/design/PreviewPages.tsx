@@ -4,10 +4,10 @@
 
 import { ProfileAvatar } from "../accounts/MemberProfile";
 import { displayedModel } from "../members/modelChoice";
-import { unsupportedWorker, availableMember } from "../members/memberForm";
+import { unsupportedWorker, availableMember, blockedRuntime, canDetectMember } from "../members/memberForm";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api } from "../api";
+import { api, requiresAuth } from "../api";
 import { AccountSettings } from "../accounts/AccountSettings";
 import { VersionView } from "../workflow/VersionView";
 import type { GoalBarState } from "../hooks/useGoalBar";
@@ -105,7 +105,7 @@ export function ScenePage(props: PreviewPageProps) {
           {agents.map((agent, index) => (
             <button type="button" key={agent.id} className="pixel" onClick={() => onMember(agent)}>
               <div className={`pixelPerson tone-${["a", "b", "c", "d"][index % 4]}`} />
-              <small>{agent.displayName} · {agent.runtimeStatus === "retiring" ? "待移除" : working.has(agent.id) ? "工作中" : "空闲"}</small>
+              <small>{agent.displayName} · {agent.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(agent)?.label ?? (working.has(agent.id) ? "工作中" : "空闲")}</small>
             </button>
           ))}
           {agents.length === 0 && <p className="small muted">还没有 Agent 成员。</p>}
@@ -115,7 +115,7 @@ export function ScenePage(props: PreviewPageProps) {
           {people.map((person) => (
             <button type="button" key={person.id} className="pixel" onClick={() => onMember(person)}>
               <div className="pixelPerson tone-d" />
-              <small>{person.displayName} · {person.runtimeStatus === "retiring" ? "待移除" : "在线"}</small>
+              <small>{person.displayName} · {person.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(person)?.label ?? "在线"}</small>
             </button>
           ))}
         </div>
@@ -186,13 +186,13 @@ export function AgentsPage(props: PreviewPageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const scan = useRef(0);
-  useEffect(() => () => { ++scan.current; }, [props.group?.id, props.group?.archived, props.isAdmin, agents.filter(availableMember).map(m => m.id).join(",")]);
+  useEffect(() => () => { ++scan.current; }, [props.group?.id, props.group?.archived, props.isAdmin, agents.filter(canDetectMember).map(m => m.id).join(",")]);
   const detectAll = async () => {
     if (!props.isAdmin || props.group?.archived) return;
     setBusy(true);
     try {
       const revision = scan.current;
-      for (const agent of agents.filter(availableMember)) {
+      for (const agent of agents.filter(canDetectMember)) {
         if (revision !== scan.current) return;
         await api.detectAgent(agent.id).catch(() => undefined);
       }
@@ -209,8 +209,8 @@ export function AgentsPage(props: PreviewPageProps) {
       <Heading
         over="AGENT ENVIRONMENT"
         title="你的 Agent 同事"
-        sub="适配器、模型与工作环境，在一处管理。"
-        action={props.isAdmin && !props.group?.archived && <button type="button" className="primary" disabled={busy || !agents.some(availableMember)} onClick={() => void detectAll()}>↻ 检测环境</button>}
+        sub={requiresAuth ? "仅检查服务器运行环境和配置，不代表已登录。" : "适配器、模型与工作环境，在一处管理。"}
+        action={props.isAdmin && !props.group?.archived && <button type="button" className="primary" disabled={busy || !agents.some(canDetectMember)} onClick={() => void detectAll()}>↻ 检测环境</button>}
       />
       {error && <PageError message={error} />}
       <div className="configGrid">
@@ -219,7 +219,7 @@ export function AgentsPage(props: PreviewPageProps) {
             <div className="panelHead">
               <div className={`avatar ${["a", "b", "c", ""][index % 4]}`}><ProfileAvatar member={agent} /></div>
               {unsupportedWorker(agent) ? <span className="tag">接入已停用</span> :
-                <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : agent.runtimeStatus === "unavailable" ? "不可用" : "待检测"}</span>}
+                <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(agent)?.label ?? "待检测"}</span>}
             </div>
             <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{agent.adapter ?? "未配置"}</span></h3>
             <p className="muted small">{agent.roleDescription || "—"}<br />{displayedModel(agent.model) || "默认模型"}</p>

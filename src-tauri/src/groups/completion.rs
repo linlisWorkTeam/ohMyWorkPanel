@@ -223,12 +223,12 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     {
         super::delivery::report(&tx, &run, &output)?;
     }
-    // An append accepted before removal remains in history. It cannot
-    // schedule a second round or roll back this worker's final answer.
+    // Keep earlier appends in history. A worker that can no longer receive
+    // new work must still be able to commit its current answer.
     let continuing = !decision
         && !stopped
         && super::continuation::needs_next(&tx, id)?
-        && !super::retirement::pending(&tx, &run.agent_member_id)?;
+        && super::rules::assignable(&tx, &run.group_id, &run.agent_member_id)?;
     let is_review = decision || (!stopped && !continuing && rework::is_review(&tx, id)?);
     let mut manual = None;
     let reviewer = if is_review || stopped || continuing {
@@ -244,7 +244,13 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
                 {
                     manual = Some("没有可独立审查本轮任务的指定成员，请人工处理。".to_string());
                 }
-                reviewer
+                match reviewer {
+                    Some(member) if !super::rules::can_receive(&tx, &member)? => {
+                        manual = Some("指定的审查人已不可用，需要人工审查。".into());
+                        None
+                    }
+                    other => other,
+                }
             }
             super::rules::Review::Agent(id) => Some(id),
             super::rules::Review::Human(reason) => {
@@ -461,6 +467,28 @@ mod tests {
                 .contains("add regression test")
         );
         id
+    }
+
+    #[test]
+    fn unavailable_rework_never_erases_a_rejection_or_starts_another_round() {
+        for phase in ["before_decision", "before_rework"] {
+            let (_file, mut c, review) = reviewed();
+            let (id, text) = if phase == "before_decision" {
+                (review, REQUEST)
+            } else {
+                (reject(&mut c, &review), REWORK)
+            };
+            start(&c, &id, text);
+            c.execute("INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES('a','mock','unavailable',1)",[]).unwrap();
+            finish(&mut c, &id).unwrap().unwrap();
+            let parent = run_by_id(&c, "parent").unwrap();
+            assert_eq!(parent.status, "awaiting_review");
+            assert!(parent.reviewer_member_id.is_none());
+            assert!(parent.error_message.unwrap().contains("人工"));
+            assert_eq!(count(&c, "review_rework"), 0);
+            assert!(queue::next(&c, "g").unwrap().is_none());
+            assert!(human_review(&c, "parent", "rejected").unwrap());
+        }
     }
 
     fn decide_rework(conn: &mut Connection, decision: &str) -> TaskRun {

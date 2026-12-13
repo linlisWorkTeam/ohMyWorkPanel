@@ -116,7 +116,9 @@ impl Attempt {
             return Ok(true);
         }
         let (worker, _) = Stage::Worker.expected(g, &self.run, "")?;
-        if crate::groups::retirement::pending(c, worker)? {
+        if crate::groups::retirement::pending(c, worker)?
+            || !crate::groups::rules::can_receive(c, worker)?
+        {
             let claimed: bool = c.query_row(
                 "SELECT status IN ('running','completed','awaiting_review') FROM task_runs WHERE id=?1",
                 [&self.run],

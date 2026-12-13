@@ -1,4 +1,4 @@
-import { availableMember } from "../members/memberForm";
+import { dispatchableMember } from "../members/memberForm";
 import { useState } from "react";
 import { api } from "../api";
 import { ButtonGroup, FormField, UiButton } from "../components/ui";
@@ -17,7 +17,7 @@ export default function GroupRulesForm({ initial, group, members, onSaved }: Gro
   const { announcement, reviewRules, notice } = rules;
   const canEdit = rules.canEdit && !group.archived;
   const project = group.groupKind !== "chat";
-  const agents = members.filter(m => availableMember(m) && !m.systemLocked && (m.kind === "agent" || m.kind === "chatbot"));
+  const agents = members.filter(m => dispatchableMember(m) && !m.systemLocked && (m.kind === "agent" || m.kind === "chatbot"));
   const eligible = new Set(agents.map(m => m.id));
   const input = ruleInput(group.id, announcement, reviewRules, conflicts);
   // Allow announcement-only edits when a previously selected reviewer is no longer available.

@@ -22,12 +22,13 @@ import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
 import { canRemoveWorker } from "../members/retirement";
-import { unsupportedWorker, availableMember } from "../members/memberForm";
+import { unsupportedWorker, availableMember, dispatchableMember, blockedRuntime } from "../members/memberForm";
 import { WorkerRemoval, type RemoveMember } from "../members/WorkerRemoval";
 import { ProjectAdminAction } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
 import { MemberModel } from "../members/MemberModel";
 import { displayedModel, type ChangeModel } from "../members/modelChoice";
+import { MemberDetection } from "../members/MemberDetection";
 import { MemberCliLimits } from "../members/MemberCliLimits";
 import type { SetCliLimits } from "../members/cliLimits";
 import { MemberPanelTools } from "../members/MemberPanelTools";
@@ -90,6 +91,8 @@ export type PreviewWorkbenchProps = {
   onAdmin?: (id: string | null) => Promise<string | undefined>;
   onRemove?: RemoveMember;
   configuring?: ReadonlySet<string>;
+  onDetect?: (member: Member) => Promise<void>;
+  detectingId?: string | null;
   onModel?: ChangeModel;
   onSetCliLimits?: SetCliLimits;
   onSetPanelTools?: SetPanelTools;
@@ -232,6 +235,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const inactiveWorkers = isAdmin && group && props.onRemove
     ? members.filter(member => !member.isActive && canRemoveWorker(group, member)) : [];
   const memberView = [...activeMembers, ...inactiveWorkers].find(member => member.id === memberViewId);
+  const memberBusy = memberView && (props.detectingId === memberView.id || props.configuring?.has(memberView.id));
   const messages = current?.messages ?? [];
   const runs = current?.runs ?? [];
   const isChatGroup = group?.groupKind === "chat";
@@ -645,7 +649,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                         <small>{roleLabel(agent)}</small>
                         <div className={`memberStatus${active ? "" : " idle"}`}>
                           {agent.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
-                            unsupportedWorker(agent) ? "接入已停用" :
+                            unsupportedWorker(agent) ? "接入已停用" : blockedRuntime(agent) ? blockedRuntime(agent)?.label :
                             active ? (active.status === "queued" ? "排队中" : "正在执行任务") : "空闲 · 随时待命"}
                         </div>
                       </div>
@@ -663,6 +667,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       <div className="memberInfo">
                         <ProfileName member={person} />
                         <small>{person.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
+                          blockedRuntime(person) ? blockedRuntime(person)?.label :
                           person.invitePending ? "邀请未接受" : roleLabel(person) + (online ? " · 在线" : " · 离线")}</small>
                       </div>
                     </button>
@@ -747,7 +752,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div className="modalTop"><h2>提及成员</h2><button type="button" onClick={() => setMentionOpen(false)}>×</button></div>
           <p>选择一位 Agent 加入当前任务。</p>
           <div className="buttonRow">
-            {agents.filter(availableMember).map((agent) => (
+            {activeMembers.filter(dispatchableMember).map((agent) => (
               <button type="button" key={agent.id} className="secondary" onClick={() => { setDraft((prev) => `${prev}${/\S$/.test(prev) ? " " : ""}@${agent.displayName} `); setMentionOpen(false); }}>@{agent.displayName}</button>
             ))}
           </div>
@@ -799,6 +804,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             {memberView.runtimeStatus === "retiring"
               ? <span role="status" className="tag amber">待移除 · 当前任务继续执行</span>
               : unsupportedWorker(memberView) ? <span className="tag">接入已停用</span>
+              : blockedRuntime(memberView) ? <span className="tag amber">{blockedRuntime(memberView)?.label}</span>
               : !memberView.isActive ? <span className="tag">已停用</span>
               : <span className="tag green">● {memberView.kind === "agent" ? (memberView.runtimeStatus === "ready" ? "就绪" : "待检测") : "成员"}</span>}
             <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>
@@ -807,16 +813,19 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           {isAdmin && <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>}
           <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${displayedModel(memberView.model) || "默认模型"}`} readOnly /></label>
           <CliSessionHint member={memberView} />
+          {group && <MemberDetection member={memberView} group={group} isAdmin={isAdmin}
+            detecting={props.detectingId === memberView.id} busy={memberBusy}
+            onDetect={props.onDetect && (target => void props.onDetect?.(target).catch(() => showToast("检测失败，请检查配置后重新检测。")))} />}
           {group && <MemberModel group={group} member={memberView} runs={runs} isAdmin={isAdmin}
-            busy={props.configuring?.has(memberView.id)} onModel={props.onModel} />}
+            busy={memberBusy} onModel={props.onModel} />}
           {group && <MemberCliLimits group={group} member={memberView} runs={runs} isAdmin={isAdmin}
-            busy={props.configuring?.has(memberView.id)} onSetCliLimits={props.onSetCliLimits} />}
+            busy={memberBusy} onSetCliLimits={props.onSetCliLimits} />}
           {group && <MemberPanelTools group={group} member={memberView} runs={runs} isAdmin={isAdmin}
-            busy={props.configuring?.has(memberView.id)} onSetPanelTools={props.onSetPanelTools} />}
+            busy={memberBusy} onSetPanelTools={props.onSetPanelTools} />}
           {group && <MemberEffort group={group} member={memberView} runs={runs} isAdmin={isAdmin}
-            busy={props.configuring?.has(memberView.id)} onSetEffort={props.onSetEffort} />}
+            busy={memberBusy} onSetEffort={props.onSetEffort} />}
           {group && <CliSwitch group={group} member={memberView} runs={runs} isAdmin={isAdmin}
-            busy={props.configuring?.has(memberView.id)} onSwitchCli={props.onSwitchCli} />}
+            busy={memberBusy} onSwitchCli={props.onSwitchCli} />}
           {group && <WorkerProfileEditor group={group} member={memberView} isAdmin={isAdmin} runs={runs} onRefresh={onRefresh} />}
           {isAdmin && group && props.onAdmin && (
             <ProjectAdminAction key={memberView.id} member={memberView} group={group} onAdmin={props.onAdmin} busy={props.adminBusy} />

@@ -1,4 +1,4 @@
-import { availableMember } from "../members/memberForm";
+import { dispatchableMember } from "../members/memberForm";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { projectRoadmap, boundWorkForItem, pickDefaultAssigneeId, seedChecklistTitles } from "./roadmapUi";
@@ -67,7 +67,7 @@ export function PmPanel({ canManage, groupId, members, adminMemberId, onError }:
   useEffect(() => { void load(); }, [load]);
 
   const refreshSoft = () => void load(true);
-  const active = members.filter(member => member.groupId === groupId && availableMember(member) && !member.invitePending);
+  const active = members.filter(member => member.groupId === groupId && dispatchableMember(member) && !member.invitePending);
 
   if (loading) return <div className="pm-loading">加载中…</div>;
   if (state?.groupId !== groupId) return <div className="pm-loading">无法加载项目管理数据</div>;
@@ -130,7 +130,7 @@ export function RoadmapView({ canManage, groupId, items, features, tasks, member
     setSeedingId(item.id);
     try {
       const seed = seedChecklistTitles(item.title);
-      const assignee = pickDefaultAssigneeId(members.filter(availableMember), adminMemberId);
+      const assignee = pickDefaultAssigneeId(members.filter(dispatchableMember), adminMemberId);
       let featureId: string;
       if (work.features.length > 0) {
         featureId = work.features[0].id;
@@ -442,7 +442,7 @@ function FeatureForm({ groupId, members, roadmapItems, initial, onSubmit, onCanc
   const [area, setArea] = useState(initial?.area ?? "");
   const [assigneeId, setAssigneeId] = useState(members.find(m => m.id === initial?.assigneeMemberId)?.id ?? "");
   const [roadmapItemId, setRoadmapItemId] = useState(roadmapItems.find(r => r.id === initial?.targetRoadmapItemId)?.id ?? "");
-  const agents = members.filter((m) => availableMember(m) && (m.kind === "agent" || m.kind === "chatbot"));
+  const agents = members.filter((m) => dispatchableMember(m) && (m.kind === "agent" || m.kind === "chatbot"));
   return (
     <div className="pm-inline-form">
       <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="功能标题" required className="pm-input" />
