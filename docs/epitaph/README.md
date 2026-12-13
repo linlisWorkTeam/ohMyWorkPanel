@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [草稿提及与成员身份](./2026-12-14-draft-mentions.md)
+- 2026-12-14 · [过期提及的派发边界](./2026-12-14-stale-mentions.md)
 - 2026-12-14 · [Linux 桌面构建产物](./2026-12-14-linux-desktop-package.md)
 - 2026-12-14 · [未标记运行的中断恢复](./2026-12-14-interrupted-recovery.md)
 - 2026-12-14 · [引导群协作演示](./2026-12-14-guide-demo.md)

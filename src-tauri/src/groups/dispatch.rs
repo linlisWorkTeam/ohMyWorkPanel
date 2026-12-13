@@ -36,6 +36,33 @@ pub(crate) struct Dispatch {
     pub drain_active: bool,
 }
 
+// Validate the original selection before filtering out human recipients.
+// A stale second target must not turn a batch into a different request.
+pub(super) fn require_active_mentions(
+    c: &Connection,
+    group: &str,
+    mentions: &[String],
+) -> Result<(), SendError> {
+    if mentions.is_empty() {
+        return Ok(());
+    }
+    let mut visible = c.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM members WHERE group_id=?1 AND id=?2
+            AND is_active=1 AND roster_hidden=0)",
+    )?;
+    for id in mentions {
+        if !visible.query_row(params![group, id], |r| r.get::<_, bool>(0))? {
+            return Err(SendError::Invalid(
+                "提及的成员已不可用，请重新选择。".into(),
+            ));
+        }
+        if super::retirement::pending(c, id).map_err(SendError::Storage)? {
+            return Err(SendError::Invalid(super::retirement::RETIRING.into()));
+        }
+    }
+    Ok(())
+}
+
 fn insert_message(
     tx: &Transaction<'_>,
     group_id: &str,
@@ -192,17 +219,7 @@ pub(super) fn send_in_tx(
     {
         return Err(Denied("只能以本人成员身份发言".into()));
     }
-    for target in mentions {
-        if super::retirement::pending(tx, target).map_err(Storage)?
-            && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM members WHERE group_id=?1 AND id=?2)",
-                params![group_id, target],
-                |r| r.get::<_, bool>(0),
-            )?
-        {
-            return Err(Invalid(super::retirement::RETIRING.into()));
-        }
-    }
+    require_active_mentions(tx, group_id, mentions)?;
     reject_retired_command(&content)?;
     let message = insert_message(tx, group_id, sender, content)?;
     for mentioned in mentions {
@@ -231,8 +248,7 @@ pub(super) fn send_in_tx(
     {
         slash_reply_id = Some(insert_message(tx, group_id, admin.unwrap_or(sender), text)?.id);
     } else if !drain_active {
-        // Keep the original mentions. Explicit mentions of only humans (or
-        // inactive members) must not fall back to the administrator.
+        // Explicit mentions of only humans must not fall back to the administrator.
         let targets = db::resolve_target_agent_ids(tx, group_id, admin, mentions)
             .map_err(SendError::target)?;
         let planning = targets.len() == 1
@@ -468,13 +484,45 @@ mod tests {
     }
 
     #[test]
+    fn stale_mentions_reject_the_entire_message_even_with_a_valid_first_target() {
+        let (_file, mut c) = setup();
+        c.execute("UPDATE members SET roster_hidden=1 WHERE id='codex'", [])
+            .unwrap();
+        for stale in ["removed", "codex", "seed-member-owner-root", "missing"] {
+            for list in [
+                vec!["claude".into(), stale.into()],
+                vec![stale.into()],
+                vec![stale.into(), "claude".into()],
+            ] {
+                let result = send(&mut c, "g", "owner", "must not run".into(), &list, None);
+                assert!(
+                    matches!(result, Err(SendError::Invalid(_))),
+                    "{list:?}: {result:?}"
+                );
+                let counts: (u32, u32, u32) = c
+                    .query_row(
+                        "SELECT (SELECT COUNT(*) FROM messages WHERE group_id='g'),
+                     (SELECT COUNT(*) FROM mentions),
+                     (SELECT COUNT(*) FROM task_runs WHERE group_id='g')",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .unwrap();
+                assert_eq!(counts, (0, 0, 0));
+            }
+        }
+        let ok = post(&mut c, "owner", "updated", &["guest", "claude", "claude"]);
+        assert_eq!(queued(&c, &ok.result.message), ["claude"]);
+    }
+
+    #[test]
     fn explicit_targets_preserve_first_mention_order_and_never_fall_back() {
         let (_file, mut conn) = setup();
         for (ids, expected, mention_count) in [
             (&[][..], &["codex"][..], 0),
             (&["claude"], &["claude"], 1),
             (&["guest"], &[], 1),
-            (&["removed", "seed-member-codex"], &[], 1),
+            (&["guest", "owner"], &[], 2),
             (
                 &["claude", "guest", "codex", "claude"],
                 &["claude", "codex"],

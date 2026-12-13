@@ -42,6 +42,7 @@ import { CliSwitch } from "../members/CliSwitch";
 import type { SwitchCli } from "../members/memberCli";
 import { WorkerProfileEditor } from "../members/WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
+import { useComposerDraft } from "../hooks/useComposerDraft";
 import { InterruptedChatRetry } from "../chat/InterruptedChatRetry";
 import { RunResult } from "../chat/RunResult";
 import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
@@ -213,7 +214,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
 
   const group = current?.group ?? null;
   useEffect(() => {
-    setDraft("");
     selectMessage(null);
     setRunViewId(null);
   }, [group?.id]);
@@ -226,6 +226,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const canChangeRun = (run: TaskRun) => !group?.archived && props.canChangeRun(run);
   const queuePanel = !group?.archived && props.queuePanel;
   const members = current?.members ?? [];
+  const checkDraft = useComposerDraft(group?.id, draft, setDraft, members, false);
   // Keep historical identities for messages, but never offer inactive members in the roster.
   const activeMembers = members.filter(member => member.isActive);
   const inactiveWorkers = isAdmin && group && props.onRemove
@@ -298,6 +299,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     if (!group || group.archived || !text.trim() || sending) return;
     setSending(true);
     try {
+      checkDraft();
       await onSend(text);
       setDraft((value) => value === draft ? "" : value);
     } catch (reason) {

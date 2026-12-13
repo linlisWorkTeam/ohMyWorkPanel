@@ -336,7 +336,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
 
   // P1: composer 草稿按群持久化（localStorage；草稿/几何不进 DB）
   const draftKey = previewDesign ? undefined : composerDraftKey(current?.group.id, requiresAuth, authUser?.userId);
-  useComposerDraft(draftKey, composer, setComposer);
+  const checkDraft = useComposerDraft(draftKey, composer, setComposer, current?.members ?? []);
 
   // P2: goal bar——把当前版本/Wave 上移成 chat 视图常驻条（仅项目群）
   const [goalBar, acceptBoard] = useGoalBar(current?.group, mainView, current?.versionBindings);
@@ -1094,6 +1094,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     if (archived || !current || !composer.trim() || sending) return;
     setSending(true);
     try {
+      checkDraft();
       await sendRequest(composer);
       if (currentGroupIdRef.current === current.group.id) setComposer(value => value === composer ? "" : value);
     } catch (reason) {

@@ -84,6 +84,34 @@ export async function verifyAvailability() {
         await button(page, "检测").first().waitFor();
         await page.close();
       }
+      // BR-036, BR-294: retire one target only after the browser has resolved both IDs.
+      // Exercise the actual HTTP transaction without racing a roster refresh.
+      for (const legacy of [false, true]) {
+        const page = await open(user, legacy);
+        const input = page.locator(legacy ? ".wp-composer textarea" : ".composer textarea");
+        const draft = "@Available @Offline blocked-probe stale " + legacy;
+        const roster = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"));
+        try {
+          roster.exec("PRAGMA busy_timeout=5000");
+          const toggle = roster.prepare("UPDATE members SET is_active=? WHERE id=?");
+          const endpoint = restarted + "/api/messages";
+          await page.route(endpoint, route => {
+            toggle.run(0, offline);
+            return route.continue();
+          }, { times: 1 });
+          await input.fill(draft);
+          const [response] = await Promise.all([page.waitForResponse(endpoint), input.press("Enter")]);
+          assert.deepEqual(response.request().postDataJSON().mentionMemberIds, ["peer", offline]);
+          assert.equal(response.status(), 400, "BR-036: never dispatch a subset after roster changes");
+          await page.getByText(/提及的成员已不可用/).first().waitFor();
+          assert.equal(await input.inputValue(), draft);
+          await clean();
+        } finally {
+          roster.prepare("UPDATE members SET is_active=1 WHERE id=?").run(offline);
+          roster.close();
+          await page.close();
+        }
+      }
       assert.deepEqual(errors, []);
     } finally {
       await recovery.close();
