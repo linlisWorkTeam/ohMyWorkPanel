@@ -1,3 +1,4 @@
+import { checkKnowledge } from "./project-knowledge.mjs";
 import { checkChanges } from "./goal-changes.mjs";
 import assert from "node:assert/strict";
 import console from "node:console";
@@ -183,6 +184,7 @@ export async function checkGoals(rig) {
   await post("start", 400, {}, other.id);
   await checkAssignments(rig, token, seed.workers);
   await checkChanges(rig, token, { groupId, group, manager: seed.manager });
+  await checkKnowledge(rig, { groupId, group, manager: seed.manager });
   console.log("Goals OK: manager, single flight, evidence, user acceptance, replay and cold restart");
 }
 

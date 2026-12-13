@@ -1,3 +1,4 @@
+import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
 import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
 import type {
@@ -6,7 +7,7 @@ import type {
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
   CreateFeatureTaskInput, UpdateFeatureTaskInput,
-  Experience, SaveExperienceInput, LogEntry, LogLevel, LogQueryFilter,
+  Experience, LogEntry, LogLevel, LogQueryFilter,
   DirListing, Group, ReleaseStatus, OpsJobState, InvitePreview,
   Goal, CreateGoalInput, GoalAcceptanceInput, GoalChangeInput,
 } from "./types";
@@ -152,15 +153,9 @@ export const api = {
   resumeRoadmapOrchestration: async (_id: string) => { throw new Error("路线图编排请在 Web 灰度环境使用"); },
   cancelRoadmapOrchestration: async (_id: string) => { throw new Error("路线图编排请在 Web 灰度环境使用"); },
 
-  // Shared Memory: Experiences
-  saveExperience: (input: SaveExperienceInput) =>
-    invoke<string>("save_experience", {
-      groupId: input.groupId, sourceMemberId: input.sourceMemberId,
-      title: input.title, content: input.content, tags: input.tags ?? null,
-    }),
+  ...disabledExperienceWrites,
   queryExperiences: (groupId: string, query?: string, limit?: number) =>
     invoke<Experience[]>("query_experiences", { groupId, query: query ?? null, limit: limit ?? null }),
-  deleteExperience: (id: string) => invoke<boolean>("delete_experience", { id }),
 
   // Logs
   listLogs: (filter: LogQueryFilter = {}) =>

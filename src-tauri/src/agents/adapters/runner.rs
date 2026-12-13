@@ -95,16 +95,8 @@ struct RunnerConfig {
 #[derive(serde::Serialize)]
 #[serde(tag = "operation", rename_all = "lowercase")]
 pub(crate) enum WorkspaceUpdate<'a> {
-    Migrate {
-        legacy: Vec<String>,
-    },
-    Experience {
-        member: Option<&'a str>,
-        text: String,
-    },
-    Member {
-        member: &'a str,
-    },
+    Migrate { legacy: Vec<String> },
+    Member { member: &'a str },
 }
 
 impl WorkspaceUpdate<'_> {

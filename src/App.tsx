@@ -996,25 +996,26 @@ export function App() {
     }
   };
 
-  const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers)) => {
-    if (!current || !senderMemberId) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
+  const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers), knowledge = false) => {
+    const actor = knowledge ? versionMemberId : senderMemberId;
+    if (!current || !actor) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
     if (currentGroupIdRef.current !== current.group.id) throw new Error("正在切换群，请稍后再发送");
     const attempt = selectionVersion.current;
     const groupId = current.group.id;
-    const body = quote ? formatQuotePrefix(quote.id) + text : text;
+    const body = !knowledge && quote ? formatQuotePrefix(quote.id) + text : text;
     try {
-      await api.sendMessage(groupId, senderMemberId, body, mentions);
-      if (attempt === selectionVersion.current) setVersionBlock(null);
+      await api.sendMessage(groupId, actor, body, mentions);
+      if (!knowledge && attempt === selectionVersion.current) setVersionBlock(null);
     } catch (reason) {
       const message = versionSendError(reason);
-      if (attempt === selectionVersion.current) setVersionBlock(message ? {
+      if (!knowledge && attempt === selectionVersion.current) setVersionBlock(message ? {
         groupId, message,
-        input: message.includes("没有活动版本") && senderMemberId === versionMemberId
-          ? { senderMemberId, content: body, mentionMemberIds: mentions } : undefined,
+        input: message.includes("没有活动版本") && actor === versionMemberId
+          ? { senderMemberId: actor, content: body, mentionMemberIds: mentions } : undefined,
       } : null);
       throw reason;
     }
-    setQuote((selected) => selected === quote ? null : selected);
+    if (!knowledge) setQuote((selected) => selected === quote ? null : selected);
     if (currentGroupIdRef.current === current.group.id) {
       await refresh(current.group.id).catch((reason) => setError(readError(reason)));
     }
@@ -1369,18 +1370,30 @@ export function App() {
   const goalPage = current && goalLabel ? (
     <GoalWorkspace key={current.group.id} group={current.group} members={members} canManage={managesQueue} feed={goals} />
   ) : null;
+  const knowledgePage = current && !isChatGroup && !current.group.isSystem ? (
+    <ExperiencePanel groupId={current.group.id} members={members} project={{
+      adminId: current.group.adminMemberId,
+      senderId: current.group.archived ? null : versionMemberId,
+      onSend: async (text, recipient) => {
+        const selection = selectionVersion.current;
+        await sendRequest(text, [recipient], true);
+        if (selection === selectionVersion.current) setMainView(view => view === "knowledge" ? "chat" : view);
+      },
+    }} />
+  ) : null;
   const pendingGoalChange = !!current && projectGoals(current.group) && goals.items.some(pendingChange);
   const goalStrip = <GoalStrip goals={goals.items} onOpen={() => setMainView("goals")} />;
   const groupNavItems: GroupNavItem[] = [
     { id: "chat", label: "协作" },
     ...(!isChatGroup ? [{ id: "versions", label: "交付" } as GroupNavItem] : []),
+    ...(knowledgePage ? [{ id: "knowledge", label: "项目知识" }] : []),
     ...(goalLabel ? [{ id: "goals", label: goalLabel } as GroupNavItem] : []),
     ...(!isChatGroup ? [{ id: "marketing", label: "内容" } as GroupNavItem] : []),
     { id: "scene", label: "场景" },
     { id: "extensions", label: "扩展" },
   ];
   const activeGroupNav =
-    mainView === "goals" || mainView === "versions" || mainView === "scene" || mainView === "marketing" || mainView === "extensions"
+    mainView === "knowledge" || mainView === "goals" || mainView === "versions" || mainView === "scene" || mainView === "marketing" || mainView === "extensions"
       ? mainView
       : mainView === "chat"
         ? "chat"
@@ -1413,6 +1426,7 @@ export function App() {
         view={mainView}
         goalBar={goalBar}
         goalLabel={goalLabel}
+        knowledgePage={knowledgePage}
         goalPage={goalPage}
         goalStrip={goalStrip}
         pendingGoalChange={pendingGoalChange}
@@ -1621,6 +1635,8 @@ export function App() {
             onExit={() => setMainView("chat")}
             onSelectAgent={() => setShowMembers(true)}
           />
+        ) : mainView === "knowledge" ? (
+          knowledgePage
         ) : mainView === "goals" ? (
           goalPage
         ) : !isChatGroup && mainView === "marketing" ? (
@@ -1709,7 +1725,7 @@ export function App() {
       ) : groups.length === 0 && groupsLoaded ? (
         <EmptyHome canCreate={isAdmin} onCreate={() => setShowCreate(true)} />
       ) : <div className="loading">正在打开本地群聊…</div>}
-      composer={current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "goals" && mainView !== "marketing" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
+      composer={current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "marketing" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
           {slashOpen && (
             <div className="mention-menu slash-menu">
               {SLASH_COMMANDS.map((c) => (
@@ -2059,7 +2075,7 @@ export function App() {
             {isAdmin && <button type="button" onClick={() => setDetailInner("experiences")}>经验<small>可复用的群内笔记</small></button>}
             {isAdmin && <button type="button" onClick={() => setDetailInner("logs")}>日志<small>运行与排障</small></button>}
           </div>
-        ) : detailInner === "experiences" ? <ExperiencePanel groupId={current.group.id} members={members} ownerId={current.group.ownerMemberId} onError={(msg) => setError(msg)} />
+        ) : detailInner === "experiences" ? <ExperiencePanel groupId={current.group.id} members={members} />
         : <LogsPanel isAdmin={isAdmin} onError={setError} />}
       </div>
       )

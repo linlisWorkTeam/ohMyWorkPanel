@@ -98,6 +98,9 @@ pub(super) fn workflow_review(text: &str) -> Option<String> {
 }
 
 pub(crate) fn visible_text(text: &str) -> String {
+    if super::knowledge::control(text) {
+        return super::knowledge::preview(text);
+    }
     if crate::goals::changes::control(text) {
         return crate::goals::changes::preview(text);
     }

@@ -1,6 +1,8 @@
 // B29/B30: exercise the built invitation page and retain the same ordinary
 // user's API session across membership changes. No open registration needed.
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
 import { withWebServer } from "./web-fixture.mjs";
@@ -69,7 +71,7 @@ async function joinInBrowser(origin, link, username, password) {
   }
 }
 
-await withWebServer(async ({ start, stop, login, api }) => {
+await withWebServer(async ({ start, stop, login, api, dir }) => {
   const password = secret();
   const origin = await start({ password });
   const admin = await login("root", password);
@@ -104,10 +106,36 @@ await withWebServer(async ({ start, stop, login, api }) => {
   });
   const prior = await send(admin.token, target.ownerMemberId, historyText);
   const history = base + "/messages?beforeCreatedAt=" + (prior.message.createdAt + 1) + "&beforeId=end";
+  // Simulate a previous release in the disposable database, including
+  // identical search terms in two groups and after membership changes.
+  const experience = "/api/experiences";
+  const knowledge = experience + "?groupId=" + target.id + "&query=ci-knowledge";
+  const db = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000");
+    for (const g of [target, home]) {
+      db.prepare(`INSERT INTO experiences(id,group_id,source_member_id,title,content,tags,created_at,updated_at)
+        VALUES(?,?,?,'ci-knowledge','historic note','legacy',1,1)`).run("ci-note-" + g.id, g.id, g.ownerMemberId);
+    }
+  } finally {
+    db.close();
+  }
+  const deniedWrite = async (token) => {
+    await api(experience + "/ci-note-" + target.id, { token, method: "DELETE", status: 403 });
+    await api(experience, { token, status: 403, body: {
+      groupId: target.id, title: "ci-knowledge", content: "direct edit", sourceMemberId: target.ownerMemberId,
+    } });
+  };
+  const checkRead = async (token) => {
+    const notes = await api(knowledge, { token });
+    assert.deepEqual(notes.map((n) => [n.groupId, n.content]), [[target.id, "historic note"]]);
+  };
   async function denied(user) {
     for (const path of [base, members, history]) {
       await api(path, { token: user.token, status: 403, label: "BR-215: denied outside target" });
     }
+    await api(knowledge, { token: user.token, status: 403, label: "BR-235: knowledge outside membership" });
+    await deniedWrite(user.token);
     await send(user.token, target.ownerMemberId, "Outside target", 403);
   }
   await denied(alice);
@@ -135,6 +163,10 @@ await withWebServer(async ({ start, stop, login, api }) => {
   await joinInBrowser(origin, link, alice.username, alice.password);
   await visible(alice, target);
   const { token } = alice;
+  await checkRead(token);
+  await deniedWrite(token);
+  await deniedWrite(admin.token);
+  await checkRead(admin.token);
   const joined = (await api(members, { token })).find(m => m.id === link.id);
   assert.equal(joined?.authUserId, alice.user_id);
   assert.equal(joined.invitePending, false);

@@ -1,0 +1,64 @@
+.knowledge-page {
+  overflow: auto;
+  gap: 14px;
+  padding-block-end: 16px;
+}
+.knowledge-page, .knowledge-draft {
+  line-height: 1.55;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.knowledge-page > * { flex: none; }
+.knowledge-page > :is(article, p, form) { margin: 0 16px; }
+.knowledge-draft, .knowledge-page article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.knowledge-page article {
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  padding: 14px;
+  background: var(--lp-bg-surface);
+}
+.knowledge-page article h2 { font-size: 16px; margin: 0; }
+.knowledge-page article p { white-space: pre-wrap; margin: 0; }
+.knowledge-page small { font-size: 13px; color: var(--lp-text-secondary); }
+.knowledge-draft p { margin: 0; }
+.knowledge-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.knowledge-draft textarea, .knowledge-search input {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: 8px;
+  border-radius: var(--lp-radius-md);
+  background: var(--lp-bg-elev);
+  border: 1px solid var(--lp-border-l1);
+  color: var(--lp-text-primary);
+}
+:is(.knowledge-draft, .knowledge-page) .ui-button {
+  white-space: nowrap;
+  font-size: 14px;
+}
+:is(.knowledge-draft, .knowledge-page) .ui-button.is-secondary {
+  background: var(--lp-bg-elev);
+  color: var(--lp-text-primary);
+}
+:is(.knowledge-draft, .knowledge-page) :is(textarea, input):focus-visible {
+  outline: 2px solid var(--lp-ring);
+  outline-offset: 2px;
+}
+@container (max-width: 360px) {
+  .knowledge-page > :is(article, p, form) { margin-inline: 10px; }
+  .knowledge-page article { padding: 10px; }
+}
+.pv-root #tabs:has([aria-label="项目知识"]) button { flex: none; }
+@media (max-width: 720px), (pointer: coarse) {
+  .pv-root #tabs:has([aria-label="项目知识"]) { min-height: 46px; overflow-x: auto; }
+  :is(.knowledge-page, .knowledge-draft) :is(input, button),
+  .pv-root #tabs [aria-label="项目知识"] { min-width: 44px; min-height: 44px; }
+}

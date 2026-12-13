@@ -120,6 +120,9 @@ pub(crate) fn running(conn: &Connection, group: &str) -> AppResult<Option<Runnin
 pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> AppResult<()> {
     let id = input.run_id.as_deref().ok_or("缺少运行任务。")?;
     let active = activity(conn, id)?.ok_or("任务已不在运行中，请刷新。")?;
+    if input.action != "continue_waiting" && super::knowledge::marked(conn, id)? {
+        return Err("项目知识请求不能暂停或追加指令，请停止后重新发送。".into());
+    }
     if input.action != "continue_waiting" && db::is_review_decision(conn, id)? {
         return Err("管理员决策不能暂停或追加指令，停止后将转交人工审查。".into());
     }

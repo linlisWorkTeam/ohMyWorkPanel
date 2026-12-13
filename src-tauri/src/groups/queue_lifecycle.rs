@@ -24,7 +24,9 @@ pub(crate) fn fail(
     }
     let ordinary = is_ordinary_run(&tx, run_id)?;
     let isolated = super::collaboration::isolated(&tx, run_id)?;
-    let error = if crate::goals::scheduler_adapter::related(&tx, run_id)?
+    let error = if crate::groups::knowledge::marked(&tx, run_id)? {
+        "项目知识维护失败，请检查权限和最新内容后重新发送请求。"
+    } else if crate::goals::scheduler_adapter::related(&tx, run_id)?
         || crate::goals::scheduler_adapter::intervention::granted(&tx, run_id)?
     {
         crate::goals::scheduler_adapter::public_error(error)

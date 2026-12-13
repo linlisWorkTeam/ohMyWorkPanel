@@ -1996,18 +1996,6 @@ async fn clear_logs_web(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveExperienceInput {
-    group_id: String,
-    title: String,
-    content: String,
-    #[serde(default)]
-    tags: String,
-    /// Optional group member id as the recorded source; falls back to the logged-in user.
-    source_member_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct QueryExperienceInput {
     #[serde(default = "default_group")]
     group_id: String,
@@ -2024,68 +2012,26 @@ fn default_limit() -> i64 {
     20
 }
 
-async fn save_experience_web(
-    ClaimsExtractor(claims): ClaimsExtractor,
-    State(state): State<Arc<AppState>>,
-    Json(input): Json<SaveExperienceInput>,
-) -> Result<Json<String>, (StatusCode, String)> {
-    let conn =
-        crate::db::open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let source_id = input
-        .source_member_id
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or(&claims.sub);
-    require_group_access(&conn, &claims.sub, &input.group_id).map_err(map_acl_err)?;
-    if source_id != claims.sub {
-        require_claims_actor(&conn, &claims, &input.group_id, source_id)?;
-    }
-    let group = db_get_group(&conn, &input.group_id).map_err(map_acl_err)?;
-    let is_agent: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM members WHERE id=?1 AND group_id=?2 AND kind='agent')",
-            params![source_id, group.id],
-            |r| r.get(0),
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let eid = crate::db::insert_experience(
-        &conn,
-        &input.group_id,
-        source_id,
-        &input.title,
-        &input.content,
-        &input.tags,
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    WorkspaceUpdate::Experience {
-        member: is_agent.then_some(source_id),
-        text: crate::memory::experience_snippet(&input.title, &input.content),
-    }
-    .sync(&group, &state.db_path)
-    .await;
-    Ok(Json(eid))
+// Legacy write routes fail closed, including for platform administrators.
+// A user identity cannot stand in for a reviewed administrator Agent run.
+async fn reject_direct_knowledge_write(_claims: ClaimsExtractor) -> (StatusCode, &'static str) {
+    (StatusCode::FORBIDDEN, crate::db::KNOWLEDGE_WRITE_DENIED)
 }
 
 async fn query_experiences_web(
+    ClaimsExtractor(claims): ClaimsExtractor,
     State(state): State<Arc<AppState>>,
     axum::extract::Query(input): axum::extract::Query<QueryExperienceInput>,
 ) -> Result<Json<Vec<Experience>>, (StatusCode, String)> {
     let conn =
         crate::db::open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let results = crate::db::query_experiences(&conn, &input.group_id, &input.query, input.limit)
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_group_access(&tx, &claims.sub, &input.group_id).map_err(map_acl_err)?;
+    let results = crate::db::query_experiences(&tx, &input.group_id, &input.query, input.limit)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(results))
-}
-
-async fn delete_experience_web(
-    Path(id): Path<String>,
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<bool>, (StatusCode, String)> {
-    let conn =
-        crate::db::open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let ok = crate::db::delete_experience(&conn, &id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(ok))
 }
 
 // === Router Builder ===
@@ -3424,9 +3370,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/logs/count", get(count_logs_web))
         .route("/api/logs", delete(clear_logs_web))
         // Shared Memory (Experiences)
-        .route("/api/experiences", post(save_experience_web))
+        .route("/api/experiences", post(reject_direct_knowledge_write))
         .route("/api/experiences", get(query_experiences_web))
-        .route("/api/experiences/{id}", delete(delete_experience_web))
+        .route(
+            "/api/experiences/{id}",
+            delete(reject_direct_knowledge_write),
+        )
         // WebSocket
         .route("/ws", get(ws_handler))
         .route_layer(middleware::from_fn(auth_middleware));
@@ -5394,20 +5343,8 @@ mod acl_tests {
         std::env::set_var("OHMYWORKPANEL_RUNNER_CONFIG", &config);
 
         async fn save(state: &Arc<AppState>, text: &str) {
-            let Json(eid) = save_experience_web(
-                claims("u-admin", "admin_u"),
-                State(state.clone()),
-                Json(SaveExperienceInput {
-                    group_id: "g".into(),
-                    source_member_id: None,
-                    title: "CI".into(),
-                    content: text.into(),
-                    tags: String::new(),
-                }),
-            )
-            .await
-            .unwrap();
-            assert!(!eid.is_empty());
+            let (status, _) = reject_direct_knowledge_write(claims("u-admin", "admin_u")).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
             let Json(group) = put_announcement_web(
                 State(state.clone()),
                 claims("u-admin", "admin_u"),
@@ -5425,7 +5362,7 @@ mod acl_tests {
         let memory = project.join(".ohmyworkpanel/memory/group.md");
         let rules = project.join(".cursor/rules");
         let announcement = rules.join("group-announcement.mdc");
-        assert!(fs::read_to_string(&memory).unwrap().contains("first"));
+        assert!(!memory.exists());
         let backup = rules.join("group-announcement.mdc.ohmyworkpanel.bak");
         assert!(!project.join(".cursor").exists());
 
@@ -5494,7 +5431,7 @@ mod acl_tests {
 
         let marker = outside.join("marker");
         fs::write(&marker, "untouched").unwrap();
-        fs::remove_file(&memory).unwrap();
+        fs::create_dir_all(memory.parent().unwrap()).unwrap();
         symlink(&marker, &memory).unwrap();
         fs::remove_dir(&rules).unwrap();
         symlink(&outside, &rules).unwrap();
@@ -5512,7 +5449,7 @@ mod acl_tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 0);
 
         fs::remove_file(memory).unwrap();
         fs::remove_file(&rules).unwrap();

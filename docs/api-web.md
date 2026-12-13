@@ -182,6 +182,8 @@
 
 ## 日志 / 经验 / Ops
 
+`GET /api/experiences?groupId=…&query=…&limit=50` 在同一数据库事务中验证当前群访问权限并检索。其他群成员和已移除成员无法读取。原有的 POST 与 DELETE 路由对登录用户统一返回 403，桌面端旧写入命令也会拒绝操作。新增、修改和删除通过[项目知识请求](reference/project-knowledge.md)发送给管理员 Agent。
+
 全局日志的读取、计数与清空仅限当前平台管理员，普通成员返回 403。
 
 | 方法 | 路径 |

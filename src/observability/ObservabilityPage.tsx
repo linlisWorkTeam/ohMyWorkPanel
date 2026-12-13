@@ -41,7 +41,7 @@ interface ObservabilityPageProps {
   onError: (message: string) => void;
 }
 
-export function ObservabilityPage({ groupId, members, ownerId, isAdmin, onError }: ObservabilityPageProps) {
+export function ObservabilityPage({ groupId, members, isAdmin, onError }: ObservabilityPageProps) {
   const [selection, setTab] = useState<ObservabilityTab>("logs");
   const tab = selection === "logs" && !isAdmin ? "experiences" : selection;
 
@@ -74,9 +74,9 @@ export function ObservabilityPage({ groupId, members, ownerId, isAdmin, onError 
       )}
 
       {tab === "experiences" && (
-        <PageSection title="经验" description="保存可复用的排查与实现经验，按群隔离。">
-          {groupId && ownerId ? (
-            <ExperiencePanel groupId={groupId} members={members} ownerId={ownerId} onError={onError} />
+        <PageSection title="经验" description="只读查看本群历史经验。项目群可在“项目知识”页请求维护。">
+          {groupId ? (
+            <ExperiencePanel groupId={groupId} members={members} />
           ) : (
             <p className="obs-hint">先选择一个群，再查看该群的经验。</p>
           )}

@@ -1,3 +1,4 @@
+import { disabledExperienceWrites } from "./observability/experienceAccess";
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
 import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
@@ -7,7 +8,7 @@ import type {
   CreateRoadmapItemInput, UpdateRoadmapItemInput,
   CreateFeatureInput, UpdateFeatureInput,
   CreateFeatureTaskInput, UpdateFeatureTaskInput,
-  Experience, SaveExperienceInput, LogEntry, LogLevel, LogQueryFilter,
+  Experience, LogEntry, LogLevel, LogQueryFilter,
   DirListing, Group, ReleaseStatus, OpsJobState, ExtensionStatus, A2aDispatchResult,
   InvitePreview,
   Goal, CreateGoalInput, GoalAcceptanceInput, GoalChangeInput,
@@ -419,22 +420,11 @@ export const api = {
   cancelRoadmapOrchestration: (id: string) =>
     apiFetch<RoadmapOrchestration>(`/api/roadmap-orchestrations/${id}/cancel`, { method: "POST" }),
 
-  // Shared Memory: Experiences (sourceMemberId 可指定群内成员；缺省由服务端回落到登录用户)
-  saveExperience: (input: SaveExperienceInput) =>
-    apiFetch<string>("/api/experiences", {
-      method: "POST",
-      body: JSON.stringify({
-        groupId: input.groupId, title: input.title,
-        content: input.content, tags: input.tags ?? "",
-        sourceMemberId: input.sourceMemberId ?? undefined,
-      }),
-    }),
+  ...disabledExperienceWrites,
   queryExperiences: (groupId: string, query?: string, limit?: number) =>
     apiFetch<Experience[]>(
       `/api/experiences?groupId=${encodeURIComponent(groupId)}&query=${encodeURIComponent(query ?? "")}&limit=${limit ?? 20}`,
     ),
-  deleteExperience: (id: string) =>
-    apiFetch<boolean>(`/api/experiences/${id}`, { method: "DELETE" }),
 
   // Logs
   listLogs: (filter: LogQueryFilter = {}) => {

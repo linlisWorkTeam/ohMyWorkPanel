@@ -1,5 +1,5 @@
 //! Durable administrator plans, one assignment and one return at a time.
-pub(super) mod protocol;
+pub(crate) mod protocol;
 #[cfg(test)]
 mod tests;
 use super::{driver, service, store, Goal, GoalStatus, RoundVerdict};

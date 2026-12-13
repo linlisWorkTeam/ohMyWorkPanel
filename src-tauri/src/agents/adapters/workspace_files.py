@@ -89,9 +89,9 @@ def main(request):
     if operation == "migrate":
         print(migrate(request["legacy"]))
         return
-    if operation not in ("experience", "member"):
+    if operation != "member":
         raise ValueError("unknown workspace operation")
-    text = request.get("text", "")
+    text = ""
     with directory([".ohmyworkpanel", "memory"]) as fd:
         write_text(fd, "group.md", text, "# Group memory\n")
     member = request.get("member")

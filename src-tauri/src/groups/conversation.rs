@@ -33,7 +33,9 @@ pub(crate) fn workflow_context(conn: &Connection, run: &TaskRun) -> AppResult<bo
         return Ok(true);
     }
     match run.parent_run_id.as_deref() {
-        Some(id) => workflow_step(conn, id),
+        // Knowledge review receives only the candidate, without ordinary
+        // conversation history, other experience or local memory.
+        Some(id) => Ok(workflow_step(conn, id)? || super::knowledge::marked(conn, id)?),
         None => Ok(false),
     }
 }
