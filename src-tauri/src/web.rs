@@ -1,6 +1,5 @@
 use axum::{
-    extract::ws::{Message as WsMessage, WebSocket},
-    extract::{Path, State, WebSocketUpgrade},
+    extract::{Path, State},
     http::{Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -40,6 +39,9 @@ use crate::workflow::access::Kickoff;
 
 mod project_management;
 use project_management::*;
+mod session;
+pub use session::ClaimsExtractor;
+use session::{auth_middleware, login, ws_handler};
 // Helper to emit events to WebSocket clients
 fn web_emit(
     tx: &broadcast::Sender<String>,
@@ -95,62 +97,6 @@ pub struct AppState {
     pub tx: broadcast::Sender<String>,
     pub sched: SchedulerState,
     pub presence: Arc<PresenceRegistry>,
-}
-
-// === Claims Extractor ===
-pub struct ClaimsExtractor(pub Claims);
-
-impl<S> axum::extract::FromRequestParts<S> for ClaimsExtractor
-where
-    S: Send + Sync,
-{
-    type Rejection = (StatusCode, &'static str);
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        let auth = parts
-            .headers
-            .get("Authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .ok_or((StatusCode::UNAUTHORIZED, "Missing token"))?;
-        let claims = crate::auth::validate_jwt(auth)
-            .map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid token"))?;
-        Ok(ClaimsExtractor(claims))
-    }
-}
-
-// === Auth Middleware ===
-async fn auth_middleware(mut req: Request<axum::body::Body>, next: Next) -> Response {
-    let header_token = req
-        .headers()
-        .get("Authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|s| s.to_string());
-    let query_token = req.uri().query().and_then(|q| {
-        q.split('&').find_map(|pair| {
-            let mut parts = pair.splitn(2, '=');
-            match (parts.next(), parts.next()) {
-                (Some("token"), Some(v)) if !v.is_empty() => Some(v.to_string()),
-                _ => None,
-            }
-        })
-    });
-    let token = header_token.or(query_token);
-
-    match token {
-        Some(token) => match crate::auth::validate_jwt(&token) {
-            Ok(claims) => {
-                req.extensions_mut().insert(Arc::new(claims));
-                next.run(req).await
-            }
-            Err(e) => (StatusCode::UNAUTHORIZED, e).into_response(),
-        },
-        None => (StatusCode::UNAUTHORIZED, "Missing token".to_string()).into_response(),
-    }
 }
 
 /// 全局 request_id：每个 HTTP 请求生成一个 trace id，回传 `X-Request-Id` 响应头，
@@ -311,56 +257,6 @@ async fn register(
         user_id: registration.user_id,
         username,
         is_admin: false,
-    }))
-}
-
-async fn login(
-    State(state): State<Arc<AppState>>,
-    Json(input): Json<LoginInput>,
-) -> Result<Json<AuthResponse>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let (uid, hash): (String, String) = conn
-        .query_row(
-            "SELECT id, password_hash FROM users WHERE username=?1",
-            params![input.username],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .map_err(|_| {
-            logger::warn(
-                &conn,
-                "auth",
-                &format!("failed login attempt for user: {}", input.username),
-                None,
-            );
-            (StatusCode::UNAUTHORIZED, "bad credentials".into())
-        })?;
-
-    if !crate::auth::verify_password(&input.password, &hash)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-    {
-        logger::warn(
-            &conn,
-            "auth",
-            &format!("wrong password for user: {}", input.username),
-            None,
-        );
-        return Err((StatusCode::UNAUTHORIZED, "bad credentials".into()));
-    }
-
-    let token = crate::auth::create_jwt(&uid, &input.username)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let is_admin = is_admin_user(&conn, &uid).unwrap_or(false);
-    logger::info(
-        &conn,
-        "auth",
-        &format!("user logged in: {}", input.username),
-        None,
-    );
-    Ok(Json(AuthResponse {
-        token,
-        user_id: uid,
-        username: input.username,
-        is_admin,
     }))
 }
 
@@ -677,14 +573,6 @@ fn emit_dispatch_web(
 
 // === WebSocket ===
 
-async fn ws_handler(
-    ws: WebSocketUpgrade,
-    axum::Extension(claims): axum::Extension<Arc<Claims>>,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, state, claims))
-}
-
 fn emit_presence(tx: &broadcast::Sender<String>, user_id: &str, online: bool) {
     let payload = json!({
         "kind": "presence",
@@ -693,92 +581,6 @@ fn emit_presence(tx: &broadcast::Sender<String>, user_id: &str, online: bool) {
         "ts": now(),
     });
     let _ = tx.send(payload.to_string());
-}
-
-async fn handle_socket(mut socket: WebSocket, state: Arc<AppState>, claims: Arc<Claims>) {
-    let Ok(conn) = open_db(&state.db_path) else {
-        return;
-    };
-    let expired = || chrono::Utc::now().timestamp() as usize >= claims.exp;
-    if expired() {
-        return;
-    }
-    let uid = &claims.sub;
-    let mut rx = state.tx.subscribe();
-    if state.presence.connect(uid) {
-        emit_presence(&state.tx, uid, true);
-    }
-    let snap = json!({
-        "kind": "presence_snapshot",
-        "onlineUserIds": audience::online(&conn, uid, state.presence.online_user_ids()),
-        "ts": now(),
-    });
-    let _ = socket.send(WsMessage::Text(snap.to_string().into())).await;
-    // Keep proxies from idle-closing the socket; browsers deliver Text frames to JS.
-    let mut beat = tokio::time::interval(std::time::Duration::from_secs(25));
-    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            _ = beat.tick() => {
-                if expired() {break;}
-                let payload = json!({
-                    "kind": "heartbeat",
-                    "ts": now(),
-                });
-                if socket
-                    .send(WsMessage::Text(payload.to_string().into()))
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            msg = rx.recv() => {
-                match msg {
-                    Ok(text) => {
-                        if expired() {break;}
-                        if !audience::visible(&conn, uid, &text) {continue;}
-                        if socket.send(WsMessage::Text(text.into())).await.is_err() { break; }
-                    }
-                    // Client fell behind: drop lagged messages but keep the socket alive.
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let hint = json!({ "kind": "ws_reconnected", "ts": now() });
-                        if socket
-                            .send(WsMessage::Text(hint.to_string().into()))
-                            .await
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-            ws_msg = socket.recv() => {
-                match ws_msg {
-                    Some(Ok(WsMessage::Close(_))) | None => break,
-                    Some(Ok(WsMessage::Ping(payload))) => {
-                        if socket.send(WsMessage::Pong(payload)).await.is_err() { break; }
-                    }
-                    Some(Ok(WsMessage::Text(text))) if text.contains("heartbeat") => {
-                        // Client heartbeat / ignore; optional ack keeps NAT mappings warm.
-                        let ack = json!({ "kind": "heartbeat", "ts": now() });
-                        if socket
-                            .send(WsMessage::Text(ack.to_string().into()))
-                            .await
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    if state.presence.disconnect(uid) {
-        emit_presence(&state.tx, uid, false);
-    }
 }
 
 // === Members CRUD ===
@@ -3313,7 +3115,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         // WebSocket
         .route("/ws", get(ws_handler))
-        .route_layer(middleware::from_fn(auth_middleware));
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware,
+        ));
 
     // Same-origin extension proxy + PanelLive events (no JWT — iframe cannot send Bearer).
     let extension_public = Router::new()
@@ -3327,6 +3132,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(auth_routes)
         .merge(extension_public)
         .merge(protected)
+        .layer(axum::Extension(tokio::sync::watch::channel(()).0))
         .layer(middleware::from_fn(request_id_middleware))
         .with_state(state)
 }
@@ -3533,6 +3339,7 @@ mod acl_tests {
     mod feedback;
     mod legacy_pm;
     mod server_permissions;
+    mod sessions;
 
     use super::*;
     use crate::auth::Claims;

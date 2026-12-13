@@ -1840,6 +1840,21 @@ pub fn get_runs_recent(
 }
 
 pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupState> {
+    group_state_with_queue(connection, group_id, crate::groups::queue::snapshot)
+}
+
+fn group_state_with_queue(
+    connection: &Connection,
+    group_id: &str,
+    queue: impl FnOnce(&Connection, &str) -> AppResult<crate::groups::queue::QueueState>,
+) -> AppResult<GroupState> {
+    // Pin the same WAL snapshot for the hot window, cards and queue. New
+    // projects already have a transaction and must see their pending writes.
+    let _snapshot = connection
+        .is_autocommit()
+        .then(|| connection.unchecked_transaction())
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let messages = get_messages_recent(connection, group_id, HOT_MESSAGE_LIMIT)?;
     let total = count_messages(connection, group_id)?;
     let runs = get_runs_recent(connection, group_id, HOT_RUN_LIMIT)?;
@@ -1855,7 +1870,7 @@ pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupSt
         handoffs: crate::groups::handoff::cards(connection, group_id)?,
         collaborations: crate::groups::collaboration::cards(connection, group_id)?,
         isolated_collaboration_run_ids: crate::groups::queue::isolated_ids(connection, group_id)?,
-        queue: crate::groups::queue::snapshot(connection, group_id)?,
+        queue: queue(connection, group_id)?,
     })
 }
 
@@ -3080,6 +3095,39 @@ mod tests {
         let taken =
             resolve_user_member_auth_id(&conn, "g1", None, Some("alice"), Some("pw")).unwrap_err();
         assert!(taken.contains("已被占用"));
+    }
+
+    #[test]
+    fn group_state_never_mixes_running_with_later_pending_failure() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        let writer = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at)
+               VALUES('g','g','.','u',1);
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
+               VALUES('u','g','user','u','','',1,1),('a','g','agent','a','','',1,1);
+             INSERT INTO messages VALUES('m','g','u',NULL,'input','completed',1);
+             INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at)
+               VALUES('r','g','m','a',0,'running',1);",
+        )
+        .unwrap();
+        insert_run_event(&conn, "r", "user_dispatch", "{}").unwrap();
+        let view = group_state_with_queue(&conn, "g", |reader, group| {
+            let tx = writer.unchecked_transaction().unwrap();
+            tx.execute("UPDATE task_runs SET status='failed' WHERE id='r'", [])
+                .unwrap();
+            insert_run_event(&tx, "r", "queue_pending", "{}").unwrap();
+            tx.commit().unwrap();
+            crate::groups::queue::snapshot(reader, group)
+        })
+        .unwrap();
+        assert_eq!(view.runs[0].status, "running");
+        assert!(view.queue.pending.is_empty());
+        let next = group_state(&conn, "g").unwrap();
+        assert_eq!(next.runs[0].status, "failed");
+        assert_eq!(next.queue.pending.len(), 1);
     }
 
     #[test]

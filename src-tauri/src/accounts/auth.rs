@@ -89,7 +89,7 @@ fn jwt_key() -> Result<&'static [u8; 32], String> {
     JWT_KEY.get().ok_or_else(|| "Web 签名密钥未初始化。".into())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Claims {
     pub sub: String, // user_id
     pub username: String,
@@ -117,14 +117,28 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, String> {
 
 pub fn create_jwt(user_id: &str, username: &str) -> Result<String, String> {
     let exp = Utc::now().timestamp() as usize + 86400 * 7;
+    sign_at(user_id, username, exp)
+}
+
+fn sign_at(user_id: &str, username: &str, exp: usize) -> Result<String, String> {
     let claims = Claims {
         sub: user_id.to_string(),
         username: username.to_string(),
         exp,
     };
+    #[derive(Serialize)]
+    struct SignedClaims {
+        #[serde(flatten)]
+        claims: Claims,
+        jti: uuid::Uuid,
+    }
+    let issued = SignedClaims {
+        claims,
+        jti: uuid::Uuid::new_v4(),
+    };
     encode(
         &Header::default(),
-        &claims,
+        &issued,
         &EncodingKey::from_secret(jwt_key()?),
     )
     .map_err(|e| format!("jwt sign failed: {e}"))
@@ -138,6 +152,104 @@ pub fn validate_jwt(token: &str) -> Result<Claims, String> {
     )
     .map_err(|e| format!("jwt validate failed: {e}"))?;
     Ok(token_data.claims)
+}
+
+fn session_key(user_id: &str) -> String {
+    format!("web_session_sha256:{user_id}")
+}
+
+fn fingerprint(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+// Invitation acceptance and login both publish the session in their existing
+// writer transaction. A silently ignored write must not count as a login.
+pub(super) fn store_session(
+    tx: &rusqlite::Transaction<'_>,
+    user_id: &str,
+    token: &str,
+) -> Result<(), String> {
+    let rows = tx
+        .execute(
+            "INSERT INTO app_settings(key,value) VALUES(?1,?2)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![session_key(user_id), fingerprint(token)],
+        )
+        .map_err(|e| e.to_string())?;
+    if rows != 1 {
+        return Err("无法保存登录会话。".into());
+    }
+    Ok(())
+}
+
+// Argon2 runs before taking the write lock. Recheck the exact identity and
+// verified hash here so a concurrent password change cannot issue a session.
+pub(crate) fn finish_login(
+    conn: &mut Connection,
+    user_id: &str,
+    username: &str,
+    verified_hash: &str,
+) -> Result<Option<(String, bool)>, String> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let role: Option<bool> = tx
+        .query_row(
+            "SELECT is_admin FROM users WHERE id=?1 AND username=?2 AND password_hash=?3",
+            params![user_id, username, verified_hash],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(is_admin) = role else {
+        return Ok(None);
+    };
+    let token = create_jwt(user_id, username)?;
+    store_session(&tx, user_id, &token)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(Some((token, is_admin)))
+}
+
+// Hold only the signed claims and a digest on long-lived sockets.
+pub(crate) struct WebSession {
+    pub claims: Claims,
+    digest: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum SessionError {
+    Invalid,
+    Unavailable,
+}
+impl WebSession {
+    pub(crate) fn authenticate(conn: &Connection, token: &str) -> Result<Self, SessionError> {
+        let session = Self {
+            claims: validate_jwt(token).map_err(|_| SessionError::Invalid)?,
+            digest: fingerprint(token),
+        };
+        session.check(conn)?;
+        Ok(session)
+    }
+
+    pub(crate) fn check(&self, conn: &Connection) -> Result<(), SessionError> {
+        if Utc::now().timestamp() as usize >= self.claims.exp {
+            return Err(SessionError::Invalid);
+        }
+        let current: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM app_settings a JOIN users u ON u.id=?1
+               WHERE a.key=?2 AND a.value=?3)",
+                params![self.claims.sub, session_key(&self.claims.sub), self.digest],
+                |row| row.get(0),
+            )
+            .map_err(|_| SessionError::Unavailable)?;
+        if current {
+            Ok(())
+        } else {
+            Err(SessionError::Invalid)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -231,6 +343,20 @@ mod tests {
             |row| row.get(0),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn web_session_signatures_are_distinct_even_with_identical_expiry() {
+        let _ = JWT_KEY.get_or_init(|| {
+            let mut key = [0u8; 32];
+            OsRng.fill_bytes(&mut key);
+            key
+        });
+        let exp = Utc::now().timestamp() as usize + 60;
+        let first = sign_at("uid-1", "name", exp).unwrap();
+        let second = sign_at("uid-1", "name", exp).unwrap();
+        assert!(first != second);
+        assert_eq!(validate_jwt(&second).unwrap().exp, exp);
     }
 
     #[test]

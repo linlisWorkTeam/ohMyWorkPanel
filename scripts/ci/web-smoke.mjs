@@ -905,13 +905,19 @@ try {
   }
   await page.locator('.auth-form input[autocomplete="username"]').fill("root");
   await page.locator('.auth-form input[type="password"]').fill(password);
-  await page.locator('.auth-form button[type="submit"]').click();
+  const [signedIn] = await Promise.all([
+    page.waitForResponse(origin + "/api/auth/login"),
+    page.locator('.auth-form button[type="submit"]').click(),
+  ]);
+  assert.equal(signedIn.status(), 200);
+  const browserToken = (await signedIn.json()).token;
+  await api(group, { token: restarted, status: 401 });
   await page.locator(".pv-root #app #content").first().waitFor();
   await page.getByText(/本地模拟 Agent/).first().waitFor();
   await page.getByRole("group", { name: "交接卡片" }).filter({ hasText: "未交接" }).first().waitFor();
-  const result = await resumeQueue(restarted, held);
+  const result = await resumeQueue(browserToken, held);
   console.log("Queue OK: pause, restart, manual jump, retain failure, retry with instructions, continue");
-  await checkDelivery(restarted, result);
+  await checkDelivery(browserToken, result);
   const reportMessage = page.locator("article.message").filter({ hasText: "CI retry succeeded" });
   await reportMessage.getByRole("button", {name: "交付结果", exact: true}).click();
   const reportCard = reportMessage.getByRole("region", {name: "交付结果", exact: true});
@@ -919,7 +925,7 @@ try {
   await reportCard.getByText("40", {exact: true}).waitFor();
   assert.doesNotMatch(await reportMessage.locator(".bubble").innerText(), /!delivery/);
   await reportMessage.getByRole("button", {name: "收起交付结果", exact: true}).click();
-  await runControls(restarted, held.botId);
+  await runControls(browserToken, held.botId);
   assert.deepEqual(errors, []);
   assert.ok(assets.has("script") && assets.has("stylesheet"));
   await browser.close();

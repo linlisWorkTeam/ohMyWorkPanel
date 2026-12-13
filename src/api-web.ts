@@ -15,52 +15,11 @@ import type {
 } from "./types";
 import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
 
+import { checkStoredSession, expireSession, getAuthToken, onTokenChange } from "./accounts/webSession";
+export { getAuthToken, setAuthToken, onUnauthorized } from "./accounts/webSession";
+
 const API_BASE = "";
-const WS_BASE = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
-const TOKEN_KEY = "ohmyworkpanel_auth_token";
-
 export const requiresAuth = true;
-
-let authToken: string | null = (() => {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-})();
-
-export function setAuthToken(token: string | null) {
-  authToken = token;
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    /* ignore quota / private mode */
-  }
-  // Keep WS stub in sync (web build aliases @tauri-apps/api/event → stubs)
-  void import("./stubs/tauri-event")
-    .then((m) => m._setWebAuthToken?.(token))
-    .catch(() => {});
-}
-export function getAuthToken(): string | null {
-  return authToken;
-}
-
-type UnauthorizedListener = () => void;
-const unauthorizedListeners = new Set<UnauthorizedListener>();
-
-/** Subscribe to global 401 / missing-token events (web only). */
-export function onUnauthorized(listener: UnauthorizedListener): () => void {
-  unauthorizedListeners.add(listener);
-  return () => {
-    unauthorizedListeners.delete(listener);
-  };
-}
-
-function emitUnauthorized() {
-  setAuthToken(null);
-  unauthorizedListeners.forEach((listener) => listener());
-}
 
 function isAuthPath(path: string): boolean {
   return path.startsWith("/api/auth/login") || path.startsWith("/api/auth/register");
@@ -93,17 +52,18 @@ async function apiFetch<T>(
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string>),
   };
-  const token = pendingSession ?? authToken;
+  const authenticated = pendingSession === undefined && !isAuthPath(path);
+  const token = pendingSession ?? getAuthToken();
   if (token && !isAuthPath(path)) headers["Authorization"] = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!res.ok) {
-    const text = await res.text();
-    if (res.status === 401 && pendingSession === undefined && !isAuthPath(path)) {
-      emitUnauthorized();
-    }
-    throw new Error(friendlyError(res.status, text));
+    if (res.status === 401 && authenticated) expireSession(token);
+    throw new Error(friendlyError(res.status, await res.text()));
   }
-  return res.json();
+  const value = await res.json();
+  if (path === "/api/auth/verify") checkStoredSession();
+  if (authenticated && token !== getAuthToken()) throw new Error("会话已变更。");
+  return value;
 }
 
 export const api = {
@@ -664,8 +624,18 @@ export const api = {
 
   // WebSocket - replaces Tauri listen()
   connectWS: (onMessage: (data: string) => void) => {
-    const ws = new WebSocket(`${WS_BASE}/ws?token=${authToken ?? ""}`);
-    ws.onmessage = (e) => onMessage(e.data);
+    const token = getAuthToken();
+    if (!token) throw new Error("请先登录。");
+    const url = new URL("/ws", location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("token", token);
+    const ws = new WebSocket(url.href);
+    const detach = onTokenChange(() => ws.close());
+    ws.onmessage = event => { if (getAuthToken() === token) onMessage(event.data); };
+    ws.onclose = event => {
+      detach();
+      if (event.code === 4001) expireSession(token);
+    };
     ws.onerror = () => console.error("WebSocket error");
     return ws;
   },

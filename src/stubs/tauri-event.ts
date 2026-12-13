@@ -1,6 +1,7 @@
 // WebSocket-backed stub for @tauri-apps/api/event — used in web builds only.
 // Subscribes to server-sent events via a shared WebSocket connection.
 
+import { expireSession, getAuthToken, onTokenChange } from "../accounts/webSession";
 import {
   heartbeatPayload,
   isIgnorableWsKind,
@@ -19,14 +20,12 @@ import {
 type WsListener = (event: { payload: unknown }) => void;
 const listeners = new Map<string, Set<WsListener>>();
 let sharedWs: WebSocket | null = null;
-let authToken: string | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let visibilityBound = false;
 let linkState: WsLinkState = "connected";
 let closedAt = 0;
 let releasingTimer: ReturnType<typeof setInterval> | null = null;
 let healthTimer: ReturnType<typeof setInterval> | null = null;
-const TOKEN_KEY = "ohmyworkpanel_auth_token";
 
 function publishLink(state: WsLinkState) {
   linkState = state;
@@ -34,7 +33,9 @@ function publishLink(state: WsLinkState) {
   publishWsLinkState(state, elapsed);
 }
 
+let releaseLimit: ReturnType<typeof setTimeout> | null = null;
 function stopReleasingWatch() {
+  if (releaseLimit) { clearTimeout(releaseLimit); releaseLimit = null; }
   if (releasingTimer) { clearInterval(releasingTimer); releasingTimer = null; }
   if (healthTimer) { clearInterval(healthTimer); healthTimer = null; }
 }
@@ -52,7 +53,7 @@ function startReleasingWatch() {
     if (state === "timeout") stopReleasingWatch();
   }, 1000);
   // Cap watch at window
-  setTimeout(() => {
+  releaseLimit = setTimeout(() => {
     if (linkState === "releasing") {
       publishLink("timeout");
       stopReleasingWatch();
@@ -60,32 +61,9 @@ function startReleasingWatch() {
   }, RELEASING_WINDOW_MS + 50);
 }
 
-function wsUrl(token: string | null): string {
-  // Must match page protocol: https pages require wss (ws:// is blocked as mixed content).
+function wsUrl(token: string): string {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const q = token ? `?token=${encodeURIComponent(token)}` : "";
-  return `${protocol}//${location.host}/ws${q}`;
-}
-
-/** Store the auth token so the WS connection can pass it as a query param. */
-export function _setWebAuthToken(token: string | null) {
-  authToken = token;
-  // Reconnect with the new token (login/logout), otherwise a pre-auth socket stays dead.
-  if (sharedWs) {
-    try { sharedWs.close(); } catch { /* ignore */ }
-    sharedWs = null;
-  }
-  stopHeartbeat();
-  if (token && listeners.size > 0) ensureWs();
-}
-
-function resolveToken(): string | null {
-  if (authToken) return authToken;
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  return `${protocol}//${location.host}/ws?token=${encodeURIComponent(token)}`;
 }
 
 /** Normalize backend payloads to the camelCase ChatEvent shape App.tsx expects. */
@@ -120,6 +98,21 @@ function dispatch(eventName: string, payload: unknown) {
 
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempts = 0;
+
+function stopConnection() {
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  reconnectAttempts = 0;
+  stopHeartbeat();
+  stopReleasingWatch();
+  const previous = sharedWs;
+  sharedWs = null;
+  previous?.close();
+}
+
+onTokenChange(() => {
+  stopConnection();
+  if (listeners.size > 0) ensureWs();
+});
 
 function scheduleReconnect() {
   if (reconnectTimer) return;
@@ -156,7 +149,7 @@ function bindVisibility() {
   visibilityBound = true;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
-    if (listeners.size === 0) return;
+    if (listeners.size === 0 || !getAuthToken()) return;
     ensureWs();
     // Tab focused again: ask UI to pull latest in case we missed frames while backgrounded.
     dispatch("chat-event", { kind: WS_RECONNECTED_KIND, groupId: null });
@@ -164,7 +157,8 @@ function bindVisibility() {
 }
 
 function ensureWs() {
-  const token = resolveToken();
+  const token = getAuthToken();
+  if (!token) return;
   const url = wsUrl(token);
   if (sharedWs && sharedWs.url === url && (sharedWs.readyState === WebSocket.OPEN || sharedWs.readyState === WebSocket.CONNECTING)) {
     return;
@@ -176,6 +170,7 @@ function ensureWs() {
   sharedWs = new WebSocket(url);
   const ws = sharedWs;
   ws.onopen = () => {
+    if (ws !== sharedWs) return;
     reconnectAttempts = 0;
     stopReleasingWatch();
     publishLink("connected");
@@ -183,6 +178,7 @@ function ensureWs() {
     dispatch("chat-event", { kind: WS_RECONNECTED_KIND, groupId: null });
   };
   ws.onmessage = (e: MessageEvent) => {
+    if (ws !== sharedWs) return;
     try {
       const data = JSON.parse(e.data as string) as Record<string, unknown>;
       const payload = normalizePayload(data);
@@ -199,7 +195,13 @@ function ensureWs() {
       // non-JSON messages or events don't need dispatching
     }
   };
-  ws.onclose = () => {
+  ws.onclose = (event) => {
+    if (ws !== sharedWs) return;
+    sharedWs = null;
+    if (event.code === 4001) {
+      expireSession(token);
+      return;
+    }
     stopHeartbeat();
     startReleasingWatch();
     scheduleReconnect();
@@ -218,7 +220,10 @@ export async function listen<T>(
   }
   listeners.get(event)!.add(callback as unknown as WsListener);
   return () => {
-    listeners.get(event)?.delete(callback as unknown as WsListener);
+    const subscribers = listeners.get(event);
+    subscribers?.delete(callback as unknown as WsListener);
+    if (!subscribers?.size) listeners.delete(event);
+    if (!listeners.size) stopConnection();
   };
 }
 

@@ -64,10 +64,15 @@ async function joinInBrowser(origin, link, username, password) {
     await page.getByText(link.displayName, { exact: true }).waitFor();
     await page.getByPlaceholder("用户名").fill(username);
     await page.getByPlaceholder("密码").fill(password);
-    await page.getByRole("button", { name: "登录并加入" }).click();
+    const [signedIn] = await Promise.all([
+      page.waitForResponse(origin + "/api/auth/login"),
+      page.getByRole("button", { name: "登录并加入" }).click(),
+    ]);
+    assert.equal(signedIn.status(), 200);
     await page.getByText(historyText, { exact: true }).first().waitFor();
     assert.ok(page.url() === origin + "/", "Invite URL was not cleared");
     assert.deepEqual(errors, []);
+    return (await signedIn.json()).token;
   } finally {
     await browser.close();
   }
@@ -86,7 +91,11 @@ async function issueAndRevokeInBrowser(origin, password, target, api) {
     await page.locator('.auth-form input[autocomplete="username"]').fill("root");
     await page.locator('.auth-form input[type="password"]').fill(password)
       .catch(() => { throw Error("Could not enter temporary credentials"); });
-    await page.locator('.auth-form button[type="submit"]').click();
+    const [signedIn] = await Promise.all([
+      page.waitForResponse(origin + "/api/auth/login"),
+      page.locator('.auth-form button[type="submit"]').click(),
+    ]);
+    assert.equal(signedIn.status(), 200);
     await page.locator("button.group").filter({ hasText: target.name }).first().click();
     await page.locator("main h1").filter({ hasText: target.name }).waitFor();
     await page.getByRole("button", { name: "管理邀请", exact: true }).first().click();
@@ -112,6 +121,7 @@ async function issueAndRevokeInBrowser(origin, password, target, api) {
     await receipt.waitFor({ state: "hidden" });
     assert.equal((await api(path)).valid, false);
     assert.deepEqual(errors, []);
+    return (await signedIn.json()).token;
   } finally {
     await browser.close();
   }
@@ -273,7 +283,9 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   }
   const link = await issue("Invited Alice");
   await api(link.path + "/accept", { method: "POST", status: 401 });
-  await joinInBrowser(origin, link, alice.username, alice.password);
+  const previous = alice.token;
+  alice.token = await joinInBrowser(origin, link, alice.username, alice.password);
+  await api(groups, { token: previous, status: 401 });
   await visible(alice, target);
   const { token } = alice;
   await checkRead(token);
@@ -291,7 +303,9 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   await visible(alice, target);
   await invalid(link, "BR-223: consumed invitation");
 
-  await issueAndRevokeInBrowser(origin, password, target, api);
+  const oldAdmin = admin.token;
+  admin.token = await issueAndRevokeInBrowser(origin, password, target, api);
+  await api(groups, { token: oldAdmin, status: 401 });
   const withdrawn = await issue("Cancelled before registration");
   await revoke(withdrawn, alice, 403);
   assert.equal((await api(withdrawn.path)).valid, true);
@@ -408,10 +422,13 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   } finally {
     events.close();
   }
-  // Reauthenticate after restart so the test is independent of JWT persistence.
+  // Group removal and login rotation have independent lifetimes.
   await stop();
   await start();
+  await visible(alice, home);
+  await denied(alice);
   const returning = await login(alice.username, alice.password);
+  await api(groups, { token: alice.token, status: 401 });
   assert.equal(returning.user_id, alice.user_id);
   await visible(returning, home);
   await denied(returning);
@@ -423,6 +440,8 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   const reloaded = await login(newCredentials.username, newCredentials.password);
   assert.equal(reloaded.user_id, created.user_id);
   await visible(reloaded, target);
+  await api(groups, { token: created.token, status: 401 });
+  await visible(returning, home);
   console.log("Invite OK: closed registration, browser link and code, atomic single use, withdrawal, HTTP and live membership, presence, linked account, removal, restart");
 });
 

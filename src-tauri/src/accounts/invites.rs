@@ -221,6 +221,7 @@ fn register_hashed(
     bind(&tx, code, &grant, &user_id).map_err(|_| Failure::Forbidden)?;
     // If signing fails, the account and token are both still available to retry.
     let jwt = sign(&user_id, username).map_err(|_| Failure::Storage)?;
+    auth::store_session(&tx, &user_id, &jwt).map_err(|_| Failure::Storage)?;
     tx.commit().map_err(|_| Failure::Storage)?;
     Ok(Registration {
         user_id,
