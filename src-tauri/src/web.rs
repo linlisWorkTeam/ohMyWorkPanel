@@ -688,41 +688,40 @@ async fn add_member_web(
         None
     };
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    let group = db_get_group(&conn, &input.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    if input.kind == "chatbot" && group.group_kind != "chat" {
-        let exists: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM members WHERE group_id=?1 AND kind='chatbot' AND is_active=1",
-                params![input.group_id],
-                |r| r.get(0),
-            )
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        if exists > 0 {
-            return Err((
-                StatusCode::CONFLICT,
-                "项目群只能添加一个聊天机器人；聊天群可添加多个。".into(),
-            ));
-        }
-    }
-    let member_id = id();
-    let created_at = now();
-    let color = input
-        .avatar_color
-        .unwrap_or_else(|| match input.kind.as_str() {
-            "agent" => "#17a673".into(),
-            "chatbot" => "#0ea5a0".into(),
-            _ => "#5167f6".into(),
-        });
-    // Finish the complete human invitation or association in one short write
-    // before any asynchronous adapter work. No failed issuance leaves a slot.
-    let invite = {
+    // Keep the member, linked login, invitation and adapter configuration
+    // under one group check. Workspace sync waits until after commit.
+    let (member, invite, group) = {
         let tx =
             rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         require_admin(&tx, &claims.sub).map_err(map_acl_err)?;
-        crate::groups::guide_access::require_mutable(&tx, &input.group_id)
-            .map_err(member_change_error)?;
+        let group = db_get_group(&tx, &input.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+        crate::groups::admin::require_open(&tx, &input.group_id).map_err(member_change_error)?;
+        if input.kind == "chatbot" && group.group_kind != "chat" {
+            let exists: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM members WHERE group_id=?1
+                       AND kind='chatbot' AND is_active=1)",
+                    params![input.group_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            if exists {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "项目群只能添加一个聊天机器人；聊天群可添加多个。".into(),
+                ));
+            }
+        }
+        let member_id = id();
+        let created_at = now();
+        let color = input
+            .avatar_color
+            .unwrap_or_else(|| match input.kind.as_str() {
+                "agent" => "#17a673".into(),
+                "chatbot" => "#0ea5a0".into(),
+                _ => "#5167f6".into(),
+            });
         let mut auth_user_id: Option<String> = None;
         if input.kind == "user" && !invite_mode {
             auth_user_id = Some(
@@ -771,94 +770,102 @@ async fn add_member_web(
         } else {
             None
         };
+        if input.kind == "agent" {
+            let adapter = input.adapter.unwrap_or_else(|| "mock".into());
+            if !crate::agents::adapters::connecter_remote::is_connecter_remote(&adapter) {
+                crate::adapters::manifest::resolve_adapter(&adapter)
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+            }
+            let default_ws = if group.workspace_path.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    crate::memory::default_agent_workspace(
+                        std::path::Path::new(&group.workspace_path),
+                        &member_id,
+                    )
+                    .to_string_lossy()
+                    .into_owned(),
+                )
+            };
+            let model = input
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            tx.execute(
+                "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,
+                   updated_at,workspace_path,warm_status,model)
+                 VALUES(?1,?2,?3,'unknown',?4,?5,'cold',?6)",
+                params![
+                    member_id,
+                    adapter,
+                    input.executable_path.filter(|p| !p.trim().is_empty()),
+                    created_at,
+                    default_ws,
+                    model
+                ],
+            )
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            if let Some(profile) = connecter_profile {
+                crate::db::insert_connecter_provider_profile(
+                    &tx,
+                    &crate::db::ConnecterProviderProfile {
+                        member_id: member_id.clone(),
+                        base_url: profile.base_url,
+                        bearer_token: profile.bearer_token,
+                        group_ref: profile.group_ref,
+                        target_subject_id: profile.target_subject_id,
+                        env: profile.env,
+                    },
+                )
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            }
+        } else if input.kind == "chatbot" {
+            let provider = input.chatbot_provider.as_deref().unwrap_or("opencode-go");
+            let adapter = crate::adapters::chatbot::normalize_adapter(provider)
+                .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+            let api_key = input
+                .api_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| (StatusCode::BAD_REQUEST, "聊天机器人必须填写 API Key".into()))?;
+            let model = input
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("deepseek-chat");
+            let api_url = input
+                .api_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            crate::adapters::chatbot::validate_api_url(api_url.as_deref())
+                .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+            let key = crate::db::encrypt_secret(api_key)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            tx.execute(
+                "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,
+                   updated_at,api_key,warm_status,model,api_url)
+                 VALUES(?1,?2,NULL,'ready',?3,?4,'cold',?5,?6)",
+                params![member_id, adapter, created_at, key, model, api_url],
+            )
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        }
+        let member = crate::db::get_member(&tx, &member_id)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         tx.commit()
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        invite
+        (member, invite, group)
     };
-    if input.kind == "agent" {
-        let adapter = input.adapter.unwrap_or_else(|| "mock".into());
-        if !crate::agents::adapters::connecter_remote::is_connecter_remote(&adapter) {
-            crate::adapters::manifest::resolve_adapter(&adapter)
-                .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-        }
-        let default_ws = if group.workspace_path.trim().is_empty() {
-            None
-        } else {
-            WorkspaceUpdate::Member { member: &member_id }
-                .sync(&group, &state.db_path)
-                .await;
-            Some(
-                crate::memory::default_agent_workspace(
-                    std::path::Path::new(&group.workspace_path),
-                    &member_id,
-                )
-                .to_string_lossy()
-                .into_owned(),
-            )
-        };
-        let model = input
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        conn.execute(
-             "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,updated_at,workspace_path,warm_status,model) VALUES(?1,?2,?3,'unknown',?4,?5,'cold',?6)",
-             params![
-                 member_id,
-                 adapter,
-                 input.executable_path.filter(|p| !p.trim().is_empty()),
-                 created_at,
-                 default_ws,
-                 model
-             ],
-         )
-         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        if let Some(profile) = connecter_profile {
-            crate::db::insert_connecter_provider_profile(
-                &conn,
-                &crate::db::ConnecterProviderProfile {
-                    member_id: member_id.clone(),
-                    base_url: profile.base_url,
-                    bearer_token: profile.bearer_token,
-                    group_ref: profile.group_ref,
-                    target_subject_id: profile.target_subject_id,
-                    env: profile.env,
-                },
-            )
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        }
-    } else if input.kind == "chatbot" {
-        let provider = input.chatbot_provider.as_deref().unwrap_or("opencode-go");
-        let adapter = crate::adapters::chatbot::normalize_adapter(provider)
-            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-        let api_key = input
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| (StatusCode::BAD_REQUEST, "聊天机器人必须填写 API Key".into()))?;
-        let model = input
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("deepseek-chat");
-        let api_url = input
-            .api_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        crate::adapters::chatbot::validate_api_url(api_url.as_deref())
-            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-        conn.execute(
-             "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,updated_at,api_key,warm_status,model,api_url) VALUES(?1,?2,NULL,'ready',?3,?4,'cold',?5,?6)",
-             params![member_id, adapter, created_at, crate::db::encrypt_secret(api_key).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?, model, api_url],
-         )
-         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if input.kind == "agent" && !group.workspace_path.trim().is_empty() {
+        WorkspaceUpdate::Member { member: &member.id }
+            .sync(&group, &state.db_path)
+            .await;
     }
-    let member = crate::db::get_member(&conn, &member_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let invite_url = invite.as_ref().map(|inv| format!("/invite/{}", inv.token));
     let invite_expires_at = invite.as_ref().map(|inv| inv.expires_at);
     let invite_token = invite.map(|inv| inv.token);
@@ -890,6 +897,8 @@ async fn add_member_web(
 
 fn member_change_error(e: String) -> (StatusCode, String) {
     let status = if e.contains("群主")
+        || e.contains("归档")
+        || e.contains("需要管理员权限")
         || e.contains("平台锁定")
         || e.contains("系统维护")
         || e.contains("已删除账号")
@@ -989,10 +998,10 @@ async fn remove_member_web(
     Path((group_id, member_id)): Path<(String, String)>,
 ) -> Result<Json<()>, (StatusCode, String)> {
     let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_admin(&tx, &claims.sub).map_err(map_acl_err)?;
     crate::groups::admin::deactivate(&tx, &group_id, &member_id).map_err(member_change_error)?;
     tx.commit()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -1022,7 +1031,8 @@ async fn purge_member_web(
 ) -> Result<Json<()>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    crate::db::hard_delete_member(&conn, &group_id, &member_id).map_err(member_change_error)?;
+    crate::db::hard_delete_member_as(&conn, &group_id, &member_id, &claims.sub)
+        .map_err(member_change_error)?;
     logger::warn(
         &conn,
         "member",
@@ -1077,7 +1087,7 @@ async fn accept_invite_web(
 ) -> Result<Json<Member>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let member = crate::db::accept_invite(&conn, &token, &claims.sub).map_err(|e| {
-        let status = if e.contains("已禁用") {
+        let status = if e.contains("已禁用") || e.contains("归档") {
             StatusCode::FORBIDDEN
         } else if e.contains("已是本群") {
             StatusCode::CONFLICT
@@ -1116,7 +1126,8 @@ async fn set_admin_web(
         .and_then(|v| v.as_str());
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    crate::groups::admin::set(&conn, &group_id, member_id).map_err(member_change_error)?;
+    crate::groups::admin::set_as(&conn, &group_id, member_id, Some(&claims.sub))
+        .map_err(member_change_error)?;
     group_state(&conn, &group_id)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
@@ -1135,16 +1146,14 @@ async fn put_member_model_web(
     Json(body): Json<MemberModelBody>,
 ) -> Result<Json<Member>, (StatusCode, String)> {
     let conn = admin_connection(&state, &claims)?;
-    crate::db::assert_member_mutable(&conn, &member_id).map_err(map_acl_err)?;
-    crate::db::set_member_model(&conn, &member_id, body.model.as_deref())
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    conn.query_row(
-        &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),
-        params![member_id],
-        member_from_row,
-    )
-    .map(Json)
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    let member = crate::db::edit_group_config(&conn, || {
+        require_admin(&conn, &claims.sub)?;
+        crate::db::assert_member_mutable(&conn, &member_id)?;
+        crate::db::set_member_model(&conn, &member_id, body.model.as_deref())?;
+        crate::db::get_member(&conn, &member_id)
+    })
+    .map_err(member_change_error)?;
+    Ok(Json(member))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1159,8 +1168,12 @@ async fn put_member_workspace_web(
     Path(member_id): Path<String>,
     Json(body): Json<MemberWorkspaceBody>,
 ) -> Result<Json<Member>, (StatusCode, String)> {
-    let conn = admin_connection(&state, &claims)?;
-    crate::db::assert_member_mutable(&conn, &member_id).map_err(map_acl_err)?;
+    let mut db = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let conn = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
+    crate::db::assert_member_mutable(&conn, &member_id).map_err(member_change_error)?;
     let member = conn
         .query_row(
             &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),
@@ -1172,6 +1185,7 @@ async fn put_member_workspace_web(
         return Err((StatusCode::BAD_REQUEST, "仅 Agent 可设置工作区".into()));
     }
     let group = db_get_group(&conn, &member.group_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    crate::db::require_config_writable(&conn, &member.group_id).map_err(member_change_error)?;
     let root = std::path::Path::new(&group.workspace_path);
     let resolved = if body.workspace_path.trim().is_empty() {
         crate::memory::default_agent_workspace(root, &member_id)
@@ -1182,12 +1196,8 @@ async fn put_member_workspace_web(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     crate::db::set_member_workspace(&conn, &member_id, resolved.to_string_lossy().as_ref())
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let member = conn
-        .query_row(
-            "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1",
-            params![member_id],
-            member_from_row,
-        )
+    let member = crate::db::get_member(&conn, &member_id).map_err(member_change_error)?;
+    conn.commit()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(member))
 }
@@ -2015,13 +2025,19 @@ async fn change_rules(
         {
             return Err((StatusCode::FORBIDDEN, "仅群创建者可以修改群规则。".into()));
         }
+        crate::db::require_config_writable(&conn, group).map_err(member_change_error)?;
     }
     rule_access::web_check(&state.db_path, group)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    rule_access::write(&mut conn, group, Some(user), change)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+    rule_access::write(&mut conn, group, Some(user), change).map_err(|e| {
+        if e == crate::db::ARCHIVED_CONFIG || e.contains("仅群创建者") {
+            (StatusCode::FORBIDDEN, e)
+        } else {
+            (StatusCode::BAD_REQUEST, e)
+        }
+    })
 }
 
 async fn set_rules_web(
@@ -2084,17 +2100,26 @@ async fn put_workspace_web(
     Path(group_id): Path<String>,
     Json(body): Json<WorkspaceBody>,
 ) -> Result<Json<Group>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut db = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let conn = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
     if !rules::creator(&conn, &group_id, Some(&claims.sub))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     {
         require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
     }
+    let actual = db_get_group(&conn, &group_id).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    if actual.archived {
+        return Err((StatusCode::FORBIDDEN, crate::db::ARCHIVED_CONFIG.into()));
+    }
     let workspace = fs_browse::resolve_server_dir(&body.workspace_path)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let g = update_group_workspace(&conn, &group_id, workspace.to_string_lossy().as_ref())
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    conn.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(g))
 }
 
@@ -3445,6 +3470,7 @@ async fn decide_goal_change_web(
 
 #[cfg(test)]
 mod acl_tests {
+    mod archive_members;
     mod feedback;
     mod legacy_pm;
     mod server_permissions;
@@ -4678,6 +4704,90 @@ mod acl_tests {
             Err((StatusCode::FORBIDDEN, _))
         ));
         assert!(review("u-owner").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn archive_settings_web_preserves_history_and_fails_before_directory_or_migration_work() {
+        let (_file, state, conn) = queue_fixture().await;
+        conn.execute_batch(
+            "UPDATE groups SET archived=1,announcement='history' WHERE id='g';
+            INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at,model)
+            VALUES('a','mock','ready',1,'old');",
+        )
+        .unwrap();
+        let admin = || claims("u-admin", "admin");
+        let owner = || claims("u-owner", "owner");
+        let g = || Path("g".into());
+        let read = get_rules_web(State(state.clone()), owner(), g())
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(read.config.announcement, "history");
+        assert!(!read.can_edit);
+        let denied = put_announcement_web(
+            State(state.clone()),
+            owner(),
+            g(),
+            Json(AnnouncementBody {
+                announcement: "after".into(),
+            }),
+        )
+        .await;
+        assert!(matches!(denied, Err((StatusCode::FORBIDDEN, _))));
+        assert!(matches!(
+            set_rules_web(State(state.clone()), owner(), g(), Json(read.config)).await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        for actor in [owner(), admin()] {
+            let result = put_workspace_web(
+                State(state.clone()),
+                actor,
+                g(),
+                Json(WorkspaceBody {
+                    workspace_path: "not-absolute".into(),
+                }),
+            )
+            .await;
+            assert!(matches!(result, Err((StatusCode::FORBIDDEN, _))));
+        }
+        let model = |id: &str| {
+            put_member_model_web(
+                State(state.clone()),
+                admin(),
+                Path(id.to_owned()),
+                Json(MemberModelBody {
+                    model: Some("changed".into()),
+                }),
+            )
+        };
+        assert!(matches!(model("a").await, Err((StatusCode::FORBIDDEN, _))));
+        assert!(matches!(
+            model("missing").await,
+            Err((StatusCode::NOT_FOUND, _))
+        ));
+        let result = put_member_workspace_web(
+            State(state.clone()),
+            admin(),
+            Path("a".into()),
+            Json(MemberWorkspaceBody {
+                workspace_path: "new".into(),
+            }),
+        )
+        .await;
+        assert!(matches!(result, Err((StatusCode::FORBIDDEN, _))));
+        let group = db_get_group(&conn, "g").unwrap();
+        assert_eq!(group.announcement, "history");
+        assert_eq!(group.workspace_path, ".");
+        assert_eq!(
+            crate::db::get_member(&conn, "a").unwrap().model.as_deref(),
+            Some("old")
+        );
+        assert!(crate::db::get_setting_str(&conn, "rule_files.notice.g")
+            .unwrap()
+            .is_none());
+        conn.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+            .unwrap();
+        assert!(model("a").await.is_ok());
     }
 
     #[tokio::test]

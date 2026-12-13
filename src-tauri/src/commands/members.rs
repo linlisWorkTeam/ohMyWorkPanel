@@ -31,8 +31,11 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
     } else {
         None
     };
-    let conn = open_db(&state.db_path)?;
-    guide_access::require_mutable(&conn, &input.group_id)?;
+    let mut database = open_db(&state.db_path)?;
+    let conn = database
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    crate::groups::admin::require_open(&conn, &input.group_id)?;
     let group = get_group(&conn, &input.group_id)?;
     if input.kind == "chatbot" && group.group_kind != "chat" {
         let exists: i64 = conn
@@ -87,10 +90,6 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
         let default_ws = if group.workspace_path.trim().is_empty() {
             None
         } else {
-            let _ = crate::memory::ensure_ohmyworkpanel_layout(
-                std::path::Path::new(&group.workspace_path),
-                Some(&member_id),
-            );
             Some(
                 crate::memory::default_agent_workspace(
                     std::path::Path::new(&group.workspace_path),
@@ -161,7 +160,15 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
     if invite_mode {
         let _ = crate::db::create_group_invite(&conn, &input.group_id, &member_id, None)?;
     }
-    crate::db::get_member(&conn, &member_id)
+    let member = crate::db::get_member(&conn, &member_id)?;
+    conn.commit().map_err(|e| e.to_string())?;
+    if input.kind == "agent" && !group.workspace_path.trim().is_empty() {
+        let _ = crate::memory::ensure_ohmyworkpanel_layout(
+            std::path::Path::new(&group.workspace_path),
+            Some(&member_id),
+        );
+    }
+    Ok(member)
 }
 
 #[tauri::command]

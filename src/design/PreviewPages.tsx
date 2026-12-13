@@ -2,7 +2,7 @@
 //!
 //! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
 import { AccountSettings } from "../accounts/AccountSettings";
@@ -278,12 +278,18 @@ export function AgentsPage(props: PreviewPageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const scan = useRef(0);
+  useEffect(() => () => { ++scan.current; }, [props.group?.id, props.group?.archived, props.isAdmin]);
   const detectAll = async () => {
-    if (!props.isAdmin) return;
+    if (!props.isAdmin || props.group?.archived) return;
     setBusy(true);
     try {
-      for (const agent of agents) await api.detectAgent(agent.id).catch(() => undefined);
-      await onRefresh();
+      const revision = scan.current;
+      for (const agent of agents) {
+        if (revision !== scan.current) return;
+        await api.detectAgent(agent.id).catch(() => undefined);
+      }
+      if (revision === scan.current) await onRefresh();
     } catch (reason) {
       setError(errText(reason));
     } finally {
@@ -297,7 +303,7 @@ export function AgentsPage(props: PreviewPageProps) {
         over="AGENT ENVIRONMENT"
         title="你的 Agent 同事"
         sub="适配器、模型与工作环境，在一处管理。"
-        action={props.isAdmin && <button type="button" className="primary" disabled={busy} onClick={() => void detectAll()}>↻ 检测环境</button>}
+        action={props.isAdmin && !props.group?.archived && <button type="button" className="primary" disabled={busy} onClick={() => void detectAll()}>↻ 检测环境</button>}
       />
       {error && <PageError message={error} />}
       <div className="configGrid">
@@ -309,7 +315,7 @@ export function AgentsPage(props: PreviewPageProps) {
             </div>
             <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{ADAPTER_LABEL[agent.adapter ?? ""] ?? agent.adapter ?? "未配置"}</span></h3>
             <p className="muted small">{agent.roleDescription || "—"}<br />{agent.model || "默认模型"}</p>
-            <button type="button" className="secondary" onClick={() => onMember(agent)}>配置与详情 ↗</button>
+            <button type="button" className="secondary" onClick={() => onMember(agent)}>{props.group?.archived ? "查看详情" : "配置与详情 ↗"}</button>
           </div>
         ))}
         {agents.length === 0 && <div className="panel"><p className="small muted">还没有 Agent 成员。</p></div>}

@@ -14,6 +14,10 @@ export type GroupRulesProps = {
 };
 
 export function GroupRulesView(props: GroupRulesProps) {
+  return <CurrentRules key={JSON.stringify([props.group.id, !!props.group.archived])} {...props} />;
+}
+
+function CurrentRules(props: GroupRulesProps) {
   const { rules, error, retry } = useGroupRules(props.group.id);
   const loading = <p role="status">正在读取群规则…</p>;
   return (

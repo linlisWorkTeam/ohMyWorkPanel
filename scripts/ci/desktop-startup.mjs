@@ -3264,6 +3264,11 @@ try {
   await archiveDialog.getByRole("button", { name: "确认归档" }).click();
   await page.getByText("本群已归档，仅可查看历史。", { exact: true }).first().waitFor();
   assert.equal(await page.locator(".wp-composer textarea").count(), 0);
+  await page.getByRole("tab", { name: "设置", exact: true }).click();
+  const archivedRules = page.getByRole("region", { name: "群规则", exact: true });
+  await archivedRules.getByText("群已归档，恢复后可修改。", { exact: true }).waitFor();
+  assert.ok(await archivedRules.getByLabel("群公告", { exact: true }).isDisabled());
+  assert.equal(await editProfile.count(), 0);
   await archive.click();
   await page.getByRole("dialog", { name: "恢复群组", exact: true }).getByRole("button", { name: "确认恢复" }).click();
   await page.locator(".wp-composer textarea").waitFor();

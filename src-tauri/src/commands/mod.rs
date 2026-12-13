@@ -3,10 +3,9 @@ use crate::db::{
     assert_member_mutable, create_feature_db, create_feature_task_db, create_roadmap_item_db,
     delete_experience as delete_experience_db, delete_feature_db, delete_feature_task_db,
     delete_roadmap_item_db, get_feature_tasks, get_features, get_group, get_groups,
-    get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id, member_from_row,
-    now, open_db, query_experiences as query_experiences_db, run_from_row,
-    save_experience as save_experience_db, update_feature_db, update_feature_task_db,
-    update_roadmap_item_db, AppResult,
+    get_roadmap_items, get_roadmap_state_db, get_settings_from, group_state, id, now, open_db,
+    query_experiences as query_experiences_db, run_from_row, save_experience as save_experience_db,
+    update_feature_db, update_feature_task_db, update_roadmap_item_db, AppResult,
 };
 use crate::event_sender::EventSender;
 use crate::groups::{
@@ -159,9 +158,28 @@ pub fn update_group_workspace_cmd(
     state: State<'_, AppState>,
 ) -> AppResult<crate::models::Group> {
     let conn = open_db(&state.db_path)?;
-    guide_access::require_mutable(&conn, &group_id)?;
-    let workspace = crate::fs_browse::resolve_server_dir(&workspace_path)?;
-    crate::db::update_group_workspace(&conn, &group_id, workspace.to_string_lossy().as_ref())
+    crate::db::edit_group_config(&conn, || {
+        guide_access::require_mutable(&conn, &group_id)?;
+        if get_group(&conn, &group_id)?.archived {
+            return Err(crate::db::ARCHIVED_CONFIG.into());
+        }
+        let workspace = crate::fs_browse::resolve_server_dir(&workspace_path)?;
+        crate::db::update_group_workspace(&conn, &group_id, workspace.to_string_lossy().as_ref())
+    })
+}
+
+// Opening a member directory may create it. Serialize that work and the
+// underlying setting with archive so rejection never creates local paths.
+fn edit_member_profile(
+    conn: &rusqlite::Connection,
+    id: &str,
+    edit: impl FnOnce() -> AppResult<()>,
+) -> AppResult<Member> {
+    crate::db::edit_group_config(conn, || {
+        assert_member_mutable(conn, id)?;
+        edit()?;
+        crate::db::get_member(conn, id)
+    })
 }
 
 #[tauri::command]
@@ -171,28 +189,18 @@ pub fn update_member_workspace_cmd(
     state: State<'_, AppState>,
 ) -> AppResult<crate::models::Member> {
     let conn = open_db(&state.db_path)?;
-    assert_member_mutable(&conn, &member_id)?;
-    let member = conn
-        .query_row(
-            &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),
-            rusqlite::params![member_id],
-            crate::db::member_from_row,
-        )
-        .map_err(|e| e.to_string())?;
-    let group = get_group(&conn, &member.group_id)?;
-    let resolved = crate::memory::resolve_agent_workspace(
-        std::path::Path::new(&group.workspace_path),
-        &member_id,
-        Some(&workspace_path),
-        group.is_system,
-    )?;
-    crate::db::set_member_workspace(&conn, &member_id, resolved.to_string_lossy().as_ref())?;
-    conn.query_row(
-        &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),
-        rusqlite::params![member_id],
-        crate::db::member_from_row,
-    )
-    .map_err(|e| e.to_string())
+    edit_member_profile(&conn, &member_id, || {
+        let member = crate::db::get_member(&conn, &member_id)?;
+        crate::db::require_config_writable(&conn, &member.group_id)?;
+        let group = get_group(&conn, &member.group_id)?;
+        let resolved = crate::memory::resolve_agent_workspace(
+            std::path::Path::new(&group.workspace_path),
+            &member_id,
+            Some(&workspace_path),
+            group.is_system,
+        )?;
+        crate::db::set_member_workspace(&conn, &member_id, resolved.to_string_lossy().as_ref())
+    })
 }
 
 fn change_rules(state: &AppState, group: &str, change: Change) -> AppResult<RuleView> {
@@ -201,6 +209,7 @@ fn change_rules(state: &AppState, group: &str, change: Change) -> AppResult<Rule
     if !rules::creator(&conn, group, None)? {
         return Err("仅群创建者可以修改群规则。".into());
     }
+    crate::db::require_config_writable(&conn, group)?;
     rule_access::desktop_check(&state.db_path, group)?;
     rule_access::write(&mut conn, group, None, change)
 }
@@ -252,14 +261,9 @@ pub fn update_member_model_cmd(
     state: State<'_, AppState>,
 ) -> AppResult<Member> {
     let conn = open_db(&state.db_path)?;
-    assert_member_mutable(&conn, &member_id)?;
-    crate::db::set_member_model(&conn, &member_id, model.as_deref())?;
-    conn.query_row(
-        &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),
-        params![member_id],
-        member_from_row,
-    )
-    .map_err(|e| e.to_string())
+    edit_member_profile(&conn, &member_id, || {
+        crate::db::set_member_model(&conn, &member_id, model.as_deref())
+    })
 }
 
 /// 人类对「待审批」任务的裁决（P2：审批内联）。

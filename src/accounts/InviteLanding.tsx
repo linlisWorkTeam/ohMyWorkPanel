@@ -4,7 +4,7 @@ import { Brand, ThemeSwitcher } from "../theme";
 import { FormField, PageShell, UiButton } from "../components/ui";
 import type { InvitePreview } from "../types";
 import { saveAuthUser } from "./authSession";
-import { inviteLifetime, joinInvitation, normalizeCode } from "./invitations";
+import { inviteLifetime, joinCurrentInvitation, invalidInviteNotice, normalizeCode } from "./invitations";
 import "./invitations.css";
 
 export function parseInviteTokenFromPath(pathname: string): string | null {
@@ -62,7 +62,12 @@ export function InviteLanding({ token, onDone }: { token: string; onDone: () => 
     setBusy(true);
     setError(null);
     try {
-      const auth = await joinInvitation(api, mode, token, String(data.get("username")), String(data.get("password")));
+      const result = await joinCurrentInvitation(api, mode, token, String(data.get("username")), String(data.get("password")));
+      if (result.blocked) {
+        setPreview(result.blocked);
+        return;
+      }
+      const { auth } = result;
       setAuthToken(auth.token);
       saveAuthUser({
         userId: auth.user_id,
@@ -84,7 +89,7 @@ export function InviteLanding({ token, onDone }: { token: string; onDone: () => 
         <h1>加入群组</h1>
         {loadError && <p role="alert">无法读取邀请，请检查邀请码或网络连接。</p>}
         {preview && !preview.valid && (
-          <p role="alert">{preview.reason || "邀请无效"}。请联系群管理员重新发送邀请。</p>
+          <p role="alert">{invalidInviteNotice(preview.reason)}</p>
         )}
         {preview?.valid && (
           <>

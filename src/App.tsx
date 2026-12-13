@@ -4,6 +4,7 @@ import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayout
 import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
 import { LeaveGroup } from "./groups/LeaveGroup";
 import { ArchiveControl, ArchivedNotice } from "./groups/ArchiveControl";
+import { ArchivedAccess } from "./groups/ArchivedAccess";
 import { GroupAvatar, GroupDirectory, useGroupDirectory } from "./groups/GroupProfileSettings";
 import { projectGroup } from "./groups/groupProfiles";
 import { MemberProfiles, useGroupProfiles } from "./accounts/MemberProfile";
@@ -219,15 +220,23 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const [rawCurrent, setCurrent] = useState<GroupState | null>(null);
   const directory = useGroupDirectory(api, session === "ready" && groupsLoaded, rawGroups);
   const groups = useMemo(() => rawGroups.map(group => projectGroup(group, directory.profiles)), [rawGroups, directory.profiles]);
+  // The list may reveal an archive on reconnect before the full group response arrives.
+  const archivedInList = rawGroups.some(g => g.id === rawCurrent?.group.id && g.archived);
   const current = useMemo(() => {
     if (!rawCurrent) return null;
-    const group = projectGroup(rawCurrent.group, directory.profiles);
+    const source = archivedInList && !rawCurrent.group.archived ? { ...rawCurrent.group, archived: true } : rawCurrent.group;
+    const group = projectGroup(source, directory.profiles);
     return group === rawCurrent.group ? rawCurrent : { ...rawCurrent, group };
-  }, [rawCurrent, directory.profiles]);
+  }, [rawCurrent, archivedInList, directory.profiles]);
   const [composer, setComposer] = useState("");
   const [error, setError] = useState<string | null>(loginNotice);
   const [invitation, setInvitation] = useState<InvitationWindow | null>(null);
-  useEffect(() => { setInvitation(null); }, [current?.group.id]);
+  useEffect(() => {
+    setInvitation(null);
+    setShowAddMember(false);
+    setNewMember(emptyMember);
+    setJoinableUsers([]);
+  }, [current?.group.id, current?.group.archived]);
   const [showCreate, setShowCreate] = useState(false);
   const [showMarketing, setShowMarketing] = useState(false);
   const [showMembers, setShowMembers] = useState(() =>
@@ -251,6 +260,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   useEffect(() => {
     if (!archived) return;
     setShowArchived(true);
+    setSelectedMemberId(null);
     setShowMarketing(false);
     setQuote(null);
     setVersionBlock(null);
@@ -657,6 +667,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     })();
     const unlisten = listen<ChatEvent>("chat-event", (event) => {
       const deps = bridgeDepsRef.current;
+      if (event.payload.kind === "ws_reconnected") ++selectionVersion.current;
       if (event.payload.kind === "group_updated") {
         // A snapshot started before archival must not re-enable dispatch after this event.
         if (event.payload.groupId === currentGroupIdRef.current) ++selectionVersion.current;
@@ -749,7 +760,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
 
   // Must stay above auth early returns — otherwise login→ready adds a hook and React #310 blanks the page.
   useEffect(() => {
-    if (!showAddMember || !current || newMember.kind !== "user" || newMember.userAddMode !== "link") {
+    if (!showAddMember || !current || current.group.archived || newMember.kind !== "user" || newMember.userAddMode !== "link") {
       return;
     }
     let cancelled = false;
@@ -759,7 +770,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       if (!cancelled) setError(readError(reason));
     });
     return () => { cancelled = true; };
-  }, [showAddMember, current?.group.id, newMember.kind, newMember.userAddMode]);
+  }, [showAddMember, current?.group.id, current?.group.archived, newMember.kind, newMember.userAddMode]);
 
   const reloadExtensions = async (groupId?: string) => {
     const id = groupId ?? current?.group.id;
@@ -974,31 +985,31 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     void refresh(updated.id).catch(reason => setError(readError(reason)));
   };
   const changeMemberModel = async (member: Member, model: string) => {
-    if (!isAdmin) return;
+    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
     try {
       const updated = await api.updateMemberModel(member.id, model || null);
       setCurrent((prev) => {
-        if (!prev) return prev;
+        if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
         return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberApiKey = async (member: Member, apiKey: string) => {
-    if (!isAdmin) return;
+    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
     try {
       const updated = await api.setMemberApiKey(member.id, apiKey || null);
       setCurrent((prev) => {
-        if (!prev) return prev;
+        if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
         return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberApiUrl = async (member: Member, apiUrl: string) => {
-    if (!isAdmin) return;
+    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
     try {
       const updated = await api.setMemberApiUrl(member.id, apiUrl || null);
       setCurrent((prev) => {
-        if (!prev) return prev;
+        if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
         return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
@@ -1283,7 +1294,9 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   );
 
   const addMember = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); if (!isAdmin || !current) return;
+    event.preventDefault();
+    if (!isAdmin || archived || !current || current.group.id !== currentGroupIdRef.current) return;
+    const attempt = selectionVersion.current;
     if (newMember.kind === "user" && !canSubmitUserMember(newMember.userAddMode, {
       loginUsername: newMember.loginUsername,
       loginPassword: newMember.loginPassword,
@@ -1333,7 +1346,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           : undefined,
         invite: newMember.kind === "user" && newMember.userAddMode === "invite" ? true : undefined,
       });
-      if (created.inviteUrl && created.inviteToken && currentGroupIdRef.current === current.group.id) {
+      if (attempt === selectionVersion.current && created.inviteUrl && created.inviteToken && currentGroupIdRef.current === current.group.id) {
         setInvitation({ groupId: current.group.id, created });
       }
       setNewMember(emptyMember); setShowAddMember(false); setJoinableUsers([]); await refresh();
@@ -1355,7 +1368,10 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   );
   const emptyHome = requiresAuth && !isAdmin && !current && groupsLoaded && groups.length === 0
     ? <EmptyHome onSettings={() => setMainView("settings")} /> : null;
-  const invitationControl = canInvite && current && (
+  const invitationControl = archived && current ? (
+    <ArchivedAccess key={current.group.id} group={current.group} members={members} isAdmin={isAdmin}
+      web={requiresAuth} viewerId={requiresAuth ? authUser?.userId ?? "" : "seed-user-root"} refresh={refresh} />
+  ) : canInvite && current && (
     <>
       <UiButton className="invitation-open" onClick={() => setInvitation({ groupId: current.group.id })}>
         管理邀请
@@ -1367,7 +1383,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     </>
   );
   const removeMember = async (member: Member) => {
-    if (!isAdmin) return;
+    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
     if (!current) return;
     const action = memberRosterAction(member);
     if (action === "revoke") {
@@ -1386,15 +1402,17 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     try { await api.removeMember(current.group.id, member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
   };
   const setAdmin = async (memberId: string | null) => {
-    if (!isAdmin) return;
+    if (!isAdmin || archived || current?.group.id !== currentGroupIdRef.current) return;
     if (!current) return;
     try {
       const state = await api.setAdmin(current.group.id, memberId);
-      if (currentGroupIdRef.current === state.group.id) setCurrent(state);
+      if (currentGroupIdRef.current === state.group.id) {
+        setCurrent(prev => prev?.group.id === state.group.id && !prev.group.archived ? state : prev);
+      }
     } catch (reason) { setError(readError(reason)); }
   };
   const detect = async (member: Member) => {
-    if (!isAdmin) return;
+    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
     if (detecting) return;
     setDetecting(member.id);
     try { await api.detectAgent(member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
@@ -2284,12 +2302,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             members={members}
             isAdmin={isAdmin}
             onGroupPatch={(g) => {
-              setCurrent((prev) => prev?.group.id === g.id ? { ...prev, group: { ...prev.group, ...g } } : prev);
-              setGroups((prev) => prev.map((x) => (x.id === g.id ? { ...x, ...g } : x)));
+              setCurrent((prev) => prev?.group.id === g.id && !prev.group.archived ? { ...prev, group: { ...prev.group, ...g } } : prev);
+              setGroups((prev) => prev.map((x) => (x.id === g.id && !x.archived ? { ...x, ...g } : x)));
             }}
             onMemberPatch={(m) => {
               setCurrent((prev) => {
-                if (!prev) return prev;
+                if (!prev || prev.group.archived || prev.group.id !== m.groupId) return prev;
                 return {
                   ...prev,
                   members: prev.members.map((x) => (x.id === m.id ? { ...x, ...m } : x)),

@@ -36,7 +36,8 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function ProjectWorkflowView(props: Props) {
-  return <ProjectWorkflow key={props.group.id} {...props} />;
+  return <ProjectWorkflow key={JSON.stringify([props.group.id, !!props.group.archived])} {...props}
+    isAdmin={props.isAdmin && !props.group.archived} canManage={props.canManage && !props.group.archived} />;
 }
 
 function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatch, onMemberPatch, onError }: Props) {

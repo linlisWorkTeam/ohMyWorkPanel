@@ -193,9 +193,13 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     setDraft("");
     selectMessage(null);
     setRunViewId(null);
+  }, [group?.id]);
+  useEffect(() => {
     setMemberViewId(null);
     setNoticeOpen(false);
-  }, [group?.id]);
+    setMentionOpen(false);
+    setCommandsOpen(false);
+  }, [group?.id, group?.archived]);
   const members = current?.members ?? [];
   // Keep historical identities for messages, but never offer inactive members in the roster.
   const activeMembers = members.filter(member => member.isActive);

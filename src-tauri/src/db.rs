@@ -1266,22 +1266,50 @@ pub fn set_group_archived(
         .map_err(|error| error.message().to_owned())
 }
 
+pub(crate) const ARCHIVED_CONFIG: &str = "群已归档，请先恢复后再修改。";
+
+pub(crate) fn require_config_writable(c: &Connection, group: &str) -> AppResult<()> {
+    if group_archived(c, group)? {
+        return Err(ARCHIVED_CONFIG.into());
+    }
+    Ok(())
+}
+
+// Always resolve the owning group from the profile in this transaction.
+// Internal first-run setup may configure the system group, unlike interactive commands.
+fn require_profile_open(c: &Connection, member: &str) -> AppResult<()> {
+    let group: String = c
+        .query_row(
+            "SELECT m.group_id FROM members m
+             JOIN agent_profiles p ON p.member_id=m.id WHERE m.id=?1",
+            [member],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("找不到 Agent 配置。")?;
+    require_config_writable(c, &group)
+}
+
 pub fn set_member_model(
     connection: &Connection,
     member_id: &str,
     model: Option<&str>,
 ) -> AppResult<()> {
-    let value = model.map(str::trim).filter(|s| !s.is_empty());
-    let n = connection
-        .execute(
-            "UPDATE agent_profiles SET model=?1, updated_at=?2 WHERE member_id=?3",
-            params![value, now(), member_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到 Agent 配置。".into());
-    }
-    Ok(())
+    edit_group_config(connection, || {
+        require_profile_open(connection, member_id)?;
+        let value = model.map(str::trim).filter(|s| !s.is_empty());
+        let n = connection
+            .execute(
+                "UPDATE agent_profiles SET model=?1, updated_at=?2 WHERE member_id=?3",
+                params![value, now(), member_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到 Agent 配置。".into());
+        }
+        Ok(())
+    })
 }
 
 /// Set the stored API key for an agent member profile (never returned to UI as raw value).
@@ -1290,26 +1318,32 @@ pub fn set_member_api_key(
     member_id: &str,
     key: Option<&str>,
 ) -> AppResult<()> {
-    let trimmed = key.map(str::trim).filter(|s| !s.is_empty());
-    let stored = match trimmed {
-        Some(k) => Some(encrypt_secret(k)?),
-        None => None,
-    };
-    let n = connection
-        .execute(
-            "UPDATE agent_profiles SET api_key=?1, updated_at=?2 WHERE member_id=?3",
-            params![stored, now(), member_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到 Agent 配置。".into());
-    }
-    Ok(())
+    edit_group_config(connection, || {
+        require_profile_open(connection, member_id)?;
+        let trimmed = key.map(str::trim).filter(|s| !s.is_empty());
+        let stored = match trimmed {
+            Some(k) => Some(encrypt_secret(k)?),
+            None => None,
+        };
+        let n = connection
+            .execute(
+                "UPDATE agent_profiles SET api_key=?1, updated_at=?2 WHERE member_id=?3",
+                params![stored, now(), member_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到 Agent 配置。".into());
+        }
+        Ok(())
+    })
 }
 
-// A directory or executable update and retirement of every version's
-// session must commit together, including when called from an import.
-fn update_cli_binding<T>(conn: &Connection, change: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
+// Check archive state, update configuration and retire affected sessions
+// under one write lock. Reuse the caller's transaction during imports.
+pub(crate) fn edit_group_config<T>(
+    conn: &Connection,
+    change: impl FnOnce() -> AppResult<T>,
+) -> AppResult<T> {
     let tx = conn
         .is_autocommit()
         .then(|| {
@@ -1330,9 +1364,10 @@ pub fn set_member_executable(
     member_id: &str,
     executable: Option<&str>,
 ) -> AppResult<()> {
-    update_cli_binding(connection, || {
+    edit_group_config(connection, || {
         crate::groups::guide_access::require_member_mutable(connection, member_id)?;
         let former = get_member(connection, member_id)?;
+        require_config_writable(connection, &former.group_id)?;
         let n = connection
             .execute(
                 "UPDATE agent_profiles SET executable_path=?1, updated_at=?2 WHERE member_id=?3",
@@ -1421,18 +1456,23 @@ pub fn set_group_announcement(
     group_id: &str,
     announcement: &str,
 ) -> AppResult<Group> {
-    crate::groups::guide_access::require_mutable(connection, group_id)?;
-    let ts = now();
-    let n = connection
-        .execute(
-            "UPDATE groups SET announcement=?1, announcement_updated_at=?2 WHERE id=?3",
-            params![announcement, ts, group_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到群聊。".into());
-    }
-    get_group(connection, group_id)
+    edit_group_config(connection, || {
+        crate::groups::guide_access::require_mutable(connection, group_id)?;
+        if get_group(connection, group_id)?.archived {
+            return Err(ARCHIVED_CONFIG.into());
+        }
+        let ts = now();
+        let n = connection
+            .execute(
+                "UPDATE groups SET announcement=?1, announcement_updated_at=?2 WHERE id=?3",
+                params![announcement, ts, group_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到群聊。".into());
+        }
+        get_group(connection, group_id)
+    })
 }
 
 pub fn update_group_workspace(
@@ -1440,9 +1480,10 @@ pub fn update_group_workspace(
     group_id: &str,
     workspace_path: &str,
 ) -> AppResult<Group> {
-    update_cli_binding(connection, || {
+    edit_group_config(connection, || {
         crate::groups::guide_access::require_mutable(connection, group_id)?;
         let former = get_group(connection, group_id)?;
+        require_config_writable(connection, group_id)?;
         let n = connection
             .execute(
                 "UPDATE groups SET workspace_path=?1 WHERE id=?2",
@@ -1529,17 +1570,20 @@ pub fn set_member_api_url(
     member_id: &str,
     api_url: Option<&str>,
 ) -> AppResult<()> {
-    let trimmed = api_url.map(str::trim).filter(|s| !s.is_empty());
-    let n = connection
-        .execute(
-            "UPDATE agent_profiles SET api_url=?1, updated_at=?2 WHERE member_id=?3",
-            params![trimmed, now(), member_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到 Agent 配置。".into());
-    }
-    Ok(())
+    edit_group_config(connection, || {
+        require_profile_open(connection, member_id)?;
+        let trimmed = api_url.map(str::trim).filter(|s| !s.is_empty());
+        let n = connection
+            .execute(
+                "UPDATE agent_profiles SET api_url=?1, updated_at=?2 WHERE member_id=?3",
+                params![trimmed, now(), member_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到 Agent 配置。".into());
+        }
+        Ok(())
+    })
 }
 
 pub fn get_agent_api_url(connection: &Connection, member_id: &str) -> AppResult<Option<String>> {
@@ -1575,9 +1619,10 @@ pub fn set_member_workspace(
     member_id: &str,
     workspace_path: &str,
 ) -> AppResult<()> {
-    update_cli_binding(connection, || {
+    edit_group_config(connection, || {
         crate::groups::guide_access::require_member_mutable(connection, member_id)?;
         let former = get_member(connection, member_id)?;
+        require_config_writable(connection, &former.group_id)?;
         let n = connection
             .execute(
                 "UPDATE agent_profiles SET workspace_path=?1, updated_at=?2 WHERE member_id=?3",
@@ -1630,14 +1675,39 @@ pub use crate::accounts::invites::{
 
 /// Permanently remove a member from the group roster.
 /// Real DELETE when no message/run refs; otherwise `roster_hidden=1` to preserve history FKs.
+#[cfg(test)]
 pub fn hard_delete_member(
     connection: &Connection,
     group_id: &str,
     member_id: &str,
 ) -> AppResult<()> {
+    hard_delete_member_inner(connection, group_id, member_id, None)
+}
+
+pub(crate) fn hard_delete_member_as(
+    connection: &Connection,
+    group_id: &str,
+    member_id: &str,
+    actor: &str,
+) -> AppResult<()> {
+    hard_delete_member_inner(connection, group_id, member_id, Some(actor))
+}
+
+fn hard_delete_member_inner(
+    connection: &Connection,
+    group_id: &str,
+    member_id: &str,
+    actor: Option<&str>,
+) -> AppResult<()> {
     let tx =
         rusqlite::Transaction::new_unchecked(connection, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+    if let Some(actor) = actor {
+        require_admin(&tx, actor)?;
+    }
+    if group_archived(&tx, group_id)? {
+        return Err("群已归档，不能永久清除成员。".into());
+    }
     let retained: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM members m JOIN app_settings s
@@ -3147,6 +3217,32 @@ mod tests {
         let taken =
             resolve_user_member_auth_id(&conn, "g1", None, Some("alice"), Some("pw")).unwrap_err();
         assert!(taken.contains("已被占用"));
+    }
+
+    #[test]
+    fn archived_group_rejects_purging_inactive_member_until_restored() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,archived)
+               VALUES('arch','G','.','owner',1,1);
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
+               VALUES('gone','arch','user','Former','','',0,1);",
+        )
+        .unwrap();
+        assert!(
+            hard_delete_member_as(&conn, "arch", "gone", "seed-user-root")
+                .unwrap_err()
+                .contains("归档")
+        );
+        assert_eq!(get_member(&conn, "gone").unwrap().display_name, "Former");
+        set_group_archived(&conn, "arch", false).unwrap();
+        assert!(hard_delete_member_as(&conn, "arch", "gone", "unknown")
+            .unwrap_err()
+            .contains("管理员"));
+        hard_delete_member_as(&conn, "arch", "gone", "seed-user-root").unwrap();
+        assert!(get_member(&conn, "gone").is_err());
     }
 
     #[test]

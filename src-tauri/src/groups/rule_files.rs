@@ -13,6 +13,9 @@ const BACKUP: &str = "group-announcement.mdc.ohmyworkpanel.bak";
 fn candidates(db_path: &Path, id: &str) -> AppResult<(Group, Vec<String>)> {
     let conn = db::open_db(db_path)?;
     let group = db::get_group(&conn, id)?;
+    if group.archived {
+        return Ok((group, Vec::new()));
+    }
     let workspace = Path::new(&group.workspace_path);
     // Compare stored names without resolving another group's path on the host.
     // Two groups can share a directory, and the last mirror may be either one's.
@@ -63,7 +66,7 @@ fn notice(outcome: &str) -> Option<String> {
 
 pub(crate) async fn web(db_path: &Path, id: &str) -> AppResult<Option<String>> {
     let (group, legacy) = candidates(db_path, id)?;
-    if group.workspace_path.trim().is_empty() {
+    if group.archived || group.workspace_path.trim().is_empty() {
         return Ok(None);
     }
     if !valid(Path::new(&group.workspace_path)) {
@@ -78,7 +81,7 @@ pub(crate) async fn web(db_path: &Path, id: &str) -> AppResult<Option<String>> {
 #[cfg(any(feature = "gui", test))]
 pub(crate) fn desktop(db_path: &Path, id: &str) -> AppResult<Option<String>> {
     let (group, legacy) = candidates(db_path, id)?;
-    if group.workspace_path.trim().is_empty() {
+    if group.archived || group.workspace_path.trim().is_empty() {
         return Ok(None);
     }
     let path = Path::new(&group.workspace_path);
@@ -362,6 +365,25 @@ mod tests {
         assert!(ws.check().is_some());
         assert_eq!(fs::read_to_string(&ws.file).unwrap(), original);
         assert_eq!(fs::read_to_string(&ws.backup).unwrap(), "user data");
+    }
+
+    #[tokio::test]
+    async fn archive_settings_suppress_stale_legacy_file_migrations_and_notices() {
+        let ws = Workspace::new();
+        let original = fs_browse::announcement_rule("a");
+        fs::write(&ws.file, &original).unwrap();
+        let conn = db::open_db(&ws.db).unwrap();
+        conn.execute("UPDATE groups SET archived=1 WHERE id='a'", [])
+            .unwrap();
+        crate::groups::rule_access::web_check(&ws.db, "a")
+            .await
+            .unwrap();
+        assert!(db::get_setting_str(&conn, "rule_files.notice.a")
+            .unwrap()
+            .is_none());
+        assert!(ws.check().is_none());
+        assert_eq!(fs::read_to_string(&ws.file).unwrap(), original);
+        assert!(!ws.backup.exists());
     }
 
     #[tokio::test]

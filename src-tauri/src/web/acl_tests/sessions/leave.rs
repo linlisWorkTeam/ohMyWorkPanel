@@ -203,3 +203,48 @@ async fn leave_rechecks_session_inside_the_write_transaction() {
     assert!(db::get_member(&conn, "sm").unwrap().is_active);
     assert_eq!(status(&conn, "waiting"), "queued");
 }
+
+#[tokio::test]
+async fn archived_members_can_leave_or_close_an_account_and_admins_can_still_disable_it() {
+    for leave in [true, false] {
+        let (_file, state, conn) = fixture().await;
+        state
+            .sched
+            .scheduling_groups
+            .lock()
+            .unwrap()
+            .insert("g".into());
+        db::set_group_archived(&conn, "g", true).unwrap();
+        let (admin, member) = tokens(&state).await;
+        if leave {
+            request(&state, &member, LEAVE, json!({}), 200).await;
+        } else {
+            for enabled in [false, true] {
+                request(
+                    &state,
+                    &admin,
+                    "/api/admin/accounts/u-scoped/enabled",
+                    json!({"enabled":enabled}),
+                    200,
+                )
+                .await;
+                assert_eq!(
+                    db::user_can_access_group(&conn, "u-scoped", "g").unwrap(),
+                    enabled
+                );
+            }
+            let (_, member) = tokens(&state).await;
+            request(
+                &state,
+                &member,
+                "/api/account/close",
+                json!({"currentPassword":"temporary test password"}),
+                200,
+            )
+            .await;
+        }
+        assert!(db::group_archived(&conn, "g").unwrap());
+        assert!(!db::user_can_access_group(&conn, "u-scoped", "g").unwrap());
+        assert!(!db::get_member(&conn, "sm").unwrap().is_active);
+    }
+}
