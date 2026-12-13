@@ -13,7 +13,7 @@ const labels: Record<Acceptance["status"], string> = {
   stale: "报告已过期",
 };
 
-function Entries({ items, empty = "未提供" }: { items: string[]; empty?: string }) {
+export function Entries({ items, empty = "未提供" }: { items: string[]; empty?: string }) {
   return items.length ? <ul>{items.map((line, i) => <li key={i}>{line}</li>)}</ul> : <span>{empty}</span>;
 }
 
@@ -31,7 +31,7 @@ function Sources({ title, data }: { title: string; data: VersionEvidence }) {
   );
 }
 
-function Report({ report }: { report: VersionReport }) {
+export function Report({ report }: { report: VersionReport }) {
   const { roadmap, requirements, completed, runs, elapsedMs, missingElapsed, tokens, missingTokens } = report;
   return <>
     <h4>版本交付报告 · {roadmap.name}</h4>

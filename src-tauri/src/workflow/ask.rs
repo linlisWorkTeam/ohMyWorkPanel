@@ -524,6 +524,47 @@ mod tests {
     }
 
     #[test]
+    fn question_notice_is_personal_and_expires_on_reply_or_draft() {
+        use crate::operations::notifications::{feed, target};
+        let (file, mut c) = fixture();
+        let list = |user: Option<&str>| {
+            let mut conn = db::open_db(file.path()).unwrap();
+            let tx = conn.transaction().unwrap();
+            let values = serde_json::to_value(feed(&tx, user, None).unwrap()).unwrap();
+            values
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["kind"] == "question")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let detail = |id: &str| {
+            let mut conn = db::open_db(file.path()).unwrap();
+            let tx = conn.transaction().unwrap();
+            serde_json::to_value(target(&tx, None, id).unwrap()).unwrap()
+        };
+        let simple = send(&mut c, "plain");
+        finish(&mut c, &simple, "需要确认吗？");
+        assert!(list(None).is_empty());
+        let first = send(&mut c, "first");
+        finish(&mut c, &first, ASK);
+        let items = list(None);
+        assert_eq!(items.len(), 1);
+        assert!(list(Some("other")).is_empty());
+        assert_eq!(items[0]["runId"], first);
+        let id = items[0]["id"].as_str().unwrap();
+        assert_eq!(detail(id)["body"], "支持哪些平台？");
+        let second = send(&mut c, "reply");
+        assert!(detail(id).is_null());
+        finish(&mut c, &second, ASK);
+        assert_ne!(list(None)[0]["id"], id);
+        let last = send(&mut c, "draft");
+        finish(&mut c, &last, PLAN);
+        assert!(list(None).is_empty());
+    }
+
+    #[test]
     fn legacy_manager_disguised_bot_cannot_create_or_reopen_an_ask_draft() {
         for delivered in [false, true] {
             let (_file, mut conn) = fixture();

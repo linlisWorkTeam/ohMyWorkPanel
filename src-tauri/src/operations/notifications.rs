@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+mod goals;
+mod questions;
+mod versions;
+
 const MAX_ITEMS: usize = 100;
 
 #[derive(Deserialize)]
@@ -35,6 +39,8 @@ pub struct Item {
     group_id: String,
     group_name: String,
     run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object_id: Option<String>,
     message_id: Option<String>,
     created_at: i64,
     read: bool,
@@ -72,6 +78,10 @@ pub(crate) fn feed(
     let key = slot(user);
     let mut items = tasks(tx, user, &key)?;
     items.extend(mentions(tx, user, &key)?);
+    items.extend(reviews(tx, user, &key)?);
+    items.extend(goals::list(tx, user, &key)?);
+    items.extend(questions::list(tx, user, &key)?);
+    items.extend(versions::list(tx, user, &key)?);
     items.sort_by(|a, b| {
         b.created_at
             .cmp(&a.created_at)
@@ -175,6 +185,7 @@ fn tasks(tx: &Transaction<'_>, user: Option<&str>, key: &str) -> AppResult<Vec<I
                 group_id,
                 group_name: row.get(2)?,
                 run_id: Some(run_id),
+                object_id: None,
                 message_id: None,
                 created_at: if warning.is_some() {
                     row.get(6)?
@@ -224,6 +235,7 @@ fn mentions(tx: &Transaction<'_>, user: Option<&str>, key: &str) -> AppResult<Ve
                 group_id,
                 group_name: row.get(2)?,
                 run_id: None,
+                object_id: None,
                 message_id: Some(message_id),
                 created_at: row.get(3)?,
                 read: false,
@@ -236,8 +248,14 @@ fn mentions(tx: &Transaction<'_>, user: Option<&str>, key: &str) -> AppResult<Ve
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<Box<versions::Decision>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decision_id: Option<String>,
     id: String,
     group_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object_id: Option<String>,
     message_id: Option<String>,
     run_id: Option<String>,
     actor: String,
@@ -259,12 +277,21 @@ pub(crate) fn target(
     };
     db::require_group_access(tx, user.unwrap_or("seed-user-root"), &item.group_id)?;
     crate::groups::guide_access::require_visible(tx, &item.group_id)?;
+    if item.kind == "question" {
+        return questions::detail(tx, user, item);
+    }
+    if item.kind == "version_acceptance" {
+        return versions::detail(tx, user, item);
+    }
+    if item.kind.starts_with("goal_") {
+        return goals::detail(tx, item);
+    }
     let (actor, status, output) = if let Some(run) = &item.run_id {
         tx.query_row(
             "SELECT a.display_name,t.status,m.id FROM task_runs t
              JOIN members a ON a.id=t.agent_member_id AND a.group_id=t.group_id
              LEFT JOIN messages m ON m.id=t.output_message_id AND m.group_id=t.group_id
-               AND m.sender_member_id=a.id AND m.parent_run_id=t.id AND m.status='completed' AND t.status='completed'
+               AND m.sender_member_id=a.id AND m.parent_run_id=t.id AND m.status='completed' AND t.status IN ('completed','awaiting_review')
              WHERE t.id=?1 AND t.group_id=?2",
             params![run,item.group_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?))
         ).map_err(|e|e.to_string())?
@@ -296,6 +323,9 @@ pub(crate) fn target(
         }
     }
     Ok(Some(Target {
+        version: None,
+        object_id: None,
+        decision_id: None,
         id: item.id,
         group_id: item.group_id,
         message_id: item.message_id,
@@ -305,4 +335,51 @@ pub(crate) fn target(
         status,
         created_at: item.created_at,
     }))
+}
+
+fn reviews(tx: &Transaction<'_>, user: Option<&str>, key: &str) -> AppResult<Vec<Item>> {
+    use crate::groups::queue_access;
+    let mut stmt=tx.prepare(
+        "SELECT t.id,g.id,g.name,COALESCE((
+            SELECT e.created_at FROM run_events e WHERE e.run_id=t.id AND e.kind='awaiting_review'
+            ORDER BY e.rowid DESC LIMIT 1
+         ),t.completed_at,t.created_at) AS at
+         FROM task_runs t JOIN groups g ON g.id=t.group_id AND g.archived=0
+         JOIN members a ON a.id=t.agent_member_id AND a.group_id=t.group_id
+         WHERE t.status='awaiting_review' AND t.review_status='pending' AND t.reviewer_member_id IS NULL
+         ORDER BY at DESC,t.id"
+    ).map_err(|e|e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            let run: String = r.get(0)?;
+            let group_id: String = r.get(1)?;
+            Ok(Item {
+                id: marker(key, "review", &group_id, &run, ""),
+                kind: "review".into(),
+                group_id,
+                group_name: r.get(2)?,
+                run_id: Some(run),
+                object_id: None,
+                message_id: None,
+                created_at: r.get(3)?,
+                read: false,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let mut items = Vec::new();
+    for row in rows {
+        let item = row.map_err(|e| e.to_string())?;
+        let Some(run) = item.run_id.as_deref() else {
+            continue;
+        };
+        match queue_access::authorize_run(tx, &item.group_id, user, run) {
+            Ok(_) => items.push(item),
+            Err(queue_access::Error::Storage(e)) => return Err(e),
+            Err(_) => continue,
+        }
+        if items.len() >= MAX_ITEMS {
+            break;
+        }
+    }
+    Ok(items)
 }

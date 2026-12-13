@@ -274,3 +274,53 @@ fn changed_roadmap_or_replaced_precheck_invalidates_final_user_authority() {
     assert_eq!(status(&c, &g).status, "stale");
     assert!(wf::mark_released(&c, "v", None).is_err());
 }
+
+#[test]
+fn inbox_version_action_is_bound_to_a_current_report_and_own_seat() {
+    use crate::operations::notifications::{feed, target};
+    let (file, mut c, g) = fixture();
+    let inbox = |user: Option<&str>| {
+        let mut db = db::open_db(file.path()).unwrap();
+        let tx = db.transaction().unwrap();
+        let values = serde_json::to_value(feed(&tx, user, None).unwrap()).unwrap();
+        values
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "version_acceptance")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let open = |id: &str| {
+        let mut db = db::open_db(file.path()).unwrap();
+        let tx = db.transaction().unwrap();
+        serde_json::to_value(target(&tx, None, id).unwrap()).unwrap()
+    };
+    let first = act(&c, &g, "recheck", None, None).unwrap();
+    assert!(inbox(None).is_empty());
+    respond(&mut c, first.run_id.as_deref().unwrap(), PASS);
+    assert!(inbox(Some("not-a-member")).is_empty());
+    let mine = inbox(None);
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["objectId"], "v");
+    assert!(mine[0].get("version").is_none());
+    let id = mine[0]["id"].as_str().unwrap();
+    assert_eq!(open(id)["version"]["senderMemberId"], "u");
+    assert_eq!(open(id)["version"]["record"]["reportId"], first.report_id);
+    assert!(act(&c, &g, "reject", Some(&first.report_id), Some("  ")).is_err());
+    act(
+        &c,
+        &g,
+        "reject",
+        Some(&first.report_id),
+        Some("more evidence"),
+    )
+    .unwrap();
+    assert!(open(id).is_null());
+    let second = act(&c, &g, "recheck", Some(&first.report_id), None).unwrap();
+    respond(&mut c, second.run_id.as_deref().unwrap(), PASS);
+    assert_ne!(inbox(None)[0]["id"], id);
+    assert!(act(&c, &g, "approve", Some(&first.report_id), None).is_err());
+    admin::set(&c, "g", Some("b")).unwrap();
+    assert!(inbox(None).is_empty());
+}

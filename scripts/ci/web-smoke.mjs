@@ -701,13 +701,23 @@ async function checkClarification(executor, reviewer) {
   assert.equal(opened.askingVersionId, version);
   assert.equal(opened.clarification.requesterMemberId, senderMemberId);
   assert.equal(opened.clarification.turns[0].runId, first);
+  const question = async () => (await api("/api/notifications", { token }))
+    .find(item => item.kind === "question" && item.objectId === version);
+  const reminder = await question();
+  assert.equal(reminder.runId, first);
+  assert.ok(!JSON.stringify(reminder).includes("ci-which-platform?"));
+  const targetPath = "/api/notifications/" + reminder.id + "/target";
+  assert.equal((await api(targetPath, { token })).body, "ci-which-platform?");
   await approve(400);
   await play(400);
   await stop();
   origin = await start(false);
   token = await login();
   assert.deepEqual((await loadBoard()).clarification, opened.clarification);
+  assert.equal((await question()).id, reminder.id);
   await send("ci-linux-and-windows", '请确认网络条件\n!ask {"question":"ci-which-network?"}');
+  await api(targetPath, { token, status: 404 });
+  assert.notEqual((await question()).id, reminder.id);
   const draft = { what: "ci-draft-scope", who: "ci-owner", how: "ci-mock", oneLiner: "ci-plan" };
   const last = await send("ci-offline", "路线图可供审阅\n!roadmap " + JSON.stringify(draft));
   const messages = requests.at(-1).body.messages;
@@ -719,6 +729,7 @@ async function checkClarification(executor, reviewer) {
   const proposed = await loadBoard();
   assert.deepEqual(proposed.clarification.draft, { runId: last, ...draft });
   assert.equal(proposed.clarification.turns.length, 2);
+  assert.equal(await question(), undefined);
   assert.notEqual(proposed.versions.find((v) => v.id === version).what, draft.what);
   await approve(400);
   const save = (status, body) => api(endpoint + "/roadmap", { token, method: "PUT", status, body });
@@ -806,6 +817,17 @@ async function checkClarification(executor, reviewer) {
   });
   const release = (status) => api(endpoint + "/release", { token, status, body: {} });
   const pending = await waitForAcceptance(loadBoard, version);
+  const versionNotice = async expected => {
+    const notifications = await api("/api/notifications", { token });
+    const note = notifications.find(item => item.kind === "version_acceptance" && item.objectId === version);
+    assert.ok(note);
+    const path = "/api/notifications/" + note.id + "/target";
+    const detail = await api(path, { token });
+    assert.equal(detail.version.senderMemberId, senderMemberId);
+    assert.deepEqual(detail.version.record, expected);
+    return path;
+  };
+  const oldNotice = await versionNotice(pending);
   assert.equal(pending.report.waves.length, 2);
   assert.equal(pending.report.roadmap.how, "ci-updated-during-wave");
   assert.ok(pending.report.reported.files.includes("ci-offline.txt"));
@@ -816,6 +838,7 @@ async function checkClarification(executor, reviewer) {
   await decide("reject", pending.reportId, 400);
   const rejected = await decide("reject", pending.reportId, 200, "ci-request-change");
   assert.equal(rejected.status, "rejected");
+  await api(oldNotice, { token, status: 404 });
   await release(400);
   await decide("approve", pending.reportId, 400);
   await save(200, { what: "ci-revised-scope" });
@@ -828,7 +851,10 @@ async function checkClarification(executor, reviewer) {
   origin = await start(false);
   token = await login();
   await decide("approve", pending.reportId, 400);
+  const currentNotice = await versionNotice(fresh);
+  assert.notEqual(currentNotice, oldNotice);
   const final = await decide("approve", fresh.reportId);
+  await api(currentNotice, { token, status: 404 });
   assert.equal(final.status, "approved");
   assert.equal((await loadBoard()).versions.find((v) => v.id === version).status, "awaiting_release");
   await decide("approve", fresh.reportId, 400);
