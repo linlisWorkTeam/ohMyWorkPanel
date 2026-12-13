@@ -16,6 +16,7 @@ interface Props {
   members: Member[];
   runs: TaskRun[];
   canManage: boolean;
+  isAdmin: boolean;
   onGroupPatch: (group: Group) => void;
   onMemberPatch: (member: Member) => void;
   onError: (msg: string) => void;
@@ -34,7 +35,7 @@ const STATUS_LABEL: Record<string, string> = {
   done: "完成",
 };
 
-export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPatch, onMemberPatch, onError }: Props) {
+export function ProjectWorkflowView({ group, members, runs, canManage, isAdmin, onGroupPatch, onMemberPatch, onError }: Props) {
   const [roadmap, setRoadmap] = useState<RoadmapItem[]>([]);
   const [features, setFeatures] = useState<Feature[]>([]);
   const [tasks, setTasks] = useState<FeatureTask[]>([]);
@@ -147,6 +148,7 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
   }, [orchestrations, activeRuns.length, refreshRoadmap]);
 
   const saveGroupWorkspace = async () => {
+    if (!isAdmin) return;
     setSavingWs(true);
     try {
       const g = await api.updateGroupWorkspace(group.id, groupWs);
@@ -159,6 +161,7 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
   };
 
   const saveAgentWorkspace = async (memberId: string) => {
+    if (!isAdmin) return;
     try {
       const m = await api.updateMemberWorkspace(memberId, agentWs);
       onMemberPatch(m);
@@ -333,23 +336,21 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
             })}
           </div>
         )}
-        <div className="wf-workspace">
-          {canManage && <CliWorkspaceHint scope="group" />}
+        {isAdmin && <div className="wf-workspace">
+          <CliWorkspaceHint scope="group" />
           <p className="wf-meta">群工作区：<code>{group.workspacePath}</code></p>
-          {canManage && (
-            <div className="wf-ws-edit">
-              <ServerPathPicker value={groupWs} onChange={setGroupWs} onError={onError} />
-              <button className="pm-btn sm" disabled={savingWs || groupWs === group.workspacePath} onClick={() => void saveGroupWorkspace()}>
-                {savingWs ? "保存中…" : "更新群工作区"}
-              </button>
-            </div>
-          )}
-        </div>
+          <div className="wf-ws-edit">
+            <ServerPathPicker value={groupWs} onChange={setGroupWs} onError={onError} />
+            <button className="pm-btn sm" disabled={savingWs || groupWs === group.workspacePath} onClick={() => void saveGroupWorkspace()}>
+              {savingWs ? "保存中…" : "更新群工作区"}
+            </button>
+          </div>
+        </div>}
       </section>
 
       <section className="wf-section">
         <h2>Agent 当前任务</h2>
-        {canManage && <CliWorkspaceHint scope="member" />}
+        {isAdmin && <CliWorkspaceHint scope="member" />}
         <div className="agent-lanes">
           {agents.map((agent) => {
             const mine = activeRuns.filter((r) => r.agentMemberId === agent.id);
@@ -361,19 +362,17 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
                   <strong>{agent.displayName}</strong>
                   <small>{agent.kind === "chatbot" ? "chatbot" : agent.adapter ?? "—"}{agent.keepAlive ? " · 保活" : ""}{agent.warmStatus ? ` · ${agent.warmStatus}` : ""}</small>
                 </div>
-                {agent.kind === "agent" && (
+                {isAdmin && agent.kind === "agent" && (
                   <div className="lane-ws">
                     <code title={agent.workspacePath ?? ""}>{agent.workspacePath ?? "（默认沙箱）"}</code>
-                    {canManage && (
-                      editingAgent === agent.id ? (
-                        <div className="wf-ws-edit">
-                          <ServerPathPicker value={agentWs} onChange={setAgentWs} onError={onError} allowRelative />
-                          <button className="pm-btn sm" onClick={() => void saveAgentWorkspace(agent.id)}>保存</button>
-                          <button className="pm-btn sm quiet" onClick={() => setEditingAgent(null)}>取消</button>
-                        </div>
-                      ) : (
-                        <button className="pm-btn sm quiet" onClick={() => { setEditingAgent(agent.id); setAgentWs(agent.workspacePath || group.workspacePath); }}>改工作区</button>
-                      )
+                    {editingAgent === agent.id ? (
+                      <div className="wf-ws-edit">
+                        <ServerPathPicker value={agentWs} onChange={setAgentWs} onError={onError} allowRelative />
+                        <button className="pm-btn sm" onClick={() => void saveAgentWorkspace(agent.id)}>保存</button>
+                        <button className="pm-btn sm quiet" onClick={() => setEditingAgent(null)}>取消</button>
+                      </div>
+                    ) : (
+                      <button className="pm-btn sm quiet" onClick={() => { setEditingAgent(agent.id); setAgentWs(agent.workspacePath || group.workspacePath); }}>改工作区</button>
                     )}
                   </div>
                 )}

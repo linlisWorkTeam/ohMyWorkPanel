@@ -13,6 +13,7 @@ import type {
 import type { ContentCampaign } from "../marketing/types";
 
 export type PreviewPageProps = {
+  isAdmin: boolean;
   group: Group | null;
   members: Member[];
   runs: TaskRun[];
@@ -276,6 +277,7 @@ export function AgentsPage(props: PreviewPageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const detectAll = async () => {
+    if (!props.isAdmin) return;
     setBusy(true);
     try {
       for (const agent of agents) await api.detectAgent(agent.id).catch(() => undefined);
@@ -293,7 +295,7 @@ export function AgentsPage(props: PreviewPageProps) {
         over="AGENT ENVIRONMENT"
         title="你的 Agent 同事"
         sub="适配器、模型与工作环境，在一处管理。"
-        action={<button type="button" className="primary" disabled={busy} onClick={() => void detectAll()}>↻ 检测环境</button>}
+        action={props.isAdmin && <button type="button" className="primary" disabled={busy} onClick={() => void detectAll()}>↻ 检测环境</button>}
       />
       {error && <PageError message={error} />}
       <div className="configGrid">
@@ -377,8 +379,9 @@ export function SettingsPage(props: PreviewPageProps) {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
+    if (!props.isAdmin) return;
     void api.getSettings().then(setSettings).catch((reason) => setError(errText(reason)));
-  }, []);
+  }, [props.isAdmin]);
 
   return (
     <div className="pageScroll">
@@ -392,7 +395,7 @@ export function SettingsPage(props: PreviewPageProps) {
         </div>
         <p className="muted small">当前发布保留深浅两种视觉方向；旧七套主题在旧壳中仍可用。</p>
       </div>
-      <div className="panel">
+      {props.isAdmin && <div className="panel">
         <h3>运行时偏好</h3>
         <label className="formLabel">心跳间隔（秒）
           <input
@@ -405,13 +408,13 @@ export function SettingsPage(props: PreviewPageProps) {
         <label className="pillSwitch"><input type="checkbox" checked={settings?.heartbeatAuto ?? true} onChange={(e) => setSettings((prev) => prev ? { ...prev, heartbeatAuto: e.target.checked } : prev)} />自动心跳</label>
         <div className="buttonRow" style={{ marginTop: 20 }}>
           <button type="button" className="primary" disabled={!settings} onClick={() => {
-            if (!settings) return;
+            if (!settings || !props.isAdmin) return;
             setSaved(false);
             void api.updateSettings(settings).then((next) => { setSettings(next); setSaved(true); }).catch((reason) => setError(errText(reason)));
           }}>保存设置</button>
           {saved && <span className="small muted">已保存</span>}
         </div>
-      </div>
+      </div>}
       <div className="panel">
         <h3>关于此设计</h3>
         <p className="small muted">UI / UX Design 01 · 2026.11<br />群即工作空间 · Agent 是同事 · 人在关键节点拍板</p>

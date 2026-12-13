@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
+import { assertNoHostConfiguration, verifySharedConfiguration } from "./invited-configuration.mjs";
 import { withWebServer } from "./web-fixture.mjs";
 
 const secret = () => randomBytes(32).toString("hex");
@@ -158,6 +159,13 @@ async function registerByCode(origin, link, username, password) {
     assert.ok(page.url() === origin + "/");
     assert.deepEqual(writes, ["register"]);
     assert.equal(await page.getByRole("button", { name: "管理邀请", exact: true }).count(), 0);
+    await page.setViewportSize({ width: 1280, height: 840 });
+    const settings = page.getByTitle("设置", { exact: true }).first();
+    await settings.click();
+    await page.getByRole("heading", { name: "外观主题" }).waitFor();
+    assert.equal(await page.getByTitle("Agent 环境", { exact: true }).count(), 0);
+    assert.equal(await page.getByText("运行时偏好", { exact: true }).count(), 0);
+    assert.equal(await button("保存设置").count(), 0);
     assert.deepEqual(errors, []);
     return auth;
   } finally {
@@ -238,6 +246,7 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
     await send(user.token, target.ownerMemberId, "Outside target", 403);
   }
   await denied(alice);
+  await assertNoHostConfiguration(api, dir, alice.token, target.ownerMemberId);
 
   async function issue(displayName) {
     const link = await add(target, displayName, { invite: true });
@@ -359,6 +368,7 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   for (const decision of ["approve", "reject"]) {
     await api(base + "/git-actions/not-a-ticket", { token, status: 403, body: { decision } });
   }
+  const afterRemoval = await verifySharedConfiguration({ api, dir, admin, target, sender: joined.id, token });
   const events = observeEvents(origin, token);
   const sendHome = content => api("/api/messages", {
     token: admin.token, body: {
@@ -385,6 +395,7 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
     await api(members + "/" + joined.id, { token: admin.token, method: "DELETE" });
     await visible(alice, home);
     await denied(alice);
+    await afterRemoval();
     await send(token, joined.id, "Removed", 403);
     await api(base + "/goals", { token, status: 403 });
     await api(base + "/git-actions", { token, status: 403 });

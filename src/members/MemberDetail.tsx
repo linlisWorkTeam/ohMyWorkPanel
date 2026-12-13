@@ -40,6 +40,7 @@ interface MemberDetailProps {
   onDetect: (member: Member) => void;
   onAdmin: (memberId: string | null) => void;
   canInvite?: boolean;
+  isAdmin: boolean;
   onRemove: (member: Member) => void;
   onModel: (member: Member, model: string) => void;
   onApiKey: (member: Member, apiKey: string) => void;
@@ -56,6 +57,7 @@ export function MemberDetail({
   onDetect,
   onAdmin,
   canInvite,
+  isAdmin,
   onRemove,
   onModel,
   onApiKey,
@@ -73,7 +75,7 @@ export function MemberDetail({
   const workspaceLabel = rawWorkspace.startsWith("\\\\?\\") ? rawWorkspace.slice(4) : rawWorkspace;
 
   const saveKey = async () => {
-    if (!keyDraft.trim() || keyBusy) return;
+    if (!isAdmin || !keyDraft.trim() || keyBusy) return;
     setKeyBusy(true);
     try {
       await onApiKey(member, keyDraft.trim());
@@ -128,8 +130,8 @@ export function MemberDetail({
         {member.kind === "agent" && (
           <>
             <div><dt>模型</dt><dd>{member.model || "—"}</dd></div>
-            <div><dt>可执行文件</dt><dd className="mono">{member.executablePath || "—"}</dd></div>
-            <div><dt>工作区</dt><dd className="mono">{workspaceLabel || "（默认沙箱）"}</dd></div>
+            {isAdmin && <div><dt>可执行文件</dt><dd className="mono">{member.executablePath || "—"}</dd></div>}
+            {isAdmin && <div><dt>工作区</dt><dd className="mono">{workspaceLabel || "（默认沙箱）"}</dd></div>}
             <div><dt>保活</dt><dd>{member.keepAlive ? "开" : "关"}{member.warmStatus ? ` · ${member.warmStatus}` : ""}</dd></div>
           </>
         )}
@@ -137,14 +139,14 @@ export function MemberDetail({
           <>
             <div><dt>模型</dt><dd>{member.model || "—"}</dd></div>
             <div><dt>API Key</dt><dd>{member.apiKeySet ? "已设置" : "未设置"}</dd></div>
-            <div><dt>API URL</dt><dd className="mono">{member.apiUrl || "—"}</dd></div>
+            {isAdmin && <div><dt>API URL</dt><dd className="mono">{member.apiUrl || "—"}</dd></div>}
           </>
         )}
         <div><dt>加入时间</dt><dd>{formatTime(member.createdAt)}</dd></div>
       </dl>
 
       <CliSessionHint member={member} />
-      {member.kind === "agent" && (
+      {isAdmin && member.kind === "agent" && (
         <div className="member-detail-actions">
           <button type="button" className="pm-btn sm" disabled={detecting} onClick={() => onDetect(member)}>
             {detecting ? "检测中…" : "检测"}
@@ -166,7 +168,7 @@ export function MemberDetail({
         </div>
       )}
 
-      {(member.kind === "agent" || member.kind === "chatbot") && (
+      {isAdmin && (member.kind === "agent" || member.kind === "chatbot") && (
         <div className="member-detail-key">
           <label>
             更新 API Key
@@ -183,7 +185,7 @@ export function MemberDetail({
         </div>
       )}
 
-      <div className="member-detail-actions">
+      {isAdmin && <div className="member-detail-actions">
         {isOwner && member.kind === "agent" && (
           <button
             type="button"
@@ -207,11 +209,11 @@ export function MemberDetail({
         >
           移出群
         </button>}
-      </div>
+      </div>}
 
-      <p className="member-detail-hint">
+      {isAdmin && <p className="member-detail-hint">
         {member.invitePending ? "对方尚未接受邀请。" : "永久删除仍在成员菜单中执行（需二次确认）；此处只移出当前群。"}
-      </p>
+      </p>}
     </div>
   );
 }

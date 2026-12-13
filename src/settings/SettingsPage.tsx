@@ -19,15 +19,16 @@ function isDesktopRuntime(): boolean {
 }
 
 interface SettingsPageProps {
+  isAdmin: boolean;
   sendKeyMode: SendKeyMode;
   onSendKeyModeChange: (mode: SendKeyMode) => void;
   onError: (message: string) => void;
 }
 
-export function SettingsPage({ sendKeyMode, onSendKeyModeChange, onError }: SettingsPageProps) {
+export function SettingsPage({ isAdmin, sendKeyMode, onSendKeyModeChange, onError }: SettingsPageProps) {
   return (
     <PageShell className="settings-page">
-      <PageHeader title="设置" description="外观、输入行为、运行时与桌面更新；切换主题不会重置聊天。" />
+      <PageHeader title="设置" description={isAdmin ? "管理外观、输入行为、运行时与桌面更新。" : "选择个人主题和发送方式。"} />
 
       <PageSection title="外观" description="七套主题共用同一套语义 token。">
         <AppearanceSection />
@@ -50,9 +51,11 @@ export function SettingsPage({ sendKeyMode, onSendKeyModeChange, onError }: Sett
         </div>
       </PageSection>
 
-      <PageSection title="运行时" description="仅展示后端 RuntimeSettings 支持的字段；保存失败会保留输入。">
-        <RuntimeSection onError={onError} />
-      </PageSection>
+      {isAdmin && (
+        <PageSection title="运行时" description="设置会应用到服务器上的所有群。">
+          <RuntimeSection onError={onError} />
+        </PageSection>
+      )}
 
       {isDesktopRuntime() ? (
         <PageSection title="桌面更新" description="仅在桌面端展示；Web 端不提供安装入口。">
