@@ -101,6 +101,17 @@ fn store(conn: &Connection, run: &TaskRun, kind: &str, evidence: Evidence) -> Ap
 }
 
 pub(crate) fn record(conn: &Connection, run: &TaskRun, evidence: &Evidence) -> AppResult<()> {
+    if evidence.cli_login_expired {
+        return store(
+            conn,
+            run,
+            "cli_login_expired",
+            Evidence {
+                cli_login_expired: true,
+                ..Default::default()
+            },
+        );
+    }
     let mut clean = Evidence::default();
     merge(&mut clean, evidence);
     store(conn, run, "delivery_adapter", clean)
@@ -130,6 +141,7 @@ pub(super) fn report(conn: &Connection, run: &TaskRun, output: &str) -> AppResul
             merge(
                 &mut evidence,
                 &Evidence {
+                    cli_login_expired: false,
                     files: report.files,
                     diff: report.diff,
                     tests: report.tests,
@@ -318,6 +330,20 @@ mod tests {
     }
 
     const REPORT: &str = r#"!delivery {"files":["report.md"],"diff":"report diff","tests":["passed"],"artifacts":["doc"]}"#;
+
+    #[test]
+    fn login_expired_records_only_the_current_output_once_per_signal() {
+        let (_file, conn, mut run) = fixture();
+        let e = Evidence {
+            cli_login_expired: true,
+            ..Default::default()
+        };
+        record(&conn, &run, &e).unwrap();
+        run.output_message_id = Some("other".into());
+        record(&conn, &run, &e).unwrap();
+        let rows:(i64,String) = conn.query_row("SELECT count(*),json_extract(payload,'$.outputMessageId') FROM run_events WHERE kind='cli_login_expired'",[],|row|Ok((row.get(0)?,row.get(1)?))).unwrap();
+        assert_eq!(rows, (1, "out".to_string()));
+    }
 
     #[test]
     fn separates_real_adapter_evidence_from_final_report_after_restart_and_retry() {

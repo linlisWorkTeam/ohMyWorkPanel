@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+#[cfg(any(test, all(feature = "gui", any(windows, target_os = "linux"))))]
+pub(crate) mod desktop;
 mod goals;
 mod questions;
 mod versions;
@@ -150,7 +152,17 @@ fn tasks(tx: &Transaction<'_>, user: Option<&str>, key: &str) -> AppResult<Vec<I
     let ids = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
     let mut stmt=tx.prepare(
         "SELECT t.id,t.group_id,g.name,t.status,COALESCE(t.completed_at,t.created_at),
-            w.id,w.created_at
+            w.id,w.created_at,
+            CASE WHEN t.status='failed' AND a.kind='agent' THEN EXISTS(
+                SELECT 1 FROM run_events e JOIN messages m ON m.id=t.output_message_id
+                  AND m.group_id=t.group_id AND m.parent_run_id=t.id AND m.sender_member_id=t.agent_member_id
+                WHERE e.run_id=t.id AND e.kind='cli_login_expired'
+                  AND CASE WHEN json_valid(e.payload) THEN
+                    json_extract(e.payload,'$.groupId')=t.group_id
+                    AND json_extract(e.payload,'$.agentMemberId')=t.agent_member_id
+                    AND json_extract(e.payload,'$.outputMessageId')=m.id
+                  ELSE 0 END
+            ) ELSE 0 END
          FROM json_each(?1) j JOIN task_runs t ON t.id=j.value
          JOIN groups g ON g.id=t.group_id AND g.archived=0
          JOIN members a ON a.id=t.agent_member_id AND a.group_id=t.group_id AND a.kind IN ('agent','chatbot')
@@ -169,6 +181,8 @@ fn tasks(tx: &Transaction<'_>, user: Option<&str>, key: &str) -> AppResult<Vec<I
             let warning: Option<String> = row.get(5)?;
             let kind = if warning.is_some() {
                 "silence".to_string()
+            } else if row.get::<_, bool>(7)? {
+                "login_expired".to_string()
             } else {
                 row.get(3)?
             };

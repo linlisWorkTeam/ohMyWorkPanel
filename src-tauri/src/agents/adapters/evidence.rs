@@ -7,6 +7,9 @@ use std::path::Path;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub(crate) struct Evidence {
+    // Internal signal only. Free-form reports cannot set it.
+    #[serde(skip)]
+    pub cli_login_expired: bool,
     pub files: Vec<String>,
     pub diff: Option<String>,
     pub tokens: Option<u64>,
@@ -97,6 +100,18 @@ impl Collector {
     ) -> Option<Evidence> {
         let v = &value["usage"];
         let ty = value["type"].as_str()?;
+        if kind != AdapterKind::Mock
+            && matches!(ty, "error" | "turn.failed")
+            && matches!(
+                value["error"]["code"].as_str(),
+                Some("login_expired" | "session_expired" | "refresh_token_expired")
+            )
+        {
+            return Some(Evidence {
+                cli_login_expired: true,
+                ..Evidence::default()
+            });
+        }
         let cost = match (kind, ty) {
             (AdapterKind::ClaudeCode, "result") => usd_micros(&value["total_cost_usd"]),
             _ => None,
@@ -200,6 +215,28 @@ mod tests {
     use super::super::{manifest::SpawnSpec, parse_stream_event};
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn login_expired_requires_an_explicit_error_code() {
+        let mut collector = Collector::default();
+        for event in [
+            json!({"type":"item.completed","item":{"type":"agent_message","text":"login_expired"},"error":{"code":"login_expired"}}),
+            json!({"type":"error","error":{"message":"401 login_expired","code":"invalid_api_key"}}),
+            json!({"type":"error","error":{"message":"session_expired"}}),
+        ] {
+            assert!(observe(&mut collector, AdapterKind::Codex, &event).is_none());
+        }
+        for code in ["login_expired", "session_expired", "refresh_token_expired"] {
+            let event = json!({"type":"turn.failed","error":{"message":"private","code":code}});
+            let e = observe(&mut collector, AdapterKind::Codex, &event).unwrap();
+            assert!(e.cli_login_expired);
+            assert!(observe(&mut collector, AdapterKind::Mock, &event).is_none());
+            assert_eq!(
+                serde_json::to_value(&e).unwrap(),
+                serde_json::to_value(Evidence::default()).unwrap()
+            );
+        }
+    }
 
     #[test]
     fn explicit_cost_is_independent_of_token_and_message_content() {

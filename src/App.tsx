@@ -1621,7 +1621,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     </Modal>
   );
 
-  const notificationCenter = <NotificationCenter key={authUser?.userId ?? "desktop"} />;
+  const notificationCenter = <NotificationCenter isAdmin={isAdmin} key={authUser?.userId ?? "desktop"} />;
 
   if (previewDesign) {
     const workbench = (

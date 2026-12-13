@@ -53,6 +53,7 @@ export async function verifyPlatformMonitor() {
         const page = await open(admin, legacy);
         await button(page, "通知中心").click();
         const inbox = page.getByRole("dialog", { name: "通知中心" });
+        await inbox.getByRole("region", { name: "平台资源告警" }).waitFor({ state: "attached" });
         await inbox.getByText("任务已完成", { exact: true }).waitFor();
         await inbox.getByText("任务执行失败", { exact: true }).waitFor();
         await inbox.getByText("有人提到了你", { exact: true }).waitFor();

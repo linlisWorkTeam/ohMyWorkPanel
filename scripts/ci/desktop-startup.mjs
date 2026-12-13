@@ -9,6 +9,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 740 } });
   page.setDefaultTimeout(7000);
   let fixtureRead = false;
+  let extraNotice;
   let noticeDecision = "";
   let goalDecision = "";
   let versionDecision = "";
@@ -237,6 +238,8 @@ try {
         return { ts: Date.now(), cpuPct: 12.5, memory: { available: 1024, total: 4096 },
           disk: null, receivedPerSec: 0, sentPerSec: 2048 };
       case "notification_target":
+        if (args.id === "login-note") return { id: args.id, groupId: "offline", runId: "login-run",
+          actor: "离线成员", body: "", status: "failed", createdAt: 95 };
         if (args.id === "ask-note") return { id: args.id, groupId: "offline", objectId: "ask-version",
           runId: "ask-turn", actor: "离线成员", body: "哪些平台需要支持？", status: "question", createdAt: 80 };
         if (args.id === "version-note") return { id: args.id, groupId: "offline", objectId: "notice-version",
@@ -256,8 +259,11 @@ try {
         return [{ id: "notice-1", kind: "completed", groupName: "离线项目", groupId: "offline",
           runId: "notification-task", createdAt: 100, read: true }];
       case "list_notifications":
-        return [{ id: "notice-1", kind: "completed", groupName: "离线项目", groupId: "offline",
+        return [...(extraNotice ? [{ id: extraNotice, kind: "failed", groupName: "离线项目", groupId: "offline",
+          runId: extraNotice, createdAt: 101, read: false }] : []), { id: "notice-1", kind: "completed", groupName: "离线项目", groupId: "offline",
           runId: "notification-task", createdAt: 100, read: fixtureRead },
+          { id: "login-note", kind: "login_expired", groupId: "offline", groupName: "离线项目",
+            runId: "login-run", createdAt: 95, read: true },
           ...noticeDecision ? [] : [{ id: "review-note", kind: "review", groupId: "offline",
             groupName: "离线项目", runId: "desktop-review", createdAt: 95, read: true }],
           ...goalDecision ? [] : [{ id: "goal-note", kind: "goal_acceptance", groupId: "offline",
@@ -914,11 +920,16 @@ try {
   });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.copied = text; } } });
+    window.inboxSignals = [];
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     const callbacks = new Map();
     let nextCallback = 1;
     window.__TAURI_INTERNALS__ = {
       invoke(name, args) {
+        if (name === "plugin:event|emit" && args.event === "inbox-signal") {
+          window.inboxSignals.push(args.payload);
+          return Promise.resolve();
+        }
         if (name === "plugin:event|listen" && args.event === "chat-event") {
           window.emitChat = payload => callbacks.get(args.handler)({ payload });
         }
@@ -1261,10 +1272,21 @@ try {
     versionDecision = "";
     await page.getByRole("button", { name: "通知中心", exact: true }).click();
     const notices = page.getByRole("dialog", { name: "通知中心" });
+    const resources = notices.getByRole("region", { name: "平台资源告警" });
+    const alarm = resources.getByRole("listitem").filter({ hasText: "Token已达到提醒阈值" });
+    await alarm.locator("summary").click();
+    await alarm.getByText("Token 数量阈值为 1000", { exact: true }).waitFor();
+    await alarm.getByRole("button", { name: "标记告警已读" }).click();
+    await resources.getByText("平台资源告警 · 1 条未读").waitFor();
     await notices.getByText("任务已完成", { exact: true }).waitFor();
     await notices.getByText("离线项目 · 消息 mentioned-message", { exact: true }).waitFor();
     await notices.getByRole("button", { name: "查看运行" }).click();
     await notices.getByText("这次运行的公开答复", { exact: true }).waitFor();
+    await notices.getByRole("button", { name: "返回通知列表" }).click();
+    await notices.getByText("任务失败，CLI 登录已过期", { exact: true }).waitFor();
+    await notices.getByRole("button", { name: "查看登录提示" }).click();
+    await notices.getByText("请联系运行主机的管理员，确认对应 CLI 已重新登录。").waitFor();
+    await notices.getByText("login-run", { exact: true }).waitFor();
     await notices.getByRole("button", { name: "返回通知列表" }).click();
     await notices.getByRole("button", { name: "查看问题" }).click();
     await notices.getByText("哪些平台需要支持？", { exact: true }).waitFor();
@@ -1300,6 +1322,12 @@ try {
     await notices.getByRole("button", { name: "标为已读" }).click();
     await notices.getByRole("listitem").filter({ hasText: "notification-task" }).getByText("已读", { exact: true }).waitFor();
     assert.equal(await notices.getByRole("button", { name: /重试/ }).count(), 0);
+    const before = await page.evaluate(() => window.inboxSignals.length);
+    extraNotice = legacy ? "signal-legacy" : "signal-preview";
+    await notices.getByRole("button", { name: "刷新通知" }).click();
+    await notices.getByText("离线项目 · 运行 " + extraNotice, { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(index => window.inboxSignals.slice(index), before), [null]);
+    extraNotice = undefined;
     await page.setViewportSize({ width: 390, height: 844 });
     if (legacy) await page.locator('main.app-shell[data-left="rail"]').waitFor();
     assert.ok(await notices.evaluate(node => node.scrollWidth <= node.clientWidth + 1));

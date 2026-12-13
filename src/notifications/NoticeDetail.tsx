@@ -51,6 +51,7 @@ export function NoticeDetail({ item, onBack, onSettled }: { item: InboxItem; onB
       {target && (
         <div>
           <p>{target.actor}</p>
+          {item.kind === "login_expired" && <p>请联系运行主机的管理员，确认对应 CLI 已重新登录。</p>}
           <p>{item.groupName}</p>
           <p>{new Date(target.createdAt).toLocaleString()}</p>
           <p>{target.objectId ?? target.messageId ?? target.runId}</p>

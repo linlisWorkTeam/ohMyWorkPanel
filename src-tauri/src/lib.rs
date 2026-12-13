@@ -81,6 +81,8 @@ pub fn run() {
                     let _ = groups::rule_access::desktop_check(&db_path, &id);
                 }
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            operations::notifications::desktop::listen(app);
             let state = AppState {
                 app_handle: app.handle().clone(),
                 db_path,
