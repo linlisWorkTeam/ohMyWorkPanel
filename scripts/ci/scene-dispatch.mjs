@@ -52,6 +52,8 @@ export async function verifySceneDispatch() {
         assert.equal(next.runs.find(run => run.id === runIds[0])?.agentMemberId, groupId + "-agent");
         await button(page, "新建场景任务").click();
         await button(desk, "查看历史与用量").click();
+        const versionReport = await api("/api/metrics/runs?from=0&to=8640000000000000&by=version", { token: admin.token });
+        assert.equal(versionReport.rows.find(row => row.id === "first-version")?.counts.runs, next.runs.length);
         const history = desk.getByRole("region", { name: "历史任务与用量" });
         await history.getByText("运行编号 " + runIds[0], { exact: true }).waitFor();
         assert.ok((await history.innerText()).includes("共 " + next.runs.length + " 次"));

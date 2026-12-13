@@ -1400,6 +1400,11 @@ async fn run_agent(
         // Live short replies: tighter completion budget (TTS < 50 汉字).
         // Non-live: allow longer narrative (e.g. TRPG scene openers).
         let max_tokens = if live_block.is_empty() { 1024 } else { 128 };
+        crate::operations::monitor::capture_model(
+            &conn,
+            &context.run,
+            Some(&chatbot::default_model_for(adapter_name, model)),
+        );
         let (text, mut evidence) = chatbot::run_chatbot_controlled(
             adapter_name,
             api_url.as_deref(),
@@ -1445,6 +1450,7 @@ async fn run_agent(
             if goal {
                 evidence = adapters::evidence::Evidence {
                     tokens: evidence.tokens,
+                    usd_micros: evidence.usd_micros,
                     ..Default::default()
                 };
             }
@@ -1599,6 +1605,7 @@ async fn run_agent(
         let evidence = if goal {
             adapters::evidence::Evidence {
                 tokens: evidence.tokens,
+                usd_micros: evidence.usd_micros,
                 ..Default::default()
             }
         } else {
@@ -1606,6 +1613,14 @@ async fn run_agent(
         };
         crate::groups::delivery::record(&open_db(&state.db_path)?, &context.run, &evidence)
     };
+    if !matches!(
+        spec.builtin_kind(),
+        Some(AdapterKind::Dsh | AdapterKind::Mock) | None
+    ) {
+        if let Ok(c) = open_db(&state.db_path) {
+            crate::operations::monitor::capture_model(&c, &context.run, model);
+        }
+    }
     let launch = adapters::Invocation {
         spec: &spec,
         executable: &executable,

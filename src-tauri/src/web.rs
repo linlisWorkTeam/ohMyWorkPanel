@@ -1753,13 +1753,7 @@ async fn agent_config_install_web(
     })))
 }
 
-async fn metrics_latest_web(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<crate::metrics::Sample>, (StatusCode, String)> {
-    crate::metrics::latest_or_from_db(&state.db_path)
-        .map(Json)
-        .ok_or((StatusCode::NOT_FOUND, "no metrics sample yet".into()))
-}
+mod monitor;
 
 async fn list_active_runs_web(
     State(state): State<Arc<AppState>>,
@@ -3029,7 +3023,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/agent-models", get(get_agent_models_web))
         .route("/api/adapters", get(list_cli_adapters_web))
         .route("/api/agent-models/refresh", post(refresh_agent_models_web))
-        .route("/api/metrics/latest", get(metrics_latest_web))
+        .route("/api/metrics/runs", get(monitor::runs))
+        .route("/api/metrics/latest", get(monitor::latest))
         // Agent Config（一键导入 / 导出 / 自检 / 安装；仅管理员）
         .route("/api/agent-config/status", get(agent_config_status_web))
         .route("/api/agent-config/export", post(agent_config_export_web))

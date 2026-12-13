@@ -80,18 +80,25 @@ pub fn latest_or_from_db(db_path: &std::path::Path) -> Option<Sample> {
         return Some(s);
     }
     let conn = open_db(db_path).ok()?;
-    let details: String = conn
+    latest_in(&conn)
+}
+
+pub(crate) fn latest_in(conn: &rusqlite::Connection) -> Option<Sample> {
+    if let Some(s) = latest_sample() {
+        return Some(s);
+    }
+    let (details, ts): (String, i64) = conn
         .query_row(
-            "SELECT details FROM logs WHERE source='perf' ORDER BY created_at DESC LIMIT 1",
+            "SELECT details,created_at FROM logs WHERE source='perf' ORDER BY created_at DESC LIMIT 1",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .ok()?;
     let v: serde_json::Value = serde_json::from_str(&details).ok()?;
     Some(Sample {
         rss_mib: v.get("rssMb")?.as_f64()?,
         cpu_pct: v.get("cpuPct")?.as_f64()?,
-        ts: crate::db::now(),
+        ts,
     })
 }
 

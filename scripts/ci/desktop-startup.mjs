@@ -220,6 +220,14 @@ try {
         return state = { step: "ready", username: state.username,
           guideAccess: codexKeySet || confirmedClis.length ? "project" : botConfigured ? "chat" : "empty",
         };
+      case "platform_report": {
+        const { from, to, by, offset } = args.window;
+        assert.ok(from < to && offset === 0);
+        const totals = { runs: 4, agents: 1, completed: 2, failed: 1, running: 1, queued: 0, other: 0, timed: 2, meanMs: 78,
+          knownTokens: 29, unknownRuns: 3, knownUsdMicros: 1234, incompleteCosts: 2 };
+        return { totals, totalRows: by === "global" ? 0 : 1, rows: by === "global" ? [] :
+          [{ id: "monitored-run", name: "历史执行成员", lastAt: from, counts: totals }] };
+      }
       case "list_logs": return [{ id: "platform", level: "info", source: "platform", message: "全局日志样本", createdAt: 1 }];
       case "count_logs": return 1;
       case "clear_logs": throw new Error("Unexpected log deletion");
@@ -1171,6 +1179,25 @@ try {
     const platformLogs = legacy ? page.locator(".sidebar-link").filter({ hasText: "可观测" }) : page.getByTitle("可观测", { exact: true });
     await platformLogs.click();
     await page.getByText("全局日志样本", { exact: true }).waitFor();
+    if (legacy) await button("指标").click();
+    const monitor = page.getByRole("region", { name: "全局任务监控" });
+    await button("查询统计").click();
+    await monitor.getByText("66.7%", { exact: true }).waitFor();
+    await monitor.getByText("78 ms", { exact: true }).waitFor();
+    await monitor.getByText("0.001234", { exact: true }).waitFor();
+    await monitor.getByText("2 次费用不完整").waitFor();
+    await monitor.getByLabel("统计维度").selectOption("task");
+    await monitor.getByLabel("统计时段").selectOption("custom");
+    await monitor.getByLabel("开始日期").fill("2026-03-03");
+    await monitor.getByLabel("结束日期").fill("2026-03-02");
+    assert.ok(await button("查询统计").isDisabled());
+    await monitor.getByLabel("结束日期").fill("2026-03-03");
+    await button("查询统计").click();
+    await monitor.locator("summary").filter({ hasText: "monitored-run" }).click();
+    await monitor.locator("details").getByText("3 次用量未知").waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await monitor.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.setViewportSize({ width: 1800, height: 980 });
     const logsCheckpoint = calls.length;
     const logsOwner = reopenedProject.members.find(m => m.id === reopenedProject.group.ownerMemberId);
     const ownerAccount = logsOwner.authUserId;
@@ -1191,7 +1218,7 @@ try {
       assert.equal(await page.locator(".sideLink").filter({ hasText: "日志" }).count(), 0);
     }
     assert.doesNotMatch(await page.locator("body").innerText(), /全局日志样本|清空所有日志|刷新日志/);
-    assert.deepEqual(calls.slice(logsCheckpoint).filter(cmd => /^(list|count|clear)_logs$/.test(cmd)), []);
+    assert.deepEqual(calls.slice(logsCheckpoint).filter(cmd => /^((list|count|clear)_logs|platform_report)$/.test(cmd)), []);
     logsOwner.authUserId = ownerAccount;
     await page.evaluate(() => globalThis.localStorage.removeItem("ohmyworkpanel_auth_user"));
     if (!legacy) await page.setViewportSize({ width: 390, height: 740 });

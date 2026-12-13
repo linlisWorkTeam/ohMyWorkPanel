@@ -241,6 +241,10 @@ async function checkAssignments(rig, token, workers) {
   rejectInternal(view);
   rejectInternal(done);
   rejectInternal(await api(group + "/goals", { token }));
+  const goalReport = await api("/api/metrics/runs?from=0&to=8640000000000000&by=goal", { token });
+  rejectInternal(goalReport);
+  assert.ok(goalReport.rows.find(row => row.id === id)?.counts.runs >= tasks.length,
+    "BR-334 actual Goal worker attempts must remain attributed after acceptance");
   const assignments = view.delegations.filter(edge => tasks.some(task => task.runId === edge.runId));
   assert.deepEqual(assignments, tasks.map(task => ({
     runId: task.runId, fromMemberId: view.group.adminMemberId, kind: "goal",

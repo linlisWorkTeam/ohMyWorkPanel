@@ -78,3 +78,17 @@ pub fn clear_logs(state: State<'_, AppState>) -> AppResult<()> {
     logger::info(&conn, "logs", "logs cleared by user", None);
     Ok(())
 }
+
+#[tauri::command]
+pub fn platform_report(
+    window: crate::operations::monitor::Window,
+    state: State<'_, AppState>,
+) -> AppResult<crate::operations::monitor::Report> {
+    use crate::accounts::desktop;
+    let mut conn = open_db(&state.db_path)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if !matches!(desktop::startup(&tx)?, desktop::Startup::Ready { .. }) {
+        return Err("请先完成本机管理员初始化。".into());
+    }
+    crate::operations::monitor::report(&tx, window)
+}

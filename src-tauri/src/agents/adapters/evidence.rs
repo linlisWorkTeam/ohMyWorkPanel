@@ -10,6 +10,8 @@ pub(crate) struct Evidence {
     pub files: Vec<String>,
     pub diff: Option<String>,
     pub tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usd_micros: Option<u64>,
     pub tests: Vec<String>,
     pub artifacts: Vec<String>,
 }
@@ -22,9 +24,20 @@ const MAX_DIFF_BYTES: usize = 16 * 1024;
 // are required in that case. Some local proxies send all-zero placeholders.
 pub(super) fn chatbot(value: &Value) -> Evidence {
     Evidence {
+        usd_micros: usd_micros(&value["usage"]["cost_usd"]),
         tokens: usage(&value["usage"], "prompt_tokens", "completion_tokens", &[]),
         ..Evidence::default()
     }
+}
+
+// Only explicitly USD-denominated numeric fields are accepted. Bound
+// individual values to avoid saturating a cast on malformed provider data.
+fn usd_micros(value: &Value) -> Option<u64> {
+    let amount = value.as_f64()?;
+    if !(0.0..=1_000_000_000.0).contains(&amount) {
+        return None;
+    }
+    Some((amount * 1_000_000.0).round() as u64)
 }
 
 fn usage(value: &Value, input: &str, output: &str, extra: &[&str]) -> Option<u64> {
@@ -72,6 +85,7 @@ pub(super) struct Collector {
     files: Vec<String>,
     patches: Vec<String>,
     tokens: u64,
+    usd_micros: Option<u64>,
 }
 
 impl Collector {
@@ -82,7 +96,12 @@ impl Collector {
         workspace: &Path,
     ) -> Option<Evidence> {
         let v = &value["usage"];
-        let tokens = match (kind, value["type"].as_str()?) {
+        let ty = value["type"].as_str()?;
+        let cost = match (kind, ty) {
+            (AdapterKind::ClaudeCode, "result") => usd_micros(&value["total_cost_usd"]),
+            _ => None,
+        };
+        let tokens = match (kind, ty) {
             (AdapterKind::Codex, "item.completed") => {
                 return self.file_change(&value["item"], workspace)
             }
@@ -101,13 +120,21 @@ impl Collector {
             // Cursor result usage is a single snapshot in stream-json.
             (AdapterKind::Cursor, "result") => usage(v, "inputTokens", "outputTokens", &[]),
             _ => None,
-        }?;
-        if tokens <= self.tokens {
+        };
+        let next = tokens.filter(|&n| n > self.tokens);
+        let price = cost.filter(|n| self.usd_micros.is_none_or(|prior| *n > prior));
+        if next.is_none() && price.is_none() {
             return None;
         }
-        self.tokens = tokens;
+        if let Some(value) = next {
+            self.tokens = value;
+        }
+        if price.is_some() {
+            self.usd_micros = price;
+        }
         Some(Evidence {
-            tokens: Some(tokens),
+            tokens: next,
+            usd_micros: price,
             ..Evidence::default()
         })
     }
@@ -173,6 +200,37 @@ mod tests {
     use super::super::{manifest::SpawnSpec, parse_stream_event};
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn explicit_cost_is_independent_of_token_and_message_content() {
+        let mut collector = Collector::default();
+        let event = json!({"type":"result","total_cost_usd":0.0012345});
+        let cost = observe(&mut collector, AdapterKind::ClaudeCode, &event).unwrap();
+        assert_eq!(cost.usd_micros, Some(1235));
+        assert_eq!(cost.tokens, None);
+        assert!(observe(&mut collector, AdapterKind::ClaudeCode, &event).is_none());
+        assert!(observe(
+            &mut collector,
+            AdapterKind::ClaudeCode,
+            &json!({"type":"assistant","total_cost_usd":1})
+        )
+        .is_none());
+        assert_eq!(
+            chatbot(&json!({"usage":{"cost_usd":0}})).usd_micros,
+            Some(0)
+        );
+        for input in [
+            json!({"cost":2}),
+            json!({"cost_usd":-1}),
+            json!({"cost_usd":"9"}),
+            json!({"cost_usd":1e14}),
+        ] {
+            assert_eq!(
+                chatbot(&json!({"usage":input,"content":"total_cost_usd 9"})).usd_micros,
+                None
+            );
+        }
+    }
 
     #[test]
     fn stream_callback_precedes_text_filter_and_respects_manifest_origin() {

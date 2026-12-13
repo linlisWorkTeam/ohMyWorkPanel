@@ -8,6 +8,7 @@ import { api } from "../api";
 import { PageHeader, PageSection, PageShell } from "../components/ui";
 import type { Member, MetricsSample, OpsJobState, ReleaseStatus } from "../types";
 import { ExperiencePanel } from "./ExperiencePanel";
+import { PlatformReport } from "./PlatformReport";
 import { LogsPanel } from "./LogsPanel";
 
 type ObservabilityTab = "logs" | "experiences" | "metrics" | "ops";
@@ -43,16 +44,16 @@ interface ObservabilityPageProps {
 
 export function ObservabilityPage({ groupId, members, isAdmin, onError }: ObservabilityPageProps) {
   const [selection, setTab] = useState<ObservabilityTab>("logs");
-  const tab = selection === "logs" && !isAdmin ? "experiences" : selection;
+  const tab = selection !== "experiences" && !isAdmin ? "experiences" : selection;
 
   return (
     <PageShell className="observability-page">
       <PageHeader
         title="可观测"
-        description={isAdmin ? "平台日志覆盖所有群，仅平台管理员可读取与清理。" : "查看本群经验、指标与运维状态。"}
+        description={isAdmin ? "平台日志覆盖所有群，仅平台管理员可读取与清理。" : "查看本群经验。"}
         actions={
           <nav className="obs-tabs" aria-label="可观测分区">
-            {TABS.filter(item => isAdmin || item.id !== "logs").map((item) => (
+            {TABS.filter(item => isAdmin || item.id === "experiences").map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -84,7 +85,8 @@ export function ObservabilityPage({ groupId, members, isAdmin, onError }: Observ
       )}
 
       {tab === "metrics" && (
-        <PageSection title="指标" description="进程级采样；桌面端没有该接口。">
+        <PageSection title="指标" description="跨群运行统计与主机采样。">
+          <PlatformReport />
           <MetricsSection onError={onError} />
         </PageSection>
       )}

@@ -208,6 +208,7 @@ pub fn run() {
             commands::query_experiences,
             commands::delete_experience,
             // Logs
+            commands::platform_report,
             commands::list_logs,
             commands::count_logs,
             commands::clear_logs,

@@ -1,3 +1,4 @@
+import type { Report, WindowQuery } from "./observability/report";
 import type { SceneHistory } from "./scene/history";
 import type { SceneRoom } from "./scene/room";
 import { memberInput, type AddMemberInput } from "./members/addMember";
@@ -53,6 +54,8 @@ export const api = {
   register: (_username: string, _password: string) =>
     Promise.reject(new Error("Desktop mode does not use web register")) as Promise<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>,
   bootstrap: () => invoke<{ groups: GroupState["group"][] }>("bootstrap"),
+  platformReport: (window: WindowQuery) =>
+    invoke<Report>("platform_report", { window }),
   sceneHistory: (groupId: string, memberId: string, beforeRunId?: string) =>
     invoke<SceneHistory>("scene_history_cmd", { groupId, page: { memberId, beforeRunId } }),
   updateGroupScene: (groupId: string, input: SceneRoom) =>
