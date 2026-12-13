@@ -2876,6 +2876,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             put(cli_switch::setting),
         )
         .route(
+            "/api/groups/{group_id}/members/{member_id}/model-catalog",
+            post(cli_switch::model_catalog),
+        )
+        .route(
             "/api/groups/{group_id}/members/{member_id}/model-choice",
             put(cli_switch::model_choice),
         )

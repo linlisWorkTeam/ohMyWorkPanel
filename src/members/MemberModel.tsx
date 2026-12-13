@@ -1,15 +1,17 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { api, getAuthToken } from "../api";
+import { catalogSession, type Suggestions } from "./modelCatalog";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ButtonGroup, FormField, UiButton } from "../components/ui";
 import type { Group, Member, TaskRun } from "../types";
 import { hasActiveWork, memberConfigKey } from "./memberCli";
 import { displayedModel, editableModel, modelSuggestions, sameModelSource, type ChangeModel } from "./modelChoice";
 import "./cliSwitch.css";
 
-export function ModelField({ adapter, value, disabled, onChange }: {
+export function ModelField({ adapter, value, disabled, onChange, options = modelSuggestions(adapter) }: {
+  options?: string[];
   adapter: Member["adapter"]; value: string; disabled?: boolean; onChange: (value: string) => void;
 }) {
   const id = useId();
-  const options = modelSuggestions(adapter);
   return <div className="member-model-field">
     <FormField label="模型名称" hint="可直接输入或从候选中选择。留空或填写 default 使用默认模型，实际可用性取决于服务商。">
       <input list={id} value={value} disabled={disabled} autoComplete="off" spellCheck={false}
@@ -54,11 +56,29 @@ export function ModelForm({ member, busy, save, cancel }: {
   const [source] = useState(member);
   const [value, setValue] = useState(() => displayedModel(source.model));
   const [error, setError] = useState("");
+  const [catalog] = useState(() => catalogSession(member, api.refreshMemberModelCatalog, getAuthToken));
+  const [suggestions, setSuggestions] = useState<Suggestions>();
+  const [refreshing, setRefreshing] = useState(false);
   const submitting = useRef(false);
   const [saving, setSaving] = useState(false);
-  const stale = !sameModelSource(member, source);
+  const stale = !sameModelSource(member, source) || !catalog.current();
   const disabled = stale || busy || saving;
   const unchanged = displayedModel(value) === displayedModel(source.model);
+
+  useEffect(() => {
+    setSuggestions(undefined);
+    setRefreshing(false);
+    return catalog.cancel;
+  }, [catalog, member.apiUrl, member.apiKeySet, stale]);
+
+  async function refresh() {
+    if (disabled || refreshing || submitting.current) return;
+    setRefreshing(true);
+    const result = await catalog.refresh();
+    if (!result) return;
+    setSuggestions(result);
+    setRefreshing(false);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -76,8 +96,14 @@ export function ModelForm({ member, busy, save, cancel }: {
   }
 
   return <form className="cli-switch" aria-label="成员模型" onSubmit={submit}>
-    <ModelField adapter={source.adapter} value={value} disabled={disabled}
+    <ModelField adapter={source.adapter} value={value} disabled={disabled} options={stale ? undefined : suggestions?.options}
       onChange={text => { setError(""); setValue(text); }} />
+    <UiButton type="button" disabled={disabled || refreshing} onClick={() => void refresh()}>刷新候选</UiButton>
+    {!stale && (refreshing ? <p role="status">正在刷新候选…</p> : suggestions && (
+      <p role="status">{suggestions.source === "live"
+        ? "实时候选仅在本次编辑中使用。"
+        : "未获取实时列表，已恢复内置候选。仍可直接输入模型名称。"}</p>
+    ))}
     {(stale || error) && <p role="alert">{stale ? "成员的模型已变更，请取消后重新配置。" : error}</p>}
     <ButtonGroup>
       <UiButton type="button" disabled={saving} onClick={cancel}>取消</UiButton>

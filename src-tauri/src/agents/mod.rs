@@ -7,6 +7,7 @@ pub(crate) mod cli_switch;
 #[cfg(any(feature = "gui", test))]
 pub(crate) mod desktop_setup;
 pub(crate) mod effort;
+pub(crate) mod member_catalog;
 pub mod model_catalog;
 pub(crate) mod model_choice;
 pub(crate) mod panel_tools;

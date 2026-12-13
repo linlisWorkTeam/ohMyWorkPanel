@@ -129,7 +129,7 @@ pub(super) async fn run_with_input<T>(
     result
 }
 
-struct Tree {
+pub(in crate::agents) struct Tree {
     armed: bool,
     #[cfg(target_os = "linux")]
     group: Option<libc::pid_t>,
@@ -138,7 +138,7 @@ struct Tree {
 }
 
 impl Tree {
-    fn prepare(_command: &mut Command) -> AppResult<Self> {
+    pub(in crate::agents) fn prepare(_command: &mut Command) -> AppResult<Self> {
         #[cfg(target_os = "linux")]
         _command.process_group(0);
         #[cfg(windows)]
@@ -165,7 +165,10 @@ impl Tree {
         })
     }
 
-    fn attach(&mut self, _child: &tokio::process::Child) -> std::io::Result<()> {
+    pub(in crate::agents) fn attach(
+        &mut self,
+        _child: &tokio::process::Child,
+    ) -> std::io::Result<()> {
         #[cfg(target_os = "linux")]
         {
             self.group = _child.id().map(|id| id as libc::pid_t);

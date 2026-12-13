@@ -211,3 +211,26 @@ fn write<T: serde::de::DeserializeOwned, R>(
     web_emit(&state.tx, &group, "group_updated", None, None, None, None);
     Ok(Json(saved))
 }
+
+pub(super) async fn model_catalog(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path((group, member)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<crate::agents::member_catalog::Catalog>, (StatusCode, &'static str)> {
+    use crate::agents::member_catalog;
+    let read = || {
+        let mut c = db::open_db(&state.db_path).map_err(|_| failure(Error::Storage))?;
+        let tx = c.transaction().map_err(|_| failure(Error::Storage))?;
+        authorize(&tx, &session, query.clone())?;
+        if !body.is_object() {
+            return Err(failure(Error::Invalid));
+        }
+        let input = serde_json::from_value(body.clone()).map_err(|_| failure(Error::Invalid))?;
+        member_catalog::snapshot(&tx, &group, &member, &input).map_err(failure)
+    };
+    let initial = read()?;
+    let models = initial.fetch(false).await;
+    initial.finish(read()?, models).map(Json).map_err(failure)
+}

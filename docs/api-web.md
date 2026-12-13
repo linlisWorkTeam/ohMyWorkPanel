@@ -67,6 +67,10 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 刷新模型候选
+
+平台管理员向 `POST /api/groups/{group_id}/members/{member_id}/model-catalog` 发送该成员的已知工具标识，例如 `{"expectedAdapter":"chatbot-custom"}`。请求中不填写服务地址或密钥。面板仅查询该成员已保存的服务，不从网页启动服务器 CLI。响应包含 `memberId`、`adapter`、`source` 和 `models`。来源为 `live` 时显示查询结果，`fallback` 时使用内置候选，仍可手动输入。提交选择需要另行保存。
+
 ### 手动选择成员模型
 
 平台管理员向 `PUT /api/groups/{group_id}/members/{member_id}/model-choice` 发送 `{"expectedAdapter":"codex","expectedModel":null,"model":"my-model"}`。使用当前成员的适配器与模型原值，未设置的值用 `null`。清空时提交 `"model":null`。返回更新后的成员。遇到 409 请重新核对成员状态与模型。模型不必来自候选列表，保存时不发出付费请求。

@@ -218,6 +218,7 @@ pub fn run() {
             commands::cli_switch::switch_member_cli,
             commands::cli_switch::set_member_cli_setting,
             commands::cli_switch::set_member_model_choice,
+            commands::cli_switch::refresh_member_model_catalog,
             commands::cli_switch::get_member_effort,
             commands::cli_switch::set_member_effort,
             commands::cli_switch::get_member_cli_limits,
