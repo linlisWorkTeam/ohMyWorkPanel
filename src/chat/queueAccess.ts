@@ -67,6 +67,13 @@ export function runRoute(state: GroupState, run: TaskRun, viewerId: string | nul
   const source = state.messages.find(m => m.id === run.rootMessageId);
   const fromUser = source && state.members.some(m => m.id === source.senderMemberId && m.kind === "user");
   if (state.queue && fromUser && ["failed", "cancelled", "interrupted"].includes(run.status)) return null;
+  if (!manager && state.group.groupKind === "chat") {
+    const direct = source?.groupId === run.groupId && source.status === "completed" &&
+      !source.parentRunId && !run.parentRunId && run.depth === 0;
+    const active = viewerId && state.members.some(member => member.id === viewerId &&
+      member.groupId === run.groupId && member.kind === "user" && member.isActive);
+    return direct && active && source.senderMemberId === viewerId ? "legacy" : null;
+  }
   if (manager || (viewerId && source?.senderMemberId === viewerId)) return "legacy";
   return null;
 }

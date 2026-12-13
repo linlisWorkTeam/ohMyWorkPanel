@@ -1584,33 +1584,76 @@ fn to_feedback(res: (i64, i64, Option<String>)) -> crate::models::MessageFeedbac
     }
 }
 
+// A vote is always personal. Group-wide read access (including platform
+// administrators) is insufficient to read or change another member's vote.
+fn require_feedback_member(
+    tx: &rusqlite::Transaction<'_>,
+    claims: &Claims,
+    message_id: &str,
+    member_id: &str,
+) -> Result<(), (StatusCode, String)> {
+    use rusqlite::OptionalExtension;
+    let group_id = tx
+        .query_row(
+            "SELECT msg.group_id FROM messages msg
+             JOIN members m ON m.group_id=msg.group_id
+             JOIN users u ON u.id=m.auth_user_id
+             WHERE msg.id=?1 AND m.id=?2 AND u.id=?3
+               AND m.kind='user' AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0",
+            params![message_id, member_id, claims.sub],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| {
+            (
+                StatusCode::FORBIDDEN,
+                "请以本人在该群的成员身份查看或提交反馈。".to_string(),
+            )
+        })?;
+    crate::groups::guide_access::require_visible(tx, &group_id)
+        .map_err(|e| (StatusCode::FORBIDDEN, e))
+}
+
 async fn vote_message_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(_claims): ClaimsExtractor,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(message_id): Path<String>,
     Json(body): Json<VoteMessageBody>,
 ) -> Result<Json<crate::models::MessageFeedback>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_feedback_member(&tx, &claims, &message_id, &body.member_id)?;
     let vote = body.vote.as_deref();
     if let Some(v) = vote {
         if v != "up" && v != "down" {
             return Err((StatusCode::BAD_REQUEST, "vote 仅支持 up / down / 空".into()));
         }
     }
-    let res = crate::db::vote_message(&conn, &message_id, &body.member_id, vote)
+    let res = crate::db::vote_message(&tx, &message_id, &body.member_id, vote)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    tx.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(to_feedback(res)))
 }
 
 async fn get_message_feedback_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(_claims): ClaimsExtractor,
+    ClaimsExtractor(claims): ClaimsExtractor,
     Path(message_id): Path<String>,
     axum::extract::Query(query): axum::extract::Query<FeedbackQuery>,
 ) -> Result<Json<crate::models::MessageFeedback>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let res = crate::db::get_message_feedback(&conn, &message_id, &query.member_id)
+    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_feedback_member(&tx, &claims, &message_id, &query.member_id)?;
+    let res = crate::db::get_message_feedback(&tx, &message_id, &query.member_id)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    tx.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(to_feedback(res)))
 }
 
@@ -3713,6 +3756,7 @@ async fn decide_goal_change_web(
 
 #[cfg(test)]
 mod acl_tests {
+    mod feedback;
     mod server_permissions;
 
     use super::*;

@@ -189,8 +189,31 @@ pub(crate) fn act(
     Ok(result)
 }
 
-// The original cancel/retry endpoints receive only a run id. Background
-// workflows retain their group-level access and existing lifecycle methods.
+// Chat dispatches predate the project queue and have no user_dispatch
+// marker. Only a direct run and its completed, same-group human root can
+// establish ownership. A background task never inherits it by group access.
+fn require_chat_requester(conn: &Connection, run: &str, user: Option<&str>) -> Result<(), Error> {
+    let owns: bool = conn.query_row(
+        "SELECT EXISTS(
+           SELECT 1 FROM task_runs t
+           JOIN groups g ON g.id=t.group_id AND g.group_kind='chat'
+           JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
+           JOIN members sender ON sender.id=m.sender_member_id AND sender.group_id=t.group_id
+           JOIN users u ON u.id=sender.auth_user_id
+           JOIN members agent ON agent.id=t.agent_member_id AND agent.group_id=t.group_id
+           WHERE t.id=?1 AND t.parent_run_id IS NULL AND t.depth=0
+             AND m.parent_run_id IS NULL AND m.status='completed'
+             AND sender.kind='user' AND sender.is_active=1 AND sender.roster_hidden=0
+             AND u.id=?2 AND agent.kind IN ('agent','chatbot'))",
+        params![run, user],
+        |row| row.get(0),
+    )?;
+    if !owns {
+        return Err(Error::Forbidden("只能处理自己发起的任务。".into()));
+    }
+    Ok(())
+}
+
 fn legacy<T>(
     conn: &mut Connection,
     user: Option<&str>,
@@ -219,8 +242,12 @@ fn legacy<T>(
             "仅群主或平台管理员可管理目标任务。".into(),
         ));
     }
-    if ordinary && !all {
-        require_requester(&tx, &group, user, run)?;
+    if !all {
+        if ordinary {
+            require_requester(&tx, &group, user, run)?;
+        } else {
+            require_chat_requester(&tx, run, user)?;
+        }
     }
     let result = change(&tx, group, ordinary, &status)?;
     tx.commit()?;
@@ -309,6 +336,9 @@ pub(crate) fn refresh(state: SchedulerState, group: String) {
     scheduler::emit(&state, ChatEvent::bare("refresh", &group));
     scheduler::schedule_group(state, group);
 }
+
+#[cfg(test)]
+mod chat;
 
 #[cfg(test)]
 mod tests {
