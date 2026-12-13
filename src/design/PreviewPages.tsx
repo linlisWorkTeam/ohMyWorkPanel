@@ -172,7 +172,8 @@ export function ContentPage(props: PreviewPageProps) {
 /* ---------------------------------------------------------------- 场景 */
 
 export function ScenePage(props: PreviewPageProps) {
-  const { members, runs, onMember, onView } = props;
+  const { runs, onMember, onView } = props;
+  const members = props.members.filter(member => member.isActive);
   const agents = members.filter((m) => m.kind === "agent");
   const people = members.filter((m) => m.kind !== "agent");
   const active = runs.filter((run) => run.status === "running" || run.status === "queued");

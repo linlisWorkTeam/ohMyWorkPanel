@@ -68,6 +68,7 @@ export function MemberDetail({
   const activeRuns = runsForAgentActive(runs, member.id);
   const queued = queueCounts(runs, member.id);
   const isOwner = group.ownerMemberId === member.id;
+  const formerUser = member.kind === "user" && !member.isActive && !member.invitePending;
   const isAdminAgent = group.adminMemberId === member.id;
   const models = modelsForAdapter(member.adapter ?? "") ?? [];
   const locked = Boolean(member.systemLocked);
@@ -123,7 +124,7 @@ export function MemberDetail({
         {member.kind === "user" && (
           <>
             <div><dt>登录账号</dt><dd className="mono">{member.authUserId || "—"}</dd></div>
-            <div><dt>在线</dt><dd>{member.authUserId && onlineUserIds?.has(member.authUserId) ? "在线" : "离线"}</dd></div>
+            <div><dt>状态</dt><dd>{formerUser ? "已移除" : member.authUserId && onlineUserIds?.has(member.authUserId) ? "在线" : "离线"}</dd></div>
             <div><dt>邀请</dt><dd>{member.invitePending ? "待接受" : "已加入"}</dd></div>
           </>
         )}
@@ -185,7 +186,7 @@ export function MemberDetail({
         </div>
       )}
 
-      {isAdmin && <div className="member-detail-actions">
+      {isAdmin && !formerUser && <div className="member-detail-actions">
         {isOwner && member.kind === "agent" && (
           <button
             type="button"
@@ -211,7 +212,7 @@ export function MemberDetail({
         </button>}
       </div>}
 
-      {isAdmin && <p className="member-detail-hint">
+      {isAdmin && !formerUser && <p className="member-detail-hint">
         {member.invitePending ? "对方尚未接受邀请。" : "永久删除仍在成员菜单中执行（需二次确认）；此处只移出当前群。"}
       </p>}
     </div>

@@ -18,6 +18,9 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod deletion;
+pub(super) use deletion::{close, delete};
+
 type Error = (StatusCode, &'static str);
 type Outcome<T> = Result<T, Error>;
 const UNAVAILABLE: Error = (StatusCode::INTERNAL_SERVER_ERROR, "账号操作失败。");
@@ -71,6 +74,9 @@ fn require_admin(conn: &Connection, session: &WebSession) -> Outcome<()> {
 
 fn require_other(conn: &Connection, session: &WebSession, target: &str) -> Outcome<()> {
     require_admin(conn, session)?;
+    if auth::account_deleted(conn, target).map_err(|_| UNAVAILABLE)? {
+        return Err(MISSING);
+    }
     if target == session.claims.sub {
         return Err((StatusCode::BAD_REQUEST, "请使用本人账号设置。"));
     }
@@ -89,7 +95,9 @@ pub(super) async fn list(
         .prepare(
             "SELECT id,username,is_admin,EXISTS(
                 SELECT 1 FROM app_settings WHERE key='web_account_status:'||users.id AND value='disabled'
-             ) FROM users ORDER BY username,id",
+             ) FROM users
+             WHERE NOT EXISTS(SELECT 1 FROM app_settings WHERE key='web_account_status:'||users.id AND value='deleted')
+             ORDER BY username,id",
         )
         .map_err(|_| UNAVAILABLE)?;
     let rows = query
@@ -306,10 +314,20 @@ fn change_access(
             groups
         }
     };
-    auth::revoke_session(&tx, &target).map_err(|_| UNAVAILABLE)?;
+    commit_revocation(tx, &state, &updates, &target, changed)
+}
+
+fn commit_revocation(
+    tx: rusqlite::Transaction<'_>,
+    state: &AppState,
+    updates: &SessionUpdates,
+    target: &str,
+    changed: Vec<String>,
+) -> Outcome<Json<()>> {
+    auth::revoke_session(&tx, target).map_err(|_| UNAVAILABLE)?;
     state
         .presence
-        .clear_on_commit(&target, tx, || emit_presence(&state.tx, &target, false))
+        .clear_on_commit(target, tx, || emit_presence(&state.tx, target, false))
         .map_err(|_| UNAVAILABLE)?;
     updates.send_replace(());
     for group in changed {
@@ -371,5 +389,13 @@ mod tests {
             Err((StatusCode::CONFLICT, _))
         ));
         assert!(password_hash(&conn, "target").unwrap() == "changed");
+        let tx = conn.transaction().unwrap();
+        auth::retire_account(&tx, "target").unwrap();
+        tx.commit().unwrap();
+        assert!(matches!(
+            stale(&mut conn, &fresh),
+            Err((StatusCode::NOT_FOUND, _))
+        ));
+        assert!(auth::account_deleted(&conn, "target").unwrap());
     }
 }

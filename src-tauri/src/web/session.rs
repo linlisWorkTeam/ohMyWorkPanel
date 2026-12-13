@@ -105,7 +105,7 @@ pub(super) async fn login(
             .query_row(
                 "SELECT id, password_hash FROM users WHERE username=?1
                  AND NOT EXISTS(SELECT 1 FROM app_settings
-                   WHERE key='web_account_status:'||users.id AND value='disabled')",
+                   WHERE key='web_account_status:'||users.id AND value IN ('disabled','deleted'))",
                 [&input.username],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )

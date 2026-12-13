@@ -31,6 +31,7 @@ describe("web account controls", () => {
     for (const isAdmin of [false, true]) {
       for (const page of pages(isAdmin)) {
         expect(page).toContain("修改密码");
+        expect(page).toContain("注销账号");
         expect(page.includes("账号管理")).toBe(isAdmin);
         expect(page.includes("刷新账号")).toBe(isAdmin);
       }
@@ -39,7 +40,7 @@ describe("web account controls", () => {
 
   it("does not offer web account actions on desktop", () => {
     env.web = false;
-    for (const page of pages(true)) expect(page).not.toMatch(/修改密码|账号管理|刷新账号/);
+    for (const page of pages(true)) expect(page).not.toMatch(/修改密码|账号管理|刷新账号|注销账号/);
   });
 
   it("asks for explicit confirmation and masks all password fields", async () => {
@@ -64,8 +65,9 @@ describe("web account controls", () => {
     const { AccountRow } = await import("./AccountSettings");
     for (const disabled of [true, false]) {
       const own = render(<AccountRow account={{ ...self, disabled }} open={noop} />);
-      expect(own).not.toMatch(/禁用账号|启用账号/);
+      expect(own).not.toMatch(/禁用账号|启用账号|删除账号/);
       const row = render(<AccountRow account={{ ...other, disabled }} open={noop} />);
+      expect(row).toContain("删除账号");
       expect(row.includes("已禁用")).toBe(disabled);
       expect(row.includes("启用账号")).toBe(disabled);
       expect(row.includes("禁用账号")).toBe(!disabled);
@@ -87,6 +89,24 @@ describe("web account controls", () => {
     for (const term of ["撤销", "所有群", "等待", "运行中", "历史", "确认禁用"]) expect(disable).toContain(term);
     expect(enable).toContain("确认启用");
     expect(enable).toContain("不会恢复");
+  });
+
+  it("requires the correct confirmation for each permanent action", async () => {
+    const { AccountDialog } = await import("./AccountSettings");
+    const { webAccounts } = await import("../api-web");
+    const props = { client: webAccounts, close: noop, complete: noop };
+    const own = render(<AccountDialog {...props} action={{ kind: "close" }} />);
+    const remove = render(<AccountDialog {...props} action={{ kind: "delete", account: other }} />);
+    for (const html of [own, remove]) {
+      for (const term of ["不可恢复", "撤销", "所有群", "等待", "运行中", "历史", "取消"]) expect(html).toContain(term);
+      expect(html.match(/<input/g)).toHaveLength(1);
+    }
+    expect(own).toContain('type="password"');
+    expect(own).toContain("当前密码");
+    expect(own).toContain("确认注销");
+    expect(remove).toContain(other.username);
+    expect(remove).toContain("确认用户名");
+    expect(remove).toContain("确认删除");
   });
 
   it("shows online and offline status and never targets the current account", async () => {
@@ -133,6 +153,56 @@ describe("sensitive account actions", () => {
     expect(fetch.mock.calls.every(([, init]) => init.redirect === "error")).toBe(true);
     await client.list();
     expect(fetch).toHaveBeenLastCalledWith("/api/admin/accounts", expect.objectContaining({ cache: "no-store" }));
+  });
+
+  it("deletes another account only after exact username confirmation", async () => {
+    const { client, perform, fetch } = await setup();
+    const action = { kind: "delete" as const, account: { ...other, disabled: true } };
+    const data = fields();
+    data.set("username", other.username.toUpperCase());
+    await expect(perform(client, action, data)).rejects.toThrow("用户名");
+    data.set("username", self.username);
+    await expect(perform(client, { ...action, account: self }, data)).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    data.set("username", other.username);
+    fetch.mockResolvedValueOnce(new Response(password, { status: 404 }));
+    await expect(perform(client, action, data)).rejects.toThrow("账号不存在或已删除");
+    await perform(client, action, data);
+    expect(fetch).toHaveBeenLastCalledWith("/api/admin/accounts/other/delete", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ username: other.username }),
+    }));
+  });
+
+  it("only clears the closing session after confirmed success", async () => {
+    const { client, perform, fetch } = await setup();
+    const { setAuthToken, getAuthToken, onUnauthorized } = await import("./webSession");
+    const leave = vi.fn();
+    const stop = onUnauthorized(leave);
+    const close = (value = password) => perform(client, { kind: "close" }, fields(value));
+    try {
+      setAuthToken("old");
+      await expect(close("")).rejects.toThrow("当前密码");
+      expect(fetch).not.toHaveBeenCalled();
+      fetch.mockResolvedValueOnce(new Response(password, { status: 409 }))
+        .mockResolvedValueOnce(new Response(password, { status: 400 }));
+      await expect(close()).rejects.toThrow("最后一名有效管理员不能注销");
+      await expect(close()).rejects.toThrow("当前密码");
+      expect(getAuthToken()).toBe("old");
+      const stale = close();
+      setAuthToken("new");
+      await expect(stale).rejects.toThrow();
+      expect(leave).not.toHaveBeenCalled();
+      expect(getAuthToken()).toBe("new");
+      await close();
+      expect(fetch).toHaveBeenLastCalledWith("/api/account/close", expect.objectContaining({
+        method: "POST", body: JSON.stringify({ currentPassword: password }),
+      }));
+      expect(getAuthToken()).toBeNull();
+      expect(leave).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      setAuthToken(null);
+    }
   });
 
   it("sets an explicit desired state without replaying a stale or self-targeted action", async () => {

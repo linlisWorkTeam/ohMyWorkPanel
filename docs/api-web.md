@@ -24,7 +24,11 @@
 | `POST /api/admin/accounts/{id}/password` | 平台管理员重置他人密码，提交 `{newPassword}`。 |
 | `POST /api/admin/accounts/{id}/logout` | 平台管理员强制他人登出，提交 `{}`，离线会话也会被撤销。 |
 | `POST /api/admin/accounts/{id}/enabled` | 平台管理员提交 `{enabled: false}` 禁用他人账号，提交 `{enabled: true}` 启用。禁用撤销登录，保留成员关系及历史。各群运行中的任务继续，等待中的本人任务取消。启用后必须重新登录。 |
+| `POST /api/admin/accounts/{id}/delete` | 管理员删除他人账号。提交 `{username}`，须与目标登录名相符。 |
+| `POST /api/account/close` | 本人提交 `{currentPassword}` 注销。最后一位有效管理员不能注销，返回 409。 |
 | `POST /api/account/password` | 当前用户修改本人密码，提交 `{currentPassword, newPassword}`。 |
+
+删除和注销会永久撤销登录并保留原有历史。成员姓名标注「已删除」，原登录名不能重新注册。运行中的任务继续，等待中的本人任务取消。
 
 上述密码变更不主动结束已登录会话。新密码至少 16 字节，不能全为空白。本人密码错误、密码过短或通过管理员接口操作本人返回 400。管理权限不足返回 403，管理目标不存在返回 404。
 

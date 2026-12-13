@@ -20,6 +20,9 @@ pub(crate) fn validate_bootstrap_password(password: &str) -> Result<(), String> 
 }
 
 pub(crate) fn ensure_seed_admin(conn: &Connection, password: Option<&str>) -> Result<(), String> {
+    if account_deleted(conn, "seed-user-root")? {
+        return Ok(());
+    }
     let existing: Option<(String, bool)> = conn
         .query_row(
             "SELECT password_hash, is_admin FROM users WHERE username='root'",
@@ -158,6 +161,60 @@ fn status_key(user_id: &str) -> String {
     format!("web_account_status:{user_id}")
 }
 
+pub(crate) fn account_deleted(conn: &Connection, user_id: &str) -> Result<bool, String> {
+    Ok(crate::db::get_setting_str(conn, &status_key(user_id))?.as_deref() == Some("deleted"))
+}
+
+pub(crate) fn account_blocked(conn: &Connection, user_id: &str) -> Result<bool, String> {
+    Ok(matches!(
+        crate::db::get_setting_str(conn, &status_key(user_id))?.as_deref(),
+        Some("disabled" | "deleted")
+    ))
+}
+
+// A locked seed identity is not a recovery administrator. Validate the
+// stored credential format without running Argon2 under the writer lock.
+pub(crate) fn has_other_admin(conn: &Connection, target: &str) -> Result<bool, String> {
+    let mut query = conn
+        .prepare(
+            "SELECT password_hash FROM users WHERE id<>?1 AND is_admin=1
+         AND NOT EXISTS(SELECT 1 FROM app_settings
+           WHERE key='web_account_status:'||users.id AND value IN ('disabled','deleted'))",
+        )
+        .map_err(|e| e.to_string())?;
+    let hashes = query
+        .query_map([target], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    for stored in hashes {
+        let stored = stored.map_err(|e| e.to_string())?;
+        if let Ok(hash) = PasswordHash::new(&stored) {
+            if matches!(hash.algorithm.as_str(), "argon2id" | "argon2i" | "argon2d")
+                && hash.hash.is_some()
+                && hash.salt.is_some()
+                && argon2::Params::try_from(&hash).is_ok()
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+// Keep the unique username and id reserved for historical ownership.
+pub(crate) fn retire_account(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Result<(), String> {
+    crate::db::set_setting_str(tx, &status_key(user_id), "deleted")?;
+    let updated = tx
+        .execute(
+            "UPDATE users SET is_admin=0,password_hash=?1 WHERE id=?2",
+            params![LOCKED_PASSWORD, user_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if updated != 1 || !account_deleted(tx, user_id)? {
+        return Err("无法永久停用账号。".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn account_disabled(conn: &Connection, user_id: &str) -> Result<bool, String> {
     Ok(crate::db::get_setting_str(conn, &status_key(user_id))?.as_deref() == Some("disabled"))
 }
@@ -167,6 +224,9 @@ pub(crate) fn set_disabled(
     user_id: &str,
     disabled: bool,
 ) -> Result<(), String> {
+    if account_deleted(tx, user_id)? {
+        return Err("该账号已删除。".into());
+    }
     let key = status_key(user_id);
     if disabled {
         crate::db::set_setting_str(tx, &key, "disabled")?;
@@ -230,7 +290,7 @@ pub(crate) fn finish_login(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    if account_disabled(&tx, user_id)? {
+    if account_blocked(&tx, user_id)? {
         return Ok(None);
     }
     let role: Option<bool> = tx
@@ -279,7 +339,7 @@ impl WebSession {
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM app_settings a JOIN users u ON u.id=?1
                WHERE a.key=?2 AND a.value=?3
-                 AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key=?4 AND value='disabled'))",
+                 AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key=?4 AND value IN ('disabled','deleted')))",
                 params![
                     self.claims.sub,
                     session_key(&self.claims.sub),

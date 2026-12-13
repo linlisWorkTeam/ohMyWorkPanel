@@ -9,17 +9,60 @@ export interface AccountSummary {
 
 export interface AccountClient {
   list(): Promise<AccountSummary[]>;
+  close(currentPassword: string): Promise<null>;
+  remove(id: string, username: string): Promise<null>;
   change(currentPassword: string, newPassword: string): Promise<null>;
   reset(id: string, newPassword: string): Promise<null>;
   logout(id: string): Promise<null>;
   setEnabled(id: string, enabled: boolean): Promise<null>;
 }
 
-export type AccountAction = { kind: "change" } | { kind: "reset" | "logout" | "disable" | "enable"; account: AccountSummary };
+export type AccountAction =
+  | { kind: "change" }
+  | { kind: "close" }
+  | { kind: "reset" | "logout" | "disable" | "enable" | "delete"; account: AccountSummary };
+
+export class AccountRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super("账号操作失败。");
+    this.status = status;
+  }
+}
 
 /** Only a completed operation should clear the form. Never reflect backend text or the submitted values. */
 export async function performAccountAction(client: AccountClient, action: AccountAction, data: FormData) {
-  if (action.kind !== "change" && action.account.isSelf) throw new Error("请使用本人账号的操作。");
+  if ("account" in action && action.account.isSelf) throw new Error("请使用本人账号的操作。");
+
+  if (action.kind === "close") {
+    const current = String(data.get("currentPassword") ?? "");
+    if (!current) throw new Error("请输入当前密码。");
+    try {
+      await client.close(current);
+      return "账号已注销。";
+    } catch (error) {
+      if (error instanceof AccountRequestError) {
+        if (error.status === 409) throw new Error("最后一名有效管理员不能注销。", { cause: error });
+        if (error.status === 400) throw new Error("请检查当前密码。", { cause: error });
+      }
+      throw new Error("无法确认注销结果，请刷新后重试。", { cause: error });
+    }
+  }
+
+  if (action.kind === "delete") {
+    const { id, username } = action.account;
+    if (data.get("username") !== username) throw new Error("输入的用户名与目标账号不一致。");
+    try {
+      await client.remove(id, username);
+      return "账号已删除。";
+    } catch (error) {
+      if (error instanceof AccountRequestError && error.status === 404) {
+        throw new Error("账号不存在或已删除，请刷新账号。", { cause: error });
+      }
+      throw new Error("无法确认删除结果，请刷新账号后重试。", { cause: error });
+    }
+  }
 
   if (action.kind === "logout") {
     try {

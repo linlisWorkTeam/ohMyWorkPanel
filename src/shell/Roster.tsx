@@ -60,7 +60,7 @@ function RosterRow({
 }: RosterProps & { member: Member }): JSX.Element {
   const detecting = detectingId === member.id;
   const online =
-    member.kind === "user" && !!member.authUserId && !!onlineUserIds?.has(member.authUserId);
+    member.isActive && member.kind === "user" && !!member.authUserId && !!onlineUserIds?.has(member.authUserId);
   const rowAskMode = Boolean(askMode) && member.id === group.adminMemberId;
   const isAdmin = group.adminMemberId === member.id;
   const modelOptions = modelsForAdapter(member.adapter);

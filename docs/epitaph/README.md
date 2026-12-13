@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [删除与注销账号](./2026-12-13-account-closure.md)
+
 - 2026-12-13 · [禁用与启用账号](./2026-12-13-account-status.md)
 
 - 2026-12-13 · [网页账号管理](./2026-12-13-web-accounts.md)

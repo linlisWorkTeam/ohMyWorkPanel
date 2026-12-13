@@ -4,7 +4,7 @@ use crate::db;
 const ENABLED: &str = "/api/admin/accounts/u-scoped/enabled";
 const STATUS: &str = "web_account_status:u-scoped";
 
-async fn set_enabled(state: &Arc<AppState>, admin: &str, enabled: bool, status: u16) {
+pub(super) async fn set_enabled(state: &Arc<AppState>, admin: &str, enabled: bool, status: u16) {
     request(state, admin, ENABLED, json!({"enabled":enabled}), status).await;
 }
 
