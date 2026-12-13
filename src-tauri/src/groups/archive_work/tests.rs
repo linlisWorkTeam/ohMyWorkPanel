@@ -232,3 +232,21 @@ fn stale_assignment_or_missing_group_never_retires_work_in_another_group() {
         )
         .unwrap());
 }
+
+#[test]
+fn switching_workspaces_checks_unresolved_git_operations_in_its_own_group() {
+    let (_f, c) = fixture();
+    c.execute_batch(
+        "UPDATE task_runs SET status='completed' WHERE status='running';
+         INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+                     VALUES('v','g','v1','draft','planning',1,1);",
+    )
+    .unwrap();
+    super::before_workspace_switch(&c, "g").unwrap();
+    for value in [r#"{"status":"pending"}"#, "corrupt"] {
+        db::set_setting_str(&c, "version.git-release.operation.v", value).unwrap();
+        assert!(super::before_workspace_switch(&c, "g").is_err());
+        super::before_workspace_switch(&c, "h").unwrap();
+        assert_eq!(status(&c, "queue"), "queued");
+    }
+}

@@ -3,6 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { PmPanel } from "./PmPanel";
 import { GroupRulesView } from "../groups/GroupRulesView";
+import { GroupWorkspace } from "../groups/GroupWorkspace";
+import { switchableProject } from "../groups/workspaceSwitch";
 import { CliWorkspaceHint } from "../agents/CliSession";
 import { ServerPathPicker } from "../groups/ServerPathPicker";
 import { canManageRoadmap, projectRoadmap, boundWorkForItem, orchCursorLabel, orchDisplayLabel, orchStartBlockers, activeOrchAlerts, roadmapProgress, agentOrchLane, checklistPct } from "./roadmapUi";
@@ -50,12 +52,10 @@ function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatc
   const [checklist, setChecklist] = useState(() => loadChecklist(group.id));
   const [release, setRelease] = useState<ReleaseStatus | null>(null);
   const [job, setJob] = useState<OpsJobState | null>(null);
-  const [groupWs, setGroupWs] = useState(group.workspacePath);
-  const [savingWs, setSavingWs] = useState(false);
   const [editingAgent, setEditingAgent] = useState<string | null>(null);
   const [agentWs, setAgentWs] = useState("");
 
-  useEffect(() => { setGroupWs(group.workspacePath); }, [group.id, group.workspacePath]);
+  useEffect(() => { setEditingAgent(null); }, [group.id, group.workspacePath]);
 
   const refreshRoadmap = useCallback(async () => {
     try {
@@ -156,21 +156,8 @@ function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatc
     return () => window.clearInterval(id);
   }, [orchestrations, activeRuns.length, refreshRoadmap]);
 
-  const saveGroupWorkspace = async () => {
-    if (!isAdmin) return;
-    setSavingWs(true);
-    try {
-      const g = await api.updateGroupWorkspace(group.id, groupWs);
-      onGroupPatch({ ...group, ...g });
-    } catch (e: unknown) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSavingWs(false);
-    }
-  };
-
   const saveAgentWorkspace = async (memberId: string) => {
-    if (!isAdmin) return;
+    if (!isAdmin || !switchableProject(group)) return;
     try {
       const m = await api.updateMemberWorkspace(memberId, agentWs);
       onMemberPatch(m);
@@ -345,21 +332,13 @@ function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatc
             })}
           </div>
         )}
-        {isAdmin && <div className="wf-workspace">
-          <CliWorkspaceHint scope="group" />
-          <p className="wf-meta">群工作区：<code>{group.workspacePath}</code></p>
-          <div className="wf-ws-edit">
-            <ServerPathPicker value={groupWs} onChange={setGroupWs} onError={onError} />
-            <button className="pm-btn sm" disabled={savingWs || groupWs === group.workspacePath} onClick={() => void saveGroupWorkspace()}>
-              {savingWs ? "保存中…" : "更新群工作区"}
-            </button>
-          </div>
-        </div>}
+        <GroupWorkspace group={group} members={members} runs={runs} isAdmin={isAdmin} hasAgentEditor={isAdmin}
+          onGroupPatch={onGroupPatch} onMemberPatch={onMemberPatch} />
       </section>
 
       <section className="wf-section">
         <h2>Agent 当前任务</h2>
-        {isAdmin && <CliWorkspaceHint scope="member" />}
+        {isAdmin && switchableProject(group) && <CliWorkspaceHint scope="member" />}
         <div className="agent-lanes">
           {agents.map((agent) => {
             const mine = activeRuns.filter((r) => r.agentMemberId === agent.id);
@@ -371,7 +350,7 @@ function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatc
                   <strong>{agent.displayName}</strong>
                   <small>{agent.kind === "chatbot" ? "chatbot" : agent.adapter ?? "—"}{agent.keepAlive ? " · 保活" : ""}{agent.warmStatus ? ` · ${agent.warmStatus}` : ""}</small>
                 </div>
-                {isAdmin && agent.kind === "agent" && (
+                {isAdmin && switchableProject(group) && agent.kind === "agent" && (
                   <div className="lane-ws">
                     <code title={agent.workspacePath ?? ""}>{agent.workspacePath ?? "（默认沙箱）"}</code>
                     {editingAgent === agent.id ? (

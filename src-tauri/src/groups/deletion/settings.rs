@@ -27,7 +27,7 @@ WITH versions AS (
        ('version.git-release.operation.')) p
 )
 SELECT key FROM app_settings WHERE key IN (SELECT key FROM local_keys)
-UNION ALL SELECT key FROM app_settings WHERE instr(key,?2)=1 OR instr(key,?3)=1
+UNION ALL SELECT key FROM app_settings WHERE instr(key,?2)=1 OR instr(key,?3)=1 OR instr(key,?4)=1
 UNION ALL SELECT s.key FROM app_settings s WHERE
   (s.key GLOB 'version.git.preview.*' OR s.key GLOB 'version.git-release.preview.*')
   AND EXISTS (SELECT 1 FROM versions v
@@ -71,10 +71,11 @@ pub(super) fn purge(tx: &Transaction<'_>, id: &str) -> AppResult<Vec<String>> {
     // their issuing run receipts will be removed with the group, not reissued.
     let binding = format!("version.git.bound.{}.{id}.", id.len());
     let cli = format!("cli.v3.{:x}.", Sha256::digest(id.as_bytes()));
+    let legacy = crate::groups::conversation::session::legacy_prefix(id);
     let mut remove = tx
         .prepare(OWNED)
         .and_then(|mut stmt| {
-            stmt.query_map(params![id, binding, cli], |r| r.get::<_, String>(0))?
+            stmt.query_map(params![id, binding, cli, legacy], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<BTreeSet<_>>>()
         })
         .map_err(|e| e.to_string())?;

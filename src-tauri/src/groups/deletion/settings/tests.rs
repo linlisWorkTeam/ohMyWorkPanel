@@ -50,6 +50,11 @@ fn seed(c: &Connection, g: &str) -> Vec<String> {
         format!("version.git.bound.{}.{g}.{v}", g.len()),
         format!("version.git.preview.{}.{v}.actor", v.len()),
         format!("version.git-release.preview.{}.{v}.null", v.len()),
+        format!(
+            "{}{}",
+            crate::groups::conversation::session::legacy_prefix(g),
+            r#""member","version"].rules"#
+        ),
         format!("cli.v3.{:x}.member.version", Sha256::digest(g.as_bytes())),
     ];
     for prefix in [

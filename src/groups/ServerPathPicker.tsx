@@ -45,7 +45,7 @@ function platformCrumbs(path: string | undefined): Crumb[] {
   return crumbs;
 }
 
-function selectable(path: string) {
+export function selectable(path: string) {
   return looksAbsolute(path) && !/^(?:[A-Za-z]:)?[\\/]+$/.test(path);
 }
 

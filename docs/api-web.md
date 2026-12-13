@@ -61,6 +61,14 @@
 
 ## 群组 / 成员
 
+### 切换项目工作目录
+
+群创建者或平台管理员向 `PUT /api/groups/{id}/workspace` 提交 `{"workspacePath":"/srv/projects/demo"}`。使用服务器已有的绝对目录。普通创建者手动输入路径，目录浏览和新建权限保持不变。服务在提交事务内复核登录、成员资格、归档状态、运行和 Git 工作。成功返回群对象并通知 `group_updated`，客户端重新读取成员工作目录。
+
+成员路径在新项目中保留相对位置。切换不移动文件，不创建子目录，不更改 Runner 授权。使用服务器 CLI 之前，主机管理员需要配置对应目录的授权，保证选定的成员子目录存在且可访问。项目知识跟随群，Web 服务不从旧目录提取文件记忆。
+
+### 群管理与归档
+
 ### 永久删除项目群
 
 正式项目群的创建者或平台管理员先请求 `GET /api/groups/{id}/deletion-preview`。预览含 `groupId`、`name`、`workspacePath`、`archived`、`running`、`queued`、`waiting`、`goals`、`confirmation` 和 `blockedReason`。存在阻止原因或缺少确认值时不能删除。

@@ -335,7 +335,9 @@ fn failed_workspace_invalidation_rolls_back_the_path_update() {
     WHEN OLD.key GLOB 'cli.v3.*' BEGIN SELECT RAISE(ABORT,'test'); END;",
     )
     .unwrap();
-    assert!(db::update_group_workspace(&c, "g", "new-path").is_err());
+    let other = tempfile::tempdir().unwrap();
+    let error = db::update_group_workspace(&c, "g", other.path().to_str().unwrap()).unwrap_err();
+    assert!(error.contains("test"), "{error}");
     assert_eq!(
         db::get_group(&c, "g").unwrap().workspace_path,
         dir.path().to_str().unwrap()
@@ -344,4 +346,74 @@ fn failed_workspace_invalidation_rolls_back_the_path_update() {
         simulated(&c, &run(&c, "a", "v1")).unwrap().id.as_deref(),
         Some("working")
     );
+}
+
+#[test]
+fn a_switch_retires_all_sessions_and_rebases_members_without_touching_either_directory() {
+    let (dir, c) = fixture();
+    let dst = tempfile::tempdir().unwrap();
+    let before = dir.path().to_str().unwrap();
+    let after = dst.path().to_str().unwrap();
+    db::set_member_workspace(&c, "a", before).unwrap();
+    let a = run(&c, "a", "v1");
+    complete(&c, &a, "session-a");
+    let b = run(&c, "b", "v2");
+    complete(&c, &b, "session-b");
+    let legacy = r#"conversation.users.v2.session.["g","a","v1"]"#;
+    let peer = r#"conversation.users.v2.session.["gg","a","v1"]"#;
+    for key in [legacy, peer] {
+        db::set_setting_str(&c, key, "preserved?").unwrap();
+    }
+    db::set_cli_session_id(&c, "b", Some("old")).unwrap();
+    db::update_group_workspace(&c, "g", dir.path().join(".").to_str().unwrap()).unwrap();
+    let slots = |db: &Connection| {
+        db.query_row(
+            "SELECT COUNT(*) FROM app_settings s WHERE s.key IN
+             (SELECT json_extract(payload,'$.slot') FROM run_events WHERE kind='cli_session_bound')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(slots(&c), 2);
+    db::update_group_workspace(&c, "g", after).unwrap();
+    drop(c);
+    let c = open_db(&dir.path().join("test.sqlite3")).unwrap();
+    assert_eq!(
+        std::path::Path::new(&db::get_member(&c, "a").unwrap().workspace_path.unwrap())
+            .canonicalize()
+            .unwrap(),
+        dst.path().canonicalize().unwrap()
+    );
+    assert_eq!(db::get_runs(&c, "g").unwrap().len(), 2);
+    assert!(db::get_cli_session_id(&c, "b").unwrap().is_none());
+    assert_eq!(slots(&c), 0);
+    for (agent, version) in [("a", "v1"), ("b", "v2")] {
+        let task = run(&c, agent, version);
+        assert!(simulated(&c, &task).unwrap().id.is_none());
+        complete(&c, &task, "new");
+    }
+    let count = |k: &str| {
+        c.query_row("SELECT COUNT(*) FROM app_settings WHERE key=?1", [k], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!((count(legacy), count(peer)), (0, 1));
+    assert_eq!(dst.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn a_running_task_pins_its_workspace_until_completion() {
+    let (dir, c) = fixture();
+    let dst = tempfile::tempdir().unwrap();
+    let a = run(&c, "a", "v1");
+    let change = || db::update_group_workspace(&c, "g", dst.path().to_str().unwrap());
+    assert!(change().is_err());
+    assert_eq!(
+        db::get_group(&c, "g").unwrap().workspace_path,
+        dir.path().to_str().unwrap()
+    );
+    complete(&c, &a, "done");
+    change().unwrap();
 }

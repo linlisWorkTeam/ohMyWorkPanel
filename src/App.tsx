@@ -593,6 +593,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   }), [authUser?.userId, resetWorkspace]);
   const groupDirectory = useMemo(() => ({
     ...directory, onDeleted: resetWorkspace && projectDeleted,
+    refreshWorkspace: async (groupId: string) => {
+      if (currentGroupIdRef.current !== groupId) return;
+      // Discard pre-switch responses, then load the server's paths for every Agent.
+      ++selectionVersion.current;
+      await refresh(groupId);
+    },
   }), [directory, projectDeleted, resetWorkspace]);
   const resyncAll = async () => {
     const version = ++groupListVersion.current;
@@ -1018,7 +1024,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       const updated = await api.updateMemberModel(member.id, model || null);
       setCurrent((prev) => {
         if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)) };
+        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
@@ -1028,7 +1034,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       const updated = await api.setMemberApiKey(member.id, apiKey || null);
       setCurrent((prev) => {
         if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)) };
+        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
@@ -1038,7 +1044,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       const updated = await api.setMemberApiUrl(member.id, apiUrl || null);
       setCurrent((prev) => {
         if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)) };
+        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
@@ -1423,8 +1429,9 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     if (!isAdmin || archived || current?.group.id !== currentGroupIdRef.current) return;
     if (!current) return;
     try {
+      const request = selectionVersion.current;
       const state = await api.setAdmin(current.group.id, memberId);
-      if (currentGroupIdRef.current === state.group.id) {
+      if (selectionVersion.current === request && currentGroupIdRef.current === state.group.id) {
         setCurrent(prev => prev?.group.id === state.group.id && !prev.group.archived ? state : prev);
       }
     } catch (reason) { setError(readError(reason)); }
@@ -2300,14 +2307,15 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           <GroupSettingsView
             group={current.group}
             members={members}
+            runs={current.runs}
             isAdmin={isAdmin}
             onGroupPatch={(g) => {
-              setCurrent((prev) => prev?.group.id === g.id && !prev.group.archived ? { ...prev, group: { ...prev.group, ...g } } : prev);
-              setGroups((prev) => prev.map((x) => (x.id === g.id && !x.archived ? { ...x, ...g } : x)));
+              setCurrent((prev) => prev?.group.id === g.id && !prev.group.archived ? { ...prev, group: { ...prev.group, announcement: g.announcement } } : prev);
+              setGroups((prev) => prev.map((x) => (x.id === g.id && !x.archived ? { ...x, announcement: g.announcement } : x)));
             }}
             onMemberPatch={(m) => {
               setCurrent((prev) => {
-                if (!prev || prev.group.archived || prev.group.id !== m.groupId) return prev;
+                if (!prev || prev.group.archived || prev.group.id !== m.groupId || prev.group.workspacePath !== current.group.workspacePath) return prev;
                 return {
                   ...prev,
                   members: prev.members.map((x) => (x.id === m.id ? { ...x, ...m } : x)),

@@ -2,13 +2,16 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { GroupRulesView } from "./GroupRulesView";
 import { GroupProfileSettings } from "./GroupProfileSettings";
+import { GroupWorkspace } from "./GroupWorkspace";
+import { switchableProject } from "./workspaceSwitch";
 import { CliWorkspaceHint } from "../agents/CliSession";
 import { ServerPathPicker } from "./ServerPathPicker";
-import type { Group, Member } from "../types";
+import type { Group, Member, TaskRun } from "../types";
 
 interface Props {
   group: Group;
   members: Member[];
+  runs?: TaskRun[];
   isAdmin: boolean;
   onGroupPatch: (group: Group) => void;
   onMemberPatch: (member: Member) => void;
@@ -24,37 +27,23 @@ export function GroupSettingsView(props: Props) {
 function GroupSettings({
   group,
   members,
+  runs,
   isAdmin,
   onGroupPatch,
   onMemberPatch,
   onError,
 }: Props) {
-  const [groupWs, setGroupWs] = useState(group.workspacePath);
-  const [savingWs, setSavingWs] = useState(false);
   const [editingAgent, setEditingAgent] = useState<string | null>(null);
   const [agentWs, setAgentWs] = useState("");
 
   useEffect(() => {
-    setGroupWs(group.workspacePath);
+    setEditingAgent(null);
   }, [group.id, group.workspacePath]);
 
-  const agents = members.filter((m) => m.kind === "agent" && m.isActive);
-
-  const saveGroupWorkspace = async () => {
-    if (!isAdmin) return;
-    setSavingWs(true);
-    try {
-      const g = await api.updateGroupWorkspace(group.id, groupWs);
-      onGroupPatch({ ...group, ...g });
-    } catch (e: unknown) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSavingWs(false);
-    }
-  };
+  const agents = members.filter(m => m.groupId === group.id && m.kind === "agent" && m.isActive);
 
   const saveAgentWorkspace = async (memberId: string) => {
-    if (!isAdmin) return;
+    if (!isAdmin || !switchableProject(group)) return;
     try {
       const m = await api.updateMemberWorkspace(memberId, agentWs);
       onMemberPatch(m);
@@ -64,7 +53,6 @@ function GroupSettings({
     }
   };
 
-  const isChat = group.groupKind === "chat";
 
   return (
     <div className="project-workflow group-settings-view">
@@ -75,28 +63,10 @@ function GroupSettings({
           onSaved={(_, announcement) => onGroupPatch({ ...group, announcement })} />
       </section>
 
-      {isAdmin && !isChat && (
-        <section className="wf-section">
-          <h2>群工作目录</h2>
-          <p className="wf-hint">Agent 默认在此服务器绝对路径下执行；须为已存在目录。</p>
-          <CliWorkspaceHint scope="group" />
-          <div className="wf-workspace">
-            <p className="wf-meta">当前：<code>{group.workspacePath || "（未设置）"}</code></p>
-            <div className="wf-ws-edit">
-              <ServerPathPicker value={groupWs} onChange={setGroupWs} onError={onError} />
-              <button
-                className="pm-btn sm"
-                disabled={savingWs || groupWs === group.workspacePath}
-                onClick={() => void saveGroupWorkspace()}
-              >
-                {savingWs ? "保存中…" : "更新群工作区"}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
+      <GroupWorkspace group={group} members={members} runs={runs} isAdmin={isAdmin} hasAgentEditor={isAdmin}
+        onGroupPatch={onGroupPatch} onMemberPatch={onMemberPatch} />
 
-      {isAdmin && !isChat && (
+      {isAdmin && switchableProject(group) && (
         <section className="wf-section">
           <h2>Agent 工作区</h2>
           <CliWorkspaceHint scope="member" />

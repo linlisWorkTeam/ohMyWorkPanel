@@ -31,3 +31,5 @@ pub(crate) mod run_control;
 pub(crate) mod team;
 pub(crate) mod version_binding;
 pub(crate) mod waiting;
+pub(crate) mod workspace;
+pub(crate) mod workspace_memory;

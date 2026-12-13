@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { Modal } from "../components/ui";
 import { versionSendError } from "../workflow/versionOwnership";
 import { ArchivedRuns } from "../groups/ArchivedRuns";
+import { GroupWorkspace } from "../groups/GroupWorkspace";
 import { GroupRulesView } from "../groups/GroupRulesView";
 import { ArchiveControl, ArchivedNotice } from "../groups/ArchiveControl";
 import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
@@ -744,6 +745,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
       {noticeOpen && group && createPortal(
         <Modal title={isChatGroup ? "群公告" : "项目群规则"} onClose={() => setNoticeOpen(false)}>
           {!isGuideGroup && <GroupProfileSettings key={group.id} group={group} />}
+          {!isGuideGroup && <GroupWorkspace group={group} members={members} runs={runs} isAdmin={isAdmin} />}
           {isGuideGroup ? <p>{group.announcement?.trim() || "群公告尚未设置。"}</p> : (
             <GroupRulesView key={group.id} group={group} members={members} onSaved={() => {
               void Promise.resolve(onRefresh()).catch(() => showToast("公告已保存，请刷新群信息"));

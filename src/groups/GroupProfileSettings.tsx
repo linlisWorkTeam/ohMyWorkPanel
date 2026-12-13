@@ -3,11 +3,16 @@ import { AvatarFields, useAvatarDraft } from "../accounts/AvatarFields";
 import { ButtonGroup, FormField, UiButton } from "../components/ui";
 import type { Group } from "../types";
 import { checkedGroupInput, createDirectory, type GroupIdentity, type GroupProfile, type GroupProfileClient, type Profiles } from "./groupProfiles";
+import type { RefreshWorkspace } from "./workspaceSwitch";
 import { canDeleteProject } from "./groupDeletion";
 import { ProjectDeletion } from "./ProjectDeletion";
 import "./groupProfile.css";
 
-type Directory = Pick<ReturnType<typeof createDirectory>, "reload" | "save"> & { profiles: Profiles; onDeleted?: (groupId: string) => void };
+type Directory = Pick<ReturnType<typeof createDirectory>, "reload" | "save"> & {
+  profiles: Profiles;
+  onDeleted?: (groupId: string) => void;
+  refreshWorkspace?: RefreshWorkspace;
+};
 export const GroupDirectory = createContext<Directory | null>(null);
 
 export function useGroupDirectory(client: GroupProfileClient, enabled: boolean, groups: Group[]): Directory {
