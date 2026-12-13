@@ -87,16 +87,18 @@ function friendlyError(status: number, body: string): string {
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
+  pendingSession?: string,
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string>),
   };
-  if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
+  const token = pendingSession ?? authToken;
+  if (token && !isAuthPath(path)) headers["Authorization"] = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!res.ok) {
     const text = await res.text();
-    if (res.status === 401 && !isAuthPath(path)) {
+    if (res.status === 401 && pendingSession === undefined && !isAuthPath(path)) {
       emitUnauthorized();
     }
     throw new Error(friendlyError(res.status, text));
@@ -106,12 +108,12 @@ async function apiFetch<T>(
 
 export const api = {
   // Auth
-  register: (username: string, password: string) =>
+  register: (username: string, password: string, inviteToken: string) =>
     apiFetch<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>(
       "/api/auth/register",
       {
         method: "POST",
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, inviteToken }),
       },
     ),
   login: (username: string, password: string) =>
@@ -197,16 +199,22 @@ export const api = {
     ),
 
   getInvitePreview: async (token: string) => {
-    const res = await fetch(`${API_BASE}/api/invites/${encodeURIComponent(token)}`);
-    if (!res.ok) throw new Error(await res.text());
+    const res = await fetch(`${API_BASE}/api/invites/${encodeURIComponent(token)}`, { cache: "no-store", redirect: "error" });
+    if (!res.ok) throw new Error("无法预览邀请，请检查邀请码。");
     return res.json() as Promise<InvitePreview>;
   },
 
-  acceptInvite: (token: string) =>
+  acceptInvite: (token: string, pendingSession?: string) =>
     apiFetch<Member>(`/api/invites/${encodeURIComponent(token)}/accept`, {
       method: "POST",
       body: "{}",
-    }),
+    }, pendingSession),
+
+  revokeInvite: (groupId: string, memberId: string) =>
+    apiFetch<{ revoked: boolean }>(
+      `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/revoke-invite`,
+      { method: "POST" },
+    ),
 
   setGroupArchived: (groupId: string, archived: boolean) =>
     apiFetch<Group>(`/api/groups/${groupId}/archive`, {

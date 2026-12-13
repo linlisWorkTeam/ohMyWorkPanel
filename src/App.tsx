@@ -28,6 +28,8 @@ import {
 import { canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
 import { CloudStartup } from "./accounts/CloudStartup";
 import type { CloudAuth } from "./accounts/cloudSetup";
+import { AuthScreen } from "./accounts/AuthScreen";
+import { InvitationManager, type InvitationWindow } from "./accounts/InvitationManager";
 import { InviteLanding, parseInviteTokenFromPath } from "./accounts/InviteLanding";
 import { detectMemoryPressure, formatHeartbeatLabel } from "./observability/heartbeatPolicy";
 import {
@@ -196,8 +198,8 @@ export function App() {
   const desktopUsername = useContext(DesktopUsername);
   const guide = useContext(DesktopGuide);
   const canCreateProject = guide?.access !== "chat";
-  const inviteToken =
-    typeof window !== "undefined" ? parseInviteTokenFromPath(window.location.pathname) : null;
+  const [inviteToken, setInviteToken] = useState(() =>
+    requiresAuth && typeof window !== "undefined" ? parseInviteTokenFromPath(window.location.pathname) : null);
   // Web: never enter main UI until bootstrap succeeds; stale localStorage token → login.
   const [session, setSession] = useState<Session>(() => (requiresAuth ? "checking" : "ready"));
   const [groups, setGroups] = useState<Group[]>([]);
@@ -206,7 +208,8 @@ export function App() {
   const [current, setCurrent] = useState<GroupState | null>(null);
   const [composer, setComposer] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [inviteLinkFlash, setInviteLinkFlash] = useState<string | null>(null);
+  const [invitation, setInvitation] = useState<InvitationWindow | null>(null);
+  useEffect(() => { setInvitation(null); }, [current?.group.id]);
   const [showCreate, setShowCreate] = useState(false);
   const [showMarketing, setShowMarketing] = useState(false);
   const [showMembers, setShowMembers] = useState(() =>
@@ -441,6 +444,7 @@ export function App() {
     setAuthToken(null);
     saveAuthUser(null);
     setAuthUser(null);
+    setInvitation(null);
     setVersionBlock(null);
     setComposer("");
     setQuote(null);
@@ -489,7 +493,7 @@ export function App() {
   // Boot: no token → login; has token → bootstrap; failure → login.
   useEffect(() => {
     if (!requiresAuth) return;
-    if (session !== "checking") return;
+    if (session !== "checking" || inviteToken) return;
     let disposed = false;
     void (async () => {
       if (!getAuthToken()) {
@@ -543,7 +547,7 @@ export function App() {
       }
     })();
     return () => { disposed = true; };
-  }, [session]);
+  }, [session, inviteToken]);
 
   const resyncAll = async () => {
     const boot = await api.bootstrap();
@@ -846,6 +850,7 @@ export function App() {
       <InviteLanding
         token={inviteToken}
         onDone={() => {
+          setInviteToken(null);
           setError(null);
           setSession("checking");
         }}
@@ -872,7 +877,7 @@ export function App() {
     };
     return (
       <CloudStartup onAuthed={acceptAuth} onError={setError}>
-        <AuthScreen error={error} onError={setError} onAuthed={acceptAuth} />
+        <AuthScreen error={error} onError={setError} onAuthed={acceptAuth} onPreview={setInviteToken} />
       </CloudStartup>
     );
   }
@@ -1287,22 +1292,42 @@ export function App() {
           : undefined,
         invite: newMember.kind === "user" && newMember.userAddMode === "invite" ? true : undefined,
       });
-      if (created.inviteUrl) {
-        const absolute = `${window.location.origin}${created.inviteUrl}`;
-        setInviteLinkFlash(absolute);
-        try { await navigator.clipboard.writeText(absolute); } catch { /* ignore */ }
-      } else {
-        setInviteLinkFlash(null);
+      if (created.inviteUrl && created.inviteToken && currentGroupIdRef.current === current.group.id) {
+        setInvitation({ groupId: current.group.id, created });
       }
       setNewMember(emptyMember); setShowAddMember(false); setJoinableUsers([]); await refresh();
     } catch (reason) { setError(readError(reason)); }
   };
+  const canInvite = Boolean(requiresAuth && isAdmin && current && !current.group.isSystem);
+  const revokeInvite = async (member: Member) => {
+    if (!canInvite || !member.invitePending || member.groupId !== currentGroupIdRef.current) return;
+    if (!confirm(`撤销 ${member.displayName} 的邀请？链接和邀请码都将失效。`)) return;
+    try {
+      await api.revokeInvite(member.groupId, member.id);
+    } finally {
+      await refresh(member.groupId);
+    }
+  };
+  const invitationControl = canInvite && current && (
+    <>
+      <UiButton className="invitation-open" onClick={() => setInvitation({ groupId: current.group.id })}>
+        管理邀请
+      </UiButton>
+      {invitation?.groupId === current.group.id && (
+        <InvitationManager key={current.group.id} info={invitation} close={() => setInvitation(null)}
+          members={members} refresh={refresh} revoke={revokeInvite} />
+      )}
+    </>
+  );
   const removeMember = async (member: Member) => {
     if (!current) return;
     const action = memberRosterAction(member);
+    if (action === "revoke") {
+      try { await revokeInvite(member); } catch (reason) { setError(readError(reason)); }
+      return;
+    }
     if (action === "delete") {
-      const label = member.invitePending ? "撤销邀请并删除" : "永久删除";
-      if (!confirm(`${label} ${member.displayName}？此操作不可恢复（历史消息仍保留）。`)) return;
+      if (!confirm(`永久删除 ${member.displayName}？此操作不可恢复（历史消息仍保留）。`)) return;
       try {
         await api.purgeMember(current.group.id, member.id);
         await refresh();
@@ -1428,6 +1453,7 @@ export function App() {
   if (previewDesign) {
     const workbench = (
       <PreviewWorkbench
+        invitationControl={invitationControl}
         groups={groups}
         archived={archivedGroups}
         current={current && { ...current, messages: allMessages }}
@@ -1851,6 +1877,7 @@ export function App() {
           </div>
         )}
         <Roster
+          canInvite={canInvite}
           canChangeRun={canChangeRun}
           members={members}
           group={current.group}
@@ -1873,14 +1900,7 @@ export function App() {
           onCancelRun={(run) => void changeRun(run, "cancel")}
           onOpenDsh={() => setMainView("dsh")}
         />
-        {inviteLinkFlash && (
-          <div className="invite-link-flash">
-            <p>邀请链接已生成（已尝试复制到剪贴板，24 小时有效）：</p>
-            <code>{inviteLinkFlash}</code>
-            <button type="button" onClick={() => void navigator.clipboard.writeText(inviteLinkFlash)}>再复制</button>
-            <button type="button" onClick={() => setInviteLinkFlash(null)}>关闭</button>
-          </div>
-        )}
+        {invitationControl}
         {showAddMember ? <form className="add-member-form" onSubmit={addMember}>
           <p className="member-form-legend">成员类型</p>
           <select
@@ -1918,7 +1938,7 @@ export function App() {
             >
               <option value="create">创建新账号</option>
               <option value="link">加入已有账号</option>
-              <option value="invite">邀请链接（待接受）</option>
+              {canInvite && <option value="invite">邀请链接（待接受）</option>}
             </select>
             {newMember.userAddMode === "create" ? <>
               <label className="member-field"><span>登录用户名</span>
@@ -1929,7 +1949,7 @@ export function App() {
               </label>
               <p className="form-hint">对方用该用户名/密码登录后，只能看到并进入本群对话。若用户名已存在，请改选「加入已有账号」。</p>
             </> : newMember.userAddMode === "invite" ? (
-              <p className="form-hint">创建占位成员并生成 24 小时邀请链接；对方登录/注册后自动入群。接受前成员显示「链接中」。</p>
+              <p className="form-hint">邀请链接和邀请码长期有效，任一方式成功加入后同时失效。管理员可在对方加入前撤销。</p>
             ) : <>
               <select
                 value={newMember.existingAuthUserId}
@@ -2060,6 +2080,7 @@ export function App() {
         />
       ) : selectedMember && !isGuideGroup ? (
         <MemberDetail
+          canInvite={canInvite}
           member={selectedMember}
           group={current!.group}
           runs={current?.runs ?? []}
@@ -2315,51 +2336,6 @@ function DSHView({ onClose }: { onClose?: () => void }) {
   );
 }
 
-
-function AuthScreen({ error, onError, onAuthed }: { error: string | null; onError: (msg: string | null) => void; onAuthed: (result: CloudAuth) => void }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    onError(null);
-    try {
-      const result = mode === "login"
-        ? await api.login(username.trim(), password)
-        : await api.register(username.trim(), password);
-      onAuthed(result);
-    } catch (reason) {
-      onError(readError(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <main className="auth-screen">
-      <section className="auth-card">
-        <BrandMark />
-        <span className="auth-badge">自托管 · 本地优先</span>
-        <h1>{mode === "login" ? "登录" : "注册"}</h1>
-        <p className="auth-hint">连接到此自托管工作台。使用管理员分配的账号登录后进入所属群聊。</p>
-        <form className="modal-form auth-form" onSubmit={(e) => void submit(e)}>
-          <label>用户名<input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" placeholder="用户名" /></label>
-          <label>密码<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete={mode === "login" ? "current-password" : "new-password"} placeholder="密码" /></label>
-          {error && <div className="auth-error" role="alert">{error}</div>}
-          <button className="primary-wide" type="submit" disabled={busy} aria-busy={busy}>
-            {busy ? (mode === "login" ? "正在登录…" : "正在注册…") : mode === "login" ? "进入 ohMyWorkPanel" : "注册并进入"}
-          </button>
-        </form>
-        <button type="button" className="auth-switch" onClick={() => { setMode(mode === "login" ? "register" : "login"); onError(null); }}>
-          {mode === "login" ? "没有账号？注册" : "已有账号？登录"}
-        </button>
-      </section>
-    </main>
-  );
-}
 
 function NumberSetting({ label, value, onChange, min, max }: { label: string; value: number; onChange: (value: number) => void; min: number; max: number }) { return <label>{label}<input type="number" min={min} max={max} value={value} onChange={(event) => onChange(Number(event.target.value))} /></label>; }
 function isUnauthorizedError(reason: unknown) {

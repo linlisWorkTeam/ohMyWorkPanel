@@ -52,6 +52,8 @@ export const api = {
   }) => invoke<AddMemberResult>("add_member", { input }),
   listJoinableUsers: (groupId: string) =>
     invoke<{ id: string; username: string }[]>("list_joinable_users", { groupId }),
+  revokeInvite: (_groupId: string, _memberId: string) =>
+    Promise.reject(new Error("Invitations are web-only")) as Promise<{ revoked: boolean }>,
   getInvitePreview: (_token: string) =>
     Promise.reject(new Error("Invite links are web-only")) as Promise<InvitePreview>,
   acceptInvite: (_token: string) =>

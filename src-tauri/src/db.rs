@@ -647,7 +647,12 @@ pub fn member_from_row(row: &Row<'_>) -> rusqlite::Result<Member> {
     let kind: String = row.get(2)?;
     let is_active = row.get::<_, i64>(6)? != 0;
     let auth_user_id: Option<String> = row.get(17).ok().flatten();
-    let invite_pending = kind == "user" && is_active && auth_user_id.is_none();
+    // Older adapter-only projections stop at auth_user_id. Only the roster
+    // projection can distinguish a live invite from an expired placeholder.
+    let invite_pending = kind == "user"
+        && is_active
+        && auth_user_id.is_none()
+        && row.get::<_, bool>(20).unwrap_or(true);
     Ok(Member {
         id: row.get(0)?,
         group_id: row.get(1)?,
@@ -673,7 +678,11 @@ pub fn member_from_row(row: &Row<'_>) -> rusqlite::Result<Member> {
     })
 }
 
-pub const MEMBER_SELECT: &str = "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id,COALESCE(p.system_locked,0),p.api_url
+pub const MEMBER_SELECT: &str = "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id,COALESCE(p.system_locked,0),p.api_url,
+         CASE WHEN m.kind='user' AND m.auth_user_id IS NULL AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0
+              THEN EXISTS(SELECT 1 FROM group_invites i WHERE i.member_id=m.id AND i.group_id=m.group_id
+                          AND i.consumed_at IS NULL AND (i.expires_at=0 OR i.expires_at>unixepoch('subsec')*1000))
+              ELSE 0 END
          FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id";
 
 pub fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
@@ -1598,179 +1607,10 @@ pub fn get_member(connection: &Connection, member_id: &str) -> AppResult<Member>
         .map_err(|_| format!("找不到成员：{member_id}"))
 }
 
-/// Invite link TTL: 24 hours.
-pub const INVITE_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-
-#[derive(Debug, Clone)]
-pub struct GroupInvite {
-    pub token: String,
-    pub group_id: String,
-    pub member_id: String,
-    pub expires_at: i64,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InvitePreview {
-    pub group_name: String,
-    pub display_name: String,
-    pub expires_at: i64,
-    pub valid: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-pub fn create_group_invite(
-    connection: &Connection,
-    group_id: &str,
-    member_id: &str,
-    created_by_user_id: Option<&str>,
-) -> AppResult<GroupInvite> {
-    crate::groups::guide_access::require_mutable(connection, group_id)?;
-    let token = id();
-    let created_at = now();
-    let expires_at = created_at + INVITE_TTL_MS;
-    connection
-        .execute(
-            "INSERT INTO group_invites(token,group_id,member_id,created_by_user_id,expires_at,consumed_at,created_at) VALUES(?1,?2,?3,?4,?5,NULL,?6)",
-            params![
-                token,
-                group_id,
-                member_id,
-                created_by_user_id,
-                expires_at,
-                created_at
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(GroupInvite {
-        token,
-        group_id: group_id.into(),
-        member_id: member_id.into(),
-        expires_at,
-    })
-}
-
-pub fn preview_invite(connection: &Connection, token: &str) -> AppResult<InvitePreview> {
-    let row = connection
-        .query_row(
-            "SELECT i.group_id, i.member_id, i.expires_at, i.consumed_at, g.name, m.display_name, m.is_active, COALESCE(m.roster_hidden,0), m.auth_user_id
-             FROM group_invites i
-             JOIN groups g ON g.id=i.group_id
-             JOIN members m ON m.id=i.member_id
-             WHERE i.token=?1",
-            params![token],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, Option<i64>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, i64>(6)?,
-                    r.get::<_, i64>(7)?,
-                    r.get::<_, Option<String>>(8)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let Some((
-        _gid,
-        _mid,
-        expires_at,
-        consumed_at,
-        group_name,
-        display_name,
-        is_active,
-        hidden,
-        auth_uid,
-    )) = row
-    else {
-        return Ok(InvitePreview {
-            group_name: String::new(),
-            display_name: String::new(),
-            expires_at: 0,
-            valid: false,
-            reason: Some("邀请不存在或已失效".into()),
-        });
-    };
-    let mut reason = None;
-    let mut valid = true;
-    if consumed_at.is_some() || auth_uid.is_some() {
-        valid = false;
-        reason = Some("邀请已被使用".into());
-    } else if now() > expires_at {
-        valid = false;
-        reason = Some("邀请已过期".into());
-    } else if is_active == 0 || hidden != 0 {
-        valid = false;
-        reason = Some("邀请成员已移除".into());
-    }
-    Ok(InvitePreview {
-        group_name,
-        display_name,
-        expires_at,
-        valid,
-        reason,
-    })
-}
-
-pub fn accept_invite(connection: &Connection, token: &str, user_id: &str) -> AppResult<Member> {
-    let preview = preview_invite(connection, token)?;
-    if !preview.valid {
-        return Err(preview.reason.unwrap_or_else(|| "邀请无效".into()));
-    }
-    let (group_id, member_id, expires_at): (String, String, i64) = connection
-        .query_row(
-            "SELECT group_id, member_id, expires_at FROM group_invites WHERE token=?1",
-            params![token],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .map_err(|e| e.to_string())?;
-    if now() > expires_at {
-        return Err("邀请已过期".into());
-    }
-    let already: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM members WHERE group_id=?1 AND auth_user_id=?2 AND kind='user' AND is_active=1 AND COALESCE(roster_hidden,0)=0",
-            params![group_id, user_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if already > 0 {
-        return Err("你已是本群成员".into());
-    }
-    let user_exists: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM users WHERE id=?1",
-            params![user_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if user_exists == 0 {
-        return Err("用户不存在".into());
-    }
-    let ts = now();
-    connection
-        .execute(
-            "UPDATE members SET auth_user_id=?1 WHERE id=?2 AND group_id=?3 AND kind='user' AND auth_user_id IS NULL AND is_active=1 AND COALESCE(roster_hidden,0)=0",
-            params![user_id, member_id, group_id],
-        )
-        .map_err(|e| e.to_string())?;
-    let changed = connection.changes();
-    if changed == 0 {
-        return Err("邀请已被使用或成员不可用".into());
-    }
-    connection
-        .execute(
-            "UPDATE group_invites SET consumed_at=?1 WHERE token=?2 AND consumed_at IS NULL",
-            params![ts, token],
-        )
-        .map_err(|e| e.to_string())?;
-    get_member(connection, &member_id)
-}
+// Retain the desktop and Web call sites while keeping invitation policy together.
+pub use crate::accounts::invites::{
+    accept_invite, create_group_invite, preview_invite, GroupInvite, InvitePreview,
+};
 
 /// Permanently remove a member from the group roster.
 /// Real DELETE when no message/run refs; otherwise `roster_hidden=1` to preserve history FKs.

@@ -187,7 +187,9 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B29 云端管理员初始化（进行中）** 支持环境变量、配置文件和无配置时的首次网页设置，保护已有账号和旧库。
+**B29–B30 受邀注册与撤销（进行中）** 关闭自由注册，邀请码与链接共用一次性授权，支持撤销未使用邀请。
+
+**B29 云端管理员初始化（[PR #59](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/59)）** 支持环境变量、配置文件和无配置时的首次网页设置，保护已有账号和旧库。
 
 **B27–B28 Agent 主动检索（[PR #58](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/58)）** 在普通项目任务中由 Agent 自主选择项目知识或同版本用户原文，检索与答复共用执行位置，结果按权限隔离。
 

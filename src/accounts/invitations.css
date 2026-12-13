@@ -1,0 +1,49 @@
+.auth-screen:is(.invite-landing, .web-login) {
+  block-size: 100dvh;
+  min-height: 0;
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+:is(.invite-landing, .web-login) .auth-card {
+  min-width: 0;
+  min-height: max-content;
+  margin: auto;
+  overflow-wrap: anywhere;
+  background: var(--lp-bg-panel);
+}
+:is(.invite-landing, .web-login) .auth-form,
+.invitation-manager, .invitation-manager form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.invite-landing .auth-header, .pending-invite, .invite-share {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.invite-landing p, .invite-landing .auth-tabs { margin: 0; }
+:is(.invite-landing, .web-login, .invitation-manager) .ui-form-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+:is(.invite-landing, .web-login, .invitation-manager) :is(input, select) {
+  min-width: 0;
+  padding: 10px;
+}
+:is(.invite-landing, .web-login, .invitation-manager) :is(input, select, button),
+button.invitation-open { min-height: 44px; }
+.invitation-manager { overflow-wrap: anywhere; }
+.invitation-manager [role="alert"] { color: var(--lp-error); }
+.invitation-manager section { padding: 12px; background: var(--lp-bg-app); }
+.invite-share { align-items: flex-end; margin-block: 8px; }
+.invite-share .ui-form-field { min-width: 0; flex: 1 1 180px; }
+button.invitation-open { margin-block: 8px; width: 100%; }
+@media (max-width: 720px), (pointer: coarse) {
+  .auth-screen:is(.invite-landing, .web-login) { padding: 12px; }
+  :is(.invite-landing, .web-login) .auth-card { padding: 20px 16px; }
+}
+@container (max-width: 360px) {
+  .invite-landing .auth-header { justify-content: start; }
+}

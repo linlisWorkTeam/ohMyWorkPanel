@@ -8,7 +8,8 @@
 |---|---|
 | `GET /api/auth/setup` | 仅返回 `{required: boolean}`，表示是否等待设置云端管理员。 |
 | `POST /api/auth/setup` | 提交 `{code, password}`，仅首次设置有效。成功后按原流程登录 root。无效密码返回 400，设置码错误返回 403，已设置返回 409。 |
-| `POST /api/auth/register`、`POST /api/auth/login` | 公开，待设置期间禁止注册。 |
+| `POST /api/auth/login` | 使用已有账号和密码登录。 |
+| `POST /api/auth/register` | 仅限受邀注册。提交 `{ username, password, inviteToken }`，成功即入群并返回登录会话。未完成管理员设置、无效或已使用邀请返回 403，重名返回 409。 |
 | 其余 `/api/*`、`/ws` | `Authorization: Bearer <JWT>`（login 返回） |
 
 字段命名：JSON 多为 **camelCase**。
@@ -41,6 +42,7 @@
 | DELETE | `/api/groups/{group_id}/members/{member_id}`（软移除 `is_active=0`） |
 | DELETE | `/api/groups/{group_id}/members/{member_id}/purge`（永久删除/隐藏 roster） |
 | GET | `/api/invites/{token}`（无鉴权；邀请预览） |
+| POST | `/api/groups/{group_id}/members/{member_id}/revoke-invite`（管理员撤销尚未接受的邀请，已接受时返回 409） |
 | POST | `/api/invites/{token}/accept`（JWT；绑定当前用户） |
 | GET | `/api/users/joinable?groupId=`（管理员；尚未加入该群的登录用户） |
 | GET | `/api/groups/{id}/extensions`（Extend 列表 + health；`baseUrl` 为同源代理前缀） |
@@ -56,7 +58,7 @@
 
 - **创建新账号**：`loginUsername` + `loginPassword`（用户名冲突返回占用错误）
 - **加入已有账号**：`existingAuthUserId`（`users.id`）；无需密码；已在本群则 409
-- **邀请链接**：`invite: true`（无需登录字段）；返回 `inviteUrl`/`inviteToken`/`inviteExpiresAt`（24h）；成员 `invitePending` 直至接受
+- **邀请链接**：`invite: true`（无需登录字段）；返回 `inviteUrl`/`inviteToken`/`inviteExpiresAt`。新链接的到期时间为 0，表示长期有效。旧链接保留原期限。邀请码与链接共用同一个令牌，成功后失效。
 
 ## 消息 / 任务
 

@@ -22,8 +22,9 @@ export function canSubmitUserMember(
   return Boolean(opts.loginUsername.trim() && opts.loginPassword);
 }
 
-/** Active → 移除；inactive / pending invite → 删除（永久）。 */
-export function memberRosterAction(member: Member): "remove" | "delete" {
-  if (member.invitePending || !member.isActive) return "delete";
+/** A stale pending row must never invoke the permanent member deletion endpoint. */
+export function memberRosterAction(member: Member): "remove" | "delete" | "revoke" {
+  if (member.invitePending) return "revoke";
+  if (!member.isActive) return "delete";
   return "remove";
 }
