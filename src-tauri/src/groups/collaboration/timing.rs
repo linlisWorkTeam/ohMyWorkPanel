@@ -100,11 +100,7 @@ impl Record {
 
 pub(crate) fn holds(c: &Connection, group: &str) -> AppResult<bool> {
     for r in projection::entries(c, group)? {
-        if r.grant.source.group == group
-            && r.request.wait == "hold"
-            && matches!(r.status.as_str(), "pending" | "retrying")
-            && r.valid(c).unwrap_or(false)
-        {
+        if r.grant.source.group == group && r.holds_slot(c)? {
             return Ok(true);
         }
     }
@@ -146,18 +142,23 @@ pub(crate) fn due(c: &Connection, web: bool, now: i64) -> AppResult<bool> {
 
 // Also used by the claimant. A deadline reached between timer ticks must
 // retire the old item before the scheduler can start the administrator.
-pub(super) fn expire(c: &Connection, id: &str, web: bool, now: i64) -> AppResult<bool> {
+pub(super) fn expire(
+    c: &Connection,
+    id: &str,
+    web: bool,
+    now: i64,
+) -> AppResult<Option<Vec<String>>> {
     let Some(mut r) = lifecycle::direct(c, id)? else {
-        return Ok(false);
+        return Ok(None);
     };
     if r.target_run != id || r.grant.web != web || r.status != "pending" {
-        return Ok(false);
+        return Ok(None);
     }
     let changed=c.execute("UPDATE task_runs SET status='cancelled',phase='cancelled',phase_updated_at=?3,completed_at=?3
     WHERE id=?1 AND group_id=?2 AND status='queued' AND started_at IS NULL AND output_message_id IS NULL AND created_at<=?4",
     params![id,r.target.group,now,now.saturating_sub(WAIT)]).map_err(|e|e.to_string())?;
     if changed != 1 {
-        return Ok(false);
+        return Ok(None);
     }
     db::insert_run_event(c, id, "cancelled", "{}")?;
     db::insert_run_event(c, id, "collab_timeout", &r.id)?;
@@ -168,8 +169,8 @@ pub(super) fn expire(c: &Connection, id: &str, web: bool, now: i64) -> AppResult
     } else {
         r.manual();
     }
-    r.persist(c, &r.target.group)?;
-    Ok(true)
+    // A child timeout can also release slots several groups upstream.
+    r.settle(c, &r.target.group).map(Some)
 }
 
 pub(crate) fn tick(c: &Connection, web: bool, now: i64) -> AppResult<Vec<String>> {
@@ -197,12 +198,10 @@ pub(crate) fn tick(c: &Connection, web: bool, now: i64) -> AppResult<Vec<String>
                 r.status = "unavailable".into();
                 r.timing.next_retry_at = None;
             }
-            r.persist(c, &r.target.group)?;
-        } else if !expire(c, &id, web, now)? {
-            continue;
+            affected.extend(r.settle(c, &r.target.group)?);
+        } else if let Some(groups) = expire(c, &id, web, now)? {
+            affected.extend(groups);
         }
-        affected.insert(r.target.group);
-        affected.insert(r.grant.source.group);
     }
     Ok(affected.into_iter().collect())
 }
@@ -247,5 +246,6 @@ pub(crate) fn decide(c: &Connection, action: &QueueAction, web: bool) -> AppResu
         &serde_json::json!({"decisionId":ticket,"requestId":r.id,"attempt":r.timing.attempt})
             .to_string(),
     )?;
-    r.persist(c, &action.group_id)
+    r.settle(c, &action.group_id)?;
+    Ok(())
 }

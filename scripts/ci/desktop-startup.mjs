@@ -2448,6 +2448,7 @@ try {
     assert.match(await crossCards.innerText(), /保留执行位/, "BR-171: source shows why normal work is waiting");
     assert.match(await crossCards.innerText(), /高优先级/);
     assert.match(await crossCards.innerText(), /第 1 次请求/);
+    assert.match(await crossCards.innerText(), /第 1 层/, "BR-175: older requests without a depth are one hop");
     assert.match(await bar.innerText(), /跨群协作等待中/);
     assert.doesNotMatch(await crossCards.innerText(), /private-denial-reason|opaque-request|授权摘要/);
     assert.ok(await bubbles.filter({ hasText: "!collab" }).isVisible());
@@ -2457,7 +2458,7 @@ try {
     const guideDialog = page.getByRole("dialog", { name: "跨群协作指南" });
     await guideDialog.getByText(/完整群名/).waitFor();
     const guideText = await guideDialog.innerText();
-    for (const text of ["完整群名", "会话", "经验", "记忆", "路线图", "版本", "任务", "Agent", "摘要"]) {
+    for (const text of ["完整群名", "会话", "经验", "记忆", "路线图", "版本", "任务", "Agent", "摘要", "每个参与群", "最多三层", "不能绕回"]) {
       assert.ok(guideText.includes(text), text);
     }
     if (!legacy) {
@@ -2529,8 +2530,22 @@ try {
     assert.equal(await manage.count(), 0);
     assert.doesNotMatch(await crossCards.innerText(), /private-denial-reason|保留执行位|授权摘要/);
 
-    // A separate request is granted while the first one is in the history.
-    Object.assign(outgoing, { id: "other-request", waitMode: "yield", attempt: 1, status: "accepted", summary: disclosed });
+    // BR-175. A parent retains its execution slot while the next group asks for its own authorization.
+    Object.assign(outgoing, {
+      id: "other-request", depth: 1, attempt: 1, status: "forwarded", via: ["不得展示的中间站"],
+      summary: "下游原文不得外传", reason: "下游拒绝理由",
+    });
+    await refreshCollab();
+    await crossCards.filter({ hasText: "转询中" }).waitFor();
+    assert.match(await crossCards.innerText(), /保留执行位/);
+    assert.match(await bar.innerText(), /跨群协作等待中/);
+    await manage.click();
+    const forwarded = queue.getByRole("region", { name: "跨群协作等待中" });
+    await forwarded.getByText("转询中", { exact: true }).waitFor();
+    assert.match(await forwarded.innerText(), /第 1 层/);
+    assert.doesNotMatch(await page.locator("body").innerText(), /不得展示|下游原文|拒绝理由|再请求一次|结束协作/);
+    await queue.getByRole("button", { name: "关闭弹窗" }).click();
+    Object.assign(outgoing, { waitMode: "yield", status: "accepted", summary: disclosed });
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
     await crossCards.getByText(disclosed, { exact: true }).waitFor();
     assert.match(await crossCards.innerText(), /已授权/);
@@ -2604,6 +2619,36 @@ try {
     await crossCards.filter({ hasText: "不可用" }).waitFor();
     assert.equal(await received.count(), 0);
     assert.doesNotMatch(await page.locator("body").innerText(), /private-denial-reason|改进离线体验|opaque-request/);
+    // A middle group may have independent incoming and outgoing cards for the same question.
+    destination.messages = [
+      collabMessage("middle-in", destination.group, "owner", "请求方"),
+      collabMessage("middle-out", destination.group, "Codex", "转询方"),
+      collabMessage("fourth", destination.group, "Codex", "异常关联"),
+    ];
+    const parentHop = { ...outgoing, id: "parent", messageId: "middle-in", direction: "incoming",
+      peerName: "设计组", depth: 2, status: "forwarded", summary: "不允许透传" };
+    const childHop = { ...outgoing, id: "child", messageId: "middle-out", peerName: "计划组", depth: 3,
+      summary: "仅给相邻群的授权" };
+    destination.collaborations = [parentHop, childHop, {
+      ...childHop, id: "invalid", messageId: "fourth", peerName: "第四层", depth: 4, summary: "禁止展示第四层",
+    }];
+    const refreshMiddle = () => page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), destination.group.id);
+    await refreshMiddle();
+    const localParent = crossCards.filter({ hasText: "第 2 层" });
+    const localChild = crossCards.filter({ hasText: "第 3 层" });
+    await localParent.getByText("转询中", { exact: true }).waitFor();
+    assert.match(await localParent.innerText(), /来自\s*设计组/);
+    assert.doesNotMatch(await localParent.innerText(), /计划组|相邻群的授权|授权摘要/);
+    assert.match(await localChild.innerText(), /发往\s*计划组/);
+    assert.match(await localChild.innerText(), /仅给相邻群的授权/);
+    assert.equal(await crossCards.count(), 2);
+    assert.doesNotMatch(await page.locator("body").innerText(), /第四层|不允许透传|下游原文|不得展示|拒绝理由/);
+    assert.ok(await localChild.evaluate(el => el.scrollWidth <= el.clientWidth));
+    Object.assign(parentHop, { status: "accepted", summary: "本层另行批准的内容" });
+    await refreshMiddle();
+    await localParent.getByText("本层另行批准的内容", { exact: true }).waitFor();
+    assert.doesNotMatch(await localParent.innerText(), /仅给相邻群的授权/);
+    assert.doesNotMatch(await localChild.innerText(), /本层另行批准的内容/);
     reopenedProject.messages = previousSource;
     destination.messages = previousTarget;
     delete reopenedProject.collaborations;

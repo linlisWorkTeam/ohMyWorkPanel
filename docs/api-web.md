@@ -28,7 +28,7 @@
 | PUT | `/api/groups/{id}/read`（进群清未读） |
 | GET | `/api/presence` 的 `onlineUserIds` 仅返回本人及同群在线账号。平台管理员保留全局范围 |
 | POST | `/api/presence/heartbeat` 延长在线状态，有效账号的可见范围同上 |
-| GET | `/api/groups/{id}` 的 `isolatedCollaborationRunIds` 列出本群隔离运行。`collaborations` 可包含 `waitMode`、`priority`、`attempt`、`nextRetryAt`（毫秒）。发起群的待人工卡片带本群 `runId`、`requesterMemberId`、一次性 `decisionId` |
+| GET | `/api/groups/{id}` 的 `isolatedCollaborationRunIds` 列出本群隔离运行。`collaborations` 的 `depth` 为 1 至 3，旧记录按 1 处理。`forwarded` 表示接收群正在转询。`holding` 表示当前是否实际保留执行位。卡片可包含 `waitMode`、`priority`、`attempt`、`nextRetryAt`（毫秒）。发起群的待人工卡片带本群 `runId`、`requesterMemberId`、一次性 `decisionId` |
 | POST | `/api/groups/{group_id}/queue` 的 `collab_retry` 和 `collab_end` 需提交 `action`、`groupId`、原 `runId`、本轮 `decisionId`，由原发起人、群创建者或平台管理员处理 |
 | GET | `/api/groups/{id}` 的 `reworks` 按运行 ID 返回轮次、公开意见、原任务及发起人。`collaborations` 按本群消息关联[跨群协作卡片](reference/group-collaboration.md)，无记录时可省略 |
 | GET/PUT | `/api/groups/{id}/announcement`（群成员可读，仅创建者可写） |

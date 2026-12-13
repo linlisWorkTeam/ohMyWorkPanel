@@ -30,7 +30,7 @@
 .queue-task > .chat-collaboration { margin: 0; border: 0; }
 .queue-task > .chat-collaboration .collaboration-head { padding: 0 0 10px; }
 .queue-task > .chat-collaboration dl { padding: 10px 0 0; }
-.chat-collaboration .collaboration-head strong:is([data-status="pending"], [data-status="manual"], [data-status="retrying"]) { color: var(--lp-warn); }
+.chat-collaboration .collaboration-head strong:is([data-status="pending"], [data-status="manual"], [data-status="retrying"], [data-status="forwarded"]) { color: var(--lp-warn); }
 .pv-root .composerTools small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 720px), (pointer: coarse) {

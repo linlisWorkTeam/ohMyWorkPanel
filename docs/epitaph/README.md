@@ -8,6 +8,7 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [三层跨群协作](./2026-12-13-collaboration-depth.md)
 - 2026-12-13 · [跨群等待、优先级和人工决策](./2026-12-13-collaboration-queue.md)
 - 2026-12-13 · [跨群协作与实时事件权限](./2026-12-13-group-collaboration.md)
 - 2026-12-13 · [共享工作区快照](./2026-12-13-workspace-snapshot.md)

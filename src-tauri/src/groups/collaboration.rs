@@ -2,8 +2,10 @@
 mod authority;
 mod evidence;
 mod lifecycle;
+mod nesting;
 mod projection;
 mod protocol;
+mod route;
 #[cfg(test)]
 mod tests;
 mod timing;
@@ -49,10 +51,14 @@ pub struct Card {
     pub summary: Option<String>,
     #[serde(default = "protocol::yield_mode")]
     pub wait_mode: String,
+    #[serde(default)]
+    pub holding: bool,
     #[serde(default = "timing::normal")]
     pub priority: String,
     #[serde(default = "timing::first")]
     pub attempt: u32,
+    #[serde(default = "nesting::one")]
+    pub depth: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_retry_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,6 +84,8 @@ struct Record {
     followup: Option<String>,
     #[serde(default)]
     timing: timing::Timing,
+    #[serde(default)]
+    route: nesting::Route,
 }
 
 fn event(c: &Connection, id: &str, kind: &str) -> AppResult<Option<String>> {
@@ -112,6 +120,9 @@ impl Record {
             ),
             other,
         )?;
+        self.save(c)
+    }
+    fn save(&self, c: &Connection) -> AppResult<()> {
         db::set_setting_str(
             c,
             &format!("a2a.context.{}", self.id),
@@ -127,7 +138,8 @@ impl Record {
         grant: Grant,
         target: Endpoint,
         request: protocol::Request,
-    ) -> AppResult<()> {
+        route: nesting::Route,
+    ) -> AppResult<String> {
         let mut record = Self {
             id: db::id(),
             grant,
@@ -143,6 +155,7 @@ impl Record {
             summary: None,
             followup: None,
             timing: timing::Timing::default(),
+            route,
         };
         c.execute("INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
         VALUES(?1,?2,?3,NULL,?4,'completed',?5)",
@@ -155,7 +168,8 @@ impl Record {
             "collab_request",
             &record.envelope(false)?,
         )?;
-        record.persist(c, &source.group_id)
+        record.persist(c, &source.group_id)?;
+        Ok(record.id)
     }
     fn receive(&mut self, c: &Connection, output: &str) -> AppResult<()> {
         let decision = if self.valid(c).unwrap_or(false) {
@@ -164,12 +178,15 @@ impl Record {
             None
         };
         match decision {
+            Some(protocol::Decision::Forward) if self.can_forward() => self.forward(c)?,
             Some(protocol::Decision::Share(summary)) => {
                 self.status = "accepted".into();
                 self.summary = Some(summary);
-                let run = enqueue(c, &self.grant.source, &self.grant.root)?;
-                self.followup = Some(run.clone());
-                db::insert_run_event(c, &run, "collab_result", &self.envelope(true)?)?;
+                if self.route.parent.is_none() {
+                    let run = enqueue(c, &self.grant.source, &self.grant.root)?;
+                    self.followup = Some(run.clone());
+                    db::insert_run_event(c, &run, "collab_result", &self.envelope(true)?)?;
+                }
             }
             Some(protocol::Decision::Reject) => self.status = "rejected".into(),
             Some(protocol::Decision::Busy) => self.busy(c)?,
@@ -181,7 +198,8 @@ impl Record {
         if matches!(self.status.as_str(), "accepted" | "rejected") {
             db::insert_run_event(c, &self.target_run, "collab_answer", &self.envelope(true)?)?;
         }
-        self.persist(c, &self.target.group)
+        self.settle(c, &self.target.group)?;
+        Ok(())
     }
 }
 
@@ -217,8 +235,8 @@ pub(super) fn publish(c: &Connection, r: &TaskRun, text: &str) -> AppResult<bool
             && event(c, &r.id, "collab_grant")?.is_some()
         {
             if let Some(grant) = authority::granted(c, r)? {
-                if let Some(target) = authority::target(c, &grant, &request.group)? {
-                    Record::start(c, r, grant, target, request)?;
+                if let Some((target, route)) = nesting::resolve(c, &grant, &request)? {
+                    Record::start(c, r, grant, target, request, route)?;
                     return Ok(true);
                 }
             }

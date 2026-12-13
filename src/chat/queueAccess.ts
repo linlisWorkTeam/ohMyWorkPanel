@@ -1,4 +1,4 @@
-import type { GroupState, QueueItem, TaskRun } from "../types";
+import type { CollaborationCard, GroupState, QueueItem, TaskRun } from "../types";
 
 export function mayManageQueue(ownerId: string, viewerId: string | null, isAdmin: boolean) {
   return isAdmin || Boolean(viewerId && viewerId === ownerId);
@@ -8,9 +8,18 @@ export function canDecide(item: Pick<QueueItem, "requesterMemberId">, viewerId: 
   return manager || Boolean(viewerId && item.requesterMemberId === viewerId);
 }
 
+// An older single-hop request has no depth; a third hop cannot ask a fourth group.
+export function validDepth({ depth = 1, status }: CollaborationCard) {
+  return depth === 1 || depth === 2 || (depth === 3 && status !== "forwarded");
+}
+
+export function holdsSlot(card: CollaborationCard) {
+  return card.holding ?? (card.waitMode === "hold" && ["pending", "retrying", "forwarded"].includes(card.status));
+}
+
 export function activeRequests(state?: GroupState) {
   return Array.isArray(state?.collaborations) ? state.collaborations.filter(card =>
-    card?.direction === "outgoing" && (card.status === "pending" || card.status === "retrying" || card.status === "manual"),
+    card?.direction === "outgoing" && validDepth(card) && ["pending", "retrying", "manual", "forwarded"].includes(card.status),
   ) : [];
 }
 

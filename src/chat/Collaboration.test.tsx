@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CollaborationCard, Message } from "../types";
 import { Collaboration } from "./Collaboration";
+import { QueueBar } from "./QueueBar";
 
 const entry: CollaborationCard = {
   id: "opaque", messageId: "current", direction: "outgoing", peerName: "同名组", scope: "tasks",
@@ -28,6 +29,52 @@ describe("cross-group approvals", () => {
       expect(closed).toContain("同名组");
       expect(closed).not.toMatch(/完成|授权摘要/);
     }
+  });
+
+  it("shows one hop per card and never forwards another group's payload or route", () => {
+    expect(render([entry])).toContain("第 1 层");
+    for (const depth of [1, 2]) {
+      const html = render([{
+        ...entry, depth, status: "forwarded", waitMode: "hold", via: ["private group"],
+        reason: "private reason", summary: "private summary",
+      }]);
+      expect(html).toContain(`第 ${depth} 层`);
+      expect(html).toContain("转询中");
+      expect(html).toContain("保留执行位");
+      expect(html).not.toMatch(/private|授权摘要|再请求一次|已释放执行位/);
+    }
+    const accepted = render([{ ...entry, depth: 3, via: ["private group"] }]);
+    expect(accepted).toContain("第 3 层");
+    expect(accepted).toContain("授权摘要");
+    expect(accepted).not.toContain("private group");
+  });
+
+  it("honors released slots while an ancestor is still forwarding, keeping older hold requests compatible", () => {
+    const source = { ...entry, status: "forwarded", waitMode: "hold" } as const;
+    const status = (card: CollaborationCard) => renderToStaticMarkup(
+      <QueueBar state={{
+        group: { id: "group", groupKind: "project", name: "本群", workspacePath: "", ownerMemberId: "owner",
+          adminMemberId: "agent", createdAt: 1 },
+        messages: [message], members: [], runs: [], collaborations: [card],
+      }} queue={{ pending: [], waiting: [] }} members={[]} manager viewerId="owner" onAction={async () => {}} />,
+    );
+    const released = { ...source, holding: false };
+    expect(render([released])).toContain("转询中");
+    for (const html of [render([released]), status(released)]) {
+      expect(html).toContain("已释放执行位");
+      expect(html).not.toContain("保留执行位");
+    }
+    for (const card of [source, { ...source, holding: true }]) {
+      expect(render([card])).toContain("保留执行位");
+      expect(status(card)).toContain("保留执行位");
+    }
+  });
+
+  it("rejects invalid depth and a fourth hop even when the payload includes a summary", () => {
+    for (const depth of [0, -1, 4, 1.5, null, true, "2", {}, []]) {
+      expect(render([{ ...entry, depth }])).toBe("");
+    }
+    expect(render([{ ...entry, depth: 3, status: "forwarded" }])).toBe("");
   });
 
   it("never joins groups or accepts ambiguous receipts, ordinary text or malformed metadata", () => {
