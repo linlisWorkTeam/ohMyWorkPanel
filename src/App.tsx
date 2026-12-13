@@ -10,6 +10,7 @@ import { GroupAvatar, GroupDirectory, useGroupDirectory } from "./groups/GroupPr
 import { projectGroup } from "./groups/groupProfiles";
 import { MemberProfiles, useGroupProfiles } from "./accounts/MemberProfile";
 import { watchDepartures } from "./groups/departure";
+import { deletionHandler } from "./groups/groupDeletion";
 import {
   BOTTOM_THRESHOLD_PX,
   firstUnreadIndex,
@@ -554,7 +555,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             onFirstGroupLoaded: (groupId: string) => setGroups((prev) => clearUnread(prev, groupId)),
             onEmpty: () => {
               setCurrent(null);
-              if (loadAuthUser()?.isAdmin ?? false) setShowCreate(true);
+              if (!afterDeparture && loadAuthUser()?.isAdmin) setShowCreate(true);
             },
             onSettings: setSettings,
             onModels: applyAgentModelsPayload,
@@ -577,10 +578,33 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   }, [session, inviteToken]);
 
   const groupListVersion = useRef(0);
+  const projectDeleted = useMemo(() => deletionHandler({
+    web: requiresAuth, viewerId: authUser?.userId,
+    selected: () => currentGroupIdRef.current,
+    reset: () => {
+      ++selectionVersion.current;
+      ++groupListVersion.current;
+      resetWorkspace?.();
+    },
+    forget: id => {
+      ++groupListVersion.current;
+      setGroups(previous => previous.filter(group => group.id !== id));
+    },
+  }), [authUser?.userId, resetWorkspace]);
+  const groupDirectory = useMemo(() => ({
+    ...directory, onDeleted: resetWorkspace && projectDeleted,
+  }), [directory, projectDeleted, resetWorkspace]);
   const resyncAll = async () => {
     const version = ++groupListVersion.current;
     const boot = await api.bootstrap();
     if (version !== groupListVersion.current) return;
+    // A deletion or revoked grant may have happened while the socket was offline.
+    const authorized = new Set(boot.groups.map(g => g.id));
+    for (const previous of rawGroups) {
+      if (authorized.has(previous.id)) continue;
+      projectDeleted(previous.id);
+      if (previous.id === currentGroupIdRef.current) return;
+    }
     setGroups(sortGroupsForSidebar(boot.groups));
     const gid = currentGroupIdRef.current ?? boot.groups[0]?.id;
     if (!gid) return;
@@ -651,7 +675,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
               forceScrollGroupId.current = groupId;
             },
             onFirstGroupLoaded: () => undefined,
-            onEmpty: () => setShowCreate(true),
+            onEmpty: () => { if (!afterDeparture) setShowCreate(true); },
             onSettings: setSettings,
             onPresetRoles: setPresetRoles,
             onReady: () => undefined,
@@ -663,6 +687,11 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       }
     })();
     const unlisten = listen<ChatEvent>("chat-event", (event) => {
+      if (disposed) return;
+      if (event.payload.kind === "group_deleted") {
+        projectDeleted(event.payload.groupId, event.payload.userId);
+        return;
+      }
       const deps = bridgeDepsRef.current;
       if (event.payload.kind === "ws_reconnected") ++selectionVersion.current;
       if (event.payload.kind === "group_updated") {
@@ -1355,8 +1384,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     <LeaveGroup key={current.group.id} group={current.group} members={members} viewerId={authUser?.userId}
       client={webAccounts} isAdmin={isAdmin} reset={resetWorkspace} />
   );
-  const emptyHome = requiresAuth && !isAdmin && !current && groupsLoaded && groups.length === 0
-    ? <EmptyHome onSettings={() => setMainView("settings")} /> : null;
+  const emptyHome = !current && groupsLoaded && groups.length === 0
+    ? <EmptyHome canCreate={isAdmin} onCreate={() => setShowCreate(true)} onSettings={() => setMainView("settings")} /> : null;
   const invitationControl = archived && current ? (
     <ArchivedAccess key={current.group.id} group={current.group} members={members} isAdmin={isAdmin}
       web={requiresAuth} viewerId={requiresAuth ? authUser?.userId ?? "" : "seed-user-root"} refresh={refresh} />
@@ -1550,12 +1579,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRefresh={async () => { if (current) await refresh(current.group.id); }}
       />
     );
-    return <GroupDirectory.Provider value={directory}><MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
+    return <GroupDirectory.Provider value={groupDirectory}><MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
       {workbench}{createGroupDialog}
     </VersionScope></MemberProfiles.Provider></GroupDirectory.Provider>;
   }
 
-  return <GroupDirectory.Provider value={directory}><MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
+  return <GroupDirectory.Provider value={groupDirectory}><MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
   <main className="app-shell" ref={frame.rootRef} style={{ ...frame.rootStyle, display: "flex", flexDirection: "column" }} data-left={frame.leftMode} data-right={frame.rightOpen ? "open" : "closed"}>
     {showMembers && <div className="members-backdrop" onClick={() => setShowMembers(false)} />}
     <div style={{ flex: 1, minHeight: 0, width: "100%" }}>
@@ -1814,7 +1843,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         </div>
         </>
       ) : groups.length === 0 && groupsLoaded ? (
-        emptyHome ?? <EmptyHome canCreate={isAdmin} onCreate={() => setShowCreate(true)} />
+        emptyHome
       ) : <div className="loading">正在打开本地群聊…</div>}
       composer={archived && mainView === "chat" ? <ArchivedNotice /> : current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
           {slashOpen && (

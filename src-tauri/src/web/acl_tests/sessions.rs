@@ -1,4 +1,5 @@
 mod account_management;
+mod deletion;
 mod group_profiles;
 mod leave;
 mod lifecycle;

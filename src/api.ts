@@ -1,3 +1,4 @@
+import type { DeletionPreview } from "./groups/groupDeletion";
 import type { ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
@@ -65,6 +66,10 @@ export const api = {
   acceptInvite: (_token: string) =>
     Promise.reject(new Error("Invite links are web-only")) as Promise<Member>,
   verify: async () => ({ sub: "desktop", username: "desktop", isAdmin: true }),
+  previewGroupDeletion: (groupId: string) =>
+    invoke<DeletionPreview>("preview_group_deletion_cmd", { groupId }),
+  deleteProjectGroup: (groupId: string, name: string, confirmation: string) =>
+    invoke<{ groupId: string }>("delete_project_group_cmd", { groupId, name, confirmation }),
   previewGroupArchive: (groupId: string, archived: boolean) =>
     invoke<ArchivePreview>("preview_group_archive_cmd", { groupId, archived }),
   applyGroupArchive: (groupId: string, archived: boolean, confirmation: string | null) =>

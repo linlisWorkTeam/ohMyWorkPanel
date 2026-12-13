@@ -73,7 +73,7 @@ fn key() -> &'static [u8; 32] {
     })
 }
 
-fn sign(fingerprint: String, exp: i64) -> Result<String, Error> {
+pub(super) fn sign(fingerprint: String, exp: i64) -> Result<String, Error> {
     encode(
         &Header::default(),
         &Confirmation { exp, fingerprint },
@@ -82,7 +82,7 @@ fn sign(fingerprint: String, exp: i64) -> Result<String, Error> {
     .map_err(|_| Error::Storage)
 }
 
-fn matches_confirmation(token: &str, fingerprint: &str) -> bool {
+pub(super) fn matches_confirmation(token: &str, fingerprint: &str) -> bool {
     let mut validation = Validation::default();
     validation.leeway = 0;
     token.len() <= 1024

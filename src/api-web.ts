@@ -1,3 +1,4 @@
+import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
@@ -228,6 +229,12 @@ export const api = {
       { method: "POST" },
     ),
 
+  previewGroupDeletion: (groupId: string) =>
+    apiFetch<DeletionPreview>(`/api/groups/${encodeURIComponent(groupId)}/deletion-preview`, profileOptions),
+  deleteProjectGroup: (groupId: string, name: string, confirmation: string) =>
+    apiFetch<{ groupId: string }>(`/api/groups/${encodeURIComponent(groupId)}`, {
+      ...profileOptions, method: "DELETE", body: JSON.stringify({ name, confirmation }),
+    }),
   previewGroupArchive: (groupId: string, archived: boolean) =>
     apiFetch<ArchivePreview>(`/api/groups/${encodeURIComponent(groupId)}/archive-preview?archived=${archived}`, profileOptions),
   applyGroupArchive: (groupId: string, archived: boolean, confirmation: string | null) =>

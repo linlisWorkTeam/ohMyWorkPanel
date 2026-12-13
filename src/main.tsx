@@ -11,16 +11,17 @@ import "./themes.css";
 import "./components/ui/ui.css";
 
 // Remount the workspace to discard private state and isolate late effects from the next login.
-function WebApp() {
+function WorkspaceApp() {
   const [session, setSession] = useState({ id: 0, notice: null as string | null, afterDeparture: false });
   const reset = useCallback((notice: string | null) => {
     setSession(previous => ({ id: previous.id + 1, notice, afterDeparture: false }));
   }, []);
-  useEffect(() => onUnauthorized(() => reset("登录已失效，请重新登录")), [reset]);
+  useEffect(() => requiresAuth ? onUnauthorized(() => reset("登录已失效，请重新登录")) : undefined, [reset]);
   const resetWorkspace = useCallback(() => {
     // Keep the token, but detach pending group requests and draft effects immediately.
-    flushSync(() => setSession(previous => ({ id: previous.id + 1, notice: null, afterDeparture: true })));
-  }, []);
+    flushSync(() => setSession(previous => previous.id === session.id
+      ? { id: previous.id + 1, notice: null, afterDeparture: true } : previous));
+  }, [session.id]);
   return <App key={session.id} loginNotice={session.notice} onSignOut={reset}
     afterDeparture={session.afterDeparture} resetWorkspace={resetWorkspace} />;
 }
@@ -28,7 +29,7 @@ function WebApp() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
-      {requiresAuth ? <WebApp /> : <DesktopStartup><App /></DesktopStartup>}
+      {requiresAuth ? <WorkspaceApp /> : <DesktopStartup><WorkspaceApp /></DesktopStartup>}
     </ThemeProvider>
   </StrictMode>,
 );

@@ -5,6 +5,7 @@ pub(crate) mod completion;
 pub(crate) mod continuation;
 pub(crate) mod conversation;
 pub(crate) mod delegation;
+pub(crate) mod deletion;
 pub(crate) mod delivery;
 pub(crate) mod dispatch;
 pub(crate) mod git_actions;

@@ -225,6 +225,19 @@ try {
       }
       case "save_experience":
       case "delete_experience": throw new Error("Knowledge cannot be written directly");
+      case "preview_group_deletion_cmd": {
+        assert.deepEqual(args, { groupId: "group-2" });
+        const { name, workspacePath, archived } = reopenedProject.group;
+        return {
+          groupId: args.groupId, name, workspacePath, archived, running: 0, queued: 0, waiting: 0, goals: 0,
+          confirmation: "dedicated-deletion", blockedReason: null,
+        };
+      }
+      case "delete_project_group_cmd":
+        assert.deepEqual(args, { groupId: "group-2", name: "更名后的团队", confirmation: "dedicated-deletion" });
+        createdStates.delete(args.groupId);
+        reopenedProject = createdStates.get("group-3");
+        return { groupId: args.groupId };
       case "preview_group_archive_cmd": {
         assert.equal(args.groupId, "group-2");
         assert.equal(args.archived, !createdStates.get(args.groupId).group.archived);
@@ -3282,6 +3295,23 @@ try {
   await page.locator(".wp-composer textarea").waitFor();
   assert.equal(calls.filter(c => c === "apply_group_archive_cmd").length, 2);
   assert.ok(!calls.includes("set_group_archived_cmd"));
+
+  // A deletion uses an independent preview even without active work.
+  await page.getByRole("tab", { name: "设置", exact: true }).click();
+  const deleteButton = button("永久删除项目群");
+  const deletePane = page.getByRole("region", { name: "永久删除项目群", exact: true });
+  const deleteName = deletePane.getByRole("textbox", { name: "输入群名称" });
+  await deleteButton.click();
+  await deleteName.fill("另一个群");
+  assert.ok(await button("确认永久删除").isDisabled());
+  await deletePane.getByRole("button", { name: "取消", exact: true }).click();
+  assert.ok(!calls.includes("delete_project_group_cmd"));
+  await deleteButton.click();
+  await deleteName.fill("更名后的团队");
+  await button("确认永久删除").click();
+  await page.locator('[data-group-id="group-3"]').first().waitFor();
+  assert.equal(calls.filter(n => n === "delete_project_group_cmd").length, 1);
+  assert.equal(calls.filter(n => n === "preview_group_deletion_cmd").length, 2);
 
   // Chat-only groups keep their announcement without project-only controls.
   reopenedProject = createdStates.get("group-3");
