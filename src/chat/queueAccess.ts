@@ -8,8 +8,21 @@ export function canDecide(item: Pick<QueueItem, "requesterMemberId">, viewerId: 
   return manager || Boolean(viewerId && item.requesterMemberId === viewerId);
 }
 
+export function activeRequests(state?: GroupState) {
+  return Array.isArray(state?.collaborations) ? state.collaborations.filter(card =>
+    card?.direction === "outgoing" && (card.status === "pending" || card.status === "retrying" || card.status === "manual"),
+  ) : [];
+}
+
 export function waitingPriority(item: QueueItem) {
-  return item.priority ? 2 : item.reviewDecision || item.reviewRework ? 1 : 0;
+  if (item.priority) return 5;
+  if (item.reviewDecision || item.reviewRework) return 4;
+  switch (item.collaborationPriority) {
+    case "resume": return 3;
+    case "high": return 2;
+    case "low": return 0;
+    default: return 1;
+  }
 }
 
 export function moveWaiting(waiting: QueueItem[], sourceId: string, targetId: string) {
@@ -27,6 +40,8 @@ export function runRoute(state: GroupState, run: TaskRun, viewerId: string | nul
   if (state.group.id !== run.groupId || !state.runs.some(r => r.id === run.id && r.status === run.status)) return null;
   // A paused conflict has its own decisions. Even queued or failed projections cannot bypass them.
   if (run.phase === "rule_conflict" || state.queue?.pending.some(q => q.runId === run.id && q.conflictKeywords?.length)) return null;
+  if (state.isolatedCollaborationRunIds?.includes(run.id) &&
+      !["queued", "running", "awaiting_review"].includes(run.status)) return null;
   const review = state.reworks?.[run.id];
   if (review) {
     if (run.status === "changes_requested") return null;

@@ -248,6 +248,28 @@ fn try_claim_next(
     Ok(Some((run_id, message_id)))
 }
 
+pub(crate) async fn collaboration_loop(state: SchedulerState) {
+    let mut timer = tokio::time::interval(Duration::from_secs(5));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        timer.tick().await;
+        let current = state.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut conn = open_db(&current.db_path)?;
+            collaboration::tick(&mut conn, web_sender(&current).is_some(), now())
+        })
+        .await;
+        let Ok(Ok(groups)) = result else {
+            eprintln!("暂时无法检查跨群协作时限，将于下次轮询重试。");
+            continue;
+        };
+        for group in groups {
+            emit(&state, ChatEvent::bare("refresh", &group));
+            schedule_local(state.clone(), group);
+        }
+    }
+}
+
 pub fn schedule_group(state: SchedulerState, group_id: String) {
     schedule_local(state.clone(), group_id.clone());
     if collaboration::wake(&state, &group_id).is_err() {

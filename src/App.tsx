@@ -56,7 +56,7 @@ import { Shell } from "./shell/Shell";
 import { QueueBar } from "./chat/QueueBar";
 import { CollaborationHelp } from "./chat/MessageCards";
 import type { QueueCommand } from "./chat/QueuePanel";
-import { canDecide, mayManageQueue, runRoute } from "./chat/queueAccess";
+import { activeRequests, canDecide, mayManageQueue, runRoute } from "./chat/queueAccess";
 import { ChatTranscript } from "./shell/ChatTranscript";
 import { Composer } from "./shell/Composer";
 import { Roster } from "./shell/Roster";
@@ -1321,7 +1321,7 @@ export function App() {
     await refresh(current.group.id);
   };
   const hasGitActivity = !isChatGroup && !current?.group.isSystem && current?.queue?.gitActivity;
-  const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length || hasGitActivity) ? (
+  const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length || hasGitActivity || activeRequests(current).length) ? (
     <QueueBar key={current.group.id} state={{ ...current, messages: allMessages }} queue={current.queue} members={members} manager={managesQueue}
       viewerId={senderMemberId} onAction={queueAction} />
   ) : null;

@@ -131,9 +131,11 @@ pub(crate) fn desktop_wakeups(conn: &Connection) -> AppResult<Vec<String>> {
             continue;
         }
         if let Some((id, _)) = super::queue::next(conn, &group)? {
-            if is_ordinary_run(conn, &id)?
-                && super::collaboration::environment(conn, &id)? != Some(true)
-            {
+            // A chat/guide task may have been waiting behind a hold when
+            // the app stopped. Its desktop grant is independent of project
+            // queue markers. Legacy unbound background tasks stay dormant.
+            let mode = super::collaboration::environment(conn, &id)?;
+            if mode == Some(false) || (mode.is_none() && is_ordinary_run(conn, &id)?) {
                 groups.push(group);
             }
         }

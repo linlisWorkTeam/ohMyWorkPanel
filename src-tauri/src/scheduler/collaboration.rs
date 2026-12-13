@@ -82,15 +82,35 @@ pub(super) fn context(
     })
 }
 
+// An empty poll never reserves SQLite's writer slot. Recheck deadlines
+// inside the same transaction as replacement, so startup and a concurrent
+// claim cannot issue two requests or cancel an already running reviewer.
+pub(super) fn tick(c: &mut Connection, web: bool, now: i64) -> AppResult<Vec<String>> {
+    if !exchange::due(c, web, now)? {
+        return Ok(vec![]);
+    }
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let changed = exchange::tick(&tx, web, now)?;
+    let mut groups = std::collections::BTreeSet::new();
+    for group in changed {
+        groups.extend(exchange::peers(&tx, &group, web)?);
+        groups.insert(group);
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(groups.into_iter().collect())
+}
+
 // Process only one hop. Another worker's terminal wake will handle its own
 // outgoing edges, so two paused groups can never recursively call each other.
 pub(super) fn wake(state: &SchedulerState, group: &str) -> AppResult<()> {
     let mut c = open_db(&state.db_path)?;
     let web = web_sender(state).is_some();
     let queued = exchange::wakeups(&c, group, web)?;
-    for peer in queued {
+    for peer in &queued {
         if peer != group {
-            schedule_local(state.clone(), peer);
+            schedule_local(state.clone(), peer.clone());
         }
     }
     let tx = c
@@ -100,6 +120,11 @@ pub(super) fn wake(state: &SchedulerState, group: &str) -> AppResult<()> {
     tx.commit().map_err(|e| e.to_string())?;
     for peer in refresh {
         emit(state, ChatEvent::bare("refresh", &peer));
+        // A refusal or request for human action releases the sender's
+        // held slot even though it does not generate an Agent response.
+        if peer != group && !queued.contains(&peer) {
+            schedule_local(state.clone(), peer);
+        }
     }
     Ok(())
 }

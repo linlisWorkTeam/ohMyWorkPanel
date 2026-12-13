@@ -5,6 +5,8 @@ use crate::{
     groups::{collaboration, completion, dispatch, queue, queue_lifecycle},
 };
 
+mod waiting;
+
 struct Fixture {
     _file: tempfile::NamedTempFile,
     c: rusqlite::Connection,

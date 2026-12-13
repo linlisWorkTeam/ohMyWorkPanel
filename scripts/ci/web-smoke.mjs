@@ -756,6 +756,133 @@ async function checkCollaboration() {
   assert.ok(!JSON.stringify(untouched).includes(misdirected));
   assert.equal(requests.length, beforeRestart + 1);
   console.log("Collaboration OK: bilateral cards, permission, return, refusal and restart");
+
+  // A held slot must outlive the initiating model call. Keep the receiving
+  // manager blocked on loopback while a real second demand enters the queue.
+  for (const wait of ["hold", "yield"]) {
+    const question = "ci-priority-" + wait;
+    const startRequest = requests.length;
+    assert.equal(repliesForReview.length, 0);
+    repliesForReview.push("!collab " + JSON.stringify({
+      group: target.name, scope: "conversation", question, wait,
+    }), holdCollaboration);
+    const { runIds: [first] } = await send(source, "Please ask CI target about " + question);
+    const sender = await waitForQueue(token, s =>
+      s.runs.some(r => r.id === first && r.status === "completed"), source.path);
+    const outgoing = sender.collaborations?.find(c => c.question === question);
+    assert.equal(outgoing?.waitMode, wait, "BR-171: persist how to wait");
+    assert.equal(outgoing.attempt, 1);
+    const incoming = await waitForQueue(token, s =>
+      blocked?.name === "ci-a2a" && s.collaborations?.some(c => c.id === outgoing.id), target.path);
+    const pending = incoming.collaborations.find(c => c.id === outgoing.id);
+    const receiver = incoming.runs.find(r => r.rootMessageId === pending.messageId);
+    assert.equal(receiver.status, "running");
+    assert.ok(incoming.isolatedCollaborationRunIds.includes(receiver.id));
+    const original = blocked;
+    blocked = null;
+    const answer = decision => "!collab-result " + JSON.stringify({ requestId: outgoing.id, ...decision });
+    const later = "ci-next-demand-" + wait;
+    const independent = "ci-independent-" + wait;
+    if (wait === "yield") repliesForReview.push(independent);
+    const { runIds: [next] } = await send(source, later);
+    const checkIndependent = async state => {
+      const messageId = state.runs.find(r => r.id === next).outputMessageId;
+      assert.ok(state.messages.some(m => m.id === messageId && m.parentRunId === next));
+      const final = await api(source.path + "/messages/" + messageId + "/parts/final", { token });
+      assert.equal(final.text, independent);
+    };
+    if (wait === "yield") {
+      const state = await waitForQueue(token, s =>
+        s.runs.some(r => r.id === next && r.status === "completed"), source.path);
+      await checkIndependent(state);
+      assert.equal(state.collaborations.find(c => c.id === outgoing.id).status, "pending");
+      original.reply(answer({ decision: "reject", reason: "ci-private-note" }));
+      await waitForQueue(token, s => s.collaborations.some(c =>
+        c.id === outgoing.id && c.status === "rejected"), source.path);
+      assert.equal(requests.length, startRequest + 3);
+    } else {
+      assert.ok((await api(source.path, { token })).runs.some(r => r.id === next && r.status === "queued"));
+      repliesForReview.push(holdCollaboration);
+      original.reply(answer({ decision: "schedule", priority: "high" }));
+      const ordered = await waitForQueue(token, s => blocked?.name === "ci-a2a" &&
+        s.collaborations.some(c => c.id === outgoing.id && c.priority === "high"), target.path);
+      assert.equal(ordered.collaborations.filter(c => c.id === outgoing.id).length, 1);
+      assert.equal(ordered.collaborations.find(c => c.id === outgoing.id).attempt, 1);
+      assert.equal(requests.length, startRequest + 3);
+      assert.ok((await api(source.path, { token })).runs.some(r => r.id === next && r.status === "queued"));
+      repliesForReview.push("ci-resumed-held-request", independent);
+      blocked.reply(answer({ decision: "accept", summary: "ci-summary-for-held" }));
+      blocked = null;
+      const state = await waitForQueue(token, s =>
+        s.runs.some(r => r.id === next && r.status === "completed"), source.path);
+      assert.equal(state.collaborations.find(c => c.id === outgoing.id).status, "accepted");
+      await checkIndependent(state);
+      assert.ok(state.messages.some(m => m.content === "ci-resumed-held-request"));
+      assert.equal(requests.length, startRequest + 5);
+      assert.ok(JSON.stringify(requests[startRequest + 3].body.messages).includes("ci-summary-for-held"));
+      assert.ok(JSON.stringify(requests[startRequest + 4].body.messages).includes(later));
+    }
+  }
+  console.log("Collaboration wait OK: hold, priority, resume before queued work, and yield");
+
+  // Simulate the local service being offline through a backoff interval.
+  // Only the clock in this throwaway DB changes. The actual second dispatch
+  // must come from the server and a manual action must consume its own ticket.
+  const busyQuestion = "ci-temporary-busy";
+  const callCount = requests.length;
+  repliesForReview.push("!collab " + JSON.stringify({
+    group: target.name, scope: "version", question: busyQuestion, wait: "hold",
+  }), holdCollaboration);
+  const { runIds: [busyRun] } = await send(source, "Ask CI target about " + busyQuestion);
+  const busyTarget = await waitForQueue(token, s => blocked?.name === "ci-a2a" &&
+    s.collaborations.some(c => c.question === busyQuestion), target.path);
+  const requestId = busyTarget.collaborations.find(c => c.question === busyQuestion).id;
+  const replyBusy = "!collab-result " + JSON.stringify({ requestId, decision: "busy", reason: "ci-private-busy" });
+  blocked.reply(replyBusy);
+  blocked = null;
+  const pending = await waitForQueue(token, s => s.collaborations.some(c =>
+    c.id === requestId && c.status === "retrying"), source.path);
+  const card = s => s.collaborations.find(c => c.id === requestId);
+  assert.ok(card(pending).nextRetryAt > 0);
+  assert.ok(!JSON.stringify(pending).includes("ci-private-busy"));
+  await stop();
+  const fixture = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
+  try {
+    const due = fixture.prepare(`UPDATE app_settings SET value=json_set(value,'$.timing.next_retry_at',1)
+      WHERE key=? AND json_extract(value,'$.status')='retrying'
+      AND json_extract(value,'$.timing.next_retry_at')=?`);
+    assert.equal(due.run("a2a.context." + requestId, card(pending).nextRetryAt).changes, 1);
+  } finally {
+    fixture.close();
+  }
+  repliesForReview.push(replyBusy);
+  origin = await start(false);
+  token = await login();
+  const manual = async (attempt) => card(await waitForQueue(token, s =>
+    card(s)?.status === "manual" && card(s).attempt === attempt, source.path));
+  const firstDecision = await manual(2);
+  assert.equal(firstDecision.runId, busyRun);
+  assert.ok(firstDecision.decisionId);
+  assert.equal(requests.length, callCount + 3);
+  assert.ok(!card(await api(target.path, { token })).decisionId);
+  const resolveBusy = (action, decisionId, status) => api(source.path + "/queue", {
+    token, status, body: { groupId: source.id, action, runId: busyRun, decisionId },
+  });
+  repliesForReview.push(replyBusy);
+  await resolveBusy("collab_retry", firstDecision.decisionId);
+  const secondDecision = await manual(3);
+  assert.ok(secondDecision.decisionId && secondDecision.decisionId !== firstDecision.decisionId);
+  await resolveBusy("collab_end", firstDecision.decisionId, 400);
+  await resolveBusy("collab_end", secondDecision.decisionId);
+  await resolveBusy("collab_retry", secondDecision.decisionId, 400);
+  for (const g of [source, target]) {
+    const state = await api(g.path, { token });
+    assert.equal(card(state).status, "ended");
+    assert.equal(state.collaborations.filter(c => c.id === requestId).length, 1);
+    assert.ok(!JSON.stringify(state).includes("ci-private-busy"));
+  }
+  assert.equal(requests.length, callCount + 4);
+  console.log("Collaboration retry OK: backoff across restart, only one automatic retry, manual tickets and replay");
 }
 
 async function checkClarification(executor, reviewer) {

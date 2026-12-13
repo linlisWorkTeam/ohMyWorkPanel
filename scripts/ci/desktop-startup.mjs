@@ -286,7 +286,17 @@ try {
         const input = args.input;
         const queue = createdStates.get(input.groupId).queue;
         queueActions.push(input);
-        if (input.action === "continue_waiting") {
+        if (input.action === "collab_retry" || input.action === "collab_end") {
+          const card = createdStates.get(input.groupId).collaborations.find(c => c.runId === input.runId);
+          assert.equal(card.direction, "outgoing");
+          assert.equal(card.status, "manual");
+          assert.equal(input.decisionId, card.decisionId);
+          if (input.action === "collab_retry") card.attempt++;
+          card.status = input.action === "collab_retry" ? "pending" : "ended";
+          delete card.runId;
+          delete card.requesterMemberId;
+          delete card.decisionId;
+        } else if (input.action === "continue_waiting") {
           assert.equal(input.warningId, queue.running.warningId);
           queue.running.warningId = null;
         } else if (input.action === "append") {
@@ -888,7 +898,7 @@ try {
     const tauri = window.__TAURI_INTERNALS__;
     const invoke = tauri.invoke;
     tauri.invoke = async (name, args) => {
-      if (name !== command || (args.groupId ?? args.runId ?? args.versionId) !== id) return invoke(name, args);
+      if (name !== command || (args.groupId ?? args.runId ?? args.versionId ?? args.input?.decisionId) !== id) return invoke(name, args);
       tauri.invoke = invoke;
       const response = await invoke(name, args);
       return new Promise(resolve => {
@@ -2422,7 +2432,8 @@ try {
       collabMessage("example", reopenedProject.group, "owner", copied),
     ];
     const outgoing = { id: "opaque-request", messageId: "local-shared", direction: "outgoing", peerName: "同名群",
-      scope: "roadmap", question, status: "pending", summary: hidden };
+      scope: "roadmap", question, status: "pending", summary: hidden, waitMode: "hold", priority: "high", attempt: 1 };
+    reopenedProject.queue = { pending: [], waiting: [] };
     reopenedProject.collaborations = [outgoing, { ...outgoing, id: "not-here", messageId: "other-group", status: "accepted" }];
     await page.reload();
     await bubbles.filter({ hasText: "源群请求事项" }).waitFor();
@@ -2434,6 +2445,10 @@ try {
     assert.match(await crossCards.innerText(), /发往\s*同名群/);
     assert.match(await crossCards.innerText(), /路线图/);
     assert.ok((await crossCards.innerText()).includes(question));
+    assert.match(await crossCards.innerText(), /保留执行位/, "BR-171: source shows why normal work is waiting");
+    assert.match(await crossCards.innerText(), /高优先级/);
+    assert.match(await crossCards.innerText(), /第 1 次请求/);
+    assert.match(await bar.innerText(), /跨群协作等待中/);
     assert.doesNotMatch(await crossCards.innerText(), /private-denial-reason|opaque-request|授权摘要/);
     assert.ok(await bubbles.filter({ hasText: "!collab" }).isVisible());
     const beforeGuide = projectRequests.length;
@@ -2455,12 +2470,104 @@ try {
     assert.equal(await composer.inputValue(), "尚未发送的内容");
     assert.equal(projectRequests.length, beforeGuide);
     await composer.fill("");
-    Object.assign(outgoing, { status: "accepted", summary: disclosed });
+    // BR-171–174. One request, one local card. Old messages may have been paged out.
+    const collabStart = queueActions.length;
+    const refreshCollab = () => page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+    const localDecisions = { runId: "ordinary-task", requesterMemberId: "owner" };
+    Object.assign(outgoing, { status: "retrying", nextRetryAt: 1924992020000 });
+    await refreshCollab();
+    await crossCards.getByText("等待重试", { exact: true }).waitFor();
+    assert.match(await crossCards.innerText(), /下次请求/);
+    assert.doesNotMatch(await crossCards.innerText(), /private-denial-reason|授权摘要/);
+    assert.equal(await button("再请求一次").count(), 0);
+    delete outgoing.nextRetryAt;
+    const manual = decisionId => Object.assign(outgoing, { status: "manual", ...localDecisions, decisionId });
+    outgoing.attempt = 2;
+    manual("decision-2");
+    await refreshCollab();
+    await crossCards.getByText("待人工处理", { exact: true }).waitFor();
+    assert.match(await crossCards.innerText(), /管理队列/);
+    assert.doesNotMatch(await crossCards.innerText(), /private-denial-reason|保留执行位|decision-2/);
+    const sourceMessages = reopenedProject.messages;
+    reopenedProject.messages = sourceMessages.slice(1);
+    await page.reload();
+    await bar.getByText(/跨群协作待处理/).waitFor();
+    assert.equal(await crossCards.count(), 0);
+    await manage.click();
+    const decisions = queue.getByRole("region", { name: "跨群协作待处理" });
+    const askAgain = decisions.getByRole("button", { name: "再请求一次" });
+    await askAgain.waitFor();
+    assert.ok((await decisions.innerText()).includes(question));
+    assert.doesNotMatch(await decisions.innerText(), /private-denial-reason|授权摘要|decision-2|ordinary-task|opaque-request/);
+    if (!legacy) {
+      assert.ok(await queue.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await askAgain.evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+    }
+    await holdResponse("queue_action", "decision-2");
+    await askAgain.click();
+    await waitForHeldResponse();
+    assert.ok(await askAgain.isDisabled());
+    assert.ok(await decisions.getByRole("button", { name: "结束协作" }).isDisabled());
+    await askAgain.evaluate(el => el.click());
+    await releaseResponse();
+    await decisions.waitFor({ state: "hidden" });
+    assert.deepEqual(queueActions.slice(collabStart), [
+      { groupId, action: "collab_retry", runId: "ordinary-task", decisionId: "decision-2" },
+    ]);
+    reopenedProject.messages = sourceMessages;
+    await page.reload();
+    await crossCards.getByText("第 3 次请求", { exact: true }).waitFor();
+    assert.equal(await crossCards.count(), 1);
+    manual("decision-3");
+    await refreshCollab();
+    await bar.getByText(/跨群协作待处理/).waitFor();
+    await manage.click();
+    await decisions.getByRole("button", { name: "结束协作", exact: true }).click();
+    await crossCards.getByText("已结束", { exact: true }).waitFor();
+    assert.deepEqual(queueActions.at(-1), { groupId, action: "collab_end", runId: "ordinary-task", decisionId: "decision-3" });
+    assert.equal(queueActions.length, collabStart + 2);
+    assert.equal(await manage.count(), 0);
+    assert.doesNotMatch(await crossCards.innerText(), /private-denial-reason|保留执行位|授权摘要/);
+
+    // A separate request is granted while the first one is in the history.
+    Object.assign(outgoing, { id: "other-request", waitMode: "yield", attempt: 1, status: "accepted", summary: disclosed });
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
     await crossCards.getByText(disclosed, { exact: true }).waitFor();
     assert.match(await crossCards.innerText(), /已授权/);
     assert.equal(await crossCards.locator("a,img,em,script").count(), 0);
     assert.ok(await crossCards.evaluate(el => el.scrollWidth <= el.clientWidth));
+
+    assert.match(await crossCards.innerText(), /让位/);
+
+    // Isolated tasks support legitimate controls only, even for a platform admin.
+    reopenedProject.isolatedCollaborationRunIds = ["isolated-wait", "isolated-run"];
+    reopenedProject.queue = {
+      pending: [],
+      running: { runId: "isolated-run", requesterMemberId: "owner", agentMemberId: "Codex",
+        warningId: "silent", appended: ["private-running"] },
+      waiting: [
+        { ...queueItem("isolated-wait", "private-queue"), collaborationPriority: "high" },
+        queueItem("normal-wait", "普通排队"),
+      ],
+    };
+    await refreshCollab();
+    await bar.getByRole("alert").filter({ hasText: "5 分钟" }).waitFor();
+    await manage.click();
+    await active.waitFor();
+    assert.doesNotMatch(await queue.innerText(), /private-queue|private-running|暂停任务|追加指令/);
+    const isolatedWait = waiting.first();
+    assert.match(await isolatedWait.innerText(), /高优先级/);
+    assert.doesNotMatch(await isolatedWait.innerText(), /修改指令|重试|更换 Agent/);
+    assert.ok(await isolatedWait.getByRole("button", { name: "插队" }).isEnabled());
+    assert.ok(await isolatedWait.getByRole("button", { name: "取消任务" }).isEnabled());
+    assert.ok(await isolatedWait.getByRole("button", { name: "下移" }).isDisabled());
+    assert.ok(await active.getByRole("button", { name: "立即停止" }).isEnabled());
+    await active.getByRole("button", { name: "继续等待" }).click();
+    await active.getByRole("alert").waitFor({ state: "hidden" });
+    assert.deepEqual(queueActions.at(-1), { groupId, action: "continue_waiting", runId: "isolated-run", warningId: "silent" });
+    await queue.getByRole("button", { name: "关闭弹窗" }).click();
+    delete reopenedProject.isolatedCollaborationRunIds;
+    delete reopenedProject.queue;
 
     // The receiving group owns its own message IDs. Even reusing a local id in this fixture must not join results.
     destination.messages = [
@@ -2485,6 +2592,13 @@ try {
     assert.match(await denied.innerText(), /记忆请求/);
     assert.doesNotMatch(await denied.innerText(), /private-denial-reason|改进离线体验|授权摘要/);
     assert.ok(await received.evaluate(el => el.scrollWidth <= el.clientWidth));
+    Object.assign(destination.collaborations[0], { status: "manual", ...localDecisions, decisionId: "must-never-act" });
+    destination.queue = { pending: [], waiting: [] };
+    await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), destination.group.id);
+    await crossCards.filter({ hasText: "待人工处理" }).waitFor();
+    assert.equal(await manage.count(), 0, "Only the requesting group can retry or end a request");
+    assert.doesNotMatch(await page.locator("body").innerText(), /must-never-act|再请求一次|结束协作|改进离线体验/);
+    delete destination.queue;
     destination.collaborations[0].status = "unavailable";
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), destination.group.id);
     await crossCards.filter({ hasText: "不可用" }).waitFor();
@@ -2516,7 +2630,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval and cross-group cards in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval and cross-group cards, priority, retries and manual decisions in both layouts");
 } finally {
   await browser.close();
 }

@@ -6,6 +6,7 @@ mod projection;
 mod protocol;
 #[cfg(test)]
 mod tests;
+mod timing;
 
 use super::completion;
 use crate::{
@@ -20,6 +21,7 @@ use authority::{approved, Endpoint, Grant};
 pub(crate) use lifecycle::{environment, instructions, isolated, retire_invalid, unavailable};
 pub(crate) use projection::{cards, peers, public, review_text, wakeups};
 pub(super) use protocol::control;
+pub(crate) use timing::{decide, due, holds, priority, tick};
 
 pub(super) fn context_summary(text: &str) -> Option<&'static str> {
     if !text.contains("!collab") {
@@ -45,6 +47,20 @@ pub struct Card {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[serde(default = "protocol::yield_mode")]
+    pub wait_mode: String,
+    #[serde(default = "timing::normal")]
+    pub priority: String,
+    #[serde(default = "timing::first")]
+    pub attempt: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_retry_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requester_member_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +76,8 @@ struct Record {
     status: String,
     summary: Option<String>,
     followup: Option<String>,
+    #[serde(default)]
+    timing: timing::Timing,
 }
 
 fn event(c: &Connection, id: &str, kind: &str) -> AppResult<Option<String>> {
@@ -124,6 +142,7 @@ impl Record {
             status: "pending".into(),
             summary: None,
             followup: None,
+            timing: timing::Timing::default(),
         };
         c.execute("INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
         VALUES(?1,?2,?3,NULL,?4,'completed',?5)",
@@ -153,7 +172,11 @@ impl Record {
                 db::insert_run_event(c, &run, "collab_result", &self.envelope(true)?)?;
             }
             Some(protocol::Decision::Reject) => self.status = "rejected".into(),
-            None => self.status = "unavailable".into(),
+            Some(protocol::Decision::Busy) => self.busy(c)?,
+            Some(protocol::Decision::Schedule(priority)) if self.timing.priority.is_none() => {
+                self.schedule(c, priority)?;
+            }
+            _ => self.status = "unavailable".into(),
         }
         if matches!(self.status.as_str(), "accepted" | "rejected") {
             db::insert_run_event(c, &self.target_run, "collab_answer", &self.envelope(true)?)?;

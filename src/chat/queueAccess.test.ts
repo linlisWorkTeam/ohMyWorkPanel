@@ -33,6 +33,15 @@ describe("queue operations", () => {
     expect(moveWaiting(waiting, "decide", "redo")).toEqual(["jump", "redo", "decide", "regular"]);
   });
 
+  it("keeps automatic collaboration tiers separate while allowing equal-tier moves", () => {
+    const waiting: QueueItem[] = [row("jump", true), { ...row("redo"), reviewRework: true },
+      ...(["resume", "high", "normal", "low"] as const).map(value => ({ ...row(value), collaborationPriority: value }))];
+    for (const [i, item] of waiting.slice(1).entries()) {
+      expect(moveWaiting(waiting, item.runId, waiting[i].runId)).toBeNull();
+    }
+    expect(moveWaiting([...waiting, row("ordinary")], "ordinary", "normal")).toBeTruthy();
+  });
+
   it("routes legacy controls through the same ownership and current-state checks", () => {
     const run = { id: "r", groupId: "g", rootMessageId: "m", status: "failed" } as TaskRun;
     const state: GroupState = {
@@ -44,6 +53,13 @@ describe("queue operations", () => {
     expect(runRoute(state, run, "bob", false)).toBeNull();
     expect(runRoute(state, run, "bob", true)).toBe("queue");
     expect(runRoute(state, run, "alice", false)).toBe("queue");
+    state.isolatedCollaborationRunIds = ["r"];
+    expect(runRoute(state, run, "owner", true)).toBeNull();
+    run.status = "queued";
+    state.queue!.waiting = [row("r")];
+    expect(runRoute(state, run, "alice", false)).toBe("queue");
+    run.status = "failed";
+    delete state.isolatedCollaborationRunIds;
     state.queue!.pending = [{ ...row("r"), conflictKeywords: ["发布"] }];
     expect(runRoute(state, run, "alice", false)).toBeNull();
     expect(runRoute(state, run, "owner", true)).toBeNull();
@@ -62,6 +78,7 @@ describe("queue operations", () => {
     expect(runRoute(state, run, "bob", false)).toBe("legacy");
     expect(runRoute(state, { ...run, groupId: "another" }, "alice", true)).toBeNull();
     expect(runRoute(state, { ...run, status: "queued" }, "alice", true)).toBeNull();
+    state.isolatedCollaborationRunIds = ["r"];
     run.status = "awaiting_review";
     run.reviewStatus = "pending";
     state.reworks = { r: { requesterMemberId: "bob", originalRunId: "original", round: 3, feedback: "修复" } };
