@@ -7,4 +7,5 @@ pub(crate) mod cli_switch;
 pub(crate) mod desktop_setup;
 pub(crate) mod effort;
 pub mod model_catalog;
+pub(crate) mod panel_tools;
 pub(crate) mod worker_profile;

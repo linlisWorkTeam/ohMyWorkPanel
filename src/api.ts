@@ -3,6 +3,7 @@ import type { ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
+import { desktopPanelTools } from "./members/panelTools";
 import { desktopEffort } from "./members/effort";
 import { desktopMemberCli } from "./members/memberCli";
 import { desktopWorkerProfiles } from "./members/workerProfile";
@@ -34,6 +35,7 @@ export const api = {
   ...desktopWorkerProfiles(invoke),
   ...desktopMemberCli(invoke),
   ...desktopEffort(invoke),
+  ...desktopPanelTools(invoke),
   listGroupProfiles: () => invoke<GroupProfile[]>("list_group_profiles_cmd"),
   updateGroupProfile: async (groupId: string, input: GroupIdentity) =>
     invoke<GroupProfile>("update_group_profile_cmd", { groupId, ...checkedGroupInput(input) }),

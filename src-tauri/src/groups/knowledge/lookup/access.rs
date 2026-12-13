@@ -1,6 +1,7 @@
 //! Bind a read to an authentic dispatch. A queued task can be edited, the
 //! speaker removed, or an explicit handoff attached before the next turn.
 use super::*;
+use crate::agents::panel_tools::{self, Tool};
 use crate::groups::{completion, conversation};
 use crate::workflow::{approval, versions};
 use rusqlite::OptionalExtension;
@@ -101,6 +102,11 @@ fn scope(c: &Connection, t: &TaskRun, web: bool) -> AppResult<Option<Scope>> {
         agent_at,
         manager
     ]));
+    // Bind the dispatch proof to this member's current permission. The same
+    // check runs on every fetch, even after a previous grant is restored.
+    let Some(seal) = panel_tools::seal(c, &t.agent_member_id, Tool::ContextLookup, &seal)? else {
+        return Ok(None);
+    };
     Ok(Some(Scope {
         version,
         author,

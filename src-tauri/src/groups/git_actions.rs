@@ -40,7 +40,9 @@ mod authorization;
 mod tests;
 mod worker;
 pub(crate) use authorization::{grant, matches_mode, prompt, publish, summary};
-pub(crate) use worker::{claim, execute, recover, wakeups, Job};
+#[cfg(test)]
+pub(crate) use worker::claim;
+pub(crate) use worker::{claim_with_refresh, execute, recover, wakeups, Job};
 
 const LIMIT: usize = 5;
 const INVALID: &str = "Git 请求已失效，请核对原任务及项目权限。";

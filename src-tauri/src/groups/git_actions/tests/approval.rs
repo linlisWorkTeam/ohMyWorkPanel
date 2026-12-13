@@ -1,5 +1,7 @@
 use super::*;
 
+mod panel_tools;
+
 const MERGE: &str = r#"!git {"action":"merge","target":"delivery"}"#;
 fn project() -> Fixture {
     let f = Fixture::new();

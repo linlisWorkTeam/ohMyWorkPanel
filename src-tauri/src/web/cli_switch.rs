@@ -1,7 +1,7 @@
 use super::{session::session_error, web_emit, AppState};
 use crate::{
     agents::cli_switch::{self, Error},
-    agents::effort,
+    agents::{effort, panel_tools},
     auth::WebSession,
     db,
     models::Member,
@@ -18,7 +18,7 @@ pub(super) fn failure(e: Error) -> (StatusCode, &'static str) {
     let status = match e {
         Error::Denied => StatusCode::FORBIDDEN,
         Error::Invalid | Error::ClearEffort => StatusCode::BAD_REQUEST,
-        Error::Busy | Error::Stale => StatusCode::CONFLICT,
+        Error::Busy | Error::Stale | Error::ToolsChanged => StatusCode::CONFLICT,
         Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, e.message())
@@ -97,6 +97,38 @@ pub(super) async fn set_effort(
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<effort::View>, (StatusCode, &'static str)> {
     write(&state, &session, group, member, query, body, effort::update)
+}
+
+pub(super) async fn get_panel_tools(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path((group, member)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<panel_tools::Permissions>, (StatusCode, &'static str)> {
+    let mut c = db::open_db(&state.db_path).map_err(|_| failure(Error::Storage))?;
+    let tx = c.transaction().map_err(|_| failure(Error::Storage))?;
+    authorize(&tx, &session, query)?;
+    panel_tools::get(&tx, &group, &member)
+        .map(Json)
+        .map_err(failure)
+}
+
+pub(super) async fn set_panel_tools(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path((group, member)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<panel_tools::Permissions>, (StatusCode, &'static str)> {
+    write(
+        &state,
+        &session,
+        group,
+        member,
+        query,
+        body,
+        panel_tools::update_checked,
+    )
 }
 
 fn write<T: serde::de::DeserializeOwned, R>(

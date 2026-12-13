@@ -1,6 +1,6 @@
 use crate::{
     agents::cli_switch::{self, Input},
-    agents::effort,
+    agents::{effort, panel_tools},
     db::{self, AppResult},
     models::Member,
     AppState,
@@ -55,6 +55,30 @@ pub fn set_member_effort(
 ) -> AppResult<effort::View> {
     write(&state, &app, &group_id, |tx| {
         effort::update(tx, &group_id, &member_id, input)
+    })
+}
+
+#[tauri::command]
+pub fn get_member_panel_tools(
+    group_id: String,
+    member_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<panel_tools::Permissions> {
+    let mut c = db::open_db(&state.db_path)?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    panel_tools::get(&tx, &group_id, &member_id).map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+pub fn set_member_panel_tools(
+    group_id: String,
+    member_id: String,
+    input: panel_tools::Input,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<panel_tools::Permissions> {
+    write(&state, &app, &group_id, |tx| {
+        panel_tools::update_checked(tx, &group_id, &member_id, input)
     })
 }
 

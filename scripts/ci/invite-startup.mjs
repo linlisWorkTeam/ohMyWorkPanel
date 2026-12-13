@@ -15,6 +15,7 @@ import { verifyArchive } from "./group-archive.mjs";
 import { verifyGroupProfile } from "./group-profile.mjs";
 import { verifyGroupDeparture } from "./leave-group.mjs";
 import { observeEvents } from "./invite-events.mjs";
+import { verifyMemberTools } from "./member-tools.mjs";
 import { verifyEffort } from "./member-effort.mjs";
 import { verifyCliSwitch } from "./cli-switch.mjs";
 import { verifyWorkerProfiles } from "./worker-profiles.mjs";
@@ -425,6 +426,7 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
 });
 
 await verifyLegacyProjects();
+await verifyMemberTools();
 await verifyEffort();
 await verifyCliSwitch();
 await verifyWorkerProfiles();

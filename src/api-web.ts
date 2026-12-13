@@ -1,5 +1,6 @@
 import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
+import { checkedPanelToolInput, checkedPanelTools, panelToolsChanged, type PanelToolInput, type PanelTools } from "./members/panelTools";
 import { effortClient } from "./members/effort";
 import { cliChangeInput, cliSettingInput, type CliChange, type CliSetting } from "./members/memberCli";
 import { workerProfiles } from "./members/workerProfile";
@@ -70,6 +71,7 @@ async function apiFetch<T>(
     if (path.startsWith("/api/admin/accounts/") || path.startsWith("/api/account/")) {
       throw new AccountRequestError(res.status);
     }
+    if (path.endsWith("/panel-tools") && res.status === 409) throw new Error(panelToolsChanged);
     if (path.endsWith("/archive") && res.status === 409) throw new Error(archiveChanged);
     if (path.includes("/archive") && res.status === 403) throw new Error(archiveForbidden);
     throw new Error(friendlyError(res.status, await res.text()));
@@ -145,6 +147,15 @@ export const api = {
   },
 
   // Groups
+  getMemberPanelTools: async (groupId: string, memberId: string) =>
+    checkedPanelTools(await apiFetch<PanelTools>(
+      `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/panel-tools`, profileOptions,
+    )),
+  setMemberPanelTools: async (groupId: string, memberId: string, input: PanelToolInput) =>
+    checkedPanelTools(await apiFetch<PanelTools>(
+      `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/panel-tools`,
+      { ...profileOptions, method: "PUT", body: JSON.stringify(checkedPanelToolInput(input)) },
+    )),
   ...effortClient({
     get: (groupId, memberId) =>
       apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/effort`, profileOptions),

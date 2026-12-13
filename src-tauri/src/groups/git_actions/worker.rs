@@ -93,7 +93,17 @@ pub(crate) fn wakeups(c: &Connection, web: bool) -> AppResult<Vec<String>> {
     Ok(ids)
 }
 
+#[cfg(test)]
 pub(crate) fn claim(c: &mut Connection, group: &str, web: bool) -> AppResult<Option<Job>> {
+    claim_with_refresh(c, group, web, &mut false)
+}
+
+pub(crate) fn claim_with_refresh(
+    c: &mut Connection,
+    group: &str,
+    web: bool,
+    changed: &mut bool,
+) -> AppResult<Option<Job>> {
     let tx = c
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
@@ -119,6 +129,24 @@ pub(crate) fn claim(c: &mut Connection, group: &str, web: bool) -> AppResult<Opt
         )
         .map_err(|e| e.to_string())?;
     if running {
+        return Ok(None);
+    }
+    // A missing predecessor cannot authorize a follow-up. Leave an explicit
+    // failure the manager can skip instead of stranding the entire group.
+    if !authorization::valid(&tx, &action).unwrap_or(false) {
+        let reason = if action.checking {
+            "Git 授权已变更，无法自动核对上次写入，请人工核对。"
+        } else {
+            INVALID
+        };
+        action.fail(false, reason);
+        action.save(&tx, None)?;
+        let stored = load(&tx, &action.id)?;
+        if stored.ticket != action.ticket || stored.status != "failed" {
+            return Err(INVALID.into());
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        *changed = true;
         return Ok(None);
     }
     let Some(guard) = guard(&tx, group)? else {

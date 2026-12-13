@@ -26,6 +26,7 @@ pub(crate) enum Error {
     ClearEffort,
     Busy,
     Stale,
+    ToolsChanged,
     Storage,
 }
 
@@ -42,6 +43,7 @@ impl Error {
             Self::Invalid => "请检查 CLI 配置和所选工具。",
             Self::ClearEffort => "请先清除推理强度，再选择该模型。",
             Self::Busy => "该成员有正在运行或排队的任务，请等待任务结束。",
+            Self::ToolsChanged => "面板工具权限已变更，请刷新后重新确认。",
             Self::Stale => "成员的 CLI 已变更，请刷新后重新确认。",
             Self::Storage => "未能保存成员的 CLI 配置。",
         }
@@ -55,30 +57,45 @@ pub(super) fn inspect(
     group: &str,
     member: &str,
 ) -> Result<(String, bool), Error> {
+    let (source, busy, bot) = inspect_worker(tx, group, member)?;
+    if bot {
+        return Err(Error::Denied);
+    }
+    Ok((source, busy))
+}
+
+pub(super) fn inspect_worker(
+    tx: &Transaction<'_>,
+    group: &str,
+    member: &str,
+) -> Result<(String, bool, bool), Error> {
     guide_access::require_mutable(tx, group).map_err(|_| Error::Denied)?;
-    let (source, busy): (String, bool) = tx
+    let (source, busy, bot): (String, bool, bool) = tx
         .query_row(
             "SELECT p.adapter, EXISTS(SELECT 1 FROM task_runs t
              WHERE t.group_id=m.group_id AND t.agent_member_id=m.id
-               AND t.status IN ('running','queued'))
+               AND t.status IN ('running','queued')), m.kind='chatbot'
          FROM members m JOIN groups g ON g.id=m.group_id
          JOIN agent_profiles p ON p.member_id=m.id
-         WHERE m.group_id=?1 AND m.id=?2 AND m.kind='agent'
+         WHERE m.group_id=?1 AND m.id=?2 AND m.kind IN ('agent','chatbot')
            AND m.is_active=1 AND m.roster_hidden=0 AND p.system_locked=0
            AND g.archived=0 AND g.is_system=0
            AND NOT EXISTS(SELECT 1 FROM connecter_provider_profiles WHERE member_id=m.id)",
             params![group, member],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
         .ok_or(Error::Denied)?;
-    let kind = AdapterKind::parse(&source).map_err(|_| Error::Denied)?;
-    if !(team::is_project_cli(kind) || kind == AdapterKind::OpenClaw)
-        || retirement::pending(tx, member).map_err(|_| Error::Storage)?
-    {
+    if !bot {
+        let kind = AdapterKind::parse(&source).map_err(|_| Error::Denied)?;
+        if !(team::is_project_cli(kind) || kind == AdapterKind::OpenClaw) {
+            return Err(Error::Denied);
+        }
+    }
+    if retirement::pending(tx, member).map_err(|_| Error::Storage)? {
         return Err(Error::Denied);
     }
-    Ok((source, busy))
+    Ok((source, busy, bot))
 }
 
 pub(crate) fn check(

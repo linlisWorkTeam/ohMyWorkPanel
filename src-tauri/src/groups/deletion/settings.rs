@@ -19,6 +19,7 @@ WITH versions AS (
     UNION ALL SELECT 'worker.prompt.'||id FROM members WHERE group_id=?1
     UNION ALL SELECT 'worker.avatar.'||id FROM members WHERE group_id=?1
     UNION ALL SELECT 'worker.effort.'||id FROM members WHERE group_id=?1
+    UNION ALL SELECT 'worker.tools.'||id FROM members WHERE group_id=?1
     UNION ALL SELECT 'waiting.requests.'||id FROM members WHERE group_id=?1
     UNION ALL SELECT 'review.context.v1.'||id FROM task_runs WHERE group_id=?1
     UNION ALL SELECT 'group.git.result.'||id FROM task_runs WHERE group_id=?1

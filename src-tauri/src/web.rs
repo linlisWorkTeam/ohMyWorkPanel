@@ -2907,6 +2907,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(cli_switch::get_effort).put(cli_switch::set_effort),
         )
         .route(
+            "/api/groups/{id}/members/{member_id}/panel-tools",
+            get(cli_switch::get_panel_tools).put(cli_switch::set_panel_tools),
+        )
+        .route(
             "/api/groups/{id}/worker-profiles",
             get(worker_profiles::list),
         )

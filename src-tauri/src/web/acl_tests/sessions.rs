@@ -5,6 +5,7 @@ mod effort;
 mod group_profiles;
 mod leave;
 mod lifecycle;
+mod panel_tools;
 mod personal_runs;
 mod profile;
 mod worker_profiles;
