@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [关闭外部扩展接口](./2026-12-14-extension-routes.md)
+- 2026-12-14 · [收起扩展和语音入口](./2026-12-14-extension-surface.md)
 - 2026-12-14 · [Linux 便携更新](./2026-12-14-update-appimage.md)
 - 2026-12-14 · [Windows 更新交接](./2026-12-14-update-supervisor.md)
 - 2026-12-14 · [安装失败自动回滚](./2026-12-14-update-recovery.md)

@@ -18,7 +18,7 @@
 | 交付 | VersionBoard | ✅ | ✅ |
 | 目标 | listGoals | ✅ | ✅ |
 | 场景 | members / runs | ✅ | ✅ |
-| 扩展 | listGroupExtensions | ✅ | ✅ |
+| 扩展 | 内部保留，工作台不再发现或加载 | — | — |
 | Agent 环境 | members / detectAgent | ✅ | ✅ |
 | 可观测 | listLogs / runs | ✅ | ✅ |
 | 设置 | getSettings / updateSettings | ✅ | ✅ |

@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { UpdateDialog } from "./settings/UpdateDialog";
 import { availableUpdate, watchUpdates } from "./settings/updateDiscovery";
 import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
@@ -71,7 +71,7 @@ import {
 import { loadAuthUser, resolveSenderMemberId, saveAuthUser, type AuthUser } from "./accounts/authSession";
 import { ButtonGroup, FormField, Modal, Toast, UiButton, useAppFrame, CONCEDE_RIGHT } from "./components/ui";
 import { loadSendKeyMode, saveSendKeyMode, sendKeyHint, shouldSendOnKey, type SendKeyMode } from "./chat/sendKey";
-import type { ChatEvent, ExtensionStatus, Group, GroupState, Member, PresetRole, RuntimeSettings, TaskRun } from "./types";
+import type { ChatEvent, Group, GroupState, Member, PresetRole, RuntimeSettings, TaskRun } from "./types";
 import { Avatar, Status, TypingIndicator, RunQueuePane, EmptyHome } from "./components/furniture";
 import { RightDockHost } from "./components/RightDockHost";
 import { Shell } from "./shell/Shell";
@@ -89,7 +89,6 @@ import { PHASE_LABEL, readError } from "./components/uiShared";
 import { ExperiencePanel } from "./observability/ExperiencePanel";
 import { LogsPanel } from "./observability/LogsPanel";
 import { CreateGroupForm } from "./groups/CreateGroupForm";
-import { ExtensionPanel } from "./extensions/ExtensionPanel";
 import { DeliveryPage } from "./workflow/DeliveryPage";
 import { VersionScope } from "./workflow/VersionScope";
 import WaitingRequests, { type VersionBlock } from "./workflow/WaitingRequests";
@@ -102,34 +101,13 @@ import { useGoalList } from "./goals/useGoalList";
 import { ObservabilityPage } from "./observability/ObservabilityPage";
 import { MemberDetail } from "./members/MemberDetail";
 import { RunDetails } from "./members/RunDetails";
-import { ExtensionsPage } from "./extensions/ExtensionsPage";
 import { SettingsPage } from "./settings/SettingsPage";
 import { GroupNavigation, type GroupNavItem } from "./shell/GroupNavigation";
 import { GroupSettingsView } from "./groups/GroupSettingsView";
 import { AgentConfigView } from "./agents/AgentConfigView";
-import {
-  collectExtensionTabViews,
-  parseExtMainView,
-} from "./extensions/extensions";
-import {
-  buildLiveMentionMessage,
-  messageToPlainText,
-  resolveLiveResponder,
-} from "./extensions/liveBridge";
-import {
-  cancelHoldRecording,
-  combineComposerAndTranscript,
-  playAudioBase64,
-  secureMicAvailable,
-  startHoldRecording,
-  stopHoldRecordingToWav,
-  sttViaProxy,
-  ttsPlaybackViaProxy,
-} from "./extensions/liveVoice";
 import { listContributions } from "./contrib/registry";
 import { readDockGeom, writeDockGeom, type DockGeom } from "./contrib/dockGeom";
 import { SLASH_COMMANDS } from "./contrib/slash";
-import type { UiContribution } from "./contrib/types";
 
 type NewMember = {
   kind: "agent" | "user" | "chatbot";
@@ -257,7 +235,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const unreadJumpRef = useRef(0);
   const [requestedView, setMainView] = useState<string>("chat");
   const archived = !!current?.group.archived;
-  const mainView = archived && ["extensions", "dsh"].includes(requestedView) ? "chat" : requestedView;
+  const mainView = requestedView === "extensions" || requestedView.startsWith("ext:") || (archived && requestedView === "dsh") ? "chat" : requestedView;
   useEffect(() => {
     if (!archived) return;
     setShowArchived(true);
@@ -274,8 +252,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     return window.localStorage.getItem("omwp.design") !== "legacy";
   })();
   const [versionBlock, setVersionBlock] = useState<VersionBlock | null>(null);
-  const [extensions, setExtensions] = useState<ExtensionStatus[]>([]);
-  const [extTogglingId, setExtTogglingId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => (!requiresAuth || getAuthToken()) ? loadAuthUser() : null);
@@ -341,11 +317,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const stickToBottom = useRef(true);
   const forceScrollGroupId = useRef<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  const [voiceHolding, setVoiceHolding] = useState(false);
-  const [voiceBusy, setVoiceBusy] = useState(false);
-  const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
-  const playingAudioRef = useRef<HTMLAudioElement | null>(null);
-  const holdActiveRef = useRef(false);
   const currentGroupIdRef = useRef<string | undefined>(undefined);
   const [showJumpBottom, setShowJumpBottom] = useState(false);
   const [newSinceScroll, setNewSinceScroll] = useState(0);
@@ -784,24 +755,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     return () => { cancelled = true; };
   }, [showAddMember, current?.group.id, current?.group.archived, newMember.kind, newMember.userAddMode]);
 
-  const reloadExtensions = async (groupId?: string) => {
-    const id = groupId ?? current?.group.id;
-    if (!id) return;
-    try {
-      setExtensions(await api.listGroupExtensions(id));
-    } catch {
-      setExtensions([]);
-    }
-  };
-
-  useEffect(() => {
-    if (!current?.group.id) {
-      setExtensions([]);
-      return;
-    }
-    void reloadExtensions(current.group.id);
-  }, [current?.group.id]);
-
   // P2 键盘快捷键：⌘/Ctrl+1 左栏折叠轨、⌘/Ctrl+2 成员面板、Esc 关浮层
   // Must stay above auth early returns — login→ready must not add hooks (React #310).
   useEffect(() => {
@@ -1147,108 +1100,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     finally { setSending(false); composerRef.current?.focus(); }
   };
 
-  /** Doubao mode B: release → STT → append draft → send (with Live @responder when present). */
-  const sendVoiceTranscript = async (transcript: string) => {
-    if (archived || !current || !senderMemberId || voiceBusy || sending) return;
-    const combined = combineComposerAndTranscript(composer, transcript);
-    if (!combined) return;
-    const responder = resolveLiveResponder(current.group, members);
-    const { content, mentionIds } = buildLiveMentionMessage(combined, responder);
-    const mentionSet = new Set([
-      ...mentionIds,
-      ...findMentionedMemberIds(content, activeMembers),
-    ]);
-    setComposer("");
-    setSending(true);
-    try {
-      await sendRequest(content, [...mentionSet]);
-    } catch (reason) {
-      setComposer(combined);
-      setError(readError(reason));
-    } finally {
-      setSending(false);
-      composerRef.current?.focus();
-    }
-  };
-
-  const onHoldTalkStart = (event: PointerEvent<HTMLButtonElement>) => {
-    event.preventDefault();
-    if (!liveReady || voiceBusy || sending || !current || holdActiveRef.current) return;
-    if (!secureMicAvailable()) {
-      setError("按住说话需要 HTTPS 或 localhost（当前无法访问麦克风）");
-      return;
-    }
-    const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    holdActiveRef.current = true;
-    setVoiceHolding(true);
-    void startHoldRecording().catch((reason) => {
-      holdActiveRef.current = false;
-      setVoiceHolding(false);
-      setError(readError(reason));
-    });
-  };
-
-  const onHoldTalkEnd = () => {
-    if (!holdActiveRef.current) return;
-    holdActiveRef.current = false;
-    setVoiceHolding(false);
-    if (!current) {
-      cancelHoldRecording();
-      return;
-    }
-    setVoiceBusy(true);
-    void (async () => {
-      try {
-        const wav = await stopHoldRecordingToWav();
-        if (!wav) return;
-        const stt = await sttViaProxy(current.group.id, wav);
-        if (stt.error) throw new Error(stt.error);
-        const text = (stt.text ?? "").trim();
-        if (!text) {
-          setError("未识别到语音内容");
-          return;
-        }
-        await sendVoiceTranscript(text);
-      } catch (reason) {
-        setError(readError(reason));
-      } finally {
-        setVoiceBusy(false);
-      }
-    })();
-  };
-
-  const playMessageVoice = async (messageId: string, content: string) => {
-    if (!liveReady) return;
-    if (playingMessageId === messageId) return;
-    const plain = messageToPlainText(content);
-    if (!plain) return;
-    playingAudioRef.current?.pause();
-    playingAudioRef.current = null;
-    setPlayingMessageId(messageId);
-    try {
-      const tts = await ttsPlaybackViaProxy(plain);
-      if (tts.error || !tts.audioBase64) throw new Error(tts.error || "TTS 无音频");
-      if (tts.truncated) {
-        setError(`朗读已截断至 ${tts.maxChars ?? 300} 字（purpose=playback）`);
-      }
-      const audio = playAudioBase64(tts.audioBase64, tts.audioContentType || "audio/mpeg");
-      playingAudioRef.current = audio;
-      audio.onended = () => {
-        if (playingAudioRef.current === audio) {
-          playingAudioRef.current = null;
-          setPlayingMessageId(null);
-        }
-      };
-      audio.onerror = () => {
-        setPlayingMessageId(null);
-        setError("音频播放失败");
-      };
-    } catch (reason) {
-      setPlayingMessageId(null);
-      setError(readError(reason));
-    }
-  };
   const composerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Don't send while an IME (e.g. 中文输入法) is composing a selection.
     if (event.nativeEvent.isComposing) return;
@@ -1279,57 +1130,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     composerRef.current?.focus();
   };
 
-  const toggleExtension = async (extId: string, enabled: boolean) => {
-    if (!current) return;
-    setExtTogglingId(extId);
-    try {
-      const status = await api.setExtensionEnabled(current.group.id, extId, enabled);
-      setExtensions((prev) => {
-        const others = prev.filter((e) => e.id !== status.id);
-        return [...others, status];
-      });
-      const active = parseExtMainView(mainView);
-      if (!enabled && active?.extId === extId) setMainView("chat");
-    } catch (reason) {
-      setError(readError(reason));
-    } finally {
-      setExtTogglingId(null);
-    }
-  };
-
-  const liveExt = extensions.find((e) => e.id === "panellive") ?? null;
-  const liveReady = !archived && Boolean(liveExt?.enabled && liveExt.healthy);
-  const groupKind = current?.group.groupKind === "chat" ? "chat" : "project";
-  const extTabViews = collectExtensionTabViews(extensions, groupKind);
-  const extendTabs: UiContribution[] = extTabViews.map((view) => ({
-    id: view.viewKey,
-    title: view.tab.title,
-    slot: "right-tab",
-    origin: "extend",
-    dockable: true,
-    order: 80,
-  }));
-  const rightTabs = listContributions(extendTabs, "right-tab")
+  const rightTabs = listContributions([], "right-tab")
     .map(tab => archived && tab.id === "core.queue" ? { ...tab, title: "历史" } : tab);
-  const dockedView = extTabViews.find((view) => view.viewKey === dock.dockedId) ?? null;
-  const extPaneView = extTabViews.find((view) => view.viewKey === rightPanelTab && view.viewKey !== dock.dockedId) ?? null;
   const persistDock = (next: DockGeom) => {
     setDock(next);
     writeDockGeom(next);
   };
-  const renderExtPane = (view: (typeof extTabViews)[number]) => (
-    <ExtensionPanel
-      extension={view.ext}
-      tab={view.tab}
-      group={current?.group ?? null}
-      members={members}
-      messages={allMessages}
-      senderMemberId={senderMemberId}
-      onOpenSettings={() => setRightPanelTab("core.settings")}
-      onError={(msg) => setError(msg)}
-    />
-  );
-
   const addMember = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!isAdmin || archived || !current || current.group.id !== currentGroupIdRef.current) return;
@@ -1567,10 +1373,9 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     ...(knowledgePage ? [{ id: "knowledge", label: "项目知识" }] : []),
     ...(goalLabel ? [{ id: "goals", label: goalLabel } as GroupNavItem] : []),
     { id: "scene", label: "场景" },
-    ...(!archived ? [{ id: "extensions", label: "扩展" } as GroupNavItem] : []),
   ];
   const activeGroupNav =
-    mainView === "knowledge" || mainView === "goals" || mainView === "versions" || mainView === "scene" || mainView === "extensions"
+    mainView === "knowledge" || mainView === "goals" || mainView === "versions" || mainView === "scene"
       ? mainView
       : mainView === "chat"
         ? "chat"
@@ -1735,7 +1540,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             </p>
           </div>
           <div className="header-right">
-            {liveReady && <span className="status-chip">Live</span>}
             <button
               type="button"
               className={`icon-btn ${mainView === "scene" ? "on" : ""}`}
@@ -1810,17 +1614,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onError={(msg) => setError(msg)}
         />
       ) : current ? (
-        mainView === "extensions" ? (
-          <ExtensionsPage
-            group={current.group}
-            members={members}
-            messages={allMessages}
-            senderMemberId={senderMemberId}
-            views={extTabViews}
-            onOpenSettings={() => setRightPanelTab("core.settings")}
-            onError={(msg) => setError(msg)}
-          />
-        ) : mainView === "observability" ? (
+        mainView === "observability" ? (
           <ObservabilityPage
             groupId={current?.group.id ?? null}
             members={members}
@@ -1889,9 +1683,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
               viewerMemberId={senderMemberId}
               canChangeRun={canChangeRun}
               onRun={changeRun}
-              voiceUxEnabled={liveReady}
-              playingMessageId={playingMessageId}
-              onPlayVoice={playMessageVoice}
+              voiceUxEnabled={false}
               onQuote={archived ? undefined : (reply) => { setQuote(reply); composerRef.current?.focus(); }}
               onOpenRun={openRun}
               onReview={(run, decision) => void changeRunReview(run, decision)}
@@ -1927,7 +1719,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       ) : groups.length === 0 && groupsLoaded ? (
         emptyHome
       ) : <div className="loading">正在打开本地群聊…</div>}
-      composer={archived && mainView === "chat" ? <ArchivedNotice /> : current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
+      composer={archived && mainView === "chat" ? <ArchivedNotice /> : current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "observability" && mainView !== "settings" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
           {slashOpen && (
             <div className="mention-menu slash-menu">
               {SLASH_COMMANDS.map((c) => (
@@ -1956,20 +1748,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
               <button type="button" className="tool-btn" title="提及成员（输入 @ 亦可）" onClick={insertAt}>@</button>
               <CollaborationHelp />
               {isAdmin && <button type="button" className="tool-btn" disabled={ocrRunning || ocrPasting} title={ocrPasting ? "正在识别粘贴的图片…" : "从图片识别文字"} onClick={() => void handleOcr()}>{ocrPasting ? "…" : "🖼"}</button>}
-              {liveReady && (
-                <button
-                  type="button"
-                  className={`tool-btn${voiceHolding ? " on" : ""}`}
-                  disabled={voiceBusy || sending}
-                  title={secureMicAvailable() ? "按住说话，松手发送" : "需要 HTTPS 或 localhost 才能使用麦克风"}
-                  onPointerDown={onHoldTalkStart}
-                  onPointerUp={onHoldTalkEnd}
-                  onPointerCancel={onHoldTalkEnd}
-                  onContextMenu={(e) => e.preventDefault()}
-                >
-                  {voiceBusy ? "…" : "🎙"}
-                </button>
-              )}
               <button
                 type="button"
                 className="tool-btn spacer"
@@ -2010,7 +1788,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         setRightPanelTab(id);
         if (id === "core.details") setDetailInner("home");
       }}
-      dockedId={dock.dockedId}
+      dockedId={null}
       onDock={(id) => {
         persistDock({ ...dock, dockedId: id });
         setRightPanelTab("core.members");
@@ -2018,7 +1796,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       onUndock={() => persistDock({ ...dock, dockedId: null })}
       dockWidth={dock.width}
       onDockWidth={(width) => persistDock({ ...dock, width })}
-      dockPane={dockedView ? renderExtPane(dockedView) : null}
+      dockPane={null}
       onClose={() => setShowMembers(false)}
       pane={<>
       {rightPanelTab === "core.members" && isGuideGroup ? (
@@ -2238,32 +2016,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         <div className="settings-pane modal-form settings-modal">
           <h3 className="settings-section-title">外观</h3>
           <RuntimeThemeSwitcher />
-          {isAdmin && current && (
-            <div className="extension-settings">
-              <h3 className="settings-section-title">运行 · Extend</h3>
-              {extensions.length === 0 ? (
-                <p className="form-hint">未发现扩展（检查 OHMYWORKPANEL_EXTENSION_ROOTS / 清单文件）。</p>
-              ) : (
-                extensions.map((ext) => (
-                  <div key={ext.id} className="extension-settings-row">
-                    <label className="settings-check">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(ext.enabled)}
-                        disabled={extTogglingId === ext.id}
-                        onChange={(e) => void toggleExtension(ext.id, e.target.checked)}
-                      />
-                      {ext.name}
-                      <span className="form-hint" style={{ marginLeft: 8 }}>
-                        {ext.version} · {ext.healthy ? "health ok" : "health down"}
-                        {ext.healthDetail ? ` · ${ext.healthDetail}` : ""}
-                      </span>
-                    </label>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
           <div className="extension-settings">
             <h3 className="settings-section-title">进程指标（主进程）</h3>
             <p className="form-hint">
@@ -2379,7 +2131,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             </table>
           </details>
         </div>
-      ) : extPaneView ? renderExtPane(extPaneView)
+      )
       : <p className="form-hint">选择一个页签。</p>}
       </>}
     /> : null}

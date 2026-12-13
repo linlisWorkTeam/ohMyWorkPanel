@@ -26,6 +26,22 @@ export async function verifyArchive() {
     });
     const base = "/api/groups/" + group.id;
     const user = await accounts({ api, login, shared: group, token: owner.token })("archive_reader");
+    // BR-368–372. An active group and a real platform administrator ensure
+    // that archival or a missing role cannot mask an open extension surface.
+    for (const { token } of [owner, user]) {
+      await api(base + "/extensions", { token, status: 403, label: "BR-368 discovery" });
+      for (const id of ["panellive", "sample"]) {
+        await api(base + "/extensions/" + id, {
+          token, method: "PUT", body: { enabled: true }, status: 403, label: "BR-369 enable",
+        });
+      }
+      await api("/api/a2a/dispatch", {
+        token, body: { groupId: group.id, skill: "live.session.start" },
+        status: 403, label: "BR-371 extension dispatch",
+      });
+    }
+    await api("/api/extensions/panellive/live.html", { status: 403, label: "BR-370 proxy" });
+    await api("/api/extensions/panellive/events", { body: {}, status: 403, label: "BR-371 events" });
     const apply = (actor, body, status) => api(base + "/archive", {
       token: actor.token, method: "PUT", body, status, label: "BR-264 confirmation",
     });
@@ -86,7 +102,10 @@ export async function verifyArchive() {
       assert.deepEqual(await status(), ["running", "queued"]);
       assert.equal(disconnected, false);
       browser = await chromium.launch();
-      const open = accountPages({ browser, origin, errors, marker, groupId: group.id });
+      let discovery = 0;
+      const open = accountPages({ browser, origin, errors, marker, groupId: group.id,
+        onRequest: req => { if (new URL(req.url()).pathname.includes("/extensions")) discovery++; },
+      });
       const page = await open(owner, false);
       const selector = '[data-archive-id="' + group.id + '"]';
       const requestArchive = page.locator(selector);
@@ -154,6 +173,7 @@ export async function verifyArchive() {
       assert.ok(after.messages.some(m => m.id === first.message.id && m.content === marker));
       assert.ok(after.messages.some(m => m.content === "normal message after restore"));
       assert.equal(calls, 1);
+      assert.equal(discovery, 0, "No extension requests while opening a group");
       console.log("Archive OK: confirmation, conflict, live cancellation, history, restart and restore");
     } finally {
       provider.close();

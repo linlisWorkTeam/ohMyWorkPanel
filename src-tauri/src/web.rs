@@ -2849,6 +2849,27 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/health", get(health_web))
         .route("/api/invites/{token}", get(preview_invite_web));
 
+    // Public extension functionality is retired in both shells. Keep legacy
+    // paths explicit so a stale client cannot reach discovery, proxy or Live.
+    // Native group handoffs never use this extension skill endpoint.
+    async fn closed_extension(_request: Request<axum::body::Body>, _next: Next) -> StatusCode {
+        StatusCode::FORBIDDEN
+    }
+    let extension_controls = Router::new()
+        .route(
+            "/api/groups/{id}/extensions",
+            get(list_group_extensions_web),
+        )
+        .route(
+            "/api/groups/{id}/extensions/{ext_id}",
+            put(put_extension_web),
+        )
+        .route(
+            "/api/groups/{id}/extensions/panellive",
+            put(put_panellive_extension_web),
+        )
+        .route("/api/a2a/dispatch", post(dispatch_a2a_web))
+        .route_layer(middleware::from_fn(closed_extension));
     let protected = Router::new()
         .route("/api/auth/verify", get(verify))
         .route("/api/admin/accounts", get(account_management::list))
@@ -2938,19 +2959,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/groups/{id}/workspace", put(put_workspace_web))
         .route("/api/groups/{id}/archive-preview", get(lifecycle::preview))
         .route("/api/groups/{id}/archive", put(lifecycle::apply))
-        .route(
-            "/api/groups/{id}/extensions",
-            get(list_group_extensions_web),
-        )
-        .route(
-            "/api/groups/{id}/extensions/{ext_id}",
-            put(put_extension_web),
-        )
-        .route(
-            "/api/groups/{id}/extensions/panellive",
-            put(put_panellive_extension_web),
-        )
-        .route("/api/a2a/dispatch", post(dispatch_a2a_web))
+        .merge(extension_controls)
         .route("/api/members/{member_id}/detect", post(cli_switch::detect))
         .route("/api/members/{member_id}/model", put(put_member_model_web))
         .route("/api/fs/list", get(list_server_dir_web))
@@ -3235,13 +3244,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             auth_middleware,
         ));
 
-    // Same-origin extension proxy + PanelLive events (no JWT — iframe cannot send Bearer).
+    // Reject before the legacy unauthenticated proxy can contact a service.
     let extension_public = Router::new()
         .route(
             "/api/extensions/panellive/events",
             post(panellive_events_web),
         )
-        .route("/api/extensions/{ext_id}/{*path}", any(proxy_extension));
+        .route("/api/extensions/{ext_id}/{*path}", any(proxy_extension))
+        .route_layer(middleware::from_fn(closed_extension));
 
     Router::new()
         .merge(auth_routes)

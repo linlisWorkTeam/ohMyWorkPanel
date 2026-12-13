@@ -14,7 +14,7 @@ import { GroupWorkspace } from "../groups/GroupWorkspace";
 import { GroupRulesView } from "../groups/GroupRulesView";
 import { ArchiveControl, ArchivedNotice } from "../groups/ArchiveControl";
 import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
-import { AgentsPage, DeliveryPage, ExtensionsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
+import { AgentsPage, DeliveryPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { DesktopGuide } from "../accounts/desktopSetup";
 import { GuideNextStep } from "../accounts/AgentSetup";
@@ -55,7 +55,6 @@ const TABS = [
   ["goals", "◎", "目标"],
   ["knowledge", "▧", "项目知识"],
   ["scene", "▦", "场景"],
-  ["extensions", "⊞", "扩展"],
 ] as const;
 
 const CHAT_GROUPS_HIDE = new Set(["versions"]);
@@ -411,7 +410,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </header>
 
           <div className="tabs" id="tabs">
-            {!props.emptyHome && TABS.filter(([id]) => !group?.archived || id !== "extensions").filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
+            {!props.emptyHome && TABS.filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
               <button type="button" key={id} aria-label={id === "knowledge" ? label : undefined} className={view === id ? "active" : ""} onClick={() => onView(id)}>
                 <span>{icon}</span>{id === "goals" ? props.goalLabel : label}
               </button>
@@ -608,8 +607,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   return props.goalPage;
                 case "scene":
                   return current ? <ScenePage actions={props.sceneActions} key={current.group.id} {...pageProps} viewerId={props.versionMemberId} state={current} /> : null;
-                case "extensions":
-                  return <ExtensionsPage {...pageProps} />;
                 case "agent-config":
                   return <AgentsPage {...pageProps} />;
                 case "observability":
