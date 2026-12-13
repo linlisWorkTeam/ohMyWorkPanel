@@ -145,6 +145,7 @@ export interface RunDelivery {
 }
 
 export interface TaskRun {
+  cliSession?: "new" | "resumed" | "rebuilt" | "unavailable" | "isolated" | null;
   id: string;
   groupId: string;
   rootMessageId: string;

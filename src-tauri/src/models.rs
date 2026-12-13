@@ -122,6 +122,9 @@ pub struct TaskRun {
     pub phase: Option<String>,
     #[serde(default)]
     pub phase_updated_at: Option<i64>,
+    /// Public outcome only. Never include the underlying CLI handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_session: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -606,6 +609,7 @@ mod contract_tests {
             completed_at: None,
             phase: Some("starting".into()),
             phase_updated_at: Some(9),
+            cli_session: None,
         };
         let rv = to_json(&run);
         for key in [

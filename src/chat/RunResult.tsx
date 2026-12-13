@@ -1,3 +1,4 @@
+import { CliSessionStatus } from "../agents/CliSession";
 import { RunVersion } from "../workflow/VersionScope";
 import { UiButton } from "../components/ui";
 import type { GroupState, TaskRun } from "../types";
@@ -21,6 +22,7 @@ export function RunResult({ run, scope, onOpenRun, detail = false }: Props) {
   return (
     <>
       <RunVersion runId={run.id} />
+      <CliSessionStatus state={run.cliSession} detail={detail} />
       {entry && (!decision || detail || entry.feedback || showLink) && (
         <div className="run-rework">
           {decision ? detail && <strong>管理员决策</strong> :

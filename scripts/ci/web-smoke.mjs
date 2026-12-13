@@ -846,11 +846,32 @@ try {
   const { runIds, mockId, replies } = await mockRoundTrip(token);
   const held = await pauseAndPost(token, mockId);
   await stop();
+  // Exercise upgrades from the shared member field using an offline mock.
+  // A stored legacy ID must not become public or imply a successful resume.
+  const legacySession = "12919346-9f1f-48f9-9a67-a26faaed409a";
+  const fixture = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
+  try {
+    assert.equal(fixture.prepare("UPDATE agent_profiles SET cli_session_id=? WHERE member_id=? AND adapter='mock'")
+      .run(legacySession, mockId).changes, 1);
+  } finally {
+    fixture.close();
+  }
   await rm(passwordFile);
   origin = await start(false);
   const restarted = await login();
   const saved = await api(group, { token: restarted });
   assert.deepEqual(saved.runs.filter((r) => runIds.includes(r.id)).map((r) => r.id), runIds);
+  const members = await api(group + "/members", { token: restarted });
+  const runs = await api(group + "/runs", { token: restarted });
+  assert.ok(members.some((member) => member.id === mockId));
+  assert.equal(runs.filter((run) => runIds.includes(run.id)).length, 2);
+  for (const view of [saved, members, runs, await api("/api/settings", { token: restarted })]) {
+    assert.ok(!JSON.stringify(view).includes(legacySession), "private CLI id returned by API");
+    assert.doesNotMatch(JSON.stringify(view), /"cli_?session_?id"\s*:/i);
+  }
+  for (const run of [...saved.runs, ...runs]) {
+    if (runIds.includes(run.id)) assert.equal(run.cliSession ?? null, null, "mock cannot resume a CLI");
+  }
   const missing = saved.handoffs?.find((card) => card.sourceMessageId === replies[0]);
   assert.equal(missing?.status, "missing", "mock provides no explicit A2A handoff");
   assert.equal(missing.targetMemberId, saved.runs.find((r) => r.id === runIds[1]).agentMemberId);

@@ -1,0 +1,23 @@
+.cli-session-status, .cli-session-hint {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.5;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.cli-session-status {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  gap: 2px 8px;
+  margin-block: 5px;
+  color: var(--lp-text-secondary);
+}
+.cli-session-hint {
+  margin-block: 8px;
+  padding: 8px 10px;
+  background: var(--lp-bg-elev);
+  border-inline-start: 2px solid var(--lp-accent);
+  color: var(--lp-text-primary);
+}

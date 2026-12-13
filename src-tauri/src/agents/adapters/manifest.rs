@@ -3,8 +3,8 @@
 
 use super::{
     find_executable_path,
-    parse::{parse_agent_event, DeltaMode, ParsedEvent},
-    AdapterKind,
+    parse::{DeltaMode, ParsedEvent},
+    session, AdapterKind,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -95,7 +95,44 @@ fn looks_like_shell(arg: &str) -> bool {
         || arg.contains("$(")
 }
 
+fn implicit_resume(arg: &str) -> bool {
+    matches!(
+        arg.trim().split('=').next(),
+        Some("--last" | "--continue" | "continue")
+    )
+}
+
+fn session_flag(arg: &str) -> bool {
+    matches!(
+        arg.trim().split('=').next(),
+        Some("--resume" | "--session" | "--session-id")
+    )
+}
+
 pub fn validate_manifest(m: &AdapterManifest) -> Result<(), String> {
+    let resume = m
+        .resume_flag
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if resume.is_some_and(|s| {
+        implicit_resume(s)
+            || looks_like_shell(s)
+            || s.contains('=')
+            || s.contains(char::is_whitespace)
+    }) || m
+        .model_flag
+        .as_deref()
+        .is_some_and(|s| implicit_resume(s) || session_flag(s))
+        || m.args.iter().enumerate().any(|(i, arg)| {
+            implicit_resume(arg)
+                || ((session_flag(arg) || Some(arg.as_str()) == resume)
+                    && (arg.contains('=')
+                        || m.args.get(i + 1).map(String::as_str) != Some("{session}")))
+        })
+    {
+        return Err("清单必须使用独立的会话占位符或恢复参数，不能指定固定或最近的会话。".into());
+    }
     if !id_ok(&m.id) {
         return Err(format!("适配器 id 非法：{}", m.id));
     }
@@ -356,14 +393,14 @@ impl SpawnSpec {
 
     pub fn persists_session(&self) -> bool {
         match self {
-            Self::Builtin(AdapterKind::Cursor) => true,
-            Self::Manifest(m) => m
-                .resume_flag
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .is_some(),
-            _ => false,
+            Self::Builtin(k) => !matches!(k, AdapterKind::Mock | AdapterKind::Dsh),
+            Self::Manifest(m) => {
+                m.stream != StreamDialect::Plain
+                    && (m.args.iter().any(|arg| arg == "{session}")
+                        || m.resume_flag
+                            .as_deref()
+                            .is_some_and(|flag| !flag.trim().is_empty() && !implicit_resume(flag)))
+            }
         }
     }
 
@@ -382,7 +419,13 @@ impl SpawnSpec {
     ) -> Vec<String> {
         match self {
             Self::Builtin(k) => k.build_args(prompt, session_id, model),
-            Self::Manifest(m) => expand_args(m, prompt, model, session_id),
+            Self::Manifest(m) => expand_args(
+                m,
+                prompt,
+                model,
+                session_id
+                    .filter(|id| self.persists_session() && super::valid_session_id(self.id(), id)),
+            ),
         }
     }
 
@@ -396,7 +439,13 @@ impl SpawnSpec {
                     session_id: None,
                     mode: DeltaMode::Append,
                 },
-                StreamDialect::Jsonl | StreamDialect::CursorStreamJson => parse_agent_event(line),
+                StreamDialect::Jsonl | StreamDialect::CursorStreamJson => {
+                    let mut event = session::parse(&m.id, None, line);
+                    if !self.persists_session() {
+                        event.session_id = None;
+                    }
+                    event
+                }
             },
         }
     }

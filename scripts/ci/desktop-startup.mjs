@@ -1334,7 +1334,11 @@ try {
     // BR-092: delivery data is requested for one run, never derived from the shared workspace.
     delete reopenedProject.queue;
     const beforeDelivery = deliveryCalls.length;
+    const sessionWorker = reopenedProject.members.find(member => member.id === "Codex");
+    const previousAdapter = sessionWorker.adapter;
+    sessionWorker.adapter = "codex";
     reopenedProject.runs = ["delivery-a", "delivery-b"].map(id => ({
+      cliSession: id === "delivery-a" ? "new" : "resumed", cliSessionId: "opaque-session-secret",
       id, groupId, agentMemberId: "Codex", rootMessageId: "request", outputMessageId: "out-" + id,
       status: "completed", createdAt: 2, startedAt: 2, completedAt: 1236, depth: 0,
     }));
@@ -1346,7 +1350,26 @@ try {
     const first = historical.filter({ hasText: "完成第一项" });
     const second = historical.filter({ hasText: "完成第二项" });
     await first.waitFor();
+    if (legacy) await page.setViewportSize({ width: 390, height: 740 });
+    // BR-197: trust only the projected state. Raw session handles are not a UI fallback.
+    const sessionLabel = scope => scope.getByRole("note", { name: "CLI 会话状态" });
+    assert.equal(await sessionLabel(first).count(), 1, "BR-197: show CLI session status for each run");
+    assert.match(await sessionLabel(first).innerText(), /已新建/);
+    assert.match(await sessionLabel(second).innerText(), /已复用/);
+    assert.doesNotMatch(await page.locator("body").innerText(), /opaque-session-secret/);
+    for (const [status, label] of [["unavailable", "无法复用"], ["rebuilt", "失效后已重建"], ["isolated", "独立执行"]]) {
+      reopenedProject.runs[0].cliSession = status;
+      await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+      await sessionLabel(first).filter({ hasText: label }).waitFor();
+      assert.ok(await sessionLabel(first).evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    reopenedProject.runs[0].cliSession = "opaque-session-secret";
+    await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+    await sessionLabel(first).waitFor({ state: "detached" });
+    assert.doesNotMatch(await page.locator("body").innerText(), /opaque-session-secret/);
+    reopenedProject.runs[0].cliSession = "new";
     const showDelivery = scope => scope.getByRole("button", { name: "交付结果", exact: true });
+    if (legacy) await page.setViewportSize({ width: 1800, height: 980 });
     assert.ok(await showDelivery(first).isVisible(), "BR-092: completed output has no delivery evidence entry");
     assert.equal(deliveryCalls.length, beforeDelivery);
     await showDelivery(first).click();
@@ -1364,15 +1387,31 @@ try {
     if (!legacy) assert.ok(await button("收起交付结果").evaluate(el => el.offsetHeight >= 44));
     await button("收起交付结果").click();
     await page.setViewportSize({ width: 1800, height: 980 });
+    await page.reload();
+    const memberRow = page.locator(legacy ? ".wp-m-row" : ".memberRow").filter({ hasText: "Codex" });
+    await memberRow.click();
+    const memberInfo = page.locator(legacy ? ".member-detail" : ".pv-root dialog");
+    await memberInfo.waitFor();
+    assert.match(await memberInfo.innerText(), /模型或角色.*保留会话/);
+    assert.match(await memberInfo.innerText(), /工作区或 CLI.*所有版本.*失效/);
+    sessionWorker.adapter = "mock";
+    await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+    await memberInfo.getByText(/模型或角色.*保留会话/).waitFor({ state: "hidden" });
+    assert.ok(await memberInfo.isVisible());
+    await memberInfo.getByRole("button", { name: "关闭", exact: true }).click();
+    sessionWorker.adapter = previousAdapter;
     const details = page.locator(legacy ? ".run-details" : ".rightCard").filter({ hasText: legacy ? "运行详情" : "关联运行" });
     const selectRun = message => legacy
       ? message.getByRole("button", { name: "详情", exact: true }).click()
       : message.locator(".bubble").click();
     await selectRun(first);
+    await sessionLabel(details).filter({ hasText: "已新建" }).waitFor();
     await holdResponse("get_run_delivery", "delivery-a");
     await showDelivery(details).click();
     await waitForHeldResponse();
     await selectRun(second);
+    await sessionLabel(details).filter({ hasText: "已复用" }).waitFor();
+    assert.doesNotMatch(await details.innerText(), /opaque-session-secret/);
     await showDelivery(details).click();
     await delivery.getByText("未提供", { exact: true }).first().waitFor();
     await releaseResponse();
@@ -1402,6 +1441,10 @@ try {
     if (!legacy) assert.ok(await button("群设置").evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
     await openRules();
     await rulesView.waitFor();
+    if (legacy) {
+      await page.getByText(/更换群工作区后.*本群所有版本.*失效/).waitFor();
+      await page.getByText(/更换成员工作区后.*该成员所有版本.*失效/).waitFor();
+    }
     await field("群公告").fill("交付时列出测试依据");
     await field("冲突关键词").fill("  删除数据  \n\n直接发布");
     await rulesButton("添加审查规则").click();
@@ -3044,7 +3087,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes and platform log permissions in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions and CLI session status in both layouts");
 } finally {
   await browser.close();
 }

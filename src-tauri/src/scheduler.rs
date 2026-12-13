@@ -5,6 +5,7 @@ use crate::db::{
 };
 use crate::event_sender::EventSender;
 use crate::goals::scheduler_adapter as goal_round;
+use crate::groups::conversation::session;
 use crate::groups::{collaboration as exchange, conversation};
 mod collaboration;
 use crate::logger;
@@ -677,18 +678,30 @@ mod conversation_context_tests {
             [],
         )
         .unwrap();
+        conn.execute_batch(
+            "INSERT INTO messages VALUES('out','g','b','independent','answer','streaming',3);
+            UPDATE task_runs SET status='running',output_message_id='out' WHERE id='independent'",
+        )
+        .unwrap();
+        db::insert_run_event(&conn, "independent", "user_dispatch", "{}").unwrap();
         let ordinary = get_execution_context(&state, "independent").unwrap();
         assert!(conversation::can_resume(&ordinary.run, &ordinary.root_task));
-        assert!(conversation::session(&conn, &ordinary.run)
-            .unwrap()
-            .is_none());
-        conversation::save_session(&conn, &ordinary.run, Some("new-session")).unwrap();
-        assert_eq!(
-            conversation::session(&conn, &ordinary.run)
-                .unwrap()
-                .as_deref(),
-            Some("new-session")
-        );
+        let session = conversation::session::simulated(&conn, &ordinary.run).unwrap();
+        assert!(session.id.is_none());
+        session
+            .save(&conn, &ordinary.run, Some("new-session"))
+            .unwrap();
+        conn.execute_batch(
+            "UPDATE task_runs SET status='completed' WHERE id='independent';
+            UPDATE messages SET status='completed' WHERE id='out';
+            INSERT INTO messages VALUES('next','g','b','same','answer','streaming',4);
+            UPDATE task_runs SET status='running',output_message_id='next' WHERE id='same'",
+        )
+        .unwrap();
+        db::insert_run_event(&conn, "same", "user_dispatch", "{}").unwrap();
+        let next = get_execution_context(&state, "same").unwrap();
+        let mut session = conversation::session::simulated(&conn, &next.run).unwrap();
+        assert_eq!(session.id.as_deref(), Some("new-session"));
         conn.execute(
             "UPDATE messages SET content=?1 WHERE id='m2'",
             ["[引用消息 reply]\n@B continue"],
@@ -698,9 +711,10 @@ mod conversation_context_tests {
             let linked = get_execution_context(&state, id).unwrap();
             assert!(!conversation::can_resume(&linked.run, &linked.root_task));
         }
-        conversation::save_session(&conn, &ordinary.run, None).unwrap();
-        assert!(conversation::session(&conn, &ordinary.run)
+        assert!(session.invalidate(&conn, &next.run).unwrap());
+        assert!(conversation::session::simulated(&conn, &next.run)
             .unwrap()
+            .id
             .is_none());
     }
 
@@ -1485,20 +1499,29 @@ async fn run_agent(
             context.agent.workspace_path.as_deref(),
         )?
     };
-    let persists_session = !isolated
+    let independent = !isolated
         && !context.has_handoff
         && !context.continued
         && directory.can_resume()
-        && spec.persists_session()
         && conversation::can_resume(&context.run, &context.root_task);
-    let mut session_id = if persists_session {
-        let conn = open_db(&state.db_path)?;
-        conversation::session(&conn, &context.run)?
+    let installation = if independent && spec.persists_session() {
+        session::installation(directory.path(), &executable, &spec)
     } else {
         None
     };
-
-    let prompt = if spec.builtin_kind() == Some(AdapterKind::Cursor) && session_id.is_some() {
+    let mut session = if let Some(installation) = &installation {
+        session::Session::open(
+            &open_db(&state.db_path)?,
+            &context.run,
+            &context.group,
+            &context.agent,
+            installation,
+        )?
+    } else {
+        None
+    };
+    let previous = session.as_ref().and_then(|s| s.id.as_deref());
+    let prompt = if previous.is_some() {
         short_resume_prompt(context)
     } else {
         context.prompt.clone()
@@ -1519,7 +1542,9 @@ async fn run_agent(
         &context.run.id,
         "awaiting_first_token",
     );
+    let evidence_seen = AtomicBool::new(false);
     let on_evidence = |evidence: adapters::evidence::Evidence| {
+        evidence_seen.store(true, Ordering::SeqCst);
         if isolated || token.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -1539,7 +1564,7 @@ async fn run_agent(
         directory.path(),
         runner.as_ref(),
         &prompt,
-        session_id.as_deref(),
+        previous,
         model,
         timeout,
         token,
@@ -1549,45 +1574,53 @@ async fn run_agent(
     )
     .await;
 
-    let captured = match result {
-        Ok(captured) => captured,
-        Err(error)
-            if spec.builtin_kind() == Some(AdapterKind::Cursor)
-                && session_id.is_some()
-                && !token.load(Ordering::SeqCst)
-                && is_resume_failure(&error) =>
-        {
-            // Invalid session → clear and retry once without resume.
-            let conn = open_db(&state.db_path)?;
-            conversation::save_session(&conn, &context.run, None)?;
-            session_id = None;
-            adapters::run_streaming(
-                spec.clone(),
-                &executable,
-                directory.path(),
-                runner.as_ref(),
-                &context.prompt,
-                None,
-                model,
-                timeout,
-                token,
-                &auth,
-                make_on_delta(),
-                on_evidence,
-            )
-            .await?
+    let retriable = result
+        .as_ref()
+        .is_err_and(|error| may_rebuild(error, previous, token, &delta_count, &evidence_seen));
+    let result = async {
+        match result {
+            Err(error) if retriable => {
+                let Some(attempt) = session.as_mut() else {
+                    return Err(error);
+                };
+                if !attempt.invalidate(&open_db(&state.db_path)?, &context.run)?
+                    || token.load(Ordering::SeqCst)
+                {
+                    return Err(error);
+                }
+                adapters::run_streaming(
+                    spec.clone(),
+                    &executable,
+                    directory.path(),
+                    runner.as_ref(),
+                    &context.prompt,
+                    None,
+                    model,
+                    timeout,
+                    token,
+                    &auth,
+                    make_on_delta(),
+                    on_evidence,
+                )
+                .await
+            }
+            other => other,
         }
-        Err(error) => {
-            hb_stop.store(true, Ordering::Relaxed);
-            return Err(error);
-        }
-    };
+    }
+    .await;
     hb_stop.store(true, Ordering::Relaxed);
-
-    if persists_session && !token.load(Ordering::SeqCst) {
-        if let Some(id) = captured.or(session_id) {
-            let conn = open_db(&state.db_path)?;
-            conversation::save_session(&conn, &context.run, Some(&id))?;
+    let captured = result?;
+    if !token.load(Ordering::SeqCst) {
+        let c = open_db(&state.db_path)?;
+        if let Some(attempt) = session {
+            attempt.save(&c, &context.run, captured.as_deref())?;
+        } else {
+            let state = if !independent || installation.is_some() {
+                "isolated"
+            } else {
+                "unavailable"
+            };
+            session::report(&c, &context.run, state)?;
         }
     }
     Ok(())
@@ -1785,14 +1818,18 @@ fn truncate_chars_end(input: &str, max_chars: usize) -> String {
     input.chars().skip(count - max_chars).collect()
 }
 
-fn is_resume_failure(error: &str) -> bool {
-    let lower = error.to_ascii_lowercase();
-    lower.contains("resume")
-        || lower.contains("session")
-        || lower.contains("chat")
-        || lower.contains("not found")
-        || lower.contains("unknown")
-        || lower.contains("invalid")
+fn may_rebuild(
+    error: &str,
+    id: Option<&str>,
+    token: &AtomicBool,
+    deltas: &AtomicU64,
+    evidence: &AtomicBool,
+) -> bool {
+    error == adapters::INVALID_SESSION
+        && id.is_some()
+        && !token.load(Ordering::SeqCst)
+        && deltas.load(Ordering::SeqCst) == 0
+        && !evidence.load(Ordering::SeqCst)
 }
 
 fn append_delta(
@@ -2035,6 +2072,8 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
     }
 }
 
+#[cfg(test)]
+mod cli_session_tests;
 #[cfg(test)]
 mod collaboration_tests;
 #[cfg(test)]
@@ -2663,7 +2702,15 @@ mod tests {
     fn rules_pin_review_and_prompt_at_claim_including_cli_resume() {
         use crate::groups::{completion::finish, conversation, rules};
         let (_file, state, mut conn, ctx) = prepared_reply("done", true);
-        conversation::save_session(&conn, &ctx.run, Some("before")).unwrap();
+        conn.execute(
+            "UPDATE agent_profiles SET adapter='cursor' WHERE member_id=?1",
+            [&ctx.run.agent_member_id],
+        )
+        .unwrap();
+        conversation::session::simulated(&conn, &ctx.run)
+            .unwrap()
+            .save(&conn, &ctx.run, Some("before"))
+            .unwrap();
         setup_rules(&conn, vec![], Some("a"));
         assert!(!super::get_execution_context(&state, &ctx.run.id)
             .unwrap()
@@ -2688,7 +2735,7 @@ mod tests {
         let target = super::get_execution_context(&state, &review).unwrap();
         assert_eq!(target.run.agent_member_id, "a");
         assert!(target.prompt.contains("replacement"));
-        assert!(conversation::session(&conn, &target.run).unwrap().is_none());
+        assert!(conversation::session::simulated(&conn, &target.run).is_none());
     }
 
     #[test]

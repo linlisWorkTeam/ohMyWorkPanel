@@ -16,6 +16,7 @@ import { GuideNextStep } from "../accounts/AgentSetup";
 import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
+import { CliSessionHint } from "../agents/CliSession";
 import { RunResult } from "../chat/RunResult";
 import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
 import { findMentions } from "../chat/mentions";
@@ -154,7 +155,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [memberOpen, setMemberOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [noRight, setNoRight] = useState(false);
-  const [memberView, setMemberView] = useState<Member | null>(null);
+  const [memberViewId, setMemberViewId] = useState<string | null>(null);
+  const setMemberView = (member: Member | null) => setMemberViewId(member?.id ?? null);
   const [messageId, selectMessage] = useState<string | null>(null);
   const [runViewId, setRunViewId] = useState<string | null>(null);
   const setRunView = (run: TaskRun | null) => setRunViewId(run?.id ?? null);
@@ -176,9 +178,11 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     setDraft("");
     selectMessage(null);
     setRunViewId(null);
+    setMemberViewId(null);
     setNoticeOpen(false);
   }, [group?.id]);
   const members = current?.members ?? [];
+  const memberView = members.find(member => member.id === memberViewId);
   const messages = current?.messages ?? [];
   const runs = current?.runs ?? [];
   const isChatGroup = group?.groupKind === "chat";
@@ -710,9 +714,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>
           </div>
           <p>角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
-          <label className="formLabel">工作区<input value={group?.workspacePath ?? ""} readOnly /></label>
+          <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>
           <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${memberView.model || "项目默认模型"}`} readOnly /></label>
-          <p>状态与配置来自当前群的真实成员记录。</p>
+          <CliSessionHint member={memberView} />
           <button type="button" className="primary" onClick={() => setMemberView(null)}>关闭</button>
         </PreviewDialog>
       )}
