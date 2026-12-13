@@ -26,7 +26,10 @@ function WebAccountSettings({ client, isAdmin }: { client: AccountClient; isAdmi
   return (
     <div className="account-settings">
       <PageSection title="我的账号" aria-label="我的账号">
-        <UiButton type="button" onClick={() => open({ kind: "change" })}>修改密码</UiButton>
+        <ButtonGroup align="start">
+          <UiButton type="button" onClick={() => open({ kind: "change" })}>修改密码</UiButton>
+          <UiButton type="button" onClick={() => open({ kind: "close" })}>注销账号</UiButton>
+        </ButtonGroup>
       </PageSection>
       {notice && <p role="status">{notice}</p>}
       {isAdmin && (
@@ -37,7 +40,7 @@ function WebAccountSettings({ client, isAdmin }: { client: AccountClient; isAdmi
           complete={message => {
             setNotice(message);
             setAction(undefined);
-            if (action.kind !== "change") setRevision(n => n + 1);
+            if ("account" in action) setRevision(n => n + 1);
           }} />, document.body,
       )}
     </div>
@@ -98,6 +101,7 @@ export function AccountRow({ account, open }: { account: AccountSummary; open: O
           ) : (
             <UiButton type="button" onClick={() => open({ kind: "disable", account })}>禁用账号</UiButton>
           )}
+          <UiButton type="button" onClick={() => open({ kind: "delete", account })}>删除账号</UiButton>
         </ButtonGroup>
       )}
     </article>
@@ -105,6 +109,8 @@ export function AccountRow({ account, open }: { account: AccountSummary; open: O
 }
 
 const labels = {
+  close: ["注销账号", "确认注销"],
+  delete: ["删除账号", "确认删除"],
   change: ["修改密码", "确认修改"],
   reset: ["重置密码", "确认重置"],
   logout: ["强制登出", "确认登出"],
@@ -141,7 +147,21 @@ export function AccountDialog({ client, action, close, complete }: {
   return (
     <Modal title={title} onClose={() => { if (!busy) close(); }}>
       <form className="account-dialog" method="post" onSubmit={submit}>
-        {action.kind === "disable" ? (
+        {action.kind === "close" || action.kind === "delete" ? (
+          <>
+            <p>{action.kind === "close" ? "确认永久注销自己的账号？" : <>确认永久删除 <strong>{action.account.username}</strong>？</>}此操作不可恢复，将立即撤销登录会话，原用户名不能再次注册。</p>
+            <p>所有群里由该账号发起的等待任务都会取消，运行中的任务继续执行。保留历史消息和执行记录，原成员姓名会标记为已删除。</p>
+            {action.kind === "close" ? (
+              <FormField label="当前密码">
+                <input name="currentPassword" type="password" required autoComplete="current-password" disabled={busy} />
+              </FormField>
+            ) : (
+              <FormField label="确认用户名" hint="请输入要删除的账号的完整用户名。">
+                <input name="username" required autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} />
+              </FormField>
+            )}
+          </>
+        ) : action.kind === "disable" ? (
           <>
             <p>确认禁用 <strong>{action.account.username}</strong>？禁用后将立即撤销登录会话，账号无法访问工作台或加入新群。</p>
             <p>所有群里由该账号发起的等待任务都会取消，运行中的任务继续执行。保留历史消息、执行记录和群成员关系。</p>
@@ -171,7 +191,7 @@ export function AccountDialog({ client, action, close, complete }: {
         {error && <div role="alert">{error}</div>}
         <ButtonGroup>
           <UiButton type="button" disabled={busy} onClick={close}>取消</UiButton>
-          <UiButton type="submit" variant={action.kind === "logout" || action.kind === "disable" ? "danger" : "primary"} disabled={busy}>
+          <UiButton type="submit" variant={["logout", "disable", "delete", "close"].includes(action.kind) ? "danger" : "primary"} disabled={busy}>
             {busy ? "处理中…" : confirm}
           </UiButton>
         </ButtonGroup>

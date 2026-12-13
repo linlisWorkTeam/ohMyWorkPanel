@@ -15,7 +15,7 @@ import type {
 } from "./types";
 import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
 
-import type { AccountClient, AccountSummary } from "./accounts/accountActions";
+import { AccountRequestError, type AccountClient, type AccountSummary } from "./accounts/accountActions";
 import { checkStoredSession, expireSession, getAuthToken, onTokenChange } from "./accounts/webSession";
 export { getAuthToken, setAuthToken, onUnauthorized } from "./accounts/webSession";
 
@@ -59,6 +59,9 @@ async function apiFetch<T>(
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!res.ok) {
     if (res.status === 401 && authenticated) expireSession(token);
+    if (path.startsWith("/api/admin/accounts/") || path.startsWith("/api/account/")) {
+      throw new AccountRequestError(res.status);
+    }
     throw new Error(friendlyError(res.status, await res.text()));
   }
   const value = await res.json();
@@ -67,14 +70,23 @@ async function apiFetch<T>(
   return value;
 }
 
-function accountPost(path: string, body: Record<string, string | boolean>) {
-  return apiFetch<null>(path, {
+async function accountPost(path: string, body: Record<string, string | boolean>) {
+  const result = await apiFetch<unknown>(path, {
     method: "POST", cache: "no-store", redirect: "error", body: JSON.stringify(body),
   });
+  if (result !== null) throw new Error("账号操作返回值异常。");
+  return result;
 }
 
 export const webAccounts: AccountClient = {
   list: () => apiFetch<AccountSummary[]>("/api/admin/accounts", { cache: "no-store", redirect: "error" }),
+  close: async currentPassword => {
+    const token = getAuthToken();
+    const result = await accountPost("/api/account/close", { currentPassword });
+    expireSession(token);
+    return result;
+  },
+  remove: (id, username) => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/delete`, { username }),
   change: (currentPassword, newPassword) => accountPost("/api/account/password", { currentPassword, newPassword }),
   reset: (id, newPassword) => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/password`, { newPassword }),
   logout: id => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/logout`, {}),

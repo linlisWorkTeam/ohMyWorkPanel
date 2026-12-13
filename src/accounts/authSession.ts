@@ -29,15 +29,15 @@ export function saveAuthUser(user: AuthUser | null): void {
 
 /** Prefer linked user member; admins fall back to group owner. */
 export function resolveSenderMemberId(
-  members: { id: string; authUserId?: string | null; kind: string }[],
+  members: { id: string; authUserId?: string | null; kind: string; isActive?: boolean }[],
   ownerMemberId: string,
   authUserId: string | null | undefined,
   isAdmin: boolean,
 ): string | null {
   if (authUserId) {
-    const mine = members.find((m) => m.authUserId === authUserId && m.kind === "user");
+    const mine = members.find((m) => m.isActive !== false && m.authUserId === authUserId && m.kind === "user");
     if (mine) return mine.id;
   }
-  if (isAdmin) return ownerMemberId || null;
+  if (isAdmin) return members.find(m => m.id === ownerMemberId && m.isActive !== false)?.id ?? null;
   return null;
 }

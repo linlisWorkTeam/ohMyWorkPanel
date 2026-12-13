@@ -15,7 +15,7 @@ enum Scope<'a> {
 fn waiting(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<Vec<String>> {
     let unavailable = "u.is_active=0 OR u.roster_hidden=1 OR EXISTS (
         SELECT 1 FROM app_settings s
-        WHERE s.key='web_account_status:'||u.auth_user_id AND s.value='disabled')";
+        WHERE s.key='web_account_status:'||u.auth_user_id AND s.value IN ('disabled','deleted'))";
     let (candidates, author) = match scope {
         Scope::Member(..) => ("t.group_id=?1", "u.id=?2"),
         Scope::Claim(..) => ("t.group_id=?1 AND t.id=?2", unavailable),

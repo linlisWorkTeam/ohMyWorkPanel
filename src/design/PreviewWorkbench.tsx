@@ -187,13 +187,15 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     setNoticeOpen(false);
   }, [group?.id]);
   const members = current?.members ?? [];
-  const memberView = members.find(member => member.id === memberViewId);
+  // Keep historical identities for messages, but never offer inactive members in the roster.
+  const activeMembers = members.filter(member => member.isActive);
+  const memberView = activeMembers.find(member => member.id === memberViewId);
   const messages = current?.messages ?? [];
   const runs = current?.runs ?? [];
   const isChatGroup = group?.groupKind === "chat";
   const isGuideGroup = guide && isChatGroup && group?.isSystem;
-  const agents = members.filter((m) => m.kind === "agent" || (isGuideGroup && m.kind === "chatbot"));
-  const people = members.filter((m) => m.kind === "user" || (!isGuideGroup && m.kind === "chatbot"));
+  const agents = activeMembers.filter((m) => m.kind === "agent" || (isGuideGroup && m.kind === "chatbot"));
+  const people = activeMembers.filter((m) => m.kind === "user" || (!isGuideGroup && m.kind === "chatbot"));
 
   const executing = current?.queue?.running;
   const liveOutputId = executing && runs.find(run =>
@@ -343,7 +345,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 {agents.slice(0, 3).map((a, index) => (
                   <span key={a.id} className={`tinyAv ${AVATAR_TONES[index % 4]}`}>{a.displayName.slice(0, 1)}</span>
                 ))}
-                <span>{members.length} 位成员</span>
+                <span>{activeMembers.length} 位成员</span>
               </button>
               {!isGuideGroup && <button type="button" className="icon" title="群设置" aria-label="群设置" disabled={!group} onClick={() => setNoticeOpen(true)}>⋯</button>}
             </div>
@@ -565,7 +567,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
 
         <aside className={`inspector${memberOpen ? " open" : ""}`}>
           <div className="rightTabs">
-            <button type="button" className={rightTab === "members" ? "active" : ""} onClick={() => setRightTab("members")}>成员 <small>{members.length}</small></button>
+            <button type="button" className={rightTab === "members" ? "active" : ""} onClick={() => setRightTab("members")}>成员 <small>{activeMembers.length}</small></button>
             <button type="button" className={rightTab === "queue" ? "active" : ""} onClick={() => setRightTab("queue")}>队列 <small>{activeRuns.length}</small></button>
             <button type="button" className={rightTab === "details" ? "active" : ""} onClick={() => setRightTab("details")}>详情</button>
           </div>

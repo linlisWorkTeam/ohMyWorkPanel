@@ -678,12 +678,19 @@ pub fn member_from_row(row: &Row<'_>) -> rusqlite::Result<Member> {
     })
 }
 
-pub const MEMBER_SELECT: &str = "SELECT m.id,m.group_id,m.kind,m.display_name,m.avatar_color,m.role_description,m.is_active,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id,COALESCE(p.system_locked,0),p.api_url,
+// Only the read projection carries the deletion marker. The original
+// display name, sender id and group ownership remain available for history.
+pub const MEMBER_SELECT: &str = "SELECT m.id,m.group_id,m.kind,
+         CASE WHEN tombstone.key IS NULL THEN m.display_name ELSE m.display_name||'（已删除）' END,
+         m.avatar_color,m.role_description,
+         CASE WHEN tombstone.key IS NULL THEN m.is_active ELSE 0 END,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id,COALESCE(p.system_locked,0),p.api_url,
          CASE WHEN m.kind='user' AND m.auth_user_id IS NULL AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0
               THEN EXISTS(SELECT 1 FROM group_invites i WHERE i.member_id=m.id AND i.group_id=m.group_id
                           AND i.consumed_at IS NULL AND (i.expires_at=0 OR i.expires_at>unixepoch('subsec')*1000))
               ELSE 0 END
-         FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id";
+         FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id
+         LEFT JOIN app_settings tombstone ON m.kind='user'
+           AND tombstone.key='web_account_status:'||m.auth_user_id AND tombstone.value='deleted'";
 
 pub fn message_from_row(row: &Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
@@ -985,7 +992,7 @@ pub fn is_admin_user(connection: &Connection, user_id: &str) -> AppResult<bool> 
         .query_row(
             "SELECT COALESCE(is_admin,0) FROM users WHERE id=?1
              AND NOT EXISTS(SELECT 1 FROM app_settings
-                 WHERE key='web_account_status:'||?1 AND value='disabled')",
+                 WHERE key='web_account_status:'||?1 AND value IN ('disabled','deleted'))",
             params![user_id],
             |r| r.get(0),
         )
@@ -1004,7 +1011,7 @@ pub fn list_joinable_users(
         .prepare(
             "SELECT id, username FROM users
              WHERE NOT EXISTS(SELECT 1 FROM app_settings
-               WHERE key='web_account_status:'||users.id AND value='disabled')
+               WHERE key='web_account_status:'||users.id AND value IN ('disabled','deleted'))
              AND id NOT IN (
                SELECT auth_user_id FROM members
                WHERE group_id=?1 AND kind='user' AND is_active=1 AND auth_user_id IS NOT NULL
@@ -1037,6 +1044,9 @@ pub fn resolve_user_member_auth_id(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        if crate::auth::account_deleted(connection, uid)? {
+            return Err("所选登录用户不存在".into());
+        }
         if crate::auth::account_disabled(connection, uid)? {
             return Err("已禁用的账号不能加入新群。".into());
         }
@@ -1094,7 +1104,7 @@ pub fn resolve_user_member_auth_id(
 
 /// Groups visible to a login user. Admins see all; others only groups linked via members.auth_user_id.
 pub fn get_groups_for_user(connection: &Connection, user_id: &str) -> AppResult<Vec<Group>> {
-    if crate::auth::account_disabled(connection, user_id)? {
+    if crate::auth::account_blocked(connection, user_id)? {
         return Ok(Vec::new());
     }
     let mut groups = if is_admin_user(connection, user_id)? {
@@ -1196,7 +1206,7 @@ pub fn user_can_access_group(
     user_id: &str,
     group_id: &str,
 ) -> AppResult<bool> {
-    if crate::auth::account_disabled(connection, user_id)? {
+    if crate::auth::account_blocked(connection, user_id)? {
         return Ok(false);
     }
     if is_admin_user(connection, user_id)? {
@@ -1635,6 +1645,18 @@ pub fn hard_delete_member(
     let tx =
         rusqlite::Transaction::new_unchecked(connection, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+    let retained: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM members m JOIN app_settings s
+           ON s.key='web_account_status:'||m.auth_user_id AND s.value='deleted'
+         WHERE m.group_id=?1 AND m.id=?2 AND m.kind='user')",
+            params![group_id, member_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if retained {
+        return Err("已删除账号的成员记录仅用于保留历史。".into());
+    }
     crate::groups::admin::prepare_removal(&tx, group_id, member_id)?;
     let connection = &tx;
     let _ = connection.execute(

@@ -885,7 +885,10 @@ async fn add_member_web(
 }
 
 fn member_change_error(e: String) -> (StatusCode, String) {
-    let status = if e.contains("群主") || e.contains("平台锁定") || e.contains("系统维护")
+    let status = if e.contains("群主")
+        || e.contains("平台锁定")
+        || e.contains("系统维护")
+        || e.contains("已删除账号")
     {
         StatusCode::FORBIDDEN
     } else if e.contains("找不到") {
@@ -1406,7 +1409,7 @@ fn require_feedback_member(
              JOIN members m ON m.group_id=msg.group_id
              JOIN users u ON u.id=m.auth_user_id
              WHERE msg.id=?1 AND m.id=?2 AND u.id=?3
-               AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key='web_account_status:'||u.id AND value='disabled')
+               AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key='web_account_status:'||u.id AND value IN ('disabled','deleted'))
                AND m.kind='user' AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0",
             params![message_id, member_id, claims.sub],
             |row| row.get::<_, String>(0),
@@ -2844,6 +2847,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/admin/accounts/{id}/enabled",
             post(account_management::set_enabled),
         )
+        .route(
+            "/api/admin/accounts/{id}/delete",
+            post(account_management::delete),
+        )
+        .route("/api/account/close", post(account_management::close))
         .route("/api/account/password", post(account_management::change))
         // Groups
         .route("/api/groups", get(list_groups))
