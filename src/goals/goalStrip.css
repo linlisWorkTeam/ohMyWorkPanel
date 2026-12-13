@@ -18,3 +18,18 @@ button.goal-summary span { overflow: hidden; text-overflow: ellipsis; white-spac
 @media (max-width: 720px), (pointer: coarse) {
   button.goal-summary { min-height: 44px; min-width: 44px; }
 }
+
+button.goal-summary.goal-change-link {
+  flex: none;
+  max-width: calc(100% - 16px);
+  min-height: 44px;
+  min-width: 0;
+  background: var(--lp-bg-elev);
+  border-color: var(--lp-accent);
+  margin: 4px 8px;
+}
+button.goal-summary.goal-change-link strong { color: var(--lp-text-primary); }
+button.goal-summary.goal-change-link:focus-visible {
+  outline: 2px solid var(--lp-text-primary);
+  outline-offset: 2px;
+}

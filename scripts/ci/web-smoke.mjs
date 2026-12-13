@@ -143,6 +143,7 @@ let blocked;
 const seen = new Set();
 const provider = createServer(async (req, res) => {
   let body = "";
+  req.setEncoding("utf8");
   for await (const chunk of req) body += chunk;
   requests.push({ path: req.url, body: JSON.parse(body) });
   const latest = requests.at(-1).body.messages.at(-1).content;

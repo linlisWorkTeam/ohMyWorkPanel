@@ -1,3 +1,4 @@
+import { checkChanges } from "./goal-changes.mjs";
 import assert from "node:assert/strict";
 import console from "node:console";
 import { randomBytes } from "node:crypto";
@@ -47,7 +48,7 @@ async function prepare({ api, tmp, stop, restart, providerUrl }) {
   } finally {
     config.close();
   }
-  return { token: await restart(), workers };
+  return { token: await restart(), workers, manager };
 }
 
 async function checkReadOnlyMember(api, token, goalId, receipt) {
@@ -181,6 +182,7 @@ export async function checkGoals(rig) {
   assert.equal((await post("abort", 200, {}, other.id)).status, "aborted");
   await post("start", 400, {}, other.id);
   await checkAssignments(rig, token, seed.workers);
+  await checkChanges(rig, token, { groupId, group, manager: seed.manager });
   console.log("Goals OK: manager, single flight, evidence, user acceptance, replay and cold restart");
 }
 

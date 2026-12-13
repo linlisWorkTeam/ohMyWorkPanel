@@ -5,8 +5,17 @@ export const projectGoals = (group: Group) => group.groupKind !== "chat" && !gro
 export const occupiesSlot = (goal: Goal) =>
   goal.status === "active" || goal.status === "awaiting_approval" || goal.status === "awaiting_acceptance";
 
+export function pendingChange(goal: Goal) {
+  const proposal = goal.brief?.proposal;
+  if (!proposal || !["active", "paused", "awaiting_approval", "awaiting_acceptance"].includes(goal.status)) return;
+  if (!["pause", "resume", "revise", "abort"].includes(proposal.action) ||
+      typeof proposal.decisionId !== "string" || !proposal.decisionId.trim() ||
+      typeof proposal.plan !== "string" || !proposal.plan.trim()) return;
+  return proposal;
+}
+
 export const selectedGoal = (goals: Goal[]) =>
-  goals.find(occupiesSlot) ?? goals.find(goal => goal.status === "paused") ?? goals[0];
+  goals.find(pendingChange) ?? goals.find(occupiesSlot) ?? goals.find(goal => goal.status === "paused") ?? goals[0];
 
 export function goalVersions(board: VersionBoard, groupId: string) {
   const versions = board.versions.filter(version => version.groupId === groupId);

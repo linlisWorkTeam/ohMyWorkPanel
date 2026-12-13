@@ -24,7 +24,9 @@ pub(crate) fn fail(
     }
     let ordinary = is_ordinary_run(&tx, run_id)?;
     let isolated = super::collaboration::isolated(&tx, run_id)?;
-    let error = if crate::goals::scheduler_adapter::related(&tx, run_id)? {
+    let error = if crate::goals::scheduler_adapter::related(&tx, run_id)?
+        || crate::goals::scheduler_adapter::intervention::granted(&tx, run_id)?
+    {
         crate::goals::scheduler_adapter::public_error(error)
     } else if isolated {
         "跨群协作未完成。"

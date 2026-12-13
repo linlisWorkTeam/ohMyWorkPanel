@@ -841,6 +841,10 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         collaboration_instructions.push('\n');
         collaboration_instructions.push_str(&text);
     }
+    if let Some(prompt) = crate::goals::changes::prompt(&conn, &run, web_sender(state).is_some())? {
+        collaboration_instructions.push('\n');
+        collaboration_instructions.push_str(&prompt);
+    }
     let git = crate::groups::git_actions::prompt(&conn, &run, web_sender(state).is_some())?;
     if let Some((text, _)) = &git {
         collaboration_instructions.push_str(text);
@@ -1351,7 +1355,7 @@ async fn run_agent(
             if isolated {
                 return "协作模型未能完成此次请求。".into();
             }
-            if goal {
+            if goal || goal_round::intervention::granted(&conn, &context.run.id).unwrap_or(true) {
                 return goal_round::public_error(&e).into();
             }
             // 诊断事件：失败时把 provider/model/apiUrl 落进 run_events，便于桌面端日志排障
@@ -1823,7 +1827,9 @@ fn append_delta(
         Some(value) => value,
         None => return Ok(()),
     };
-    let isolated = exchange::isolated(&conn, &run.id)? || goal_round::related(&conn, &run.id)?;
+    let isolated = exchange::isolated(&conn, &run.id)?
+        || goal_round::related(&conn, &run.id)?
+        || goal_round::intervention::granted(&conn, &run.id)?;
     if isolated && crate::message_content::normalize_channel(channel) != "final" {
         return Ok(());
     }
@@ -1834,6 +1840,9 @@ fn append_delta(
     )
     .map_err(|e| e.to_string())?;
     if isolated
+        || goal_round::intervention::fragment(&crate::message_content::extract_channel_text(
+            &next, channel,
+        ))
         || crate::db::is_review_decision(&conn, &run.id)?
         || crate::db::holds_workflow_output(&conn, &run.id)?
     {
@@ -1876,7 +1885,9 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
         .and_then(|c| exchange::isolated(&c, run_id))
         .unwrap_or(true);
     let goal = open_db(&state.db_path)
-        .and_then(|c| goal_round::related(&c, run_id))
+        .and_then(|c| {
+            Ok(goal_round::related(&c, run_id)? || goal_round::intervention::granted(&c, run_id)?)
+        })
         .unwrap_or(true);
     let error = if goal {
         goal_round::public_error(error)
@@ -1988,6 +1999,21 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
         {
             emit(state, ChatEvent::bare("refresh", &context.group.id));
             return;
+        }
+        if open_db(&state.db_path)
+            .and_then(|c| {
+                goal_round::intervention::granted(
+                    &c,
+                    context
+                        .run
+                        .parent_run_id
+                        .as_deref()
+                        .unwrap_or(&context.run.id),
+                )
+            })
+            .unwrap_or(false)
+        {
+            emit(state, ChatEvent::bare("refresh", &context.group.id));
         }
         if !is_review
             && !open_db(&state.db_path)

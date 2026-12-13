@@ -109,6 +109,7 @@
 | `POST /api/goals/{goal_id}/auto-advance` | 传 `enabled` 切换自动推进。 |
 | `POST /api/goals/{goal_id}/approve` | 批准普通进展。 |
 | `POST /api/goals/{goal_id}/acceptance` | 传 `goalId`、当前证据的 `decisionId`，以及 `decision` 为 `accept` 或 `return`，仅生效一次。 |
+| `POST /api/goals/{goal_id}/change` | 传 `goalId`、`brief.proposal.decisionId` 对应的 `decisionId` 和 `decision`（`apply` 或 `reject`）。仅原请求人能采纳建议。可从目标的 `brief` 获取当前标准、约束、计划及历史。 |
 | `POST /api/goals/{goal_id}/pause` | 暂停推进。 |
 | `POST /api/goals/{goal_id}/abort` | 终止并保留历史。 |
 

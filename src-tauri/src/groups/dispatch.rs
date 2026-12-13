@@ -177,6 +177,16 @@ pub(super) fn send_in_tx(
                     db::insert_run_event(tx, &run, "user_dispatch", "{}").map_err(Storage)?;
                     if planning && version.is_some() {
                         workflow::ask::pin(tx, &run).map_err(Storage)?;
+                        if mentions.len() <= 1
+                            && crate::goals::scheduler_adapter::intervention::eligible(
+                                &message.content,
+                            )
+                            && !workflow::ask::followup(tx, &run).map_err(Storage)?
+                            && crate::goals::service::can_manage_conn(tx, actor, group_id)
+                                .map_err(Storage)?
+                        {
+                            crate::goals::changes::capture(tx, &run, web_user).map_err(Storage)?;
+                        }
                     }
                     if version.is_some() && auth_user.as_deref() == Some(actor) {
                         super::git_actions::grant(tx, &run, web_user).map_err(Storage)?;

@@ -43,41 +43,49 @@ pub fn decide_goal_acceptance(
     input: crate::goals::AcceptanceInput,
     state: State<'_, AppState>,
 ) -> AppResult<crate::goals::Goal> {
-    service::decide_acceptance(&state.db_path, &input)
+    let goal_id = input.goal_id.clone();
+    mutate(&state, &goal_id, Action::Decide(input))
+}
+
+#[tauri::command]
+pub fn decide_goal_change(
+    input: crate::goals::ChangeInput,
+    state: State<'_, AppState>,
+) -> AppResult<crate::goals::Goal> {
+    let goal_id = input.goal_id.clone();
+    mutate(&state, &goal_id, Action::Change(input))
 }
 
 #[tauri::command]
 pub fn start_goal(goal_id: String, state: State<'_, AppState>) -> AppResult<crate::goals::Goal> {
-    crate::goals::service::start_goal(&state.db_path, &goal_id)
+    mutate(&state, &goal_id, Action::Start)
 }
 
-// Pause and abort run on the synchronous IPC path. Queue wakeups need
-// a Tokio runtime, and must inspect the persisted run before cancelling.
-fn refresh_queue(state: &AppState, goal: &crate::goals::Goal) {
+// Every decision can release a queued task. Wake the scheduler on a
+// Tokio runtime after the transaction commits, including for sync IPC.
+fn mutate(state: &AppState, id: &str, action: Action) -> AppResult<crate::goals::Goal> {
+    let goal = service::apply(&state.db_path, id, None, action)?;
     let sched = to_scheduler(state, &state.app_handle);
     let snapshot = goal.clone();
     tauri::async_runtime::spawn(async move {
         scheduler_adapter::refresh(&sched, &snapshot);
     });
+    Ok(goal)
 }
 
 #[tauri::command]
 pub fn pause_goal(goal_id: String, state: State<'_, AppState>) -> AppResult<crate::goals::Goal> {
-    let goal = service::apply(&state.db_path, &goal_id, None, Action::Pause)?;
-    refresh_queue(&state, &goal);
-    Ok(goal)
+    mutate(&state, &goal_id, Action::Pause)
 }
 
 #[tauri::command]
 pub fn approve_goal(goal_id: String, state: State<'_, AppState>) -> AppResult<crate::goals::Goal> {
-    crate::goals::service::approve_goal(&state.db_path, &goal_id)
+    mutate(&state, &goal_id, Action::Approve)
 }
 
 #[tauri::command]
 pub fn abort_goal(goal_id: String, state: State<'_, AppState>) -> AppResult<crate::goals::Goal> {
-    let goal = service::apply(&state.db_path, &goal_id, None, Action::Abort)?;
-    refresh_queue(&state, &goal);
-    Ok(goal)
+    mutate(&state, &goal_id, Action::Abort)
 }
 
 /// 将本轮交给群队列并返回，用户可在运行期间暂停或终止。
@@ -97,5 +105,5 @@ pub fn set_goal_auto_advance(
     enabled: bool,
     state: State<'_, AppState>,
 ) -> AppResult<crate::goals::Goal> {
-    crate::goals::service::set_auto_advance(&state.db_path, &goal_id, enabled)
+    mutate(&state, &goal_id, Action::Auto(enabled))
 }

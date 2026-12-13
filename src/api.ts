@@ -8,7 +8,7 @@ import type {
   CreateFeatureTaskInput, UpdateFeatureTaskInput,
   Experience, SaveExperienceInput, LogEntry, LogLevel, LogQueryFilter,
   DirListing, Group, ReleaseStatus, OpsJobState, InvitePreview,
-  Goal, CreateGoalInput, GoalAcceptanceInput,
+  Goal, CreateGoalInput, GoalAcceptanceInput, GoalChangeInput,
 } from "./types";
 import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
 
@@ -266,6 +266,7 @@ export const api = {
   startGoal: (goalId: string) => invoke<Goal>("start_goal", { goalId }),
   pauseGoal: (goalId: string) => invoke<Goal>("pause_goal", { goalId }),
   approveGoal: (goalId: string) => invoke<Goal>("approve_goal", { goalId }),
+  decideGoalChange: (input: GoalChangeInput) => invoke<Goal>("decide_goal_change", { input }),
   decideGoalAcceptance: (input: GoalAcceptanceInput) => invoke<Goal>("decide_goal_acceptance", { input }),
   abortGoal: (goalId: string) => invoke<Goal>("abort_goal", { goalId }),
   advanceGoal: (goalId: string) => invoke<Goal>("advance_goal", { goalId }),

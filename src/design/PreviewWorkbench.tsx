@@ -50,6 +50,7 @@ export type PreviewWorkbenchProps = {
   goalLabel: string | null;
   goalPage: React.ReactNode;
   goalStrip: React.ReactNode;
+  pendingGoalChange: boolean;
   senderMemberId: string | null;
   isAdmin: boolean;
   onSelectGroup: (group: Group) => void;
@@ -361,6 +362,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     <button type="button" onClick={() => onView("versions")}>查看交付 →</button>
                   </div>
                 )}
+                {props.pendingGoalChange && props.goalStrip}
                 {queuePanel}
                 <div className="transcript" ref={transcriptRef}>
                   {messages.length > 0 && <div className="dateLine">今天 · {dayLabel(messages[messages.length - 1].createdAt)}</div>}
@@ -589,7 +591,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     </button>
                   );
                 })}
-                {props.goalStrip}
+                {!props.pendingGoalChange && props.goalStrip}
               </>
             )}
             {rightTab === "queue" && (

@@ -1,4 +1,5 @@
 //! Shared transactions and lifecycle transitions for desktop and Web goals.
+use super::changes;
 use super::{
     scheduler_adapter, store, AcceptanceInput, CreateGoalInput, Goal, GoalBudget, GoalStatus,
     RoundOutcome, RoundVerdict, StopReason,
@@ -8,6 +9,7 @@ use crate::groups::{guide_access, rules};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 mod controls;
+pub(super) use controls::ensure_slot;
 pub use controls::{apply, decide_acceptance, recover_on_startup, Action};
 
 pub const MAX_OBJECTIVE_CHARS: usize = 2000;
@@ -237,14 +239,33 @@ pub fn record_round(
     })
 }
 
+pub fn get_goal_for(path: &Path, id: &str, user: Option<&str>) -> AppResult<Option<Goal>> {
+    let mut c = open_db(path)?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    let mut result = store::load_goal_conn(&tx, id)?;
+    if let Some(g) = result.as_mut() {
+        guide_access::require_visible(&tx, &g.group_id)?;
+        if let Some(user) = user {
+            db::require_group_access(&tx, user, &g.group_id)?;
+        }
+        changes::project(&tx, g, user)?;
+    }
+    Ok(result)
+}
+pub fn list_goals_for(path: &Path, group: &str, user: Option<&str>) -> AppResult<Vec<Goal>> {
+    if group.trim().is_empty() {
+        return Err("groupId 必填".into());
+    }
+    store::select_goals(path, Some(group), user)
+}
 pub fn get_goal(path: &Path, id: &str) -> AppResult<Option<Goal>> {
-    store::load_goal(path, id)
+    get_goal_for(path, id, None)
 }
 pub fn list_goals(path: &Path, group: &str) -> AppResult<Vec<Goal>> {
     if group.trim().is_empty() {
         return Err("groupId 必填".into());
     }
-    store::list_goals(path, group)
+    list_goals_for(path, group, None)
 }
 
 #[cfg(test)]

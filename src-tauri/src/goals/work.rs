@@ -111,6 +111,9 @@ pub(crate) fn can_assign(c: &Connection, g: &Goal, member: &str) -> AppResult<bo
 }
 
 fn remember(g: &mut Goal, step: GoalStep) {
+    if let Some(b) = g.brief.as_mut() {
+        b.plan.clone_from(&step.plan);
+    }
     let w = g.work.get_or_insert_with(|| GoalWork {
         plan: String::new(),
         priority: String::new(),

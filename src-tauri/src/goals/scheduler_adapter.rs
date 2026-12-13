@@ -2,13 +2,14 @@
 //! The enqueue transaction and the final review transaction share the same
 //! immutable round ticket. No polling or in-process reservation is required.
 
-use super::{autopilot::AutopilotPolicy, driver, service, store, work, Goal, GoalStatus};
+use super::{autopilot::AutopilotPolicy, changes, driver, service, store, work, Goal, GoalStatus};
 use crate::db::{self, AppResult};
 use crate::event_sender::EventSender;
 use crate::models::TaskRun;
 use crate::scheduler::SchedulerState;
 use rusqlite::{params, Connection};
 mod assignment;
+pub(crate) mod intervention;
 #[cfg(test)]
 pub(crate) mod round_tests;
 mod ticket;
@@ -67,6 +68,7 @@ fn enqueue(
                 || goal.status != GoalStatus::Active
                 || goal.in_flight_run_id.is_some()
                 || goal.web_user.is_some() != web
+                || changes::pending(c, &goal)?
                 || goal.rounds.last().is_some_and(|r| {
                     db::now().saturating_sub(r.finished_at) < AutopilotPolicy::default().cooldown_ms
                 })
@@ -87,6 +89,13 @@ fn enqueue(
             }
         }
         assignment::begin(c, &goal)?;
+        if let Some(run) = in_flight(c, id)? {
+            if automatic {
+                db::insert_run_event(c, &run, "goal_auto", "{}")?;
+            } else {
+                changes::invalidate(c, id)?;
+            }
+        }
         service::snapshot(c, id).map(Some)
     })?;
     if let Some(goal) = &queued {
@@ -312,7 +321,7 @@ pub(crate) fn review_input(c: &Connection, id: &str, text: &str) -> AppResult<Op
 /// fragments out of both the live channel and incremental history queries.
 pub(crate) fn public(c: &Connection, id: &str, text: &str) -> AppResult<Option<String>> {
     let Some(attempt) = ticket::read(c, id)? else {
-        return Ok(None);
+        return intervention::public(c, id, text);
     };
     let status = c
         .query_row("SELECT status FROM task_runs WHERE id=?1", [id], |r| {

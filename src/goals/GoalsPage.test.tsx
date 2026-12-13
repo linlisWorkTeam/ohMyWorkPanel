@@ -88,6 +88,30 @@ describe("goal lifecycle", () => {
     expect(view({ ...proposed, status: "paused" }, true)).not.toContain("派发任务");
   });
 
+  it("separates a proposal from acceptance and restricts decisions by role and origin", () => {
+    const proposal = { action: "revise" as const, objective: "<img>仅测试", plan: "调整计划",
+      constraints: "不发起请求", decisionId: "hidden-proposal-id", canApply: true };
+    const brief = { plan: "原计划", criteria: "离线通过", constraints: "", history: [], proposal };
+    const changed = { ...ready, brief };
+    expect(selectedGoal([{ ...goal, status: "active" }, changed])).toBe(changed);
+    const owner = view(changed, true);
+    expect(owner).toContain("待确认的调整");
+    expect(owner).toContain("采纳调整");
+    expect(owner).toContain("拒绝调整");
+    expect(owner).toContain("&lt;img&gt;仅测试");
+    expect(owner).toContain("旧终验");
+    expect(owner).not.toMatch(/hidden-proposal-id|<img>/);
+    expect(view(changed, false)).not.toMatch(/采纳调整|拒绝调整/);
+    const other = view({ ...changed, brief: { ...brief, proposal: { ...proposal, canApply: false } } }, true);
+    expect(other).toContain("拒绝调整");
+    expect(other).not.toContain("采纳调整");
+    expect(view({ ...changed, status: "completed" }, true)).not.toContain("待确认的调整");
+    expect(view(changed, true, { groupKind: "chat" })).not.toContain("待确认的调整");
+    const resume = view({ ...changed, status: "paused", autoAdvance: true,
+      brief: { ...brief, proposal: { ...proposal, action: "resume" } } }, true);
+    expect(resume).toContain("继续产生费用");
+  });
+
   it("protects the active slot while a goal is running, awaiting approval or awaiting acceptance", () => {
     for (const status of ["active", "awaiting_approval", "awaiting_acceptance"] as const) {
       const active = { ...goal, id: "active", status };
@@ -120,6 +144,16 @@ describe("goal lifecycle", () => {
 
 describe("Web goal decisions", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("binds a change to the selected goal and ticket, separately from acceptance", async () => {
+    vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
+    const request = vi.fn(async () => Response.json(ready));
+    vi.stubGlobal("fetch", request);
+    const { api } = await import("../api-web");
+    const input = { goalId: "g/1", decisionId: "ticket", decision: "reject" } as const;
+    await api.decideGoalChange(input);
+    expect(request).toHaveBeenCalledWith("/api/goals/g%2F1/change",
+      expect.objectContaining({ method: "POST", body: JSON.stringify(input) }));
+  });
   it("sends the bound receipt via a separate endpoint", async () => {
     vi.stubGlobal("location", { protocol: "http:", host: "desktop.test" });
     const request = vi.fn(async () => Response.json(ready));

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::{ChildStdout, Command},
     time::sleep,
 };
@@ -48,6 +48,17 @@ pub(super) async fn run<T>(
     token: &AtomicBool,
     read: impl AsyncFnOnce(ChildStdout) -> AppResult<T>,
 ) -> AppResult<Option<Output<T>>> {
+    run_with_input(command, local, timeout_secs, token, read, None).await
+}
+
+pub(super) async fn run_with_input<T>(
+    command: &mut Command,
+    local: bool,
+    timeout_secs: Option<u64>,
+    token: &AtomicBool,
+    read: impl AsyncFnOnce(ChildStdout) -> AppResult<T>,
+    input: Option<&[u8]>,
+) -> AppResult<Option<Output<T>>> {
     if token.load(Ordering::SeqCst) {
         return Ok(None);
     }
@@ -56,6 +67,9 @@ pub(super) async fn run<T>(
     } else {
         None
     };
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     let mut child = command
         .kill_on_drop(true)
         .stdout(Stdio::piped())
@@ -70,6 +84,17 @@ pub(super) async fn run<T>(
     }
     let stdout = child.stdout.take().ok_or("无法读取进程输出。")?;
     let stderr = child.stderr.take().ok_or("无法读取进程诊断。")?;
+    let stdin = child.stdin.take();
+    // Feed the request under the same cancellation and timeout guard as
+    // both output pipes. Close stdin as soon as the last byte is sent.
+    let write_request = async move {
+        if let Some(data) = input {
+            let mut pipe = stdin.ok_or("无法写入进程输入。")?;
+            pipe.write_all(data).await.map_err(|e| e.to_string())?;
+            pipe.shutdown().await.map_err(|e| e.to_string())?;
+        }
+        Ok::<(), String>(())
+    };
     let result = tokio::select! {
         biased;
         _ = cancelled(token) => Ok(None),
@@ -78,11 +103,12 @@ pub(super) async fn run<T>(
             tokio::try_join!(
                 read(stdout),
                 collect(stderr),
+                write_request,
                 async { child.wait().await.map_err(|e|e.to_string()) }
             )
         } => match result {
             _ if token.load(Ordering::SeqCst) => Ok(None),
-            Ok((stdout,stderr,status)) => Ok(Some(Output {status, stdout, stderr})),
+            Ok((stdout,stderr,(),status)) => Ok(Some(Output {status, stdout, stderr})),
             Err(e) => Err(e),
         },
     };

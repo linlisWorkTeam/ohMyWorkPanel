@@ -1,5 +1,7 @@
 //! 用户创建项目目标。推进、暂停和人工验收使用独立状态。
 
+pub(crate) mod changes;
+pub use changes::ChangeInput;
 pub mod autopilot;
 pub mod autopilot_loop;
 pub mod dispatch;
@@ -167,6 +169,8 @@ pub struct Goal {
         serialize_with = "work::public"
     )]
     pub work: Option<work::GoalWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<changes::Brief>,
     #[serde(skip)]
     work_tokens: u64,
     #[serde(skip)]
@@ -209,6 +213,7 @@ impl Goal {
             pause_reason: None,
             in_flight_run_id: None,
             work: None,
+            brief: None,
             work_tokens: 0,
             work_owner: None,
             reminder: Reminder::default(),

@@ -617,6 +617,27 @@ try {
         goalRows.unshift(goal);
         return goal;
       }
+      case "decide_goal_change": {
+        const { goalId, decisionId, decision } = args.input;
+        const goal = goalRows.find(row => row.id === goalId);
+        const brief = goal.brief;
+        assert.equal(brief.proposal.decisionId, decisionId);
+        goalActions.push({ name, args });
+        const proposal = brief.proposal;
+        delete brief.proposal;
+        if (decision === "reject") return goal;
+        assert.equal(decision, "apply");
+        assert.ok(proposal.canApply);
+        brief.history.push({ action: proposal.action, objective: goal.objective, plan: brief.plan,
+          criteria: brief.criteria, constraints: brief.constraints, at: 12345 });
+        goal.objective = proposal.objective ?? goal.objective;
+        brief.plan = proposal.plan;
+        brief.criteria = proposal.criteria ?? brief.criteria;
+        brief.constraints = proposal.constraints ?? brief.constraints;
+        goal.status = proposal.action === "abort" ? "aborted" : proposal.action === "resume" ? "active" : "paused";
+        goal.acceptance = null;
+        return goal;
+      }
       case "start_goal":
       case "pause_goal":
       case "abort_goal":
@@ -1735,6 +1756,89 @@ try {
     await goalStats.getByText("已停止", { exact: true }).waitFor();
     assert.equal(goalActions.at(-1).name, "abort_goal");
     if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
+    // BR-191–193: chat asks, but only a decision against the current proposal can change an objective.
+    const changesGoal = {
+      id: "goal-from-chat", groupId, objective: "验证三个平台", status: "awaiting_acceptance", autoAdvance: true,
+      budget: noLimits, createdAt: 2, startedAt: 2, requireApprovalEachRound: false,
+      rounds: [{ index: 0, verdict: "goal_met", summary: "构建成功", finishedAt: 3, tokensUsed: 2, evidence: ["原构建记录"] }],
+      acceptance: { roundIndex: 0, decisionId: "obsolete-ticket", evidence: ["原构建记录"] },
+      brief: { criteria: "三套系统通过", constraints: "不访问外部服务", plan: "运行全量测试", history: [] },
+    };
+    goalRows.push(changesGoal);
+    await goalButton("刷新目标").click();
+    await goalPage.getByText("验证三个平台", { exact: true }).first().waitFor();
+    await groupTabs.getByRole("button", { name: /协作/ }).click();
+    versionBoard.activeVersionId = "for-chat";
+    versionBoard.versions.push(projectVersion("for-chat", "后续验证版本"));
+    const requestText = "这次只验证 Windows，先暂停。";
+    await sendProject(requestText, requestText);
+    assert.equal(projectRequests.at(-1).content, requestText);
+    assert.deepEqual(projectRequests.at(-1).mentionMemberIds, []);
+    const offer = { action: "pause", decisionId: "opaque-goal-ticket", canApply: true,
+      objective: "仅验证 Windows", criteria: "安装包能离线启动", plan: "准备 <img> 本地安装包" };
+    changesGoal.brief.proposal = offer;
+    reopenedProject.messages.push({ id: "proposed", senderMemberId: "Claude Code", groupId,
+      content: "已提出调整建议，到目标页确认。", status: "completed", createdAt: 123 });
+    const changeRefresh = () => page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+    await changeRefresh();
+    await bubbles.filter({ hasText: "到目标页确认" }).waitFor();
+    const changeLink = button("查看目标调整");
+    await changeLink.waitFor({ timeout: 5000 });
+    assert.equal(await changeLink.count(), 1, "BR-191: reach a pending change from the conversation");
+    await page.setViewportSize({ width: 390, height: 740 });
+    assert.ok(await changeLink.evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    await changeLink.click();
+    const proposalCard = goalStats.getByRole("region", { name: "待确认的调整" });
+    await proposalCard.waitFor();
+    const comparison = await proposalCard.innerText();
+    for (const field of ["验证三个平台", "仅验证 Windows", "三套系统通过", "安装包能离线启动",
+      "不访问外部服务", "运行全量测试", "准备 <img> 本地安装包", "旧终验", "暂停"]) assert.ok(comparison.includes(field));
+    assert.doesNotMatch(await goalStats.innerText(), /opaque-goal-ticket|goal-from-chat|obsolete-ticket/);
+    assert.equal(await proposalCard.locator("img").count(), 0);
+    const adopt = goalButton("采纳调整");
+    assert.ok(await proposalCard.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await adopt.evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+    const changeStart = goalActions.length;
+    await holdResponse("decide_goal_change", offer.decisionId);
+    await adopt.click();
+    await waitForHeldResponse();
+    assert.ok(await adopt.isDisabled());
+    assert.ok(await goalButton("拒绝调整").isDisabled());
+    await releaseResponse();
+    await proposalCard.waitFor({ state: "hidden" });
+    assert.equal(goalActions.length, changeStart + 1);
+    assert.deepEqual(goalActions.at(-1).args.input, { goalId: changesGoal.id, decisionId: offer.decisionId, decision: "apply" });
+    assert.equal(await goalButton("通过终验").count(), 0);
+    await goalButton("恢复目标").waitFor();
+    assert.ok(await goalCheck("自动推进").isChecked());
+    assert.match(await goalStats.innerText(), /不访问外部服务/);
+    assert.match(await goalStats.innerText(), /安装包能离线启动/);
+    await goalStats.locator("summary").filter({ hasText: "调整历史" }).click();
+    assert.match(await goalStats.innerText(), /三套系统通过/);
+    assert.match(await goalStats.innerText(), /原构建记录/);
+    changesGoal.brief.proposal = { action: "resume", decisionId: "someone-else", plan: "其他人提交恢复", canApply: false };
+    await changeRefresh();
+    await proposalCard.getByText("其他人提交恢复", { exact: true }).waitFor();
+    assert.equal(await adopt.count(), 0, "Accepting another manager's proposal is forbidden");
+    assert.match(await proposalCard.innerText(), /发起人确认/);
+    await goalButton("拒绝调整").click();
+    await proposalCard.waitFor({ state: "hidden" });
+    assert.deepEqual(goalActions.at(-1).args.input, { goalId: changesGoal.id, decisionId: "someone-else", decision: "reject" });
+    changesGoal.brief.proposal = { action: "abort", decisionId: "ending", plan: "终止剩余工作", canApply: true };
+    await changeRefresh();
+    await adopt.click();
+    assert.equal(goalActions.length, changeStart + 2, "BR-193: adoption alone cannot terminate a goal");
+    await goalButton("确认终止目标").waitFor();
+    changesGoal.brief.proposal = { action: "abort", decisionId: "replacement", plan: "重新核对终止范围", canApply: true };
+    await changeRefresh();
+    await proposalCard.getByText("重新核对终止范围", { exact: true }).waitFor();
+    assert.equal(await goalButton("确认终止目标").count(), 0, "A stale confirmation cannot terminate another proposal");
+    await adopt.click();
+    await goalButton("确认终止目标").click();
+    await goalStats.getByText("已停止", { exact: true }).waitFor();
+    assert.deepEqual(goalActions.at(-1).args.input, { goalId: changesGoal.id, decisionId: "replacement", decision: "apply" });
+    await page.setViewportSize({ width: 1800, height: 980 });
+    if (legacy && !await groupButton(destination.group.name).isVisible()) await page.getByTitle("展开群列表", { exact: true }).click();
     await holdResponse("list_goals", groupId);
     await goalButton("刷新目标").click();
     await waitForHeldResponse();
@@ -1742,7 +1846,7 @@ try {
     await goalTab();
     await goalPage.getByText(/还没有目标/).waitFor();
     await releaseResponse();
-    assert.doesNotMatch(await page.locator("body").innerText(), /离线验收标准|版本内验收|通过离线构建/);
+    assert.doesNotMatch(await page.locator("body").innerText(), /离线验收标准|版本内验收|通过离线构建|仅验证 Windows|本地安装包/);
     await groupButton(reopenedProject.group.name).click();
     await latest.waitFor();
     goalRows.length = 0;
@@ -2940,7 +3044,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history and platform log permissions in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes and platform log permissions in both layouts");
 } finally {
   await browser.close();
 }

@@ -8,9 +8,10 @@ pub enum Action {
     Abort,
     Auto(bool),
     Decide(AcceptanceInput),
+    Change(changes::ChangeInput),
 }
 
-pub(super) fn ensure_slot(c: &Connection, g: &Goal) -> AppResult<()> {
+pub(in crate::goals) fn ensure_slot(c: &Connection, g: &Goal) -> AppResult<()> {
     let busy: bool = c
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM goals WHERE group_id=?1 AND id<>?2
@@ -66,6 +67,10 @@ pub fn apply(path: &Path, goal_id: &str, user: Option<&str>, action: Action) -> 
                 }
                 g.auto_advance = on;
             }
+            Action::Change(ref input) => {
+                changes::decide(c, &mut g, user, input)?;
+                return snapshot(c, goal_id);
+            }
             Action::Decide(ref input) => decide(c, &mut g, user, input)?,
         }
         if !matches!(action, Action::Auto(_)) {
@@ -74,6 +79,7 @@ pub fn apply(path: &Path, goal_id: &str, user: Option<&str>, action: Action) -> 
         if matches!(action, Action::Pause | Action::Abort) {
             super::super::work::cancel(&mut g);
         }
+        changes::invalidate(c, goal_id)?;
         store::save_goal_conn(c, &g)?;
         if matches!(action, Action::Pause | Action::Abort) {
             scheduler_adapter::retire(c, goal_id)?;
@@ -132,6 +138,7 @@ pub fn decide_acceptance(path: &Path, input: &AcceptanceInput) -> AppResult<Goal
 
 pub fn recover_on_startup(path: &Path) -> AppResult<()> {
     store::write(path, |c| {
+        changes::recover(c)?;
         let mut stmt = c
             .prepare("SELECT id FROM goals WHERE status='active'")
             .map_err(|e| e.to_string())?;
