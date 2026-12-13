@@ -1,4 +1,5 @@
 mod account_management;
+mod leave;
 
 use super::*;
 use crate::auth;

@@ -80,6 +80,7 @@ async function accountPost(path: string, body: Record<string, string | boolean>)
 
 export const webAccounts: AccountClient = {
   list: () => apiFetch<AccountSummary[]>("/api/admin/accounts", { cache: "no-store", redirect: "error" }),
+  leave: groupId => accountPost(`/api/groups/${encodeURIComponent(groupId)}/leave`, {}),
   close: async currentPassword => {
     const token = getAuthToken();
     const result = await accountPost("/api/account/close", { currentPassword });
@@ -116,13 +117,13 @@ export const api = {
 
   // Bootstrap - shape matches Tauri invoke({ groups })
   bootstrap: async () => {
-    const groups = await apiFetch<GroupState["group"][]>("/api/groups");
+    const groups = await apiFetch<GroupState["group"][]>("/api/groups", { cache: "no-store" });
     return { groups };
   },
 
   // Groups
   getGroupState: (groupId: string) =>
-    apiFetch<GroupState>(`/api/groups/${groupId}`),
+    apiFetch<GroupState>(`/api/groups/${groupId}`, { cache: "no-store" }),
   markGroupRead: (groupId: string) =>
     apiFetch<{ ok: boolean }>(`/api/groups/${groupId}/read`, { method: "PUT" }),
   listPresence: () =>

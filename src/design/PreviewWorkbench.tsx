@@ -43,6 +43,8 @@ const AVATAR_TONES = ["", "a", "b", "c"];
 
 export type PreviewWorkbenchProps = {
   invitationControl?: React.ReactNode;
+  leaveControl?: React.ReactNode;
+  emptyHome?: React.ReactNode;
   groups: Group[];
   archived: Group[];
   current: GroupState | null;
@@ -352,7 +354,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </header>
 
           <div className="tabs" id="tabs">
-            {TABS.filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
+            {!props.emptyHome && TABS.filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
               <button type="button" key={id} aria-label={id === "knowledge" ? label : undefined} className={view === id ? "active" : ""} onClick={() => onView(id)}>
                 <span>{icon}</span>{id === "goals" ? props.goalLabel : label}
               </button>
@@ -361,7 +363,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
 
           <div id="content">
             {view !== "chat" && executing?.warningId && queuePanel}
-            {view === "chat" ? (
+            {props.emptyHome && view !== "settings" ? props.emptyHome : view === "chat" ? (
               <>
                 {isGuideGroup && isAdmin && <GuideNextStep onCreate={onCreateGroup} />}
                 {!isChatGroup && (
@@ -574,6 +576,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div id="rightContent">
             {rightTab === "members" && (
               <>
+                {props.leaveControl}
                 <div className="eyebrow">AGENTS <span>{agents.length} 位</span></div>
                 {agents.map((agent, index) => {
                   const active = activeRuns.find((run) => run.agentMemberId === agent.id);
