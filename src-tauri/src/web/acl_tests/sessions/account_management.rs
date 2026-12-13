@@ -1,3 +1,5 @@
+mod enabled;
+
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
@@ -98,15 +100,15 @@ async fn account_list_is_admin_only_and_exposes_only_public_fields() {
     let data = request(&state, &admin, ADMIN, json!(null), 200).await;
     let rows = data.as_array().unwrap();
     assert_eq!(rows.len(), 4);
-    assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 5));
+    assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 6));
     assert!(rows.contains(
-        &json!({"id":"u-alone","username":"alone_u","isAdmin":false,"isSelf":false,"online":false})
+        &json!({"id":"u-alone","username":"alone_u","isAdmin":false,"isSelf":false,"online":false,"disabled":false})
     ));
     assert!(rows.contains(
-        &json!({"id":"u-admin","username":"admin_u","isAdmin":true,"isSelf":true,"online":false})
+        &json!({"id":"u-admin","username":"admin_u","isAdmin":true,"isSelf":true,"online":false,"disabled":false})
     ));
     assert!(rows.contains(
-        &json!({"id":"u-scoped","username":"scoped_u","isAdmin":false,"isSelf":false,"online":true})
+        &json!({"id":"u-scoped","username":"scoped_u","isAdmin":false,"isSelf":false,"online":true,"disabled":false})
     ));
 }
 

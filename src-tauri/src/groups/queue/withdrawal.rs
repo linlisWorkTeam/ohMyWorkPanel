@@ -1,5 +1,5 @@
 //! Retire queued work by its original human author. The caller holds the same
-//! SQLite transaction that removes the membership or claims the next task.
+//! SQLite transaction that changes membership, disables an account or claims work.
 use crate::db::AppResult;
 use rusqlite::Transaction;
 
@@ -13,13 +13,13 @@ enum Scope<'a> {
 // author, group and depth match. Walk up from queued rows so a single claim
 // never has to traverse the group's full task history.
 fn waiting(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<Vec<String>> {
+    let unavailable = "u.is_active=0 OR u.roster_hidden=1 OR EXISTS (
+        SELECT 1 FROM app_settings s
+        WHERE s.key='web_account_status:'||u.auth_user_id AND s.value='disabled')";
     let (candidates, author) = match scope {
         Scope::Member(..) => ("t.group_id=?1", "u.id=?2"),
-        Scope::Claim(..) => (
-            "t.group_id=?1 AND t.id=?2",
-            "u.is_active=0 OR u.roster_hidden=1",
-        ),
-        Scope::Recovery => ("1", "u.is_active=0 OR u.roster_hidden=1"),
+        Scope::Claim(..) => ("t.group_id=?1 AND t.id=?2", unavailable),
+        Scope::Recovery => ("1", unavailable),
     };
     // Chat dispatches have no project marker. Exclude registered background
     // jobs by their stored IDs, never by user-controlled message text.
@@ -87,6 +87,26 @@ fn cancel(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<bool> {
 
 pub(crate) fn cancel_member(tx: &Transaction<'_>, group: &str, member: &str) -> AppResult<()> {
     cancel(tx, Scope::Member(group, member)).map(|_| ())
+}
+
+// Called on both transitions: a run already in flight at disable time may
+// enqueue a follow-up before the account is enabled again. Wake after commit.
+pub(crate) fn cancel_account(tx: &Transaction<'_>, user: &str) -> AppResult<Vec<String>> {
+    let members = tx
+        .prepare("SELECT group_id,id FROM members WHERE auth_user_id=?1 AND kind='user' ORDER BY group_id,id")
+        .and_then(|mut stmt| {
+            stmt.query_map([user], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| e.to_string())?;
+    let mut changed = Vec::new();
+    for (group, member) in members {
+        if cancel(tx, Scope::Member(&group, &member))? {
+            changed.push(group);
+        }
+    }
+    changed.dedup();
+    Ok(changed)
 }
 
 pub(crate) fn retire_unavailable(tx: &Transaction<'_>, group: &str, run: &str) -> AppResult<bool> {

@@ -103,7 +103,9 @@ pub(super) async fn login(
         let mut conn = open_db(&state.db_path).map_err(internal)?;
         let (uid, hash): (String, String) = conn
             .query_row(
-                "SELECT id, password_hash FROM users WHERE username=?1",
+                "SELECT id, password_hash FROM users WHERE username=?1
+                 AND NOT EXISTS(SELECT 1 FROM app_settings
+                   WHERE key='web_account_status:'||users.id AND value='disabled')",
                 [&input.username],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )

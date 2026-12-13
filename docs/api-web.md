@@ -20,9 +20,10 @@
 
 | 方法与路径 | 权限与入参 |
 | --- | --- |
-| `GET /api/admin/accounts` | 平台管理员。返回账号数组，每项含 `id`、`username`、`isAdmin`、`isSelf`、`online`。 |
+| `GET /api/admin/accounts` | 平台管理员。返回账号数组，每项含 `id`、`username`、`isAdmin`、`isSelf`、`online`、`disabled`。 |
 | `POST /api/admin/accounts/{id}/password` | 平台管理员重置他人密码，提交 `{newPassword}`。 |
 | `POST /api/admin/accounts/{id}/logout` | 平台管理员强制他人登出，提交 `{}`，离线会话也会被撤销。 |
+| `POST /api/admin/accounts/{id}/enabled` | 平台管理员提交 `{enabled: false}` 禁用他人账号，提交 `{enabled: true}` 启用。禁用撤销登录，保留成员关系及历史。各群运行中的任务继续，等待中的本人任务取消。启用后必须重新登录。 |
 | `POST /api/account/password` | 当前用户修改本人密码，提交 `{currentPassword, newPassword}`。 |
 
 上述密码变更不主动结束已登录会话。新密码至少 16 字节，不能全为空白。本人密码错误、密码过短或通过管理员接口操作本人返回 400。管理权限不足返回 403，管理目标不存在返回 404。

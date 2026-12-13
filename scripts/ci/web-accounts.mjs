@@ -39,7 +39,7 @@ export async function verifyWebAccounts() {
     const list = async () => {
       const all = await api(accounts, { token });
       for (const item of all) {
-        assert.deepEqual(Object.keys(item).sort(), ["id", "isAdmin", "isSelf", "online", "username"]);
+        assert.deepEqual(Object.keys(item).sort(), ["disabled", "id", "isAdmin", "isSelf", "online", "username"]);
       }
       assert.deepEqual(all.map(u => u.username).sort(), ["former", "root", "visitor"]);
       assert.ok(all.some(u => u.id === root.user_id && u.isAdmin && u.isSelf));
@@ -47,6 +47,7 @@ export async function verifyWebAccounts() {
       return all.find(u => u.id === user.user_id);
     };
     assert.equal((await list()).online, false);
+    assert.equal((await list()).disabled, false);
     const adminPath = id => accounts + "/" + id;
     const target = adminPath(user.user_id);
     const update = { newPassword: secret() };
@@ -174,6 +175,23 @@ async function exerciseBrowser(origin, password, visitor, api) {
     await api(groups, { token: user.token, status: 401 });
     await api(groups, { token: admin.token });
     await row.getByText("离线", { exact: true }).waitFor();
+    const enablePath = endpoint + "/enabled";
+    await button(row, "禁用账号").click();
+    const disable = admin.page.getByRole("dialog", { name: "禁用账号", exact: true });
+    await button(disable, "取消").click();
+    await disable.waitFor({ state: "hidden" });
+    const second = await open(visitor.username, final, true);
+    await button(row, "禁用账号").click();
+    await confirm(disable, admin.page, "确认禁用", enablePath);
+    await row.getByText("已禁用", { exact: true }).waitFor();
+    await second.page.locator('.auth-form input[autocomplete="username"]').waitFor();
+    await api(groups, { token: second.token, status: 401 });
+    await api(loginPath, { body: { username: visitor.username, password: final }, status: 401 });
+    await button(row, "启用账号").click();
+    const enable = admin.page.getByRole("dialog", { name: "启用账号", exact: true });
+    await confirm(enable, admin.page, "确认启用", enablePath);
+    await button(row, "禁用账号").waitFor();
+    await api(groups, { token: second.token, status: 401 });
     assert.deepEqual(errors, []);
     return final;
   } finally {

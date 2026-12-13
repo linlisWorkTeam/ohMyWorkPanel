@@ -12,7 +12,7 @@ vi.mock("../api", async importOriginal => ({
 }));
 
 const noop = () => {};
-const self = { id: "self", username: "user", isAdmin: true, online: true, isSelf: true };
+const self = { disabled: false, id: "self", username: "user", isAdmin: true, online: true, isSelf: true };
 const other = { ...self, id: "other", username: "managed", isAdmin: false, online: false, isSelf: false };
 function pages(isAdmin: boolean) {
   return [
@@ -60,6 +60,35 @@ describe("web account controls", () => {
     expect(logout).toContain("取消");
   });
 
+  it("offers a single availability change to other accounts, never to self", async () => {
+    const { AccountRow } = await import("./AccountSettings");
+    for (const disabled of [true, false]) {
+      const own = render(<AccountRow account={{ ...self, disabled }} open={noop} />);
+      expect(own).not.toMatch(/禁用账号|启用账号/);
+      const row = render(<AccountRow account={{ ...other, disabled }} open={noop} />);
+      expect(row.includes("已禁用")).toBe(disabled);
+      expect(row.includes("启用账号")).toBe(disabled);
+      expect(row.includes("禁用账号")).toBe(!disabled);
+    }
+  });
+
+  it("explains queue cancellation and login requirements before confirmation", async () => {
+    const { AccountDialog } = await import("./AccountSettings");
+    const { webAccounts } = await import("../api-web");
+    const props = { client: webAccounts, close: noop, complete: noop };
+    const disable = render(<AccountDialog {...props} action={{ kind: "disable", account: other }} />);
+    const enable = render(<AccountDialog {...props} action={{ kind: "enable", account: { ...other, disabled: true } }} />);
+    for (const text of [disable, enable]) {
+      expect(text).toContain(other.username);
+      expect(text).toContain("重新登录");
+      expect(text).toContain("取消");
+      expect(text).not.toContain("<input");
+    }
+    for (const term of ["撤销", "所有群", "等待", "运行中", "历史", "确认禁用"]) expect(disable).toContain(term);
+    expect(enable).toContain("确认启用");
+    expect(enable).toContain("不会恢复");
+  });
+
   it("shows online and offline status and never targets the current account", async () => {
     const { AccountRow } = await import("./AccountSettings");
     const row = (account: typeof other) => render(<AccountRow account={account} open={noop} />);
@@ -104,6 +133,21 @@ describe("sensitive account actions", () => {
     expect(fetch.mock.calls.every(([, init]) => init.redirect === "error")).toBe(true);
     await client.list();
     expect(fetch).toHaveBeenLastCalledWith("/api/admin/accounts", expect.objectContaining({ cache: "no-store" }));
+  });
+
+  it("sets an explicit desired state without replaying a stale or self-targeted action", async () => {
+    const { client, perform, fetch } = await setup();
+    const disabled = { ...other, disabled: true };
+    await perform(client, { kind: "disable", account: other }, fields());
+    await perform(client, { kind: "enable", account: disabled }, fields());
+    for (const kind of ["disable", "enable"] as const) {
+      await expect(perform(client, { kind, account: { ...self, disabled: kind === "enable" } }, fields())).rejects.toThrow();
+      await expect(perform(client, { kind, account: kind === "disable" ? disabled : other }, fields())).rejects.toThrow();
+    }
+    expect(fetch.mock.calls.map(([url, init]) => [url, init.method, JSON.parse(String(init.body))])).toEqual([
+      ["/api/admin/accounts/other/enabled", "POST", { enabled: false }],
+      ["/api/admin/accounts/other/enabled", "POST", { enabled: true }],
+    ]);
   });
 
   it("rejects self-targeting, missing current passwords, short UTF-8 input and typos", async () => {

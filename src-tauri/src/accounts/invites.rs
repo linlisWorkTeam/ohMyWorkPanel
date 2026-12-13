@@ -46,7 +46,9 @@ pub fn create_group_invite(
          SELECT ?1,g.id,m.id,?4,?5,?6 FROM groups g JOIN members m ON m.group_id=g.id
          WHERE g.id=?2 AND COALESCE(g.archived,0)=0 AND m.id=?3 AND m.kind='user' AND m.auth_user_id IS NULL
            AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0 AND m.id<>g.owner_member_id
-           AND (?4 IS NULL OR EXISTS(SELECT 1 FROM users WHERE id=?4 AND is_admin=1))",
+           AND (?4 IS NULL OR EXISTS(SELECT 1 FROM users WHERE id=?4 AND is_admin=1
+             AND NOT EXISTS(SELECT 1 FROM app_settings
+               WHERE key='web_account_status:'||?4 AND value='disabled')))",
         params![token, group_id, member_id, created_by_user_id, NO_EXPIRY, db::now()],
     ).map_err(|_| "无法签发邀请。".to_string())?;
     if issued != 1 {

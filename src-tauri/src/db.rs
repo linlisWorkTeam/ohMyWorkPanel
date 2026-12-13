@@ -983,7 +983,9 @@ pub fn get_groups(connection: &Connection) -> AppResult<Vec<Group>> {
 pub fn is_admin_user(connection: &Connection, user_id: &str) -> AppResult<bool> {
     let flag: i64 = connection
         .query_row(
-            "SELECT COALESCE(is_admin,0) FROM users WHERE id=?1",
+            "SELECT COALESCE(is_admin,0) FROM users WHERE id=?1
+             AND NOT EXISTS(SELECT 1 FROM app_settings
+                 WHERE key='web_account_status:'||?1 AND value='disabled')",
             params![user_id],
             |r| r.get(0),
         )
@@ -1001,7 +1003,9 @@ pub fn list_joinable_users(
     let mut stmt = connection
         .prepare(
             "SELECT id, username FROM users
-             WHERE id NOT IN (
+             WHERE NOT EXISTS(SELECT 1 FROM app_settings
+               WHERE key='web_account_status:'||users.id AND value='disabled')
+             AND id NOT IN (
                SELECT auth_user_id FROM members
                WHERE group_id=?1 AND kind='user' AND is_active=1 AND auth_user_id IS NOT NULL
              )
@@ -1033,6 +1037,9 @@ pub fn resolve_user_member_auth_id(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        if crate::auth::account_disabled(connection, uid)? {
+            return Err("已禁用的账号不能加入新群。".into());
+        }
         let username: String = connection
             .query_row(
                 "SELECT username FROM users WHERE id=?1",
@@ -1087,6 +1094,9 @@ pub fn resolve_user_member_auth_id(
 
 /// Groups visible to a login user. Admins see all; others only groups linked via members.auth_user_id.
 pub fn get_groups_for_user(connection: &Connection, user_id: &str) -> AppResult<Vec<Group>> {
+    if crate::auth::account_disabled(connection, user_id)? {
+        return Ok(Vec::new());
+    }
     let mut groups = if is_admin_user(connection, user_id)? {
         get_groups(connection)?
     } else {
@@ -1186,6 +1196,9 @@ pub fn user_can_access_group(
     user_id: &str,
     group_id: &str,
 ) -> AppResult<bool> {
+    if crate::auth::account_disabled(connection, user_id)? {
+        return Ok(false);
+    }
     if is_admin_user(connection, user_id)? {
         return Ok(true);
     }
