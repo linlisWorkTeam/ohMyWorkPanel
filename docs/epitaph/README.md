@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [项目知识维护](./2026-12-13-project-knowledge.md)
+
 - 2026-12-13 · [CLI 会话复用](./2026-12-13-cli-sessions.md)
 
 - 2026-12-13 · [通过对话调整目标](./2026-12-13-goal-changes.md)

@@ -164,7 +164,14 @@ pub(super) fn decide(
             None
         }
         "allow_conflict" | "revise_conflict" => {
-            let (new, _) = db::retry_run_in_tx(conn, id)?.ok_or("找不到原任务。")?;
+            let new = if super::knowledge::marked(conn, id)? {
+                if action.action != "allow_conflict" {
+                    return Err("项目知识请求不能修改原指令，请取消后重新发送。".into());
+                }
+                super::knowledge::permit(conn, id)?
+            } else {
+                db::retry_run_in_tx(conn, id)?.ok_or("找不到原任务。")?.0
+            };
             queue::place_followup(conn, group, id, new.clone())?;
             if action.action == "allow_conflict" {
                 if !rules::creator(conn, group, user)? {

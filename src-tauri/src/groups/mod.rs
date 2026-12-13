@@ -10,6 +10,7 @@ pub(crate) mod git_actions;
 pub(crate) mod guide;
 pub(crate) mod guide_access;
 pub(crate) mod handoff;
+pub(crate) mod knowledge;
 pub(crate) mod project;
 pub(crate) mod queue;
 pub(crate) mod queue_access;

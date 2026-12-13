@@ -548,6 +548,11 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
         return Err("目标任务不能修改、转派或重试。".into());
     }
     if matches!(action.action.as_str(), "edit" | "retry" | "resume")
+        && super::knowledge::marked(conn, id)?
+    {
+        return Err("项目知识请求不能修改、转派或重放，请重新发送。".into());
+    }
+    if matches!(action.action.as_str(), "edit" | "retry" | "resume")
         && super::collaboration::isolated(conn, id)?
     {
         return Err("跨群协作任务不能修改、转派或重复执行。".into());

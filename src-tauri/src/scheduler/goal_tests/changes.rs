@@ -262,3 +262,52 @@ fn approval_cannot_revive_a_stale_change_or_allow_rework() {
         assert!(proposed(&state, &goal).is_none());
     }
 }
+
+// A knowledge request is ordinary user input, but cannot also grant an
+// intervention for the active Goal. The reviewer sees only the candidate.
+#[test]
+fn knowledge_request_and_its_review_never_carry_a_goal_or_private_protocol() {
+    let (file, state, goal) = fixture();
+    let mut c = open_db(file.path()).unwrap();
+    review(&c);
+    let id = send(
+        &mut c,
+        "请新增项目知识\n实现需求时先验证 Windows",
+        &["admin"],
+    );
+    assert_eq!(claim(&mut c), id);
+    let ctx = get_execution_context(&state, &id).unwrap();
+    assert!(ctx.prompt.contains("[PROJECT_KNOWLEDGE]"));
+    assert!(!ctx.prompt.contains("[GOAL_CHANGE]"));
+    let msg = ctx.run.output_message_id.as_deref().unwrap();
+    let command = serde_json::json!({"requestId":id,"action":"create","title":"顺序","content":"先验证 Windows","tags":"验收"});
+    for delta in ["!know", &format!("ledge {command}")] {
+        append_delta(&state, &ctx.run, "final", delta, false).unwrap();
+        let part = db::get_message_channel_text(&c, "g", msg, "final").unwrap();
+        assert!(!part.contains("!know") && !part.contains(&id));
+    }
+    completion::finish(&mut c, &id).unwrap();
+    let pending = db::get_message_channel_text(&c, "g", msg, "final").unwrap();
+    assert!(pending.contains("先验证 Windows"));
+    assert!(!pending.contains(&id));
+    assert!(db::query_experiences(&c, "g", "顺序", 10)
+        .unwrap()
+        .is_empty());
+    let reviewer = claim(&mut c);
+    let review_ctx = get_execution_context(&state, &reviewer).unwrap();
+    assert!(review_ctx.root_task.contains("先验证 Windows"));
+    assert!(!review_ctx.prompt.contains(&id));
+    assert!(!review_ctx.prompt.contains("[GOAL_CHANGE]"));
+    assert!(review_ctx.recent_chat.is_empty());
+    finish(&mut c, &reviewer, "APPROVED");
+    assert_eq!(
+        db::get_message_channel_text(&c, "g", msg, "final").unwrap(),
+        "项目知识已新增。"
+    );
+    let notes = db::query_experiences(&c, "g", "顺序", 10).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(db::delete_experience(&c, &notes[0].id).is_err());
+    assert!(db::save_experience(&c, "g", "admin", "绕过", "内容", "标签").is_err());
+    assert_eq!(read(&state, &goal).status, GoalStatus::Active);
+    assert!(proposed(&state, &goal).is_none());
+}

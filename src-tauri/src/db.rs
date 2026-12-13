@@ -737,6 +737,39 @@ pub(crate) fn holds_workflow_output(conn: &Connection, id: &str) -> AppResult<bo
         [id],|r|r.get(0)).map_err(|e|e.to_string())
 }
 
+// Cover both history and lazy channel requests. A partial reply has no
+// trustworthy content until the run and its review have been resolved.
+fn knowledge_projection(
+    conn: &Connection,
+    id: &str,
+    text: &str,
+    completed: bool,
+) -> AppResult<Option<String>> {
+    use crate::groups::knowledge;
+    if !knowledge::marked(conn, id)? {
+        return Ok(knowledge::control(text).then(|| "未授权的项目知识请求。".into()));
+    }
+    if !completed {
+        return Ok(Some("项目知识请求尚未完成。".into()));
+    }
+    let (published, pending): (bool, bool) = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind='knowledge_result'),
+                t.status='awaiting_review' AND t.review_status IS 'pending'
+         FROM task_runs t WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(Some(if published && !knowledge::control(text) {
+        text.into()
+    } else if pending {
+        knowledge::preview(text)
+    } else {
+        "项目知识请求未生效。".into()
+    }))
+}
+
 pub fn project_messages_for_client(
     conn: &Connection,
     mut messages: Vec<Message>,
@@ -749,6 +782,12 @@ pub fn project_messages_for_client(
                 let text = crate::message_content::extract_channel_text(&message.content, "final");
                 if let Some(visible) = crate::groups::collaboration::public(conn, id, &text)?
                     .or(crate::goals::scheduler_adapter::public(conn, id, &text)?)
+                    .or(knowledge_projection(
+                        conn,
+                        id,
+                        &text,
+                        message.status == "completed",
+                    )?)
                 {
                     message.content = visible;
                     message.has_artifact = false;
@@ -817,9 +856,12 @@ pub fn get_message_channel_text(
         .map_err(|_| "消息不存在。".to_string())?;
     if let Some(id) = parent.as_deref() {
         let text = crate::message_content::extract_channel_text(&content, "final");
-        if let Some(visible) = crate::groups::collaboration::public(connection, id, &text)?.or(
-            crate::goals::scheduler_adapter::public(connection, id, &text)?,
-        ) {
+        if let Some(visible) = crate::groups::collaboration::public(connection, id, &text)?
+            .or(crate::goals::scheduler_adapter::public(
+                connection, id, &text,
+            )?)
+            .or(knowledge_projection(connection, id, &text, completed)?)
+        {
             return Ok(
                 if crate::message_content::normalize_channel(channel) == "final" {
                     visible
@@ -2194,6 +2236,9 @@ pub(crate) fn retry_run_in_tx(
     conn: &Connection,
     run_id: &str,
 ) -> AppResult<Option<(String, String)>> {
+    if crate::groups::knowledge::marked(conn, run_id)? {
+        return Err("请刷新项目知识并重新发送维护请求。".into());
+    }
     // An administrator verdict is tied to one pending parent. Replaying it
     // as an ordinary agent message would bypass the review state machine.
     if crate::goals::scheduler_adapter::related(conn, run_id)? {
@@ -2627,35 +2672,19 @@ pub(crate) fn insert_experience(
     Ok(eid)
 }
 
+pub(crate) const KNOWLEDGE_WRITE_DENIED: &str = "请在项目知识中向管理员 Agent 发送维护请求。";
+
+// Keep old desktop command signatures compatible without accepting a
+// caller-supplied identity as authority to maintain shared knowledge.
 pub fn save_experience(
-    conn: &Connection,
-    group_id: &str,
-    source_member_id: &str,
-    title: &str,
-    content: &str,
-    tags: &str,
+    _conn: &Connection,
+    _group_id: &str,
+    _source_member_id: &str,
+    _title: &str,
+    _content: &str,
+    _tags: &str,
 ) -> AppResult<String> {
-    let eid = insert_experience(conn, group_id, source_member_id, title, content, tags)?;
-    if let Ok(group) = get_group(conn, group_id) {
-        if group.workspace_path.is_empty() {
-            return Ok(eid);
-        }
-        let ws = std::path::Path::new(&group.workspace_path);
-        let _ = crate::memory::append_group_memory(ws, title, content);
-        let kind: Option<String> = conn
-            .query_row(
-                "SELECT kind FROM members WHERE id=?1",
-                params![source_member_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten();
-        if kind.as_deref() == Some("agent") {
-            let _ = crate::memory::append_agent_memory(ws, source_member_id, title, content);
-        }
-    }
-    Ok(eid)
+    Err(KNOWLEDGE_WRITE_DENIED.into())
 }
 
 pub fn query_experiences(
@@ -2690,11 +2719,8 @@ pub fn query_experiences(
     Ok(results)
 }
 
-pub fn delete_experience(conn: &Connection, id: &str) -> AppResult<bool> {
-    let n = conn
-        .execute("DELETE FROM experiences WHERE id=?1", params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(n > 0)
+pub fn delete_experience(_conn: &Connection, _id: &str) -> AppResult<bool> {
+    Err(KNOWLEDGE_WRITE_DENIED.into())
 }
 
 /// 裁决处于 pending 审查的任务（人类批准/拒绝与调度器内部 Agent 裁决共用同一状态机）。

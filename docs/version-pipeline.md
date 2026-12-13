@@ -187,7 +187,9 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B27 CLI 会话复用（进行中）** 同群同一成员的普通会话按版本恢复。模型和角色调整保留会话，工作区或 CLI 切换后重新建立。
+**B27–B28 项目知识与读写边界（进行中）** 按群保存和检索项目知识，成员可读，维护通过本群管理员 Agent 办理。
+
+**B27 CLI 会话复用（[PR #56](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/56)）** 同群同一成员的普通会话按版本恢复。模型和角色调整保留会话，工作区或 CLI 切换后重新建立。
 
 **B26 普通对话干预（[PR #55](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/55)）** 用户照常向群管理员提出调整请求，在目标页核对计划和影响后确认，避免误用旧需求、旧授权或过期验收单。
 

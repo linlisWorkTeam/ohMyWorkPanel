@@ -68,16 +68,21 @@ function hideControlLines(text: string) {
       if (!fence) fence = marker[1];
       else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
     }
-    return fence || !/^ {0,3}!(?:delivery|rework|version|git|ask|roadmap|wave-plan|wave-check|precheck|goal-plan|goal-change)(?:\s|$)/.test(line);
+    return fence || !/^ {0,3}!(?:delivery|rework|version|git|ask|roadmap|wave-plan|wave-check|precheck|goal-plan|goal-change|knowledge)(?:\s|$)/.test(line);
   }).join("\n");
 }
 
 function hasReport(text: string) {
-  return /!(delivery|version|git|ask|roadmap|wave-plan|wave-check|precheck|goal-plan|goal-change)/.test(text);
+  return /!(delivery|version|git|ask|roadmap|wave-plan|wave-check|precheck|goal-plan|goal-change|knowledge)/.test(text);
 }
+
+const knowledgeTarget = /^(请(?:修改|删除)项目知识) \S+ \d+(?=\r?\n[\s\S]*\S)/;
 
 function visibleOutput(message: Message, sender?: Member) {
   const { content } = message;
+  if (!message.parentRunId && sender?.kind === "user" && knowledgeTarget.test(content)) {
+    return { ...message, content: content.replace(knowledgeTarget, "$1") };
+  }
   const rework = content.includes("!rework");
   if ((!message.parentRunId && (!rework || sender?.kind === "user")) ||
       (!rework && !hasReport(content))) return message;
@@ -99,7 +104,7 @@ export function messagesForDisplay(
 ): Message[] {
   const decisions = new Set(runs.filter(run => reworks?.[run.id]?.decision).map(run => run.outputMessageId));
   if (!decisions.size && !messages.some(m => m.content.startsWith("[引用消息 ") ||
-    m.content.includes("!rework") || (m.parentRunId && (hasReport(m.content) || reworks?.[m.parentRunId]?.decision)))) {
+    knowledgeTarget.test(m.content) || m.content.includes("!rework") || (m.parentRunId && (hasReport(m.content) || reworks?.[m.parentRunId]?.decision)))) {
     return messages;
   }
   const senders = new Map(members.map(m => [m.id, m]));

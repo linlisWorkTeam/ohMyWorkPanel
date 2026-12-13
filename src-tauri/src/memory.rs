@@ -33,6 +33,7 @@ pub fn default_agent_workspace(group_ws: &Path, agent_member_id: &str) -> PathBu
         .join(agent_member_id)
 }
 
+#[cfg(test)]
 pub fn append_group_memory(group_ws: &Path, title: &str, content: &str) -> Result<(), String> {
     ensure_ohmyworkpanel_layout(group_ws, None)?;
     let path = group_ws
@@ -42,6 +43,7 @@ pub fn append_group_memory(group_ws: &Path, title: &str, content: &str) -> Resul
     append_file(&path, &experience_snippet(title, content))
 }
 
+#[cfg(test)]
 pub fn append_agent_memory(
     group_ws: &Path,
     agent_member_id: &str,
@@ -100,6 +102,7 @@ pub(crate) fn read_agent_memory_excerpt(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn experience_snippet(title: &str, content: &str) -> String {
     format!(
         "\n## {}\n{}\n",
@@ -108,6 +111,7 @@ pub(crate) fn experience_snippet(title: &str, content: &str) -> String {
     )
 }
 
+#[cfg(test)]
 fn append_file(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write;
     let mut f = std::fs::OpenOptions::new()

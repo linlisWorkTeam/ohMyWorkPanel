@@ -152,6 +152,14 @@ pub(super) fn send_in_tx(
             && admin == Some(&targets[0])
             && auth_user.as_deref() == Some(actor)
             && mentions.iter().all(|id| Some(id.as_str()) == admin);
+        let knowledge = group.group_kind == "project"
+            && !group.is_system
+            && sender_kind == "user"
+            && targets.len() == 1
+            && admin == Some(&targets[0])
+            && mentions.len() <= 1
+            && mentions.iter().all(|id| Some(id.as_str()) == admin)
+            && super::knowledge::requested(&message.content);
         let mut version = None;
         for agent_id in targets {
             if workflow::ask_allows_agent_run(tx, group_id, sender, &agent_id, mentions, false)
@@ -175,6 +183,11 @@ pub(super) fn send_in_tx(
                 }
                 if sender_kind == "user" && group.group_kind == "project" {
                     db::insert_run_event(tx, &run, "user_dispatch", "{}").map_err(Storage)?;
+                    if knowledge {
+                        super::knowledge::capture(tx, &run, web_user).map_err(Invalid)?;
+                        run_ids.push(run);
+                        continue;
+                    }
                     if planning && version.is_some() {
                         workflow::ask::pin(tx, &run).map_err(Storage)?;
                         if mentions.len() <= 1

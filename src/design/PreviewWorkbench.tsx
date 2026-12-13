@@ -31,6 +31,7 @@ const TABS = [
   ["chat", "◷", "协作"],
   ["versions", "▤", "交付"],
   ["goals", "◎", "目标"],
+  ["knowledge", "▧", "项目知识"],
   ["marketing", "◇", "内容"],
   ["scene", "▦", "场景"],
   ["extensions", "⊞", "扩展"],
@@ -50,6 +51,7 @@ export type PreviewWorkbenchProps = {
   goalBar: GoalBarState | null;
   goalLabel: string | null;
   goalPage: React.ReactNode;
+  knowledgePage: React.ReactNode;
   goalStrip: React.ReactNode;
   pendingGoalChange: boolean;
   senderMemberId: string | null;
@@ -345,8 +347,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </header>
 
           <div className="tabs" id="tabs">
-            {TABS.filter(([id]) => id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
-              <button type="button" key={id} className={view === id ? "active" : ""} onClick={() => onView(id)}>
+            {TABS.filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
+              <button type="button" key={id} aria-label={id === "knowledge" ? label : undefined} className={view === id ? "active" : ""} onClick={() => onView(id)}>
                 <span>{icon}</span>{id === "goals" ? props.goalLabel : label}
               </button>
             ))}
@@ -527,6 +529,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 case "versions":
                   return !isChatGroup && group ?
                     <DeliveryPage key={"versions-" + group.id} {...pageProps} senderMemberId={props.versionMemberId} /> : null;
+                case "knowledge":
+                  return props.knowledgePage;
                 case "goals":
                   return props.goalPage;
                 case "marketing":

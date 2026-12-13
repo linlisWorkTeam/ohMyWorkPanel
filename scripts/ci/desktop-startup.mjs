@@ -33,6 +33,11 @@ try {
   let reopenedProject;
   const projectRequests = [];
   const queueActions = [];
+  const knowledgeReads = [];
+  const knowledge = {
+    id: "entry-internal", groupId: "group-2", sourceMemberId: "Claude Code",
+    title: "离线部署", content: "旧经验 <img> 仍可查", tags: "上线,部署", createdAt: 10, updatedAt: 20,
+  };
   const goalActions = [];
   const goalRows = [];
   const noLimits = { maxRounds: 0, maxWallTimeMs: 0, maxTokens: 0, maxNoProgressRounds: 0, maxConsecutiveFailures: 0 };
@@ -214,7 +219,12 @@ try {
       case "list_logs": return [{ id: "platform", level: "info", source: "platform", message: "全局日志样本", createdAt: 1 }];
       case "count_logs": return 1;
       case "clear_logs": throw new Error("Unexpected log deletion");
-      case "query_experiences": return [];
+      case "query_experiences": {
+        knowledgeReads.push(args);
+        return args.groupId === knowledge.groupId && (!args.query || args.query === "上线") ? [knowledge] : [];
+      }
+      case "save_experience":
+      case "delete_experience": throw new Error("Knowledge cannot be written directly");
       case "bootstrap":
         if (reopenedProject) return { groups: [reopenedProject.group, createdStates.get("group-1").group] };
         // Resuming setup after creating a chat must still open the tutorial first.
@@ -1026,6 +1036,8 @@ try {
       JSON.stringify({ userId: "guest", username: "受邀成员", isAdmin: false })));
     await page.reload();
     await bubbles.filter({ hasText: "已核对" }).waitFor();
+    await button("项目知识").click();
+    await page.getByRole("region", { name: "项目知识" }).getByText("离线部署", { exact: true }).waitFor();
     if (legacy) {
       await platformLogs.click();
       await page.getByRole("navigation", { name: "可观测分区" }).waitFor();
@@ -1895,6 +1907,101 @@ try {
     goalRows.length = 0;
     versionBoard = undefined;
 
+    // B27b: search is group scoped and all mutations are reviewed through the administrator's chat.
+    const knowledgeTab = groupTabs.getByRole("button", { name: "项目知识", exact: true });
+    assert.equal(await knowledgeTab.count(), 1, "BR-208: both layouts need project knowledge access");
+    const knowledgePage = page.getByRole("region", { name: "项目知识", exact: true });
+    const knowButton = label => knowledgePage.getByRole("button", { name: label, exact: true });
+    const knowledgeDialog = page.getByRole("dialog", { name: "项目知识请求", exact: true });
+    const knowledgeInput = knowledgeDialog.getByLabel("请求内容", { exact: true });
+    const knowledgeSend = knowledgeDialog.getByRole("button", { name: "发送到群聊" });
+    const replyWords = ["新增", "修改", "删除"];
+    const updateKnowledge = () => page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+    const teamOwner = reopenedProject.members.find(m => m.id === "owner");
+    delete teamOwner.authUserId;
+    await updateKnowledge();
+    await knowledgeTab.click();
+    const knowledgeTitle = knowledgePage.getByText("离线部署", { exact: true });
+    await knowledgeTitle.waitFor();
+    await knowledgePage.getByText(/未绑定本群成员/).waitFor();
+    assert.equal(await knowButton("请求新增").count(), 0);
+    assert.equal(await knowledgePage.locator("img").count(), 0);
+    assert.match(await knowledgePage.innerText(), /旧经验 <img> 仍可查/);
+    assert.doesNotMatch(await knowledgePage.innerText(), /entry-internal|保存经验/);
+    const oldAdmin = reopenedProject.group.adminMemberId;
+    teamOwner.authUserId = "seed-user-root";
+    reopenedProject.group.adminMemberId = null;
+    await updateKnowledge();
+    await knowledgePage.getByText(/暂无可用的管理员/).waitFor();
+    await knowledgeTitle.waitFor();
+    for (const word of replyWords) assert.equal(await knowButton("请求" + word).count(), 0);
+    reopenedProject.group.adminMemberId = oldAdmin;
+    await updateKnowledge();
+    await knowButton("请求新增").waitFor();
+    const knowledgeSearch = knowledgePage.getByLabel("搜索项目知识", { exact: true });
+    await knowledgeSearch.fill("无匹配");
+    await knowledgeSearch.press("Enter");
+    await knowledgePage.getByText(/没有匹配/).waitFor();
+    await knowledgeSearch.fill("上线");
+    await knowButton("搜索").click();
+    await knowledgeTitle.waitFor();
+    assert.deepEqual(knowledgeReads.at(-1), { groupId, query: "上线", limit: 50 });
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    const beforeKnowledge = projectRequests.length;
+    for (const [i, word] of replyWords.entries()) {
+      if (i) await knowledgeTab.click();
+      const ask = knowButton("请求" + word);
+      await ask.click();
+      await knowledgeInput.waitFor();
+      assert.ok(await knowledgeSend.isDisabled());
+      assert.ok(await knowledgePage.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await knowledgeDialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+      if (!legacy) assert.ok(await knowledgeSend.evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
+      const body = "请" + word + "离线部署的配置说明，保留 @Codex 作为示例";
+      await knowledgeInput.fill(body);
+      assert.equal(projectRequests.length, beforeKnowledge + i);
+      if (word === "新增") {
+        versionBoard = { conflictVersionIds: [], activeVersionId: null };
+        await knowledgeSend.click();
+        await knowledgeDialog.getByText(/没有活动版本/).waitFor();
+        versionBoard = undefined;
+        assert.equal(await knowledgeInput.inputValue(), body);
+        assert.equal(projectRequests.length, beforeKnowledge + i);
+      }
+      if (word === "修改") {
+        knowledge.updatedAt++;
+        await knowledgeSend.click();
+        await knowledgeDialog.getByText(/条目已变化/).waitFor();
+        assert.equal(projectRequests.length, beforeKnowledge + i);
+        assert.equal(await knowledgeInput.inputValue(), body);
+        await knowledgeDialog.getByRole("button", { name: "取消" }).click();
+        await ask.click();
+        await knowledgeInput.fill(body);
+      }
+      await knowledgeSend.click();
+      await knowledgeDialog.waitFor({ state: "hidden" });
+      const posted = bubbles.filter({ hasText: body });
+      await posted.waitFor();
+      assert.doesNotMatch(await posted.innerText(), /entry-internal/);
+      const header = "请" + word + "项目知识" + (i ? " " + knowledge.id + " " + knowledge.updatedAt : "");
+      assert.deepEqual(projectRequests.at(-1), {
+        groupId, senderMemberId: "owner", content: header + "\n" + body, mentionMemberIds: [oldAdmin],
+      });
+    }
+    await page.setViewportSize({ width: 1800, height: 980 });
+    await knowledgeTab.click();
+    await knowledgeTitle.waitFor();
+    await holdResponse("query_experiences", groupId);
+    await knowButton("搜索").click();
+    await waitForHeldResponse();
+    await groupButton(destination.group.name).click();
+    await knowledgeTab.click();
+    await knowledgePage.getByText(/暂无项目知识/).waitFor();
+    await releaseResponse();
+    assert.doesNotMatch(await knowledgePage.innerText(), /离线部署|旧经验/);
+    assert.ok(!calls.includes("save_experience") && !calls.includes("delete_experience"));
+    await groupButton(reopenedProject.group.name).click();
+    await latest.waitFor();
     // B15: task history follows its persisted version, not the active version or list order.
     const ownershipStart = versionActions.length;
     const sentBeforeVersions = projectRequests.length;
@@ -3087,7 +3194,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions and CLI session status in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status and project knowledge in both layouts");
 } finally {
   await browser.close();
 }

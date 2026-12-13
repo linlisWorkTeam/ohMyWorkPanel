@@ -40,6 +40,10 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
         super::collaboration::unavailable(conn, &run.id)?;
         return Ok(());
     }
+    if super::knowledge::marked(conn, &run.id)? {
+        super::knowledge::publish(conn, run, output)?;
+        return Ok(());
+    }
     if super::collaboration::isolated(conn, &run.id)? {
         super::collaboration::publish(conn, run, output)?;
         return Ok(());
@@ -49,6 +53,7 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     if crate::goals::scheduler_adapter::publish(conn, run, output)?
         || crate::workflow::precheck::publish(conn, run, output)?
         || crate::workflow::wave::publish(conn, run, output)?
+        || super::knowledge::publish(conn, run, output)?
         || crate::goals::scheduler_adapter::intervention::publish(conn, run, output)?
         || handoff::workflow_control(output)
     {
@@ -97,6 +102,9 @@ pub(super) fn decide(
         && crate::goals::scheduler_adapter::fail(conn, id, "本轮审查未通过，请核实后继续。")?
     {
         super::review_context::release(conn, id)?;
+    }
+    if decision == "rejected" && super::knowledge::marked(conn, id)? {
+        super::knowledge::rejected(conn, &run_by_id(conn, id)?)?;
     }
     if decision == "rejected" && reviewer == "human" {
         super::collaboration::unavailable(conn, id)?;
@@ -188,10 +196,11 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     let output = final_output(&tx, &run)?;
     let stopped = terminated(&tx, &run)?;
     let decision = db::is_review_decision(&tx, id)?;
-    let planning = crate::workflow::ask::reserved(&tx, &run, &output)?;
+    let knowledge = super::knowledge::marked(&tx, id)? || super::knowledge::control(&output);
+    let planning = !knowledge && crate::workflow::ask::reserved(&tx, &run, &output)?;
     let step = super::conversation::workflow_step(&tx, id)?;
     let workflow_command =
-        handoff::workflow_control(&output) || crate::goals::changes::control(&output);
+        knowledge || handoff::workflow_control(&output) || crate::goals::changes::control(&output);
     let collaboration =
         super::collaboration::isolated(&tx, id)? || super::collaboration::control(&output);
     if decision {

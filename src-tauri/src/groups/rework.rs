@@ -234,6 +234,12 @@ pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> A
         )?;
         return Ok(());
     }
+    if super::knowledge::control(output)
+        || (super::knowledge::marked(conn, parent_id)?
+            && !output.trim().eq_ignore_ascii_case("APPROVED"))
+    {
+        return manual(conn, parent_id, "项目知识未通过独立审查，请人工处理。");
+    }
     if crate::goals::changes::control(output) {
         return manual(conn, parent_id, "审查答复混入目标调整指令，请人工处理。");
     }
