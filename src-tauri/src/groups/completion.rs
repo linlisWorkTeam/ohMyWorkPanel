@@ -49,6 +49,7 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     if crate::goals::scheduler_adapter::publish(conn, run, output)?
         || crate::workflow::precheck::publish(conn, run, output)?
         || crate::workflow::wave::publish(conn, run, output)?
+        || crate::goals::scheduler_adapter::intervention::publish(conn, run, output)?
         || handoff::workflow_control(output)
     {
         return Ok(());
@@ -189,7 +190,8 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     let decision = db::is_review_decision(&tx, id)?;
     let planning = crate::workflow::ask::reserved(&tx, &run, &output)?;
     let step = super::conversation::workflow_step(&tx, id)?;
-    let workflow_command = handoff::workflow_control(&output);
+    let workflow_command =
+        handoff::workflow_control(&output) || crate::goals::changes::control(&output);
     let collaboration =
         super::collaboration::isolated(&tx, id)? || super::collaboration::control(&output);
     if decision {

@@ -3,7 +3,7 @@ import { api } from "../api";
 import { ButtonGroup, FormField, PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
 import type { Group, Member } from "../types";
 import { GoalDetail, AutoAdvance, type GoalAction } from "./GoalDetail";
-import { goalVersions, occupiesSlot, projectGoals, selectedGoal, type GoalVersions } from "./goalState";
+import { goalVersions, occupiesSlot, pendingChange, projectGoals, selectedGoal, type GoalVersions } from "./goalState";
 import { formatTime, GOAL_STATUS_LABEL } from "./labels";
 import type { GoalList } from "./useGoalList";
 import "./goals.css";
@@ -93,7 +93,7 @@ export function GoalsPage({ group, members, feed, canManage }: Props) {
               <button type="button" disabled={busy} key={goal.id} aria-current={!creating && selected?.id === goal.id}
                 onClick={() => { setCreating(false); setError(""); select(goal.id); }}>
                 <span>{goal.objective}</span>
-                <small>{GOAL_STATUS_LABEL[goal.status]} · {goal.rounds.length} 轮 · {formatTime(goal.createdAt)}</small>
+                <small>{open && pendingChange(goal) && "待确认调整 · "}{GOAL_STATUS_LABEL[goal.status]} · {goal.rounds.length} 轮 · {formatTime(goal.createdAt)}</small>
               </button>
             ))}
           </aside>

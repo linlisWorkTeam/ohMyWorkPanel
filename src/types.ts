@@ -840,7 +840,41 @@ export interface GoalStep {
   summary?: string | null;
 }
 
+export type GoalChange = "pause" | "resume" | "revise" | "abort";
+
+export interface GoalProposal {
+  action: GoalChange;
+  decisionId: string;
+  canApply: boolean;
+  plan: string;
+  objective?: string | null;
+  criteria?: string | null;
+  constraints?: string | null;
+}
+
+export interface GoalRevision {
+  at: number;
+  action: GoalChange;
+  objective: string;
+  plan: string;
+  criteria: string;
+  constraints: string;
+}
+
+export interface GoalChangeInput {
+  goalId: string;
+  decisionId: string;
+  decision: "apply" | "reject";
+}
+
 export interface Goal {
+  brief?: {
+    plan: string;
+    criteria: string;
+    constraints: string;
+    proposal?: GoalProposal | null;
+    history: GoalRevision[];
+  } | null;
   work?: { plan: string; priority: GoalPriority; history: GoalStep[] } | null;
   id: string;
   versionId?: string | null;

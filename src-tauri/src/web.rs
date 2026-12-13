@@ -3343,6 +3343,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/goals/{goal_id}/pause", post(pause_goal_web))
         .route("/api/goals/{goal_id}/approve", post(approve_goal_web))
         .route("/api/goals/{goal_id}/acceptance", post(decide_goal_web))
+        .route("/api/goals/{goal_id}/change", post(decide_goal_change_web))
         .route("/api/goals/{goal_id}/abort", post(abort_goal_web))
         .route("/api/goals/{goal_id}/advance", post(advance_goal_web))
         .route(
@@ -3463,7 +3464,7 @@ async fn list_goals_web(
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
     drop(conn);
-    crate::goals::service::list_goals(&state.db_path, &group_id)
+    crate::goals::service::list_goals_for(&state.db_path, &group_id, Some(&claims.sub))
         .map(Json)
         .map_err(|error| (StatusCode::BAD_REQUEST, error))
 }
@@ -3477,7 +3478,7 @@ async fn get_goal_web(
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
     drop(conn);
-    let goal = crate::goals::service::get_goal(&state.db_path, &goal_id)
+    let goal = crate::goals::service::get_goal_for(&state.db_path, &goal_id, Some(&claims.sub))
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?
         .ok_or((StatusCode::NOT_FOUND, "goal 不存在".to_string()))?;
     Ok(Json(goal))
@@ -3514,15 +3515,9 @@ fn mutate_goal(
     drop(conn);
     crate::goals::service::require_manage(&state.db_path, &claims.sub, &group_id)
         .map_err(|error| (StatusCode::FORBIDDEN, error))?;
-    let refresh = matches!(
-        action,
-        crate::goals::service::Action::Pause | crate::goals::service::Action::Abort
-    );
     let goal = crate::goals::service::apply(&state.db_path, goal_id, Some(&claims.sub), action)
         .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
-    if refresh {
-        crate::goals::scheduler_adapter::refresh(&state.sched, &goal);
-    }
+    crate::goals::scheduler_adapter::refresh(&state.sched, &goal);
     Ok(Json(goal))
 }
 
@@ -3629,6 +3624,23 @@ async fn decide_goal_web(
         &claims,
         &goal_id,
         crate::goals::service::Action::Decide(input),
+    )
+}
+
+async fn decide_goal_change_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path(goal_id): Path<String>,
+    Json(input): Json<crate::goals::ChangeInput>,
+) -> Result<Json<crate::goals::Goal>, (StatusCode, String)> {
+    if input.goal_id != goal_id {
+        return Err((StatusCode::BAD_REQUEST, "goalId 与路由不一致".into()));
+    }
+    mutate_goal(
+        &state,
+        &claims,
+        &goal_id,
+        crate::goals::service::Action::Change(input),
     )
 }
 

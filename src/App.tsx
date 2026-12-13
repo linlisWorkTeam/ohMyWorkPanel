@@ -75,7 +75,7 @@ import { versionActor, versionSendError } from "./workflow/versionOwnership";
 import { resolveSceneView, openSceneGroupScope } from "./scene/host";
 import type { SceneViewProps } from "./scene/SceneView";
 import { GoalStrip, GoalWorkspace } from "./goals/GoalStrip";
-import { projectGoals } from "./goals/goalState";
+import { pendingChange, projectGoals } from "./goals/goalState";
 import { useGoalList } from "./goals/useGoalList";
 import { MarketingPage } from "./marketing/MarketingPage";
 import { ObservabilityPage } from "./observability/ObservabilityPage";
@@ -571,8 +571,12 @@ export function App() {
     setOnline: setOnlineUserIds,
     bumpUnread: (groupId: string) => setGroups((prev) => bumpUnread(prev, groupId, currentGroupIdRef.current)),
     setCurrent,
-    refresh: (groupId?: string) => refresh(groupId),
-    resync: resyncAll,
+    refresh: (groupId?: string) => {
+      // A reply can propose a change even for a paused goal, which has no polling timer.
+      if (current && (!groupId || groupId === current.group.id) && projectGoals(current.group)) void goals.refresh();
+      return refresh(groupId);
+    },
+    resync: async () => { await resyncAll(); await goals.refresh(); },
     reportError: (reason: unknown) => {
       if (isUnauthorizedError(reason)) goLogin("登录已失效，请重新登录");
       else setError(readError(reason));
@@ -1365,6 +1369,7 @@ export function App() {
   const goalPage = current && goalLabel ? (
     <GoalWorkspace key={current.group.id} group={current.group} members={members} canManage={managesQueue} feed={goals} />
   ) : null;
+  const pendingGoalChange = !!current && projectGoals(current.group) && goals.items.some(pendingChange);
   const goalStrip = <GoalStrip goals={goals.items} onOpen={() => setMainView("goals")} />;
   const groupNavItems: GroupNavItem[] = [
     { id: "chat", label: "协作" },
@@ -1410,6 +1415,7 @@ export function App() {
         goalLabel={goalLabel}
         goalPage={goalPage}
         goalStrip={goalStrip}
+        pendingGoalChange={pendingGoalChange}
         senderMemberId={senderMemberId}
         isAdmin={isAdmin}
         onSelectGroup={selectGroup}
@@ -1548,6 +1554,8 @@ export function App() {
       wave={isGuideGroup && mainView === "chat" ? (
         <GuideNextStep onCreate={() => setShowCreate(true)} />
       ) : !isChatGroup && current && mainView === "chat" ? (
+        <>
+        {pendingGoalChange && goalStrip}
         <div className={`wp-summary${summaryOpen ? "" : " is-collapsed"}`}>
           <button
             type="button"
@@ -1574,10 +1582,11 @@ export function App() {
             <span className="progress"><i style={{ width: `${goalBar && goalBar.total ? Math.round((goalBar.done / goalBar.total) * 100) : 0}%` }} /></span>
             <span className="g-act">{goalBar ? `${goalBar.done}/${goalBar.total} 完成` : "0/0"}</span>
           </div>
-          {goalStrip}
+          {!pendingGoalChange && goalStrip}
           </>
           )}
         </div>
+        </>
       ) : null}
       chat={current ? (
         mainView === "extensions" ? (

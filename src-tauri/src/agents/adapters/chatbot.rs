@@ -141,24 +141,32 @@ pub fn completion_urls(base: &str) -> Vec<String> {
     urls
 }
 
-fn curl_command(url: &str, api_key: &str, body: &str, ordinary: bool) -> Command {
+// Windows curl may decode argv through the active system code page.
+// Use a UTF-8 config stream for both sensitive headers and the JSON body.
+fn curl_command(ordinary: bool) -> Command {
     let mut cmd = Command::new("curl");
-    cmd.arg("-sS").stdin(std::process::Stdio::null());
-    // Background workflows retain their per-request limit. Interactive work
-    // stays cancellable while the scheduler asks the user about silence.
+    cmd.args(["-q", "-sS", "--globoff", "--config", "-"]);
     if !ordinary {
         cmd.args(["--max-time", "30"]);
     }
-    cmd.args([
-        "-H",
-        &format!("Authorization: Bearer {}", api_key.trim()),
-        "-H",
-        "Content-Type: application/json",
-        "-d",
-        body,
-        url,
-    ]);
     cmd
+}
+
+fn curl_request(url: &str, api_key: &str, body: &str) -> AppResult<String> {
+    let key = api_key.trim();
+    if url.chars().chain(key.chars()).any(char::is_control) {
+        return Err("ChatBot 地址或密钥包含无效控制字符。".into());
+    }
+    // JSON strings quote backslashes, double quotes and line breaks. The
+    // payload is a serialized JSON object, never a curl file reference.
+    let quote = |value: &str| Value::String(value.into()).to_string();
+    Ok(format!(
+        "url = {}\nheader = {}\nheader = {}\ndata-binary = {}\n",
+        quote(url),
+        quote(&format!("Authorization: Bearer {key}")),
+        quote("Content-Type: application/json"),
+        quote(body)
+    ))
 }
 
 /// Non-streaming chat via system `curl` (avoids heavy HTTP crate compile/OOM on 2GB hosts).
@@ -197,10 +205,18 @@ pub async fn run_chatbot_controlled(
         if token.load(Ordering::SeqCst) {
             return Err("已取消".into());
         }
-        let mut command = curl_command(url, api_key, &body_str, ordinary);
-        let output = process::run(&mut command, true, None, token, process::collect)
-            .await?
-            .ok_or("已取消")?;
+        let request = curl_request(url, api_key, &body_str)?;
+        let mut command = curl_command(ordinary);
+        let output = process::run_with_input(
+            &mut command,
+            true,
+            None,
+            token,
+            process::collect,
+            Some(request.as_bytes()),
+        )
+        .await?
+        .ok_or("已取消")?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
@@ -271,13 +287,32 @@ mod tests {
     #[test]
     fn ordinary_curl_waits_for_user_control_background_retains_the_30_second_limit() {
         for ordinary in [true, false] {
-            let command = curl_command("https://example.invalid", "fixture", "{}", ordinary);
+            let command = curl_command(ordinary);
             let args: Vec<_> = command.as_std().get_args().collect();
             assert_eq!(
                 args.windows(2).any(|w| w == ["--max-time", "30"]),
                 !ordinary
             );
         }
+    }
+
+    #[test]
+    fn chat_config_keeps_utf8_and_credentials_out_of_arguments() {
+        let body = json!({"messages":[{"content":"新的目标 🧪\n路径 C:\\工作区，包含 \"引号\""}]})
+            .to_string();
+        let config = curl_request("http://127.0.0.1", "dummy-header", &body).unwrap();
+        assert_eq!(config.lines().count(), 4);
+        let data = config
+            .lines()
+            .last()
+            .unwrap()
+            .strip_prefix("data-binary = ")
+            .unwrap();
+        assert_eq!(serde_json::from_str::<String>(data).unwrap(), body);
+        let command = curl_command(true);
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert_eq!(args, ["-q", "-sS", "--globoff", "--config", "-"]);
+        assert!(curl_request("http://127.0.0.1", "line\nsecond", &body).is_err());
     }
 
     #[tokio::test]

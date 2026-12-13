@@ -237,6 +237,7 @@ pub fn run() {
             commands::pause_goal,
             commands::approve_goal,
             commands::decide_goal_acceptance,
+            commands::decide_goal_change,
             commands::abort_goal,
             commands::advance_goal,
             commands::set_goal_auto_advance,

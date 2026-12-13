@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import type { Group, Goal, Member } from "../types";
 import { GOAL_STATUS_LABEL } from "./labels";
-import { selectedGoal } from "./goalState";
+import { pendingChange, selectedGoal } from "./goalState";
 import type { GoalList } from "./useGoalList";
 import "./goalStrip.css";
 
@@ -16,6 +16,15 @@ export function GoalWorkspace(props: { group: Group; members: Member[]; feed: Go
 export function GoalStrip({ goals, onOpen }: { goals: Goal[]; onOpen: () => void }) {
   const goal = selectedGoal(goals);
   if (!goal) return null;
+  if (pendingChange(goal)) {
+    return (
+      <button type="button" className="goal-summary goal-change-link" onClick={onOpen} aria-label="查看目标调整">
+        <strong>查看目标调整</strong>
+        <span>{goal.objective}</span>
+        <small>待确认</small>
+      </button>
+    );
+  }
   return (
     <button className="goal-summary" type="button" onClick={onOpen} aria-label="查看目标详情">
       <strong>{GOAL_STATUS_LABEL[goal.status]}</strong>

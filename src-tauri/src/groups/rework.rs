@@ -234,6 +234,9 @@ pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> A
         )?;
         return Ok(());
     }
+    if crate::goals::changes::control(output) {
+        return manual(conn, parent_id, "审查答复混入目标调整指令，请人工处理。");
+    }
     if super::collaboration::control(output)
         || (super::collaboration::isolated(conn, parent_id)?
             && !output.trim().eq_ignore_ascii_case("APPROVED"))
@@ -261,7 +264,9 @@ pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> A
     } else if let Some((_, feedback)) = verdict.split_once([':', '：']).filter(|(key, text)| {
         key.trim().eq_ignore_ascii_case("CHANGES_REQUESTED") && valid_feedback(text)
     }) {
-        if crate::goals::scheduler_adapter::marked(conn, parent_id)? {
+        if crate::goals::scheduler_adapter::marked(conn, parent_id)?
+            || crate::goals::changes::control(&super::completion::final_output(conn, &parent)?)
+        {
             decide(conn, parent_id, "rejected", &run.agent_member_id)?;
         } else {
             request(conn, &parent, run, feedback.trim())?;

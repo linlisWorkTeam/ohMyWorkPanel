@@ -33,6 +33,7 @@ describe("run delivery", () => {
 
   it.each([
     '!delivery {"artifacts":["private.zip"]}', '!version {"name":"v0.2.0","reason":"新需求"}',
+    '!goal-change {"requestId":"hidden","goalId":"internal","action":"pause","plan":"wait"}',
     '!git {"action":"status"}', '!goal-plan {"plan":"测试","action":"assign","instruction":"私有"}',
     '!ask {"question":"哪些用户？"}', '!roadmap {"what":"这是建议"}',
     '!precheck {"decision":"pass","reason":"通过","issues":[],"risks":[]}',

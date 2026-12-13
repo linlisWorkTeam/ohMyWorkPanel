@@ -2,8 +2,9 @@ import { useState } from "react";
 import { api } from "../api";
 import { Badge, ButtonGroup, PageSection, UiButton } from "../components/ui";
 import type { Goal, Member } from "../types";
+import { GoalChanges, ChangeHistory } from "./GoalChanges";
 import { GoalPlan } from "./GoalPlan";
-import { acceptanceReady, validEvidence, type GoalVersions } from "./goalState";
+import { acceptanceReady, pendingChange, validEvidence, type GoalVersions } from "./goalState";
 import { GOAL_STATUS_LABEL, GOAL_STOP_LABEL, VERDICT_LABEL, formatTime } from "./labels";
 import { summarizeRounds } from "./ledger";
 
@@ -37,6 +38,7 @@ export function GoalDetail({ goal, members, versions, occupied, project, canMana
   const stats = summarizeRounds(goal.rounds);
   const oldLimits = Object.values(goal.budget).some(value => value > 0);
   const ready = acceptanceReady(goal);
+  const change = project && pendingChange(goal);
   const startable = status === "draft" || status === "paused";
   return (
     <PageSection aria-label="目标详情" className="goal-detail">
@@ -48,6 +50,10 @@ export function GoalDetail({ goal, members, versions, occupied, project, canMana
         <span>{stats.total} 轮 · {stats.tokens} Token</span>
       </div>
       <h2>{goal.objective}</h2>
+      {change && <GoalChanges key={change.decisionId} goal={goal} proposal={change} busy={busy}
+        canManage={canManage} blocked={stale || (change.action === "resume" && occupied)} act={act} />}
+      {!change && goal.brief?.criteria && <p className="goal-field"><strong>验收标准</strong>{goal.brief.criteria}</p>}
+      {!change && goal.brief?.constraints && <p className="goal-field"><strong>约束</strong>{goal.brief.constraints}</p>}
       <p className="goal-secondary">{goal.requireApprovalEachRound ? "逐轮确认" : "无需逐轮确认"} · 达成后交由用户终验</p>
       {pauseReason && status === "paused" && <p className="goal-note">{pauseReason}</p>}
       {stopReason && !pauseReason && <p>{GOAL_STOP_LABEL[stopReason]}</p>}
@@ -55,7 +61,7 @@ export function GoalDetail({ goal, members, versions, occupied, project, canMana
       {project && !closed && stale && <p className="goal-note">
         {versions ? "绑定版本已失效，不能继续推进。" : "正在核对绑定版本，暂时无法推进。"}
       </p>}
-      <GoalPlan goal={goal} members={members} canAdvance={actionable && !stale} />
+      <GoalPlan goal={goal} members={members} canAdvance={actionable && !stale && !change} />
       {goal.inFlightRunId && <p role="status">本轮执行中，关闭自动推进不会中断本轮委派或复查。</p>}
       {project && startable && occupied && <p className="goal-note">同群已有目标正在推进或等待确认，请先处理该目标。</p>}
       {acceptance && validEvidence(acceptance.evidence) &&
@@ -102,6 +108,7 @@ export function GoalDetail({ goal, members, versions, occupied, project, canMana
           <UiButton disabled={busy} variant="danger" onClick={() => setConfirm(true)}>终止目标</UiButton>
         </ButtonGroup>
       ))}
+      <ChangeHistory history={goal.brief?.history} />
       <div className="goal-history">
         <h3>轮次记录</h3>
         {!stats.total && <p className="goal-secondary">还没有执行记录。</p>}

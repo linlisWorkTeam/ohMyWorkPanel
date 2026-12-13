@@ -4,7 +4,7 @@ use super::{load, AppResult, Connection, QueueItem};
 use crate::groups::{collaboration, git_actions};
 use std::collections::{HashMap, HashSet};
 
-const RUNNABLE:&str="SELECT t.id,t.agent_member_id FROM task_runs t WHERE t.group_id=?1 AND t.status='queued'
+const RUNNABLE:&str="SELECT t.id,t.agent_member_id FROM task_runs t WHERE t.group_id=?1 AND t.status='queued' AND t.id IS NOT ?2
     AND NOT EXISTS (SELECT 1 FROM run_events e JOIN waves w
       ON w.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.waveId') END
       WHERE e.run_id=t.id AND e.kind='wave_step' AND w.group_id=t.group_id AND w.play_state='paused')
@@ -16,9 +16,13 @@ pub(crate) fn next(c: &Connection, group: &str) -> AppResult<Option<(String, Str
     }
     let mut stmt = c.prepare(RUNNABLE).map_err(|e| e.to_string())?;
     let runnable = stmt
-        .query_map([group], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
+        .query_map(
+            rusqlite::params![
+                group,
+                crate::goals::scheduler_adapter::intervention::deferred(c, group)?
+            ],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
         .map_err(|e| e.to_string())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;

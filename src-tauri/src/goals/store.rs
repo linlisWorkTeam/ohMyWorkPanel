@@ -304,6 +304,7 @@ pub(crate) fn load_goal_conn(
     }
 
     Ok(Some(Goal {
+        brief: state.brief,
         work: state.work,
         work_tokens: state.work_tokens,
         work_owner: state.work_owner,
@@ -337,6 +338,8 @@ pub(crate) fn load_goal_conn(
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     #[serde(default)]
+    brief: Option<super::changes::Brief>,
+    #[serde(default)]
     work: Option<super::work::GoalWork>,
     #[serde(default)]
     work_tokens: u64,
@@ -368,6 +371,7 @@ impl State {
 
 fn save_state(c: &Connection, g: &Goal) -> AppResult<()> {
     let state = State {
+        brief: g.brief.clone(),
         work: g.work.clone(),
         work_tokens: g.work_tokens,
         work_owner: g.work_owner.clone(),
@@ -395,12 +399,19 @@ fn save_state(c: &Connection, g: &Goal) -> AppResult<()> {
 
 /// Keep an entire group projection on one read snapshot. A switch from
 /// one active goal to another must never show both holding the group slot.
-fn select_goals(path: &Path, group: Option<&str>) -> AppResult<Vec<Goal>> {
+pub(super) fn select_goals(
+    path: &Path,
+    group: Option<&str>,
+    user: Option<&str>,
+) -> AppResult<Vec<Goal>> {
     let mut c = open_db(path)?;
     let tx = c.transaction().map_err(|e| e.to_string())?;
     let mut goals = Vec::new();
     let (sql, bind) = if let Some(group) = group {
         crate::groups::guide_access::require_visible(&tx, group)?;
+        if let Some(user) = user {
+            db::require_group_access(&tx, user, group)?;
+        }
         (
             "SELECT id FROM goals WHERE group_id=?1 ORDER BY created_at DESC,rowid DESC",
             group,
@@ -416,7 +427,10 @@ fn select_goals(path: &Path, group: Option<&str>) -> AppResult<Vec<Goal>> {
         .query_map([bind], |r| r.get::<_, String>(0))
         .map_err(|e| e.to_string())?;
     for id in ids {
-        if let Some(goal) = load_goal_conn(&tx, &id.map_err(|e| e.to_string())?)? {
+        if let Some(mut goal) = load_goal_conn(&tx, &id.map_err(|e| e.to_string())?)? {
+            if group.is_some() {
+                super::changes::project(&tx, &mut goal, user)?;
+            }
             goals.push(goal)
         }
     }
@@ -424,11 +438,11 @@ fn select_goals(path: &Path, group: Option<&str>) -> AppResult<Vec<Goal>> {
 }
 
 pub fn list_goals(path: &Path, group: &str) -> AppResult<Vec<Goal>> {
-    select_goals(path, Some(group))
+    select_goals(path, Some(group), None)
 }
 
 pub fn list_active_goals(path: &Path) -> AppResult<Vec<Goal>> {
-    select_goals(path, None)
+    select_goals(path, None, None)
 }
 
 #[cfg(test)]
