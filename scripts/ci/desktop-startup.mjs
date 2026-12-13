@@ -255,6 +255,13 @@ try {
         selected.archived = args.archived;
         return selected;
       }
+      case "switch_member_cli": {
+        const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
+        assert.equal(member.adapter, args.input.expectedAdapter);
+        assert.equal(args.input.adapter, "claude-code");
+        member.adapter = args.input.adapter;
+        return member;
+      }
       case "list_worker_profiles":
         return (createdStates.get(args.groupId)?.members ?? [])
           .filter(m => m.kind === "agent" && m.isActive)
@@ -1506,6 +1513,24 @@ try {
     assert.ok(!JSON.stringify(reopenedProject).includes("只在本成员使用"));
     workerPrompts.delete(sessionWorker);
     sessionWorker.roleDescription = previousRole;
+    // BR-283: the old session is retired only after the user confirms the switch.
+    const targetCli = memberInfo.getByRole("combobox", { name: "目标 CLI" });
+    await targetCli.selectOption("claude-code");
+    const switchButton = memberInfo.getByRole("button", { name: "切换 CLI", exact: true });
+    const previousChanges = calls.filter(c => c === "switch_member_cli").length;
+    page.once("dialog", dialog => dialog.dismiss());
+    await switchButton.click();
+    assert.equal(sessionWorker.adapter, "codex");
+    assert.equal(calls.filter(c => c === "switch_member_cli").length, previousChanges);
+    page.once("dialog", dialog => dialog.accept());
+    await switchButton.click();
+    await page.waitForFunction(() => {
+      const select = document.querySelector(".cli-switch select");
+      return select?.value === "claude-code" && !select.disabled &&
+        select.closest("section").textContent.includes("原生登录");
+    });
+    assert.equal(calls.filter(c => c === "switch_member_cli").length, previousChanges + 1);
+    assert.equal(sessionWorker.adapter, "claude-code");
     sessionWorker.adapter = "mock";
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
     await memberInfo.getByText(/模型或角色.*保留会话/).waitFor({ state: "hidden" });

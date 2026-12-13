@@ -5,6 +5,8 @@
 import { useState } from "react";
 
 import { ProfileAvatar } from "../accounts/MemberProfile";
+import { CliSwitch } from "./CliSwitch";
+import { acceptsMemberKey, isLocalAgent, type SwitchCli } from "./memberCli";
 import { WorkerProfileEditor } from "./WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
 import { availableMember } from "./memberForm";
@@ -44,6 +46,9 @@ interface MemberDetailProps {
   onlineUserIds?: ReadonlySet<string>;
   onClose: () => void;
   onDetect: (member: Member) => void;
+  onSwitchCli?: SwitchCli;
+  configBusy?: boolean;
+  canEditSecrets?: boolean;
   adminBusy?: boolean;
   onRefresh?: () => Promise<void>;
   onAdmin: (memberId: string | null) => void;
@@ -63,6 +68,9 @@ export function MemberDetail({
   onlineUserIds,
   onClose,
   onDetect,
+  onSwitchCli,
+  configBusy,
+  canEditSecrets = true,
   adminBusy,
   onRefresh,
   onAdmin,
@@ -82,12 +90,14 @@ export function MemberDetail({
   const isAdminAgent = group.adminMemberId === member.id;
   const models = modelsForAdapter(member.adapter ?? "") ?? [];
   const locked = Boolean(member.systemLocked);
+  const configBlocked = configBusy || locked || (isLocalAgent(member) && (group.isSystem || activeRuns.length > 0));
+  const canSetKey = canEditSecrets && !locked && acceptsMemberKey(member);
   const writable = isAdmin && !group.archived && (member.kind === "user" || availableMember(member));
   const rawWorkspace = member.workspacePath ?? "";
   const workspaceLabel = rawWorkspace.startsWith("\\\\?\\") ? rawWorkspace.slice(4) : rawWorkspace;
 
   const saveKey = async () => {
-    if (!writable || !keyDraft.trim() || keyBusy) return;
+    if (!writable || !canSetKey || configBlocked || !keyDraft.trim() || keyBusy) return;
     setKeyBusy(true);
     try {
       await onApiKey(member, keyDraft.trim());
@@ -158,16 +168,19 @@ export function MemberDetail({
       </dl>
 
       <CliSessionHint member={member} />
+      <CliSwitch group={group} member={member} runs={runs} isAdmin={isAdmin}
+        busy={configBusy || keyBusy || detecting} onSwitchCli={onSwitchCli} />
       <WorkerProfileEditor member={member} group={group} runs={runs} isAdmin={isAdmin} onRefresh={onRefresh} />
       {writable && member.kind === "agent" && (
         <div className="member-detail-actions">
-          <button type="button" className="pm-btn sm" disabled={detecting} onClick={() => onDetect(member)}>
+          <button type="button" className="pm-btn sm" disabled={detecting || configBusy} onClick={() => onDetect(member)}>
             {detecting ? "检测中…" : "检测"}
           </button>
           {models.length > 0 && (
             <label className="member-detail-model">
               模型
               <select
+                disabled={configBlocked}
                 value={member.model ?? ""}
                 onChange={(event) => onModel(member, event.target.value)}
               >
@@ -181,18 +194,20 @@ export function MemberDetail({
         </div>
       )}
 
-      {writable && (member.kind === "agent" || member.kind === "chatbot") && (
+      {writable && canSetKey && (
         <div className="member-detail-key">
           <label>
             更新 API Key
             <input
               type="password"
+              autoComplete="off"
+              disabled={configBlocked || keyBusy}
               value={keyDraft}
               placeholder={member.apiKeySet ? "已设置，输入新值可覆盖" : "粘贴 Key"}
               onChange={(event) => setKeyDraft(event.target.value)}
             />
           </label>
-          <button type="button" className="pm-btn sm" disabled={keyBusy || !keyDraft.trim()} onClick={() => void saveKey()}>
+          <button type="button" className="pm-btn sm" disabled={configBlocked || keyBusy || !keyDraft.trim()} onClick={() => void saveKey()}>
             {keyBusy ? "保存中…" : "保存"}
           </button>
         </div>

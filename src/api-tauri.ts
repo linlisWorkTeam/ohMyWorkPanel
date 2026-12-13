@@ -1,5 +1,6 @@
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
+import { desktopMemberCli } from "./members/memberCli";
 import { desktopWorkerProfiles } from "./members/workerProfile";
 import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
 import type {
@@ -15,6 +16,7 @@ import { disabledCampaigns, isRetiredCommand, rejectRetiredCommand } from "./mar
 
 export const api = {
   ...desktopWorkerProfiles(invoke),
+  ...desktopMemberCli(invoke),
   bootstrap: () => invoke<{ groups: GroupState["group"][] }>("bootstrap"),
   getGroupState: (groupId: string) => invoke<GroupState>("get_group_state", { groupId }),
   listMessagesBefore: (groupId: string, beforeCreatedAt: number, beforeId: string, limit?: number) =>

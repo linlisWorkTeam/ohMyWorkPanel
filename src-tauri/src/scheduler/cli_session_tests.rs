@@ -5,6 +5,7 @@ use crate::models::TaskRun;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
+mod switching;
 mod worker_prompts;
 
 fn fixture() -> (TempDir, Connection) {

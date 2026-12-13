@@ -34,6 +34,8 @@ import {
   mergeCliAdapters,
   type CliAdapterOption,
 } from "./agents/adaptersCatalog";
+import { acceptsMemberKey, applyMemberConfig, createMemberWriter, editableCli, hasActiveWork, isLocalAgent,
+  memberConfigKey, type SwitchCli } from "./members/memberCli";
 import { createAdminSetter, protectedAdmin } from "./members/projectAdmin";
 import { availableMember, canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
 import { createWorkerRemoval } from "./members/retirement";
@@ -361,6 +363,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     () => typeof document === "undefined" || document.visibilityState === "visible",
   );
   const [sending, setSending] = useState(false);
+  const [configuring, setConfiguring] = useState<ReadonlySet<string>>(new Set());
+  const [writeMember] = useState(() => createMemberWriter(setConfiguring));
   const [adminBusy, setAdminBusy] = useState(false);
   const [submitRemoval] = useState(() => createWorkerRemoval(api));
   const [submitAdmin] = useState(() => createAdminSetter(api.setAdmin, setAdminBusy));
@@ -1029,34 +1033,45 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     }
     void refresh(updated.id).catch(reason => setError(readError(reason)));
   };
+  const changeConfig = async (member: Member, write: () => Promise<Member>, target = member.adapter) => {
+    if (!isAdmin || archived || !availableMember(member) || member.systemLocked ||
+        member.groupId !== currentGroupIdRef.current || !members.some(m => m.id === member.id && m.adapter === member.adapter)) {
+      throw new Error("成员或权限已变更，请刷新重试。");
+    }
+    if (isLocalAgent(member) && (!current || !editableCli(current.group, member) || hasActiveWork(current.runs, member))) {
+      throw new Error("请等待该成员的任务结束，再更新 CLI 配置。");
+    }
+    const request = selectionVersion.current;
+    const updated = await writeMember(member, target, write);
+    if (request !== selectionVersion.current || currentGroupIdRef.current !== member.groupId) return;
+    if (target !== member.adapter) ++selectionVersion.current;
+    setCurrent(prev => prev?.group.id === member.groupId && !prev.group.archived
+      ? { ...prev, members: prev.members.map(m => applyMemberConfig(m, member, updated)) } : prev);
+  };
+  const switchCli: SwitchCli = async (member, input) => {
+    if (!current || !editableCli(current.group, member) || member.adapter !== input.expectedAdapter ||
+        detecting === member.id || hasActiveWork(current.runs, member)) throw new Error("当前无法切换 CLI。");
+    await changeConfig(member, () => api.switchMemberCli(member.groupId, member.id, input), input.adapter);
+  };
   const changeMemberModel = async (member: Member, model: string) => {
-    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
     try {
-      const updated = await api.updateMemberModel(member.id, model || null);
-      setCurrent((prev) => {
-        if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id && availableMember(m) ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
-      });
+      await changeConfig(member, () => isLocalAgent(member)
+        ? api.setMemberCliSetting(member.groupId, member.id, { expectedAdapter: member.adapter, field: "model", value: model || null })
+        : api.updateMemberModel(member.id, model || null));
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberApiKey = async (member: Member, apiKey: string) => {
-    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
+    if (requiresAuth || !acceptsMemberKey(member)) return;
     try {
-      const updated = await api.setMemberApiKey(member.id, apiKey || null);
-      setCurrent((prev) => {
-        if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id && availableMember(m) ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
-      });
-    } catch (reason) { setError(readError(reason)); }
+      await changeConfig(member, () => isLocalAgent(member)
+        ? api.setMemberCliSetting(member.groupId, member.id, { expectedAdapter: member.adapter, field: "apiKey", value: apiKey || null })
+        : api.setMemberApiKey(member.id, apiKey || null));
+    } catch { setError("无法保存密钥，请检查适配器和权限。"); }
   };
   const changeMemberApiUrl = async (member: Member, apiUrl: string) => {
-    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
+    if (requiresAuth || member.kind !== "chatbot") return;
     try {
-      const updated = await api.setMemberApiUrl(member.id, apiUrl || null);
-      setCurrent((prev) => {
-        if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id && availableMember(m) ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
-      });
+      await changeConfig(member, () => api.setMemberApiUrl(member.id, apiUrl || null));
     } catch (reason) { setError(readError(reason)); }
   };
   const handleOcr = async () => {
@@ -1602,6 +1617,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         senderMemberId={senderMemberId}
         onRemove={removeMember}
         adminBusy={adminBusy}
+        configuring={configuring}
+        onSwitchCli={switchCli}
         onAdmin={setAdmin}
         isAdmin={isAdmin}
         onSelectGroup={selectGroup}
@@ -2009,12 +2026,13 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onlineUserIds={onlineUserIds}
           askMode={adminInAsk}
           adminBusy={adminBusy}
+          configuring={configuring}
           onAdmin={setAdmin}
           onRemove={removeMember}
           onDetect={detect}
           onModel={(m, model) => void changeMemberModel(m, model)}
-          onEditApiKey={(m, key) => void changeMemberApiKey(m, key)}
-          onEditApiUrl={(m, url) => void changeMemberApiUrl(m, url)}
+          onEditApiKey={requiresAuth ? undefined : changeMemberApiKey}
+          onEditApiUrl={requiresAuth ? undefined : changeMemberApiUrl}
           onOpenDetail={(member) => {
             setSelectedMemberId(member.id);
             setSelectedRunId(null);
@@ -2205,6 +2223,10 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         />
       ) : selectedMember && !isGuideGroup ? (
         <MemberDetail
+          key={memberConfigKey(selectedMember)}
+          configBusy={configuring.has(selectedMember.id)}
+          onSwitchCli={switchCli}
+          canEditSecrets={!requiresAuth}
           isAdmin={isAdmin}
           canInvite={canInvite}
           member={selectedMember}
@@ -2219,7 +2241,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onAdmin={(memberId) => void setAdmin(memberId)}
           onRemove={removeMember}
           onModel={(member, model) => void changeMemberModel(member, model)}
-          onApiKey={(member, key) => void changeMemberApiKey(member, key)}
+          onApiKey={changeMemberApiKey}
           onError={(message) => setError(message)}
         />
       ) : <div className="details-pane">
@@ -2361,7 +2383,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                 if (!prev || prev.group.archived || prev.group.id !== m.groupId || prev.group.workspacePath !== current.group.workspacePath) return prev;
                 return {
                   ...prev,
-                  members: prev.members.map((x) => (x.id === m.id && availableMember(x) ? { ...x, ...m } : x)),
+                  members: prev.members.map((x) => (x.id === m.id && availableMember(x)
+                    ? { ...x, workspacePath: m.workspacePath } : x)),
                 };
               });
             }}

@@ -1,4 +1,5 @@
 mod account_management;
+mod cli_switch;
 mod deletion;
 mod group_profiles;
 mod leave;
