@@ -67,6 +67,12 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 场景中的成员历史
+
+`GET /api/groups/{id}/scene/history?memberId={memberId}` 查询有权访问的群中一名在场 Agent 或 ChatBot。按创建时间倒序每页最多 20 条。若返回 `hasMore: true`，下一次请求同时提供上一页最后一条的 `beforeRunId`。游标不属于此群此成员时返回 400。无权访问群、成员不在场或不是执行成员时返回 403。
+
+每次读取同时统计该角色在本群全部运行的 `totalRuns`、`completed`、`running`、`queued`、`knownTokens` 和 `unknownRuns`。未获得可信的 Token 数据时返回空值。每条记录只有运行编号、状态、创建时间、耗时和已上报用量。耗时单位为毫秒，缺少起止时间时返回空值。
+
 ### 共享场景布置
 
 `GET /api/groups/{id}` 可返回 `scene`。尚未布置时可省略。仅本群创建者能用 `PUT /api/groups/{id}/scene` 保存，完整示例如下。

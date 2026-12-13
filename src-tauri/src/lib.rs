@@ -215,6 +215,7 @@ pub fn run() {
             commands::create_server_dir,
             commands::group_profiles::list_group_profiles_cmd,
             commands::group_profiles::update_group_profile_cmd,
+            commands::group_profiles::scene_history_cmd,
             commands::group_profiles::update_group_scene_cmd,
             commands::cli_switch::switch_member_cli,
             commands::cli_switch::set_member_cli_setting,

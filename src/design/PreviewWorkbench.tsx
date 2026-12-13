@@ -63,6 +63,7 @@ const CHAT_GROUPS_HIDE = new Set(["versions"]);
 const AVATAR_TONES = ["", "a", "b", "c"];
 
 export type PreviewWorkbenchProps = {
+  sceneActions?: import("../scene/desk").SceneActions;
   invitationControl?: React.ReactNode;
   leaveControl?: React.ReactNode;
   emptyHome?: React.ReactNode;
@@ -604,7 +605,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 case "goals":
                   return props.goalPage;
                 case "scene":
-                  return current ? <ScenePage key={current.group.id} {...pageProps} viewerId={props.versionMemberId} state={current} /> : null;
+                  return current ? <ScenePage actions={props.sceneActions} key={current.group.id} {...pageProps} viewerId={props.versionMemberId} state={current} /> : null;
                 case "extensions":
                   return <ExtensionsPage {...pageProps} />;
                 case "agent-config":

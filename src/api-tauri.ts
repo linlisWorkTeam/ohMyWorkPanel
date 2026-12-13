@@ -1,3 +1,4 @@
+import type { SceneHistory } from "./scene/history";
 import type { SceneRoom } from "./scene/room";
 import { memberInput, type AddMemberInput } from "./members/addMember";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
@@ -30,6 +31,8 @@ export const api = {
   ...desktopCliLimits(invoke),
   ...desktopPanelTools(invoke),
   bootstrap: () => invoke<{ groups: GroupState["group"][] }>("bootstrap"),
+  sceneHistory: (groupId: string, memberId: string, beforeRunId?: string) =>
+    invoke<SceneHistory>("scene_history_cmd", { groupId, page: { memberId, beforeRunId } }),
   updateGroupScene: (groupId: string, input: SceneRoom) =>
     invoke<SceneRoom>("update_group_scene_cmd", { groupId, input }),
   getGroupState: (groupId: string) => invoke<GroupState>("get_group_state", { groupId }),

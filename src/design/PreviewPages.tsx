@@ -5,6 +5,7 @@
 import { RoomEditor, type RoomAccess } from "../scene/RoomEditor";
 import { PixelScene } from "../scene/PixelScene";
 import { roomDraft, seated } from "../scene/room";
+import { SceneDesk } from "../scene/SceneDesk";
 import { SceneFlow } from "../scene/SceneFlow";
 import { sceneActivity } from "../scene/activity";
 import { sceneLabels, summarizeScene } from "../scene/sceneModel";
@@ -88,8 +89,10 @@ export function DeliveryPage({ group, members, senderMemberId, onView }: Preview
 
 /* ---------------------------------------------------------------- 场景 */
 
-export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | "onlineUserIds"> & RoomAccess & { state: GroupState }) {
+export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | "onlineUserIds"> & RoomAccess & { state: GroupState; actions?: import("../scene/desk").SceneActions }) {
   const { onMember, onView, state } = props;
+  const [selected, select] = useState<string | null>(null);
+  const openActor = (agent: Member) => props.actions ? select(agent.id) : onMember(agent);
   const { runs, group } = state;
   const members = state.members.filter(m => m.groupId === group.id && m.isActive);
   const people = members.filter(m => m.kind === "user");
@@ -113,11 +116,12 @@ export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | 
         ["等待审批", String(reviews.length), "项"],
       ]} />
       <RoomEditor state={state} agents={raw} viewerId={props.viewerId} onRefresh={props.onRefresh} />
+      <SceneDesk state={state} actions={props.actions} selected={selected} select={select} onProfile={onMember} />
       <SceneFlow state={state} />
       {state.scene && <div className="room-preview">
         <PixelScene room={state.scene} agents={activity} onSelectAgent={id => {
           const actor = byId.get(id);
-          if (actor) onMember(actor);
+          if (actor) openActor(actor);
         }} />
       </div>}
       <div className="scene">
@@ -128,7 +132,7 @@ export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | 
             if (!agent) return null;
             const availability = agent.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(agent)?.label;
             return (
-              <button type="button" key={id} className="pixel" data-state={state} onClick={() => onMember(agent)}>
+              <button type="button" key={id} className="pixel" data-state={state} onClick={() => openActor(agent)}>
                 {!props.state.scene && <div className={`pixelPerson tone-${["a", "b", "c", "d"][index % 4]}`} />}
                 <small>{agent.displayName} · {sceneLabels[state]}{availability && ` · ${availability}`}</small>
               </button>
@@ -146,7 +150,7 @@ export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | 
           ))}
         </div>
       </div>
-      <p className="small muted" style={{ marginTop: 18 }}>↗ 点击成员查看详情。布置场景不会派发任务。</p>
+      <p className="small muted" style={{ marginTop: 18 }}>↗ 点击角色查看当前任务和成员资料。</p>
     </div>
   );
 }

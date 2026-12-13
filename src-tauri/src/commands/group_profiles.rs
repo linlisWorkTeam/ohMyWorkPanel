@@ -55,3 +55,15 @@ pub fn update_group_scene_cmd(
     );
     Ok(saved)
 }
+
+#[tauri::command]
+pub fn scene_history_cmd(
+    group_id: String,
+    page: crate::groups::scene::history::Page,
+    state: State<'_, AppState>,
+) -> AppResult<crate::groups::scene::history::History> {
+    let mut conn = db::open_db(&state.db_path)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    crate::groups::scene::history::load(&tx, &group_id, None, page)
+        .map_err(|e| e.message().to_owned())
+}
