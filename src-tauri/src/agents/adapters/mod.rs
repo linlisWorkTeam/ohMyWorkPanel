@@ -389,6 +389,9 @@ where
         _ => {}
     }
 
+    let manual_openclaw = kind == Some(AdapterKind::OpenClaw)
+        && crate::agents::model_choice::normalize(launch.model)?.is_some();
+    let mut pending_answer = None;
     let mut openclaw_got_final = false;
     let mut last_failure_hint = None;
     let mut collector = evidence::Collector::default();
@@ -454,7 +457,13 @@ where
                     if kind == Some(AdapterKind::OpenClaw) && event.channel == "final" {
                         openclaw_got_final = true;
                     }
-                    on_delta(event.channel, event.text, replace).await?;
+                    // OpenClaw can print an embedded reply even on failure.
+                    // Wait for the exit status before displaying that answer.
+                    if manual_openclaw && event.channel == "final" {
+                        pending_answer = Some((event.text, replace));
+                    } else {
+                        on_delta(event.channel, event.text, replace).await?;
+                    }
                 }
                 if eof {
                     break;
@@ -475,6 +484,12 @@ where
     }
     if capture.failed() {
         return Err("CLI 报告会话错误且包含其他输出，请先检查执行记录。".into());
+    }
+    if manual_openclaw && !status.success() {
+        return Err("OpenClaw 未能使用指定模型完成请求，请检查模型和 CLI 配置。".into());
+    }
+    if let Some((text, replace)) = pending_answer {
+        on_delta("final".into(), text, replace).await?;
     }
     // OpenClaw 2026.3 often prints the JSON envelope on stderr (stdout empty),
     // especially after gateway→embedded fallback. Recover payloads[].text.

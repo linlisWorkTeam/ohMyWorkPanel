@@ -7,6 +7,7 @@ mod effort;
 mod group_profiles;
 mod leave;
 mod lifecycle;
+mod model_choice;
 mod panel_tools;
 mod personal_runs;
 mod profile;

@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [手动选择成员模型](./2026-12-13-member-model.md)
+
 - 2026-12-13 · [Agent 接入范围](./2026-12-13-adapter-scope.md)
 
 - 2026-12-13 · [成员原生 CLI 限制](./2026-12-13-cli-permissions.md)

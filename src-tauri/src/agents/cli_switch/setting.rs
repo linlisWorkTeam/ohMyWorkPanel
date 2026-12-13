@@ -27,6 +27,18 @@ pub(crate) fn update(
     desktop: bool,
 ) -> Result<Member, Error> {
     check(tx, group, member, &input.expected_adapter)?;
+    if matches!(input.field, Field::Model) {
+        return crate::agents::model_choice::write(
+            tx,
+            member,
+            &input.expected_adapter,
+            false,
+            input.value.as_deref(),
+        );
+    }
+    if !desktop || input.expected_adapter != "codex" {
+        return Err(Error::Denied);
+    }
     let value = input
         .value
         .as_deref()
@@ -35,37 +47,16 @@ pub(crate) fn update(
     if value.is_some_and(|s| s.chars().any(char::is_control)) {
         return Err(Error::Invalid);
     }
-    match input.field {
-        Field::Model => {
-            if value.is_some_and(|s| s.starts_with('-') || s.len() > 512) {
-                return Err(Error::Invalid);
-            }
-            if input.expected_adapter == "opencode"
-                && !value.is_some_and(crate::agents::effort::opencode_model)
-                && crate::agents::effort::load(tx, member, "opencode")
-                    .map_err(|_| Error::ClearEffort)?
-                    .is_some()
-            {
-                return Err(Error::ClearEffort);
-            }
-            db::set_member_model(tx, member, value).map_err(|_| Error::Storage)?;
-        }
-        Field::ApiKey if desktop && input.expected_adapter == "codex" => {
-            db::set_member_api_key(tx, member, value).map_err(|_| Error::Storage)?;
-            if db::get_agent_api_key(tx, member)
-                .map_err(|_| Error::Storage)?
-                .as_deref()
-                != value
-            {
-                return Err(Error::Storage);
-            }
-        }
-        Field::ApiKey => return Err(Error::Denied),
+    db::set_member_api_key(tx, member, value).map_err(|_| Error::Storage)?;
+    if db::get_agent_api_key(tx, member)
+        .map_err(|_| Error::Storage)?
+        .as_deref()
+        != value
+    {
+        return Err(Error::Storage);
     }
     let saved = db::get_member(tx, member).map_err(|_| Error::Storage)?;
-    if saved.adapter.as_deref() != Some(input.expected_adapter.as_str())
-        || matches!(input.field, Field::Model) && saved.model.as_deref() != value
-    {
+    if saved.adapter.as_deref() != Some(input.expected_adapter.as_str()) {
         return Err(Error::Storage);
     }
     Ok(saved)

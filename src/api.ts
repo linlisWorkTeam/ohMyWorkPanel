@@ -4,6 +4,7 @@ import type { ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
+import { desktopModelChoice } from "./members/modelChoice";
 import { desktopCliLimits } from "./members/cliLimits";
 import { desktopPanelTools } from "./members/panelTools";
 import { desktopEffort } from "./members/effort";
@@ -37,6 +38,7 @@ export const api = {
   ...desktopWorkerProfiles(invoke),
   ...desktopMemberCli(invoke),
   ...desktopEffort(invoke),
+  ...desktopModelChoice(invoke),
   ...desktopCliLimits(invoke),
   ...desktopPanelTools(invoke),
   listGroupProfiles: () => invoke<GroupProfile[]>("list_group_profiles_cmd"),

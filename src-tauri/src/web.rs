@@ -785,11 +785,8 @@ async fn add_member_web(
                     .into_owned(),
                 )
             };
-            let model = input
-                .model
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
+            let model = crate::agents::model_choice::initial(&adapter, input.model.as_deref())
+                .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
             tx.execute(
                 "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,
                    updated_at,workspace_path,warm_status,model)
@@ -814,12 +811,8 @@ async fn add_member_web(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| (StatusCode::BAD_REQUEST, "聊天机器人必须填写 API Key".into()))?;
-            let model = input
-                .model
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("deepseek-chat");
+            let model = crate::agents::model_choice::initial(adapter, input.model.as_deref())
+                .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
             let api_url = input
                 .api_url
                 .as_deref()
@@ -1148,15 +1141,28 @@ async fn put_member_model_web(
     Path(member_id): Path<String>,
     Json(body): Json<MemberModelBody>,
 ) -> Result<Json<Member>, (StatusCode, String)> {
-    let conn = admin_connection(&state, &claims)?;
-    let member = crate::db::edit_group_config(&conn, || {
-        require_admin(&conn, &claims.sub)?;
-        crate::db::assert_member_mutable(&conn, &member_id)?;
-        crate::db::set_member_model(&conn, &member_id, body.model.as_deref())?;
-        crate::db::get_member(&conn, &member_id)
-    })
-    .map_err(member_change_error)?;
-    Ok(Json(member))
+    let mut conn = admin_connection(&state, &claims)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_admin(&tx, &claims.sub).map_err(map_acl_err)?;
+    let saved = crate::agents::model_choice::legacy(&tx, &member_id, body.model.as_deref())
+        .map_err(|e| {
+            let (status, message) = cli_switch::failure(e);
+            (status, message.to_string())
+        })?;
+    tx.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    web_emit(
+        &state.tx,
+        &saved.group_id,
+        "group_updated",
+        None,
+        None,
+        None,
+        None,
+    );
+    Ok(Json(saved))
 }
 
 #[derive(Debug, Deserialize)]
@@ -2868,6 +2874,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/groups/{group_id}/members/{member_id}/cli-setting",
             put(cli_switch::setting),
+        )
+        .route(
+            "/api/groups/{group_id}/members/{member_id}/model-choice",
+            put(cli_switch::model_choice),
         )
         .route(
             "/api/groups/{id}/members/{member_id}/effort",
@@ -4673,8 +4683,9 @@ mod acl_tests {
         let (_file, state, conn) = queue_fixture().await;
         conn.execute_batch(
             "UPDATE groups SET archived=1,announcement='history' WHERE id='g';
+            UPDATE task_runs SET status='completed' WHERE id='other-wait';
             INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at,model)
-            VALUES('a','mock','ready',1,'old');",
+            VALUES('a','codex','ready',1,'old');",
         )
         .unwrap();
         let admin = || claims("u-admin", "admin");

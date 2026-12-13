@@ -617,7 +617,7 @@ pub fn member_from_row(row: &Row<'_>) -> rusqlite::Result<Member> {
         api_key_set: api_key.as_ref().map(|k| !k.is_empty()).unwrap_or(false),
         keep_alive: row.get::<_, i64>(14)? != 0,
         warm_status: row.get(15)?,
-        model: row.get(16).ok().flatten(),
+        model: row.get(16)?,
         auth_user_id,
         invite_pending,
         system_locked: row.get::<_, i64>(18).ok().unwrap_or(0) != 0,
@@ -1248,7 +1248,7 @@ pub fn set_member_model(
 ) -> AppResult<()> {
     edit_group_config(connection, || {
         require_profile_open(connection, member_id)?;
-        let value = model.map(str::trim).filter(|s| !s.is_empty());
+        let value = crate::agents::model_choice::normalize(model)?;
         let n = connection
             .execute(
                 "UPDATE agent_profiles SET model=?1, updated_at=?2 WHERE member_id=?3",

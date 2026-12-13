@@ -263,10 +263,14 @@ pub fn update_member_model_cmd(
     model: Option<String>,
     state: State<'_, AppState>,
 ) -> AppResult<Member> {
-    let conn = open_db(&state.db_path)?;
-    edit_member_profile(&conn, &member_id, || {
-        crate::db::set_member_model(&conn, &member_id, model.as_deref())
-    })
+    let mut conn = open_db(&state.db_path)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let saved = crate::agents::model_choice::legacy(&tx, &member_id, model.as_deref())
+        .map_err(|e| e.message().to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(saved)
 }
 
 /// 人类对「待审批」任务的裁决（P2：审批内联）。

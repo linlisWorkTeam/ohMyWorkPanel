@@ -93,11 +93,7 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
                 .into_owned(),
             )
         };
-        let model = input
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let model = crate::agents::model_choice::initial(&adapter, input.model.as_deref())?;
         conn.execute(
             "INSERT INTO agent_profiles(member_id,adapter,executable_path,runtime_status,updated_at,workspace_path,warm_status,model) VALUES(?1,?2,?3,'unknown',?4,?5,'cold',?6)",
             params![
@@ -119,12 +115,7 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "聊天机器人必须填写 API Key".to_string())?;
-        let model = input
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("deepseek-chat");
+        let model = crate::agents::model_choice::initial(adapter, input.model.as_deref())?;
         let api_url = input
             .api_url
             .as_deref()

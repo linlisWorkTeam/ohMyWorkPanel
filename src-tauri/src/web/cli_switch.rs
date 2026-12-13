@@ -16,10 +16,12 @@ use std::sync::Arc;
 
 pub(super) fn failure(e: Error) -> (StatusCode, &'static str) {
     let status = match e {
+        Error::Missing => StatusCode::NOT_FOUND,
         Error::Denied => StatusCode::FORBIDDEN,
         Error::Invalid | Error::ClearEffort => StatusCode::BAD_REQUEST,
         Error::Busy
         | Error::Stale
+        | Error::ModelChanged
         | Error::ToolsChanged
         | Error::LimitsChanged
         | Error::LimitsIncompatible => StatusCode::CONFLICT,
@@ -43,6 +45,24 @@ pub(super) async fn update(
         query,
         body,
         cli_switch::apply,
+    )
+}
+
+pub(super) async fn model_choice(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path((group, member)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<Member>, (StatusCode, &'static str)> {
+    write(
+        &state,
+        &session,
+        group,
+        member,
+        query,
+        body,
+        crate::agents::model_choice::update,
     )
 }
 

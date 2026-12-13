@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from "react";
 import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
-import { modelsForAdapter } from "../agents/agentModels";
+import { displayedModel, editableModel, modelSuggestions } from "../members/modelChoice";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
@@ -40,7 +40,7 @@ export function Roster(props: RosterProps): JSX.Element {
     <div className="wp-roster">
       {canManageMembers && <p className="wp-roster-hint">右键或长按成员：检测 / 设管理 / 移除（行上不摊按钮）</p>}
       {members.map((member) => (
-        <RosterRow key={memberConfigKey(member)} {...props} member={member} canManageMembers={canManageMembers} />
+        <RosterRow key={JSON.stringify([memberConfigKey(member), member.model])} {...props} member={member} canManageMembers={canManageMembers} />
       ))}
     </div>
   );
@@ -73,7 +73,8 @@ function RosterRow({
     member.isActive && member.kind === "user" && !!member.authUserId && !!onlineUserIds?.has(member.authUserId);
   const rowAskMode = Boolean(askMode) && member.id === group.adminMemberId;
   const isAdmin = group.adminMemberId === member.id;
-  const modelOptions = modelsForAdapter(member.adapter);
+  const modelName = displayedModel(member.model);
+  const modelOptions = modelSuggestions(member.adapter);
   const counts = queueCounts(runs, member.id);
   const busy = agentBusyLabel(counts);
   const responding = busy != null;
@@ -86,9 +87,9 @@ function RosterRow({
   const idleRuntime =
     member.runtimeStatus === "ready" ? "已就绪" : member.runtimeStatus === "unavailable" ? "不可用" : "待检测";
   const statusText = member.kind === "agent"
-    ? `${member.adapter}${member.model ? ` · ${member.model}` : ""}`
+    ? `${member.adapter}${modelName ? ` · ${modelName}` : ""}`
     : member.kind === "chatbot"
-      ? `${member.adapter ?? "chatbot"} · ${member.model || "deepseek-v4-flash"}`
+      ? `${member.adapter ?? "chatbot"} · ${modelName || "默认模型"}`
       : member.invitePending
         ? "邀请未接受"
         : member.roleDescription || "本地成员";
@@ -141,24 +142,26 @@ function RosterRow({
       },
     });
   }
-  if (editable && modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (editable && !responding && !detecting && editableModel(group, member)) {
     const children: ActionItem[] = modelOptions.map((model) => ({
       id: `model:${model}`,
       label: member.model === model ? `${model} ✓` : model,
       onSelect: () => onModel(member, model),
     }));
     children.push({
-      id: "model:custom",
+      id: "model-default", label: modelName ? "使用默认模型" : "使用默认模型 ✓",
+      onSelect: () => onModel(member, ""),
+    }, {
+      id: "model-custom",
       label: "自定义模型…",
       onSelect: () => {
-        const custom = window.prompt("输入模型 ID（例如 my-model-7b）：", member.model ?? "");
-        const value = custom?.trim();
-        if (value) onModel(member, value);
+        const custom = window.prompt("输入模型名称，留空使用默认模型。", modelName);
+        if (custom !== null) onModel(member, custom);
       },
     });
     items.push({
       id: "models",
-      label: member.model ? `切换模型 · ${member.model}` : "切换模型",
+      label: modelName ? `切换模型 · ${modelName}` : "切换模型",
       children,
     });
   }
