@@ -343,10 +343,16 @@ async fn uncertain_network_boundary_never_queues_a_push_on_reboot() {
     // Crash after recording intent, while the outcome is unknowable.
     op.before_write(&f.c).unwrap();
     assert!(op.before_write(&f.c).is_err());
+    // Keep another handle to the same open file description alive. Recovery
+    // must respect the owner, then proceed as soon as the owner releases it.
+    let duplicate = job.duplicate_handle();
+    crate::groups::queue_lifecycle::recover(&f.c).unwrap();
+    assert_eq!(f.view().items[0].status, "running");
     drop(job);
     crate::groups::queue_lifecycle::recover(&f.c).unwrap();
     let failed = f.view().items.remove(0);
     assert_eq!(failed.status, "failed");
+    drop(duplicate);
     assert!(!failed.can_retry);
     assert!(decide(&mut f.c, "g", None, &failed.id, "approve").is_err());
     assert!(claim(&mut f.c, "g", false).unwrap().is_none());

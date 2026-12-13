@@ -512,3 +512,17 @@ async fn revoke_before_write(mode: &str) {
 async fn revocation_after_journaling_stops_before_the_branch_update() {
     revoke_before_write("commit").await;
 }
+
+#[test]
+fn duplicate_handle_does_not_extend_or_unlock_a_release_claim() {
+    let db = tempfile::NamedTempFile::new().unwrap();
+    let first = acquire(db.path(), "v").unwrap();
+    let duplicate = first.duplicate_handle();
+    assert!(acquire(db.path(), "v").is_err());
+    drop(first);
+    let second = acquire(db.path(), "v").unwrap();
+    drop(duplicate);
+    assert!(acquire(db.path(), "v").is_err());
+    drop(second);
+    assert!(acquire(db.path(), "v").is_ok());
+}
