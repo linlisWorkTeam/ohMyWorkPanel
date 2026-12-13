@@ -10,6 +10,7 @@ try {
   page.setDefaultTimeout(7000);
   let fixtureRead = false;
   let extraNotice;
+  let updateCandidate;
   let noticeDecision = "";
   let goalDecision = "";
   let versionDecision = "";
@@ -225,6 +226,10 @@ try {
         return state = { step: "ready", username: state.username,
           guideAccess: codexKeySet || confirmedClis.length ? "project" : botConfigured ? "chat" : "empty",
         };
+      case "check_for_update":
+        return updateCandidate ? { enabled: true, hasUpdate: true, currentVersion: "2.1.2", latestVersion: updateCandidate,
+          notes: "离线更新检查", downloadUrl: "https://updates.invalid/setup.exe", sha256: "f".repeat(64) } :
+          { enabled: false, hasUpdate: false, currentVersion: "2.1.2" };
       case "monitor_alerts":
         return { limits: { cpu: 90, memory: 90, disk: 90, networkMib: 100, tokens: 1000, usdMicros: 500000 },
           active: ["tokens", "usdMicros"], missing: ["disk"], knownTokens: 1000,
@@ -1251,11 +1256,22 @@ try {
       content: "已核对 @Codex 的结果", createdAt: 1, status: "completed",
     }];
     const start = projectRequests.length;
+    updateCandidate = legacy ? "9.1.1" : "9.1.0";
+    const updateCalls = calls.length;
     await page.setViewportSize(legacy ? { width: 1800, height: 980 } : { width: 390, height: 740 });
     await page.goto("http://desktop.test/" + (legacy ? "?design=legacy" : ""));
     const composer = legacy ? page.locator(".wp-composer textarea") : draft;
     const bubbles = page.locator(legacy ? ".wp-bub" : ".bubble");
     await bubbles.filter({ hasText: "已核对" }).waitFor();
+    const updateDialog = page.getByRole("dialog", { name: "发现新版本" });
+    await updateDialog.getByText("下载来源 · https://updates.invalid").waitFor();
+    await updateDialog.getByText(updateCandidate, { exact: true }).waitFor({ timeout: 10000 });
+    await updateDialog.getByRole("button", { name: legacy ? "稍后" : "忽略此版本" }).click();
+    await updateDialog.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => localStorage.getItem("updateIgnored")), "9.1.0");
+    assert.ok(calls.slice(updateCalls).includes("check_for_update"));
+    assert.ok(!calls.slice(updateCalls).some(name => ["download_update", "exit_and_install"].includes(name)));
+    updateCandidate = undefined;
     // BR-309. A stale command must not be forwarded to the general chat
     // transport. Exercise both layouts before the ordinary mention flow.
     const beforeRetired = calls.length;

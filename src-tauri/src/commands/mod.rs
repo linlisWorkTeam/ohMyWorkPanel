@@ -291,15 +291,6 @@ pub struct UpdateCheckResult {
     pub error: Option<String>,
 }
 
-/// 检查更新：拉取更新清单（{version,notes,url,sha256}），与当前版本比较。
-/// 未配置 manifest_url 时的自动发现候选源（依次尝试，取第一个可解析的清单）：
-/// 1) 本机灰度 Web 服务（出包脚本同步 dist/update.json）
-/// 2) 云端发布源（ECS 灰度 Web；正式发布时部署清单+安装包）
-const DEFAULT_MANIFEST_CANDIDATES: [&str; 2] = [
-    "http://127.0.0.1:8082/update.json",
-    "http://101.132.60.79:8081/update.json",
-];
-
 // ============================================================================
 // 版本 / Wave 工作流（Desktop 桥——与 web handler 同语义；桌面为单机无登录）
 // ============================================================================

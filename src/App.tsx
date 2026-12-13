@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { UpdateDialog } from "./settings/UpdateDialog";
+import { availableUpdate, watchUpdates } from "./settings/updateDiscovery";
 import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
 import { LeaveGroup } from "./groups/LeaveGroup";
 import { ArchiveControl, ArchivedNotice } from "./groups/ArchiveControl";
@@ -290,30 +292,11 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const [manifestUrl, setManifestUrl] = useState(() => localStorage.getItem("updateManifestUrl") ?? "");
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
-  const [updatingNow, setUpdatingNow] = useState(false);
   const [updateNotice, setUpdateNotice] = useState<import("./types").UpdateCheckResult | null>(null);
-  // 启动就绪后自动检查一次更新（有清单 URL 且未忽略该版本时才弹窗），并每小时复查一次。
-  // ⚠️ 必须位于 auth early-return 之前（React #310：不得在 return 后调用 hooks）。
-  useEffect(() => {
-    if (session !== "ready") return;
-    const run = () => {
-      const url = localStorage.getItem("updateManifestUrl") ?? "";
-      void (async () => {
-        try {
-          const r = await api.checkForUpdate(url.trim() || undefined);
-          if (r.hasUpdate && localStorage.getItem("updateIgnored") !== r.latestVersion) {
-            setUpdateNotice(r);
-          }
-        } catch { /* 静默：网络异常不打扰 */ }
-      })();
-    };
-    const timer = window.setTimeout(run, 2500);
-    const interval = window.setInterval(run, 60 * 60 * 1000);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearInterval(interval);
-    };
-  }, [session]);
+  useEffect(() => watchUpdates(
+    !requiresAuth && session === "ready", api.checkForUpdate, setUpdateNotice,
+    name => localStorage.getItem(name),
+  ), [session]);
   const runUpdateCheck = async () => {
     setUpdating(true);
     setUpdateMsg(null);
@@ -326,7 +309,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         setUpdateMsg(r.error);
       } else if (r.hasUpdate) {
         setUpdateMsg(`发现新版本 ${r.latestVersion}（当前 ${r.currentVersion}）${r.notes ? `：${r.notes}` : ""}`);
-        if (localStorage.getItem("updateIgnored") !== r.latestVersion) setUpdateNotice(r);
+        if (availableUpdate(r)) setUpdateNotice(r);
       } else {
         setUpdateMsg(`已是最新版本（${r.currentVersion}）。`);
       }
@@ -334,18 +317,6 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       setUpdateMsg(readError(reason));
     } finally {
       setUpdating(false);
-    }
-  };
-  // 一键更新：下载（sha256 校验）→ 自动关闭应用并静默安装到 %LOCALAPPDATA%\ohMyWorkPanel
-  const startUpdate = async (r: import("./types").UpdateCheckResult) => {
-    if (!r.downloadUrl || updatingNow) return;
-    setUpdatingNow(true);
-    try {
-      const path = await api.downloadUpdate(r.downloadUrl, r.sha256 ?? null);
-      await api.exitAndInstall(path); // 应用随即退出，安装器独立进程接管
-    } catch (reason) {
-      setUpdatingNow(false);
-      setError(readError(reason));
     }
   };
   const [, setAgentCfgImported] = useState(false);
@@ -1621,6 +1592,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     </Modal>
   );
 
+  const releaseDialog = updateNotice && <UpdateDialog offer={updateNotice} close={() => setUpdateNotice(null)} />;
   const notificationCenter = <NotificationCenter isAdmin={isAdmin} key={authUser?.userId ?? "desktop"} />;
 
   if (previewDesign) {
@@ -1681,7 +1653,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       />
     );
     return <GroupDirectory.Provider value={groupDirectory}><MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
-      {workbench}{createGroupDialog}
+      {workbench}{createGroupDialog}{releaseDialog}
     </VersionScope></MemberProfiles.Provider></GroupDirectory.Provider>;
   }
 
@@ -2345,11 +2317,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                   ),
                 })}
               </p>
+              {!requiresAuth && <>
               <h3 className="settings-section-title">更新</h3>
               <FormField
                 label="更新清单 URL"
                 htmlFor="update-manifest-url"
-                hint="留空时自动发现本机 Web 服务或云端更新源。"
+                hint="留空时检查 GitHub 正式发布。填写自定义地址前请确认来源可信。"
               >
                 <input
                   id="update-manifest-url"
@@ -2364,6 +2337,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                 </UiButton>
                 {updateMsg && <span className="form-hint">{updateMsg}</span>}
               </ButtonGroup>
+              </>}
               <button className="primary-wide" type="submit">保存设置</button>
             </form>
           ) : (
@@ -2417,35 +2391,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       <Toast tone="warning" stacked={Boolean(error)}>{releasingBannerText(wsLink.state, wsLink.elapsedMs)}</Toast>
     )}
     {error && <Toast tone="danger" onClose={() => setError(null)}>{error}</Toast>}
-    {updateNotice && updateNotice.hasUpdate && updateNotice.latestVersion && (
-      <Modal title="发现新版本" onClose={() => setUpdateNotice(null)}>
-        <p className="form-hint" style={{ marginBottom: 10 }}>
-          {updateNotice.currentVersion} → <strong>{updateNotice.latestVersion}</strong>
-          {updateNotice.notes ? `\u3000${updateNotice.notes}` : ""}
-        </p>
-        <ButtonGroup align="stretch">
-          <UiButton
-            type="button"
-            variant="primary"
-            disabled={updatingNow}
-            onClick={() => void startUpdate(updateNotice)}
-          >
-            {updatingNow ? "更新中…" : "立即更新"}
-          </UiButton>
-          <UiButton
-            type="button"
-            size="sm"
-            onClick={() => {
-              if (updateNotice.latestVersion) localStorage.setItem("updateIgnored", updateNotice.latestVersion);
-              setUpdateNotice(null);
-            }}
-          >
-            忽略此版本
-          </UiButton>
-          <UiButton type="button" size="sm" onClick={() => setUpdateNotice(null)}>稍后</UiButton>
-        </ButtonGroup>
-      </Modal>
-    )}
+    {releaseDialog}
   </main>
   </VersionScope></MemberProfiles.Provider></GroupDirectory.Provider>;
 }

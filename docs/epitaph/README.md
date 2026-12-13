@@ -8,6 +8,14 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [Linux 便携更新](./2026-12-14-update-appimage.md)
+- 2026-12-14 · [Windows 更新交接](./2026-12-14-update-supervisor.md)
+- 2026-12-14 · [安装失败自动回滚](./2026-12-14-update-recovery.md)
+- 2026-12-14 · [安装前保留程序和面板数据](./2026-12-14-update-checkpoint.md)
+- 2026-12-14 · [更新前确认终止活动任务](./2026-12-14-update-running.md)
+- 2026-12-14 · [下载与安装前复核](./2026-12-14-update-package.md)
+- 2026-12-14 · [更新来源和平台匹配](./2026-12-14-update-source.md)
+- 2026-12-14 · [桌面更新发现与拒绝](./2026-12-14-update-discovery.md)
 - 2026-12-14 · [系统桌面通知](./2026-12-14-notice-system.md)
 - 2026-12-14 · [新通知声音提醒](./2026-12-14-notice-sound.md)
 - 2026-12-14 · [CLI 登录过期通知](./2026-12-14-notice-login.md)
