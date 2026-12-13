@@ -726,3 +726,187 @@ async fn monitor_trace_reuses_request_boundary_and_never_returns_raw_events() {
     assert_eq!(legacy["linked"], false);
     assert_eq!(legacy["nodes"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn notifications_isolate_accounts_and_only_mark_the_seen_snapshot() {
+    let (_file, state, c) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    let path = "/api/notifications";
+    let mark = "/api/notifications/read";
+    insert(&c, "one", 100, false);
+    insert(&c, "two", 200, true);
+    let first = page(&state, &member, path).await;
+    assert_eq!(first.as_array().unwrap().len(), 1);
+    assert_eq!(first[0]["runId"], "one");
+    assert_eq!(first[0]["kind"], "completed");
+    assert_eq!(first[0]["read"], false);
+    assert!(!first.to_string().contains("private"));
+    let mine = page(&state, &admin, path).await;
+    assert_eq!(mine.as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["runId"], "two");
+    insert(&c, "three", 300, false);
+    c.execute(
+        "UPDATE task_runs SET status='failed',error_message='private failure' WHERE id='three'",
+        [],
+    )
+    .unwrap();
+    let seen = json!({"ids":[first[0]["id"],mine[0]["id"]]});
+    let result = request(&state, &member, mark, seen.clone(), 200).await;
+    assert_eq!(result[0]["read"], false);
+    assert_eq!(result[0]["kind"], "failed");
+    assert_eq!(result[1]["read"], true);
+    assert!(!result.to_string().contains("private"));
+    assert_eq!(request(&state, &member, mark, seen, 200).await, result);
+    assert_eq!(page(&state, &admin, path).await, mine);
+    let (_, again) = tokens(&state).await;
+    assert_eq!(page(&state, &again, path).await, result);
+    insert(&c, "slow", 400, false);
+    c.execute("UPDATE task_runs SET status='running' WHERE id='slow'", [])
+        .unwrap();
+    db::insert_run_event(&c, "slow", "silence_warning", "{}").unwrap();
+    assert_eq!(page(&state, &again, path).await[0]["kind"], "silence");
+    db::insert_run_event(&c, "slow", "continue_waiting", "{}").unwrap();
+    assert_eq!(page(&state, &again, path).await, result);
+    c.execute("UPDATE members SET is_active=0 WHERE id='sm'", [])
+        .unwrap();
+    assert_eq!(page(&state, &again, path).await, json!([]));
+}
+
+#[tokio::test]
+async fn desktop_notifications_require_a_local_dispatch_and_keep_retry_identity() {
+    use crate::operations::notifications::feed;
+    let (_file, _state, c) = fixture().await;
+    insert(&c, "web", 100, false);
+    insert(&c, "local", 101, true);
+    insert(&c, "bad", 102, true);
+    c.execute("DELETE FROM run_events WHERE run_id IN ('local','bad')", [])
+        .unwrap();
+    for id in ["local", "bad"] {
+        let proof = json!({"user":"local","run":id,"root":"in-local","group":"g","sender":"am","agent":"a"});
+        db::insert_run_event(&c, id, "monitor_desktop", &proof.to_string()).unwrap();
+    }
+    c.execute(
+        "INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at)
+       VALUES('repeat','g','in-local','a',0,'failed',110)",
+        [],
+    )
+    .unwrap();
+    db::insert_run_event(&c, "repeat", "retry_of", r#"{"runId":"local"}"#).unwrap();
+    let tx = c.unchecked_transaction().unwrap();
+    let data = serde_json::to_value(feed(&tx, None, None).unwrap()).unwrap();
+    assert_eq!(data.as_array().unwrap().len(), 2);
+    assert_eq!(data[0]["runId"], "repeat");
+    assert_eq!(data[1]["runId"], "local");
+}
+
+#[tokio::test]
+async fn notification_mentions_only_follow_the_current_seat_and_actual_message() {
+    use crate::operations::notifications::feed;
+    let (_file, state, c) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    let path = "/api/notifications";
+    c.execute_batch(
+        "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+          VALUES('text','g','am','@member private','completed',100),
+                ('me','g','sm','self','completed',101),
+                ('actual','g','am','private mention','completed',102),
+                ('draft','g','am','not done','streaming',103);
+         INSERT INTO mentions VALUES('me','sm'),('actual','sm'),('draft','sm');",
+    )
+    .unwrap();
+    let inbox = page(&state, &member, path).await;
+    assert_eq!(inbox.as_array().unwrap().len(), 1);
+    assert_eq!(inbox[0]["kind"], "mention");
+    assert_eq!(inbox[0]["messageId"], "actual");
+    assert!(inbox[0]["runId"].is_null());
+    assert!(!inbox.to_string().contains("private"));
+    assert_eq!(page(&state, &admin, path).await, json!([]));
+    c.execute("UPDATE members SET roster_hidden=1 WHERE id='sm'", [])
+        .unwrap();
+    assert_eq!(page(&state, &member, path).await, json!([]));
+    let tx = c.unchecked_transaction().unwrap();
+    tx.execute("UPDATE members SET roster_hidden=0 WHERE id='sm'", [])
+        .unwrap();
+    tx.execute("UPDATE groups SET owner_member_id='sm' WHERE id='g'", [])
+        .unwrap();
+    assert!(feed(&tx, None, None).unwrap().is_empty());
+    tx.execute("UPDATE members SET auth_user_id=NULL WHERE id='sm'", [])
+        .unwrap();
+    assert_eq!(feed(&tx, None, None).unwrap().len(), 1);
+    tx.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+        .unwrap();
+    assert!(feed(&tx, None, None).unwrap().is_empty());
+    tx.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+        .unwrap();
+    tx.execute(
+        "INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at)
+         VALUES('off-group','other','','am',1)",
+        [],
+    )
+    .unwrap();
+    tx.execute("UPDATE members SET group_id='off-group' WHERE id='sm'", [])
+        .unwrap();
+    assert!(feed(&tx, None, None).unwrap().is_empty());
+    tx.execute("UPDATE members SET group_id='g' WHERE id='sm'", [])
+        .unwrap();
+    tx.execute(
+        "UPDATE messages SET sender_member_id='sm' WHERE id='actual'",
+        [],
+    )
+    .unwrap();
+    assert!(feed(&tx, None, None).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn notification_target_rechecks_authority_and_projects_only_the_visible_answer() {
+    let (_file, state, c) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    insert(&c, "target", 100, false);
+    let content=json!({"v":1,"parts":[{"channel":"thinking","text":"private reasoning"},{"channel":"final","text":"shown answer"}]}).to_string();
+    c.execute(
+        "UPDATE messages SET content=?1 WHERE id='out-target'",
+        [content],
+    )
+    .unwrap();
+    c.execute_batch(
+        "INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+        VALUES('notice-old','g','am','selected by id','completed',1);
+        INSERT INTO mentions VALUES('notice-old','sm');
+        WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<600)
+        INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+        SELECT 'later'||i,'g','am','later text','completed',i+1 FROM seq;",
+    )
+    .unwrap();
+    let notices = page(&state, &member, "/api/notifications").await;
+    assert_eq!(notices.as_array().unwrap().len(), 2);
+    for item in notices.as_array().unwrap() {
+        let path = format!("/api/notifications/{}/target", item["id"].as_str().unwrap());
+        let detail = page(&state, &member, &path).await;
+        assert_eq!(detail["id"], item["id"]);
+        assert_eq!(detail["messageId"], item["messageId"]);
+        assert_eq!(detail["runId"], item["runId"]);
+        assert_eq!(
+            detail["body"],
+            if item["kind"] == "mention" {
+                "selected by id"
+            } else {
+                "shown answer"
+            }
+        );
+        assert!(!detail.to_string().contains("private"));
+        request(&state, &admin, &path, Value::Null, 404).await;
+        c.execute("UPDATE members SET is_active=0 WHERE id='sm'", [])
+            .unwrap();
+        request(&state, &member, &path, Value::Null, 404).await;
+        c.execute("UPDATE members SET is_active=1 WHERE id='sm'", [])
+            .unwrap();
+    }
+    request(
+        &state,
+        &member,
+        "/api/notifications/notice-old/target",
+        Value::Null,
+        404,
+    )
+    .await;
+}

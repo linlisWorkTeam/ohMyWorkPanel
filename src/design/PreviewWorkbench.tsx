@@ -63,6 +63,7 @@ const CHAT_GROUPS_HIDE = new Set(["versions"]);
 const AVATAR_TONES = ["", "a", "b", "c"];
 
 export type PreviewWorkbenchProps = {
+  notificationCenter?: React.ReactNode;
   sceneActions?: import("../scene/desk").SceneActions;
   invitationControl?: React.ReactNode;
   leaveControl?: React.ReactNode;
@@ -375,6 +376,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             </>}
           </div>
           <div className="sideHeading sub">工作台</div>
+          {props.notificationCenter}
           {isAdmin && <button type="button" className="sideLink" onClick={() => onView("agent-config")}>♧ Agent 环境 <em>{agents.length}</em></button>}
           {isAdmin && <button type="button" className="sideLink" onClick={() => onView("observability")}>▥ 平台日志</button>}
           <div className="sidebarFooter">

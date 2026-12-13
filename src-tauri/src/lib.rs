@@ -209,6 +209,9 @@ pub fn run() {
             commands::delete_experience,
             // Logs
             commands::runtime_metrics,
+            commands::notifications::list_notifications,
+            commands::notifications::read_notifications,
+            commands::notifications::notification_target,
             commands::monitor_trace,
             commands::monitor_alerts,
             commands::save_monitor_limits,

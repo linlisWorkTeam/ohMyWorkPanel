@@ -42,6 +42,7 @@ mod cli_switch;
 mod deletion;
 mod group_profiles;
 mod lifecycle;
+mod notifications;
 mod personal_runs;
 mod profile;
 mod project_management;
@@ -2868,6 +2869,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(account_management::delete),
         )
         .route("/api/account/close", post(account_management::close))
+        .route("/api/notifications/{id}/target", get(notifications::target))
+        .route("/api/notifications", get(notifications::list))
+        .route("/api/notifications/read", post(notifications::read))
         .route("/api/account/runs", get(personal_runs::list))
         .route("/api/account/password", post(account_management::change))
         .route(

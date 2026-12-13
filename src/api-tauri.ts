@@ -1,3 +1,5 @@
+import type { NoticeTarget } from "./notifications/NoticeDetail";
+import type { InboxItem } from "./notifications/inbox";
 import type { Trace } from "./observability/trace";
 import type { LogPage, LogSearch } from "./observability/logSearch";
 import type { AlertReport, Limits, LimitEdit } from "./observability/alerts";
@@ -41,6 +43,9 @@ export const api = {
   exportLogs: (query: LogSearch) => invoke<number | null>("export_logs", { query }),
   searchLogs: (query: LogSearch) => invoke<LogPage>("search_logs", { query }),
   monitorTrace: (runId: string) => invoke<Trace>("monitor_trace", { runId }),
+  notificationTarget: (id: string) => invoke<NoticeTarget>("notification_target", { id }),
+  listNotifications: () => invoke<InboxItem[]>("list_notifications"),
+  readNotifications: (ids: string[]) => invoke<InboxItem[]>("read_notifications", { mark: { ids } }),
   getHostMetrics: () => invoke<HostMetrics>("host_metrics"),
   platformReport: (window: WindowQuery) =>
     invoke<Report>("platform_report", { window }),
