@@ -287,7 +287,7 @@ mod tests {
         let result = dispatch::send(c, "g", "u", text.into(), &[target.to_owned()], None).unwrap();
         run(c, &result.result.run_ids[0])
     }
-    fn finish(c: &mut Connection, id: &str, text: &str) {
+    fn start(c: &Connection, id: &str, text: &str) -> TaskRun {
         let message = db::id();
         c.execute("INSERT INTO messages SELECT ?1,group_id,agent_member_id,id,?2,'streaming',3 FROM task_runs WHERE id=?3",params![message,text,id]).unwrap();
         c.execute(
@@ -295,6 +295,10 @@ mod tests {
             params![message, id],
         )
         .unwrap();
+        run(c, id)
+    }
+    fn finish(c: &mut Connection, id: &str, text: &str) {
+        start(c, id, text);
         completion::finish(c, id).unwrap().unwrap();
     }
     fn offer(who: &str, code: &str) -> String {
@@ -426,17 +430,25 @@ mod tests {
     fn old_cli_chatbot_and_history_cannot_silently_resume_in_a_successor() {
         let (_file, mut c) = fixture();
         let prev = send(&mut c, "b", "old conversation");
-        conversation::save_session(&c, &prev, Some("old-cli")).unwrap();
+        let prev = start(&c, &prev.id, "old content");
+        conversation::session::simulated(&c, &prev)
+            .unwrap()
+            .save(&c, &prev, Some(&db::id()))
+            .unwrap();
         let previous = conversation::user_history(&c, &prev, None, 10)
             .unwrap()
             .pop()
             .unwrap();
         conversation::save_summary(&c, &prev, &previous, "old-summary").unwrap();
-        finish(&mut c, &prev.id, "old content");
+        completion::finish(&mut c, &prev.id).unwrap().unwrap();
         release(&mut c);
         create(&c, false).unwrap();
         let next = send(&mut c, "b", "new requirement");
-        assert!(conversation::session(&c, &next).unwrap().is_none());
+        let next = start(&c, &next.id, "new content");
+        assert!(conversation::session::simulated(&c, &next)
+            .unwrap()
+            .id
+            .is_none());
         let (summary, tail) = conversation::chatbot_window(&c, &next, 12).unwrap();
         assert!(summary.is_empty());
         assert_eq!(tail.len(), 1);

@@ -866,6 +866,16 @@ pub fn run_from_row(row: &Row<'_>) -> rusqlite::Result<TaskRun> {
         completed_at: row.get(13)?,
         phase: row.get(14).ok().flatten(),
         phase_updated_at: row.get(15).ok().flatten(),
+        cli_session: row
+            .get::<_, Option<String>>("cli_session")
+            .ok()
+            .flatten()
+            .filter(|v| {
+                matches!(
+                    v.as_str(),
+                    "new" | "resumed" | "rebuilt" | "isolated" | "unavailable"
+                )
+            }),
     })
 }
 
@@ -1199,27 +1209,55 @@ pub fn set_member_api_key(
     Ok(())
 }
 
+// A directory or executable update and retirement of every version's
+// session must commit together, including when called from an import.
+fn update_cli_binding<T>(conn: &Connection, change: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
+    let tx = conn
+        .is_autocommit()
+        .then(|| {
+            rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        })
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let value = change()?;
+    if let Some(tx) = tx {
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    Ok(value)
+}
+
 /// Set the executable path override for an agent member profile.
 pub fn set_member_executable(
     connection: &Connection,
     member_id: &str,
     executable: Option<&str>,
 ) -> AppResult<()> {
-    crate::groups::guide_access::require_member_mutable(connection, member_id)?;
-    let n = connection
-        .execute(
-            "UPDATE agent_profiles SET executable_path=?1, updated_at=?2 WHERE member_id=?3",
-            params![
-                executable.map(str::trim).filter(|s| !s.is_empty()),
-                now(),
-                member_id
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到 Agent 配置。".into());
-    }
-    Ok(())
+    update_cli_binding(connection, || {
+        crate::groups::guide_access::require_member_mutable(connection, member_id)?;
+        let former = get_member(connection, member_id)?;
+        let n = connection
+            .execute(
+                "UPDATE agent_profiles SET executable_path=?1, updated_at=?2 WHERE member_id=?3",
+                params![
+                    executable.map(str::trim).filter(|s| !s.is_empty()),
+                    now(),
+                    member_id
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到 Agent 配置。".into());
+        }
+        if former.executable_path.as_deref() != executable.map(str::trim).filter(|s| !s.is_empty())
+        {
+            crate::groups::conversation::session::forget_member(
+                connection,
+                &former.group_id,
+                member_id,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 /// All agent member profiles (id, group, adapter, display name, model, executable, key set, locked).
@@ -1304,17 +1342,23 @@ pub fn update_group_workspace(
     group_id: &str,
     workspace_path: &str,
 ) -> AppResult<Group> {
-    crate::groups::guide_access::require_mutable(connection, group_id)?;
-    let n = connection
-        .execute(
-            "UPDATE groups SET workspace_path=?1 WHERE id=?2",
-            params![workspace_path, group_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到群聊。".into());
-    }
-    get_group(connection, group_id)
+    update_cli_binding(connection, || {
+        crate::groups::guide_access::require_mutable(connection, group_id)?;
+        let former = get_group(connection, group_id)?;
+        let n = connection
+            .execute(
+                "UPDATE groups SET workspace_path=?1 WHERE id=?2",
+                params![workspace_path, group_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到群聊。".into());
+        }
+        if former.workspace_path != workspace_path {
+            crate::groups::conversation::session::forget_group(connection, group_id)?;
+        }
+        get_group(connection, group_id)
+    })
 }
 
 pub fn list_run_phases(
@@ -1433,17 +1477,27 @@ pub fn set_member_workspace(
     member_id: &str,
     workspace_path: &str,
 ) -> AppResult<()> {
-    crate::groups::guide_access::require_member_mutable(connection, member_id)?;
-    let n = connection
-        .execute(
-            "UPDATE agent_profiles SET workspace_path=?1, updated_at=?2 WHERE member_id=?3",
-            params![workspace_path, now(), member_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到 Agent 配置。".into());
-    }
-    Ok(())
+    update_cli_binding(connection, || {
+        crate::groups::guide_access::require_member_mutable(connection, member_id)?;
+        let former = get_member(connection, member_id)?;
+        let n = connection
+            .execute(
+                "UPDATE agent_profiles SET workspace_path=?1, updated_at=?2 WHERE member_id=?3",
+                params![workspace_path, now(), member_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到 Agent 配置。".into());
+        }
+        if former.workspace_path.as_deref().unwrap_or_default() != workspace_path {
+            crate::groups::conversation::session::forget_member(
+                connection,
+                &former.group_id,
+                member_id,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 pub fn get_members(connection: &Connection, group_id: &str) -> AppResult<Vec<Member>> {
@@ -1856,11 +1910,13 @@ pub fn get_runs_recent(
     let limit = limit.clamp(1, 500);
     let mut stmt = connection
         .prepare(
-            "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at FROM (
+            "SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at,
+              (SELECT CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.state') END
+               FROM run_events e WHERE e.run_id=t.id AND e.kind='cli_session' ORDER BY e.rowid DESC LIMIT 1) AS cli_session FROM (
                SELECT id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,error_message,review_status,reviewer_member_id,created_at,started_at,completed_at,phase,phase_updated_at,rowid AS queued_order
                FROM task_runs WHERE group_id=?1
                ORDER BY created_at DESC, queued_order DESC LIMIT ?2
-             ) ORDER BY created_at ASC, queued_order ASC",
+             ) AS t ORDER BY created_at ASC, queued_order ASC",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt

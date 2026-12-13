@@ -257,8 +257,7 @@ fn isolated_turn_cannot_replace_or_read_saved_sessions() {
     let mut f = Fixture::new();
     f.request();
     let target = f.claim("h");
-    conversation::save_session(&f.c, &target.run, Some("isolated-session")).unwrap();
-    assert!(conversation::session(&f.c, &target.run).unwrap().is_none());
+    assert!(conversation::session::simulated(&f.c, &target.run).is_none());
     assert!(db::get_cli_session_id(&f.c, "b").unwrap().is_none());
 }
 

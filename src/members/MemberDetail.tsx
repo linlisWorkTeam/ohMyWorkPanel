@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 
+import { CliSessionHint } from "../agents/CliSession";
 import { modelsForAdapter } from "../agents/agentModels";
 import { queueCounts, runsForAgentActive } from "./queueCounts";
 import type { Group, Member, TaskRun } from "../types";
@@ -140,6 +141,7 @@ export function MemberDetail({
         <div><dt>加入时间</dt><dd>{formatTime(member.createdAt)}</dd></div>
       </dl>
 
+      <CliSessionHint member={member} />
       {member.kind === "agent" && (
         <div className="member-detail-actions">
           <button type="button" className="pm-btn sm" disabled={detecting} onClick={() => onDetect(member)}>

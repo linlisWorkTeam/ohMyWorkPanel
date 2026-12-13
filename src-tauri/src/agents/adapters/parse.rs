@@ -50,7 +50,7 @@ pub(super) fn parse_json_event(value: Value) -> ParsedEvent {
         .to_ascii_lowercase();
 
     // OpenClaw `agent --json` final envelope: { runId, status, result: { payloads:[{text}] } }
-    if let Some(event) = parse_openclaw_envelope(&value, session_id.clone()) {
+    if let Some(event) = parse_openclaw_envelope(&value) {
         return event;
     }
 
@@ -242,7 +242,7 @@ fn empty_event() -> ParsedEvent {
 /// 1) Wrapped: `{ runId, status, result: { payloads:[{text}], meta } }`
 /// 2) Bare result (often on stderr after gateway→embedded fallback):
 ///    `{ payloads:[{text}], meta }`
-fn parse_openclaw_envelope(value: &Value, session_id: Option<String>) -> Option<ParsedEvent> {
+fn parse_openclaw_envelope(value: &Value) -> Option<ParsedEvent> {
     let has_run_id = value.get("runId").is_some() || value.get("run_id").is_some();
     let result_obj = value.get("result").filter(|v| v.is_object());
     let payloads = result_obj
@@ -288,13 +288,13 @@ fn parse_openclaw_envelope(value: &Value, session_id: Option<String>) -> Option<
     if looks_like_openclaw_envelope_text(&text) {
         return None;
     }
-    let sid = session_id.or_else(|| {
+    let sid = {
         result_obj
             .and_then(|r| r.pointer("/meta/agentMeta/sessionId"))
             .or_else(|| value.pointer("/meta/agentMeta/sessionId"))
             .and_then(|v| v.as_str())
             .map(str::to_string)
-    });
+    };
     Some(ParsedEvent {
         channel: "final".into(),
         text,
@@ -353,7 +353,7 @@ pub fn extract_json_object_from_mixed(raw: &str) -> Option<&str> {
 /// Parse OpenClaw output that may sit on stderr with gateway noise prefixed.
 pub fn parse_openclaw_mixed_output(raw: &str) -> Option<ParsedEvent> {
     let json = extract_json_object_from_mixed(raw)?;
-    let event = parse_agent_event(json);
+    let event = parse_openclaw_envelope(&serde_json::from_str(json).ok()?)?;
     if event.text.is_empty() {
         return None;
     }
@@ -469,48 +469,10 @@ pub fn extract_text(value: &Value) -> Option<String> {
     }
 }
 
+// This generic parsing API exposes top-level transport metadata for display tests.
+// Only session::parse_value can authorize a CLI identity for persistence.
 fn extract_session_id(value: &Value) -> Option<String> {
-    extract_session_id_inner(value, 0)
-}
-
-fn extract_session_id_inner(value: &Value, depth: usize) -> Option<String> {
-    if depth > 5 {
-        return None;
-    }
-    match value {
-        Value::Object(map) => {
-            for key in [
-                "session_id",
-                "sessionId",
-                "chatId",
-                "chat_id",
-                "conversationId",
-            ] {
-                if let Some(Value::String(id)) = map.get(key) {
-                    if !id.trim().is_empty() {
-                        return Some(id.clone());
-                    }
-                }
-            }
-            if let Some(Value::Object(session)) = map.get("session") {
-                if let Some(Value::String(id)) = session.get("id") {
-                    if !id.trim().is_empty() {
-                        return Some(id.clone());
-                    }
-                }
-            }
-            for value in map.values() {
-                if let Some(id) = extract_session_id_inner(value, depth + 1) {
-                    return Some(id);
-                }
-            }
-            None
-        }
-        Value::Array(values) => values
-            .iter()
-            .find_map(|v| extract_session_id_inner(v, depth + 1)),
-        _ => None,
-    }
+    value.get("session_id")?.as_str().map(str::to_owned)
 }
 
 #[cfg(test)]

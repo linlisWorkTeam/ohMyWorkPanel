@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { GroupRulesView } from "./GroupRulesView";
+import { CliWorkspaceHint } from "../agents/CliSession";
 import { ServerPathPicker } from "./ServerPathPicker";
 import type { Group, Member } from "../types";
 
@@ -69,6 +70,7 @@ export function GroupSettingsView({
         <section className="wf-section">
           <h2>群工作目录</h2>
           <p className="wf-hint">Agent 默认在此服务器绝对路径下执行；须为已存在目录。</p>
+          {canManage && <CliWorkspaceHint scope="group" />}
           <div className="wf-workspace">
             <p className="wf-meta">当前：<code>{group.workspacePath || "（未设置）"}</code></p>
             {canManage && (
@@ -90,6 +92,7 @@ export function GroupSettingsView({
       {!isChat && (
         <section className="wf-section">
           <h2>Agent 工作区</h2>
+          {canManage && <CliWorkspaceHint scope="member" />}
           <p className="wf-hint">可覆盖单个 Agent 的沙箱路径（须落在群工作区下；支持相对路径，如 <code>agents/a1</code>）。</p>
           <div className="agent-lanes">
             {agents.map((agent) => (

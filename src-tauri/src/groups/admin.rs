@@ -117,6 +117,8 @@ pub(crate) fn prepare_removal(
     }
     if kind == "user" {
         super::waiting::forget(tx, member_id)?;
+    } else {
+        super::conversation::session::forget_member(tx, group_id, member_id)?;
     }
     Ok(kind)
 }

@@ -294,39 +294,7 @@ pub(crate) fn version(c: &Connection, group: &str, id: &str) -> AppResult<Option
     }
 }
 
-fn session_key(conn: &Connection, run: &TaskRun) -> AppResult<String> {
-    let scope = version(conn, &run.group_id, &run.id)?;
-    Ok(format!(
-        "conversation.users.v2.session.{}",
-        serde_json::json!([run.group_id, run.agent_member_id, scope])
-    ))
-}
-
-pub(crate) fn session(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
-    if super::collaboration::isolated(conn, &run.id)? {
-        return Ok(None);
-    }
-    let key = session_key(conn, run)?;
-    let trusted = db::get_setting_str(conn, &key)?;
-    // The CLI retains its previous system instructions on resume.
-    if db::get_setting_str(conn, &format!("{key}.rules"))? != Some(super::rules::prompt(conn, run)?)
-    {
-        return Ok(None);
-    }
-    Ok(db::get_cli_session_id(conn, &run.agent_member_id)?
-        .filter(|id| trusted.as_ref() == Some(id)))
-}
-
-pub(crate) fn save_session(conn: &Connection, run: &TaskRun, id: Option<&str>) -> AppResult<()> {
-    if super::collaboration::isolated(conn, &run.id)? {
-        return Ok(());
-    }
-    let key = session_key(conn, run)?;
-    let rules = super::rules::prompt(conn, run)?;
-    db::set_cli_session_id(conn, &run.agent_member_id, id)?;
-    db::set_setting_str(conn, &format!("{key}.rules"), &rules)?;
-    db::set_setting_str(conn, &key, id.unwrap_or_default())
-}
+pub(crate) mod session;
 
 /// Only show these instructions to eligible project tasks. Other workflows
 /// (including the welcome group) do not use the user-dispatch protocol.

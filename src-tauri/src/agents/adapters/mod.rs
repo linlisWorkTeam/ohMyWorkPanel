@@ -12,13 +12,17 @@ mod openclaw;
 mod opencode;
 pub mod parse;
 mod process;
+mod session;
+#[cfg(test)]
+mod session_tests;
+pub(crate) use session::{valid_session_id, INVALID_SESSION};
 #[cfg(test)]
 mod process_tests;
 pub(crate) mod runner;
 
 use crate::db::AppResult;
 use manifest::SpawnSpec;
-use parse::{parse_agent_event, parse_openclaw_mixed_output, DeltaMode, ParsedEvent};
+use parse::{parse_openclaw_mixed_output, DeltaMode, ParsedEvent};
 use std::{
     path::Path,
     process::Stdio,
@@ -168,11 +172,12 @@ impl AdapterKind {
         session_id: Option<&str>,
         model: Option<&str>,
     ) -> Vec<String> {
+        let session_id = session_id.filter(|id| valid_session_id(self.as_str(), id));
         match self {
             Self::Mock => Vec::new(),
-            Self::Codex => codex::build_args(prompt, model),
-            Self::ClaudeCode => claude::build_args(prompt, model),
-            Self::OpenCode => opencode::build_args(prompt, model),
+            Self::Codex => codex::resume(codex::build_args(prompt, model), session_id),
+            Self::ClaudeCode => claude::build_args(prompt, session_id, model),
+            Self::OpenCode => opencode::build_args(prompt, session_id, model),
             Self::OpenClaw => openclaw::build_args(prompt, session_id, model),
             Self::Cursor => cursor::build_args(prompt, session_id, model),
             Self::Dsh => dsh::build_args(prompt, session_id, model),
@@ -180,8 +185,7 @@ impl AdapterKind {
     }
 
     pub fn parse_event(self, line: &str) -> ParsedEvent {
-        let _ = self;
-        parse_agent_event(line)
+        session::parse(self.as_str(), Some(self), line)
     }
 }
 
@@ -316,6 +320,15 @@ where
 {
     let adapter = spec.id().to_string();
     let kind = spec.builtin_kind();
+    if session_id.is_some_and(|id| !spec.persists_session() || !valid_session_id(spec.id(), id)) {
+        return Err("此 CLI 不支持该会话标识，已停止续接。".into());
+    }
+    // OpenClaw's --agent main can resolve an unrelated default chat. Even
+    // isolated runs use a fresh explicit key, trusted only after a matching reply.
+    let isolated = (kind == Some(AdapterKind::OpenClaw) && session_id.is_none())
+        .then(|| uuid::Uuid::new_v4().to_string());
+    let requested = session_id.or(isolated.as_deref());
+    let mut capture = session::Capture::new(requested, session_id.is_some());
     if runner.is_none() && (workspace == Path::new("/") || !workspace.exists()) {
         return Err(format!(
             "工作目录无效：{}。请把群工作目录设为具体项目路径（不能是 /）。",
@@ -336,7 +349,8 @@ where
         .env_remove("OHMYWORKPANEL_GIT_TARGETS_FILE")
         .args(
             auth.args(prompt, model)
-                .unwrap_or_else(|| spec.build_args(prompt, session_id, model)),
+                .map(|args| codex::resume(args, requested))
+                .unwrap_or_else(|| spec.build_args(prompt, requested, model)),
         )
         .stdin(Stdio::null());
     match auth {
@@ -375,7 +389,6 @@ where
         _ => {}
     }
 
-    let mut captured_session = None;
     let mut openclaw_got_final = false;
     let mut last_failure_hint = None;
     let mut collector = evidence::Collector::default();
@@ -402,7 +415,11 @@ where
                     break;
                 }
                 let eof = line.is_none();
-                let event = if kind == Some(AdapterKind::OpenClaw) {
+                if line.as_deref().is_some_and(|s| capture.observe(s)) {
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                let mut event = if kind == Some(AdapterKind::OpenClaw) {
                     // OpenClaw emits pretty-printed objects across multiple lines.
                     if let Some(line) = line {
                         if !openclaw_buf.is_empty() {
@@ -431,9 +448,7 @@ where
                 } else {
                     break;
                 };
-                if let Some(id) = event.session_id {
-                    captured_session = Some(id);
-                }
+                capture.record(&mut event)?;
                 if !event.text.is_empty() {
                     let replace = event.mode == DeltaMode::Replace;
                     if kind == Some(AdapterKind::OpenClaw) && event.channel == "final" {
@@ -455,13 +470,17 @@ where
     };
     let status = output.status;
     let stderr = String::from_utf8_lossy(&output.stderr);
+    if capture.invalid(&stderr, status.success()) && !token.load(Ordering::SeqCst) {
+        return Err(INVALID_SESSION.into());
+    }
+    if capture.failed() {
+        return Err("CLI 报告会话错误且包含其他输出，请先检查执行记录。".into());
+    }
     // OpenClaw 2026.3 often prints the JSON envelope on stderr (stdout empty),
     // especially after gateway→embedded fallback. Recover payloads[].text.
     if kind == Some(AdapterKind::OpenClaw) && !openclaw_got_final {
-        if let Some(event) = parse_openclaw_mixed_output(&stderr) {
-            if let Some(id) = event.session_id.clone() {
-                captured_session = Some(id);
-            }
+        if let Some(mut event) = parse_openclaw_mixed_output(&stderr) {
+            capture.record(&mut event)?;
             if !event.text.is_empty() {
                 let replace = event.mode == DeltaMode::Replace;
                 on_delta(event.channel, event.text, replace).await?;
@@ -472,22 +491,26 @@ where
     if !status.success() {
         // Prefer a clean payload over dumping gateway noise + raw JSON.
         if kind == Some(AdapterKind::OpenClaw) && openclaw_got_final {
-            return Ok(captured_session);
+            return Ok(capture.finish());
         }
-        return Err(format_cli_failure(
+        return Err(capture.redact(&format_cli_failure(
             &adapter,
             &status.to_string(),
             &stderr,
             last_failure_hint.as_deref(),
-        ));
+        )));
     }
     if kind == Some(AdapterKind::OpenClaw) && !openclaw_got_final {
         return Err(format!(
             "{adapter} 未解析到回复（stdout 空且 stderr 无 payloads）。stderr 摘要：{}",
-            stderr.chars().take(280).collect::<String>()
+            capture
+                .redact(&stderr)
+                .chars()
+                .take(280)
+                .collect::<String>()
         ));
     }
-    Ok(captured_session)
+    Ok(capture.finish())
 }
 
 /// Fold adapter stdout/stderr into the user-visible **final** text.
@@ -561,7 +584,7 @@ fn parse_stream_event(
     if let Some(evidence) = collector.observe(kind, &value, workspace) {
         on_evidence(evidence)?;
     }
-    Ok(parse::parse_json_event(value))
+    Ok(session::parse_value(kind.as_str(), Some(kind), value))
 }
 
 fn codex_failure_hint(value: &serde_json::Value) -> Option<String> {

@@ -208,6 +208,15 @@ pub fn build_args(prompt: &str, model: Option<&str>) -> Vec<String> {
     build_args_with_mode(prompt, model, native_auth_enabled())
 }
 
+/// Auth variants share the same exec options. Keep the explicit prompt last.
+pub(super) fn resume(mut args: Vec<String>, session: Option<&str>) -> Vec<String> {
+    if let Some(id) = session {
+        args.insert(1, "resume".into());
+        args.insert(args.len() - 1, id.into());
+    }
+    args
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

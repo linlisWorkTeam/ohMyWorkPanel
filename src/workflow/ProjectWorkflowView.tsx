@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { PmPanel } from "./PmPanel";
 import { GroupRulesView } from "../groups/GroupRulesView";
+import { CliWorkspaceHint } from "../agents/CliSession";
 import { ServerPathPicker } from "../groups/ServerPathPicker";
 import { boundWorkForItem, orchCursorLabel, orchDisplayLabel, orchStartBlockers, activeOrchAlerts, roadmapProgress, agentOrchLane, checklistPct } from "./roadmapUi";
 import type {
@@ -333,6 +334,7 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
           </div>
         )}
         <div className="wf-workspace">
+          {canManage && <CliWorkspaceHint scope="group" />}
           <p className="wf-meta">群工作区：<code>{group.workspacePath}</code></p>
           {canManage && (
             <div className="wf-ws-edit">
@@ -347,6 +349,7 @@ export function ProjectWorkflowView({ group, members, runs, canManage, onGroupPa
 
       <section className="wf-section">
         <h2>Agent 当前任务</h2>
+        {canManage && <CliWorkspaceHint scope="member" />}
         <div className="agent-lanes">
           {agents.map((agent) => {
             const mine = activeRuns.filter((r) => r.agentMemberId === agent.id);
