@@ -85,7 +85,7 @@ it("confirms clearing every version and member-specific configuration, with no w
   await submit("dsh");
   expect(change).not.toHaveBeenCalled();
   for (const term of [agent.displayName, "codex", "dsh", "所有版本", "会话", "密钥", "接口地址", "模型",
-    "启动路径", "重新检测", "角色", "工作区", "历史", "共享登录"]) expect(confirm.mock.calls[0][0]).toContain(term);
+    "启动路径", "重新检测", "角色", "工作区", "历史", "共享登录", "原生限制", "手动解除"]) expect(confirm.mock.calls[0][0]).toContain(term);
   confirm.mockReturnValue(true);
   await submit("dsh");
   expect(change).toHaveBeenCalledExactlyOnceWith(agent, input);

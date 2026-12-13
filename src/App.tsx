@@ -34,6 +34,7 @@ import {
   mergeCliAdapters,
   type CliAdapterOption,
 } from "./agents/adaptersCatalog";
+import { editableCliLimits, type SetCliLimits } from "./members/cliLimits";
 import { checkedPanelToolInput, editablePanelTools, type SetPanelTools } from "./members/panelTools";
 import type { SetEffort } from "./members/effort";
 import { acceptsMemberKey, applyMemberConfig, createMemberWriter, editableCli, hasActiveWork, isLocalAgent,
@@ -1050,6 +1051,15 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     setCurrent(prev => prev?.group.id === member.groupId && !prev.group.archived
       ? { ...prev, members: prev.members.map(m => applyMemberConfig(m, member, updated)) } : prev);
   };
+  const setCliLimits: SetCliLimits = (member, input) => {
+    const target = current?.members.find(m => m.id === member.id);
+    if (!isAdmin || !current || currentGroupIdRef.current !== member.groupId || !target ||
+        target.adapter !== member.adapter || target.adapter !== input.expectedAdapter ||
+        !editableCliLimits(current.group, target) || detecting === target.id || hasActiveWork(current.runs, target)) {
+      throw new Error("当前无法更改 CLI 限制。");
+    }
+    return writeMember.exclusive(target, () => api.setMemberCliLimits(target.groupId, target.id, input));
+  };
   const setPanelTools: SetPanelTools = (member, input) => {
     const target = current?.members.find(m => m.id === member.id);
     if (!isAdmin || !current || currentGroupIdRef.current !== member.groupId || !target ||
@@ -1633,6 +1643,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRemove={removeMember}
         adminBusy={adminBusy}
         configuring={configuring}
+        onSetCliLimits={setCliLimits}
         onSetPanelTools={setPanelTools}
         onSetEffort={setEffort}
         onSwitchCli={switchCli}
@@ -2242,6 +2253,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         <MemberDetail
           key={memberConfigKey(selectedMember)}
           configBusy={configuring.has(selectedMember.id)}
+          onSetCliLimits={setCliLimits}
           onSetPanelTools={setPanelTools}
           onSetEffort={setEffort}
           onSwitchCli={switchCli}

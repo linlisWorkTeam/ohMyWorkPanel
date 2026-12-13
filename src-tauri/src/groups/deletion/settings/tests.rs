@@ -47,6 +47,7 @@ fn seed(c: &Connection, g: &str) -> Vec<String> {
         format!("worker.avatar.a{g}"),
         format!("worker.effort.a{g}"),
         format!("worker.tools.a{g}"),
+        format!("worker.limits.a{g}"),
         format!("waiting.requests.u{g}"),
         format!("review.context.v1.r{g}"),
         format!("group.git.result.r{g}"),

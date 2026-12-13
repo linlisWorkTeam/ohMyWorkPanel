@@ -219,6 +219,8 @@ pub fn run() {
             commands::cli_switch::set_member_cli_setting,
             commands::cli_switch::get_member_effort,
             commands::cli_switch::set_member_effort,
+            commands::cli_switch::get_member_cli_limits,
+            commands::cli_switch::set_member_cli_limits,
             commands::cli_switch::get_member_panel_tools,
             commands::cli_switch::set_member_panel_tools,
             commands::worker_profiles::list_worker_profiles,

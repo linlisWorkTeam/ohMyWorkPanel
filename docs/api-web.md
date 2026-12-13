@@ -67,6 +67,12 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 成员原生 CLI 限制
+
+平台管理员通过 `GET /api/groups/{group_id}/members/{member_id}/cli-limits` 获取 `memberId`、`adapter`、`restricted`。向同一路径发送 `PUT`，例如 `{"expectedAdapter":"codex","expectedRestricted":false,"restricted":true}`。提交时带上读取到的工具和限制状态。返回 409 时请重新读取并核对任务及当前配置。
+
+默认沿用原生配置。开启后，Codex 使用只读沙箱，Claude Code 只启用指定内置读取工具，Cursor 使用 Ask 模式。限制改变后成员下一轮创建新会话。切换到受支持的工具会保留限制，其他工具需要先明确解除。面板代办权限单独设置。
+
 ### 成员面板工具权限
 
 平台管理员可用 `GET /api/groups/{group_id}/members/{member_id}/panel-tools` 查看权限。向同一路径发 `PUT` 必须提供完整的三个布尔字段，例如 `{"contextLookup":true,"gitActions":false,"crossGroup":false}`。

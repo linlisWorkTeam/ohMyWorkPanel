@@ -1,6 +1,6 @@
 use crate::{
     agents::cli_switch::{self, Input},
-    agents::{effort, panel_tools},
+    agents::{cli_limits, effort, panel_tools},
     db::{self, AppResult},
     models::Member,
     AppState,
@@ -55,6 +55,30 @@ pub fn set_member_effort(
 ) -> AppResult<effort::View> {
     write(&state, &app, &group_id, |tx| {
         effort::update(tx, &group_id, &member_id, input)
+    })
+}
+
+#[tauri::command]
+pub fn get_member_cli_limits(
+    group_id: String,
+    member_id: String,
+    state: State<'_, AppState>,
+) -> AppResult<cli_limits::View> {
+    let mut c = db::open_db(&state.db_path)?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    cli_limits::get(&tx, &group_id, &member_id).map_err(|e| e.message().to_string())
+}
+
+#[tauri::command]
+pub fn set_member_cli_limits(
+    group_id: String,
+    member_id: String,
+    input: cli_limits::Input,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<cli_limits::View> {
+    write(&state, &app, &group_id, |tx| {
+        cli_limits::update(tx, &group_id, &member_id, input)
     })
 }
 

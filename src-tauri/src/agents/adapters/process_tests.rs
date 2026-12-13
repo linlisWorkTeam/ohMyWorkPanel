@@ -105,6 +105,7 @@ async fn exercise(
             runner: None,
             model: None,
             effort: None,
+            restricted: false,
             timeout_secs: limit,
             auth: &codex::Auth::Legacy(None),
         },

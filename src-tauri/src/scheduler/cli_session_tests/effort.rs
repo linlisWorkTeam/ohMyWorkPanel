@@ -31,6 +31,7 @@ async fn a_missing_session_rebuilds_with_the_same_effort_and_a_model_error_never
         [],
     )
     .unwrap();
+    db::set_setting_str(&c, "worker.limits.a", "restricted").unwrap();
     complete(&c, &run(&c, "a", "v1"), ID);
     let tx = c.transaction().unwrap();
     effort::update(
@@ -59,6 +60,7 @@ async fn a_missing_session_rebuilds_with_the_same_effort_and_a_model_error_never
             runner: None,
             model: ctx.agent.model.as_deref(),
             effort: level.as_deref(),
+            restricted: crate::agents::cli_limits::restricted(&c, &ctx.agent.id).unwrap(),
             timeout_secs: Some(10),
             auth: &Auth::Native,
         },
@@ -73,23 +75,24 @@ async fn a_missing_session_rebuilds_with_the_same_effort_and_a_model_error_never
     .unwrap();
     fs::write(root.join("stderr"), "").unwrap();
     let no_output = |_, _, _| std::future::ready(Ok(()));
-    fs::write(
-        root.join("resume-error"),
+    for reason in [
         "Model rejected this reasoning level",
-    )
-    .unwrap();
-    let error = turn
-        .run(&state.db_path, &ctx, Some(&mut session), no_output, |_| {
-            Ok(())
-        })
-        .await
-        .unwrap_err();
-    assert!(error.contains("Model rejected"));
-    assert_eq!(session.id.as_deref(), Some(ID));
-    assert_eq!(
-        fs::read(root.join("argv")).unwrap(),
-        fs::read(root.join("resume-argv")).unwrap()
-    );
+        "Unknown configuration sandbox_mode",
+    ] {
+        fs::write(root.join("resume-error"), reason).unwrap();
+        let error = turn
+            .run(&state.db_path, &ctx, Some(&mut session), no_output, |_| {
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+        assert!(error.contains(reason));
+        assert_eq!(session.id.as_deref(), Some(ID));
+        assert_eq!(
+            fs::read(root.join("argv")).unwrap(),
+            fs::read(root.join("resume-argv")).unwrap()
+        );
+    }
 
     fs::write(
         root.join("resume-error"),
@@ -105,7 +108,7 @@ async fn a_missing_session_rebuilds_with_the_same_effort_and_a_model_error_never
     assert_eq!(captured.as_deref(), Some(NEW));
     let old = fs::read_to_string(root.join("resume-argv")).unwrap();
     let fresh = fs::read_to_string(root.join("argv")).unwrap();
-    let flags = "-m\no3\n-c\nmodel_reasoning_effort=\"high\"\n";
+    let flags = "-m\no3\n-c\nmodel_reasoning_effort=\"high\"\n-c\nsandbox_mode=\"read-only\"\n-c\napproval_policy=\"never\"\n";
     assert!(old.starts_with(&format!(
         "exec\nresume\n--json\n--skip-git-repo-check\n{flags}{ID}\n"
     )));
@@ -114,6 +117,7 @@ async fn a_missing_session_rebuilds_with_the_same_effort_and_a_model_error_never
         format!("exec\n--json\n--skip-git-repo-check\n{flags}{}", ctx.prompt)
     );
     assert!(!ctx.prompt.contains("model_reasoning_effort"));
+    assert!(!ctx.prompt.contains("sandbox_mode"));
     session.save(&c, &r, captured.as_deref()).unwrap();
     assert_eq!(status(&c, &r).as_deref(), Some("rebuilt"));
 }
@@ -134,4 +138,29 @@ async fn corrupt_effort_is_rejected_before_the_scheduler_attempts_execution() {
         .await
         .unwrap_err();
     assert!(error.contains("推理强度"));
+}
+
+#[tokio::test]
+async fn invalid_limits_abort_before_a_provider_or_mock_can_run() {
+    let (dir, c) = fixture();
+    let state = state(&dir);
+    let r = run(&c, "a", "v1");
+    let mut ctx = get_execution_context(&state, &r.id).unwrap();
+    let token = Arc::new(AtomicBool::new(false));
+    db::set_setting_str(&c, "worker.limits.a", "broken").unwrap();
+    let error = crate::scheduler::run_agent(&state, &ctx, &token)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        crate::agents::cli_limits::restricted(&c, "a").unwrap_err()
+    );
+    db::set_setting_str(&c, "worker.limits.a", "restricted").unwrap();
+    for adapter in ["mock", "opencode", "chatbot"] {
+        ctx.agent.adapter = Some(adapter.into());
+        let error = crate::scheduler::run_agent(&state, &ctx, &token)
+            .await
+            .unwrap_err();
+        assert!(error.contains("受限"), "{adapter} {error}");
+    }
 }

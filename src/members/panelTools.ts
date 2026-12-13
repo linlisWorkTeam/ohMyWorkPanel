@@ -1,3 +1,4 @@
+import { permissionSession, type ReadPermission } from "./permissionSession";
 import { CONNECTER_REMOTE_ADAPTER } from "../agents/adaptersCatalog";
 import type { Group, Member } from "../types";
 import { isLocalAgent } from "./memberCli";
@@ -34,48 +35,13 @@ export function checkedPanelToolInput({ expected, ...next }: PanelToolInput, mem
 
 export const panelToolsChanged = "面板工具权限已变更，请刷新后重新确认。";
 
-type ReadTools = (groupId: string, memberId: string) => Promise<PanelTools>;
-
-// A write consumes one successful read. Failures or a cancelled selection require a fresh read.
-export function panelToolSession(member: Member, read: ReadTools) {
-  let revision = 0;
-  let snapshot: PanelTools | undefined;
-  function cancel() {
-    ++revision;
-    snapshot = undefined;
-  }
-  async function open() {
-    cancel();
-    const request = revision;
-    try {
-      const result = await read(member.groupId, member.id);
-      if (request !== revision) return null;
-      snapshot = checkedPanelTools(result, member);
-      return { ...snapshot };
-    } catch (error) {
-      if (request !== revision) return null;
-      throw error;
-    }
-  }
-  async function save(input: PanelTools, update: SetPanelTools) {
-    if (!snapshot) throw new Error("请先读取面板工具权限。");
-    const expected = snapshot;
-    snapshot = undefined;
-    const request = revision;
-    const next = checkedPanelTools(input, member);
-    try {
-      const response = await update(member, { ...next, expected });
-      if (request !== revision) return false;
-      const saved = checkedPanelTools(response, member);
-      if (!fields.every(key => saved[key] === next[key])) throw new Error("无法确认面板工具权限。");
-      return true;
-    } catch (error) {
-      if (request !== revision) return false;
-      if ((error instanceof Error ? error.message : error) === panelToolsChanged) return "conflict" as const;
-      throw error;
-    }
-  }
-  return { open, cancel, save };
+export function panelToolSession(member: Member, read: ReadPermission<PanelTools>) {
+  return permissionSession<PanelTools, PanelToolInput>(member, read, {
+    validate: checkedPanelTools,
+    prepare: (next, expected) => ({ ...next, expected }),
+    matches: (saved, next) => fields.every(key => saved[key] === next[key]),
+    conflict: panelToolsChanged,
+  });
 }
 
 export function desktopPanelTools(invoke: typeof import("@tauri-apps/api/core").invoke) {

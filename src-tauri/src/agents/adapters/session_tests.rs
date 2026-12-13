@@ -13,6 +13,7 @@ use std::{
 };
 
 mod effort;
+mod limits;
 
 const ID: &str = "95828f30-6911-428f-a950-7064fb8ca1e7";
 const STUB: &str = r#"
@@ -57,6 +58,7 @@ struct Stub {
     lines: Vec<String>,
     model: Option<&'static str>,
     effort: Option<&'static str>,
+    restricted: bool,
 }
 
 impl Stub {
@@ -69,6 +71,7 @@ impl Stub {
             lines: Vec::new(),
             model: Some("new-model"),
             effort: None,
+            restricted: false,
         }
     }
 
@@ -91,6 +94,7 @@ impl Stub {
                 runner: None,
                 model: self.model,
                 effort: self.effort,
+                restricted: self.restricted,
                 timeout_secs: Some(10),
                 auth,
             },

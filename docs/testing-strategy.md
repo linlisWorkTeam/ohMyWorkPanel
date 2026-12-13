@@ -43,6 +43,12 @@ status: active
 
 执行 `bash scripts/smoke-linux-server-package.sh <解包目录>` 时依次运行原有聊天冒烟、云端和邀请用例。任意脚本失败都会阻止打包检查通过。每条链路都列明尚未验证的目标，新增规则先记录失败，再在同一 PR 修复并保留断言。业务基线的核对结果保留为调研时点的快照。
 
+## B35 成员原生 CLI 限制
+
+- 默认不改变原生工具参数。管理员可为 Codex、Claude Code、Cursor 分别启用受限模式。使用 [Codex 沙箱配置](https://developers.openai.com/codex/config-reference/)、[Claude Code 内置工具列表](https://code.claude.com/docs/en/cli-reference) 或 [Cursor Ask](https://cursor.com/changelog/cli-jan-16-2026) 约束当前调用，明确展示各工具限制范围。面板不得承诺这些参数能隔离工作区外的所有程序。
+- 受控子进程验证首轮、续接、重建都使用同一设置。配置不兼容、命令失败、同名外部清单覆盖时禁止自动放宽权限重试。启用和取消限制须让当前成员各版本的旧会话失效，其他成员、角色和目录不变。换到不支持该限制的工具前必须由管理员明确取消。
+- 验证两套布局、旧会话和权限控制，单独核对对应 CLI 内部限制与面板授权。关闭面板 Git 不影响 CLI 本身，启用 CLI 限制也不解除已有面板工具限制。
+
 ## B35 成员面板工具权限
 
 - 两个使用同一 CLI 的成员分别限制面板 Git 操作、主动检索项目上下文和跨群协作。允许使用仍需检查群权限、版本、目标、用户和审批，不替代已有授权。ChatBot 没有 Git 执行权限。

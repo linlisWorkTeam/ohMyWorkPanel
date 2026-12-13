@@ -1,7 +1,7 @@
 use super::{session::session_error, web_emit, AppState};
 use crate::{
     agents::cli_switch::{self, Error},
-    agents::{effort, panel_tools},
+    agents::{cli_limits, effort, panel_tools},
     auth::WebSession,
     db,
     models::Member,
@@ -18,7 +18,11 @@ pub(super) fn failure(e: Error) -> (StatusCode, &'static str) {
     let status = match e {
         Error::Denied => StatusCode::FORBIDDEN,
         Error::Invalid | Error::ClearEffort => StatusCode::BAD_REQUEST,
-        Error::Busy | Error::Stale | Error::ToolsChanged => StatusCode::CONFLICT,
+        Error::Busy
+        | Error::Stale
+        | Error::ToolsChanged
+        | Error::LimitsChanged
+        | Error::LimitsIncompatible => StatusCode::CONFLICT,
         Error::Storage => StatusCode::INTERNAL_SERVER_ERROR,
     };
     (status, e.message())
@@ -83,10 +87,7 @@ pub(super) async fn get_effort(
     Path((group, member)): Path<(String, String)>,
     RawQuery(query): RawQuery,
 ) -> Result<Json<effort::View>, (StatusCode, &'static str)> {
-    let mut c = db::open_db(&state.db_path).map_err(|_| failure(Error::Storage))?;
-    let tx = c.transaction().map_err(|_| failure(Error::Storage))?;
-    authorize(&tx, &session, query)?;
-    effort::get(&tx, &group, &member).map(Json).map_err(failure)
+    read(&state, &session, &group, &member, query, effort::get)
 }
 
 pub(super) async fn set_effort(
@@ -99,18 +100,40 @@ pub(super) async fn set_effort(
     write(&state, &session, group, member, query, body, effort::update)
 }
 
+pub(super) async fn get_cli_limits(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path((group, member)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> Result<Json<cli_limits::View>, (StatusCode, &'static str)> {
+    read(&state, &session, &group, &member, query, cli_limits::get)
+}
+
+pub(super) async fn set_cli_limits(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path((group, member)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<cli_limits::View>, (StatusCode, &'static str)> {
+    write(
+        &state,
+        &session,
+        group,
+        member,
+        query,
+        body,
+        cli_limits::update,
+    )
+}
+
 pub(super) async fn get_panel_tools(
     State(state): State<Arc<AppState>>,
     Extension(session): Extension<Arc<WebSession>>,
     Path((group, member)): Path<(String, String)>,
     RawQuery(query): RawQuery,
 ) -> Result<Json<panel_tools::Permissions>, (StatusCode, &'static str)> {
-    let mut c = db::open_db(&state.db_path).map_err(|_| failure(Error::Storage))?;
-    let tx = c.transaction().map_err(|_| failure(Error::Storage))?;
-    authorize(&tx, &session, query)?;
-    panel_tools::get(&tx, &group, &member)
-        .map(Json)
-        .map_err(failure)
+    read(&state, &session, &group, &member, query, panel_tools::get)
 }
 
 pub(super) async fn set_panel_tools(
@@ -129,6 +152,20 @@ pub(super) async fn set_panel_tools(
         body,
         panel_tools::update_checked,
     )
+}
+
+fn read<R>(
+    state: &AppState,
+    session: &WebSession,
+    group: &str,
+    member: &str,
+    query: Option<String>,
+    get: impl FnOnce(&rusqlite::Transaction<'_>, &str, &str) -> Result<R, Error>,
+) -> Result<Json<R>, (StatusCode, &'static str)> {
+    let mut c = db::open_db(&state.db_path).map_err(|_| failure(Error::Storage))?;
+    let tx = c.transaction().map_err(|_| failure(Error::Storage))?;
+    authorize(&tx, session, query)?;
+    get(&tx, group, member).map(Json).map_err(failure)
 }
 
 fn write<T: serde::de::DeserializeOwned, R>(

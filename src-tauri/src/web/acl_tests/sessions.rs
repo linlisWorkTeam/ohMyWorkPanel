@@ -1,4 +1,5 @@
 mod account_management;
+mod cli_limits;
 mod cli_switch;
 mod deletion;
 mod effort;

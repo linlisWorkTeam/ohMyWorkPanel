@@ -6,7 +6,7 @@ mod cursor;
 mod dsh;
 pub(crate) mod evidence;
 mod invocation;
-pub(crate) use invocation::{validate_effort, Invocation};
+pub(crate) use invocation::{validate_options, Invocation};
 pub mod manifest;
 mod mock;
 pub mod models;
