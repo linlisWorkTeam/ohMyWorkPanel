@@ -375,3 +375,76 @@ fn no_hidden_channels_and_no_mixed_version_history_even_if_a_run_has_multiple_bi
         json!([{"content":"可见原文"}])
     );
 }
+
+#[test]
+fn damaged_panel_permissions_block_existing_context_reads() {
+    let (_d, mut c) = setup();
+    let r = target(&mut c, "context", &["r"]);
+    assert!(lookup::eligible(&c, &r, true).unwrap());
+    db::set_setting_str(&c, "worker.tools.r", "malformed").unwrap();
+    assert!(!lookup::eligible(&c, &r, true).unwrap());
+    assert!(lookup::fetch(&c, &r, true, HISTORY).is_err());
+    assert!(lookup::fetch(&c, &r, true, KNOWLEDGE).is_err());
+}
+
+#[test]
+fn panel_context_permission_is_bound_to_one_member_and_one_grant() {
+    use crate::agents::panel_tools::{self, Permissions};
+    let (_d, mut c) = setup();
+    let configure = |c: &mut Connection, context_lookup: bool, git_actions: bool| {
+        let tx = c.transaction().unwrap();
+        let input = Permissions {
+            context_lookup,
+            git_actions,
+            cross_group: true,
+        };
+        panel_tools::update(&tx, "g", "r", input).unwrap();
+        tx.commit().unwrap();
+    };
+    let blocked = |c: &Connection, r: &TaskRun| {
+        assert!(!lookup::eligible(c, r, true).unwrap());
+        assert!(lookup::fetch(c, r, true, HISTORY).is_err());
+        assert!(lookup::fetch(c, r, true, KNOWLEDGE).is_err());
+    };
+    let held = target(&mut c, "first", &["r"]);
+    let pause = |c: &Connection, r: &TaskRun| {
+        c.execute(
+            "UPDATE task_runs SET status='interrupted' WHERE id=?1",
+            [&r.id],
+        )
+        .unwrap();
+    };
+    let resume = |c: &Connection, r: &TaskRun| {
+        c.execute("UPDATE task_runs SET status='running' WHERE id=?1", [&r.id])
+            .unwrap();
+    };
+    assert!(lookup::eligible(&c, &held, true).unwrap());
+    pause(&c, &held);
+    configure(&mut c, true, false);
+    resume(&c, &held);
+    assert!(lookup::eligible(&c, &held, true).unwrap());
+    pause(&c, &held);
+    configure(&mut c, false, false);
+    let denied = target(&mut c, "second", &["r"]);
+    blocked(&c, &denied);
+    assert_eq!(
+        c.query_row(
+            "SELECT COUNT(*) FROM run_events WHERE run_id=?1 AND kind='context_grant'",
+            [&denied.id],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    let peer = target(&mut c, "independent", &["a"]);
+    assert!(lookup::eligible(&c, &peer, true).unwrap());
+    pause(&c, &denied);
+    configure(&mut c, true, false);
+    resume(&c, &denied);
+    resume(&c, &held);
+    blocked(&c, &held);
+    blocked(&c, &denied);
+    assert!(lookup::eligible(&c, &peer, true).unwrap());
+    let fresh = target(&mut c, "fresh", &["r"]);
+    assert!(lookup::fetch(&c, &fresh, true, KNOWLEDGE).is_ok());
+}

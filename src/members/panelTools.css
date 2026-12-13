@@ -1,0 +1,26 @@
+.panel-tools {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+}
+.panel-tools p { color: var(--lp-text-secondary); margin: 0; }
+.panel-tools [role="alert"] { color: var(--lp-error); }
+.panel-tools label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  cursor: pointer;
+}
+.panel-tools input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--lp-accent);
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .panel-tools :is(button, label) { min-height: 44px; }
+}

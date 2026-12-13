@@ -34,6 +34,7 @@ import {
   mergeCliAdapters,
   type CliAdapterOption,
 } from "./agents/adaptersCatalog";
+import { checkedPanelToolInput, editablePanelTools, type SetPanelTools } from "./members/panelTools";
 import type { SetEffort } from "./members/effort";
 import { acceptsMemberKey, applyMemberConfig, createMemberWriter, editableCli, hasActiveWork, isLocalAgent,
   memberConfigKey, type SwitchCli } from "./members/memberCli";
@@ -1049,6 +1050,13 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     setCurrent(prev => prev?.group.id === member.groupId && !prev.group.archived
       ? { ...prev, members: prev.members.map(m => applyMemberConfig(m, member, updated)) } : prev);
   };
+  const setPanelTools: SetPanelTools = (member, input) => {
+    const target = current?.members.find(m => m.id === member.id);
+    if (!isAdmin || !current || currentGroupIdRef.current !== member.groupId || !target ||
+        target.kind !== member.kind || target.adapter !== member.adapter || !editablePanelTools(current.group, target) ||
+        detecting === target.id || hasActiveWork(current.runs, target)) throw new Error("当前无法更改面板工具权限。");
+    return writeMember.exclusive(target, () => api.setMemberPanelTools(target.groupId, target.id, checkedPanelToolInput(input, target)));
+  };
   const setEffort: SetEffort = (member, input) => {
     if (!isAdmin || !current || currentGroupIdRef.current !== current.group.id ||
         !editableCli(current.group, member) || input.expectedAdapter !== member.adapter ||
@@ -1625,6 +1633,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRemove={removeMember}
         adminBusy={adminBusy}
         configuring={configuring}
+        onSetPanelTools={setPanelTools}
         onSetEffort={setEffort}
         onSwitchCli={switchCli}
         onAdmin={setAdmin}
@@ -2233,6 +2242,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         <MemberDetail
           key={memberConfigKey(selectedMember)}
           configBusy={configuring.has(selectedMember.id)}
+          onSetPanelTools={setPanelTools}
           onSetEffort={setEffort}
           onSwitchCli={switchCli}
           canEditSecrets={!requiresAuth}

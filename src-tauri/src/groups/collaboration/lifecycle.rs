@@ -23,9 +23,9 @@ pub(crate) fn environment(c: &Connection, id: &str) -> AppResult<Option<bool>> {
         &format!(
             "{LINEAGE}
    SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,
-     CASE WHEN kind='collab_grant' THEN '$.web' ELSE '$.payload.web' END) END
+     CASE WHEN kind IN ('collab_grant','collab_environment') THEN '$.web' ELSE '$.payload.web' END) END
     FROM run_events WHERE run_id IN (SELECT id FROM chain)
-      AND kind IN ('collab_request','collab_result','collab_grant') LIMIT 1"
+      AND kind IN ('collab_request','collab_result','collab_grant','collab_environment') LIMIT 1"
         ),
         [id],
         |r| r.get(0),

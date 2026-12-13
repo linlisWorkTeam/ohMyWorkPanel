@@ -329,9 +329,12 @@ fn schedule_local(state: SchedulerState, group_id: String) -> bool {
             return Ok(None);
         }
         let mut c = open_db(&state.db_path)?;
-        let next = if let Some(job) =
-            git_actions::claim(&mut c, &group_id, web_sender(&state).is_some())?
-        {
+        let next = if let Some(job) = git_actions::claim_with_refresh(
+            &mut c,
+            &group_id,
+            web_sender(&state).is_some(),
+            &mut blocked,
+        )? {
             Some(Work::Git(Box::new(job)))
         } else {
             try_claim_next(

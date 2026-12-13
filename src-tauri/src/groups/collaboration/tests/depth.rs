@@ -1,4 +1,6 @@
 use super::*;
+
+mod panel_tools;
 const ROUTE: &str = r#"!collab {"group":"CI target","via":["CI third","CI fourth"],"scope":"conversation","question":"public question","wait":"hold"}"#;
 fn start() -> Fixture {
     let f = Fixture::new();

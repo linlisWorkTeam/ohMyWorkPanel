@@ -67,6 +67,18 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 成员面板工具权限
+
+平台管理员可用 `GET /api/groups/{group_id}/members/{member_id}/panel-tools` 查看权限。向同一路径发 `PUT` 必须提供完整的三个布尔字段，例如 `{"contextLookup":true,"gitActions":false,"crossGroup":false}`。
+
+| 字段 | 作用 |
+| --- | --- |
+| `contextLookup` | 允许成员申请检索项目知识和本版本用户历史 |
+| `gitActions` | 允许成员申请由面板处理 Git 操作，ChatBot 始终关闭 |
+| `crossGroup` | 允许成员参与面板的跨群协作，发送方和接收方都要符合条件 |
+
+界面提交时还会把上次读取的三项布尔值放在 `expected` 中。与当前状态不符时返回 409，请重新打开设置后再操作。允许后，任务仍需通过原有权限与审批检查。已有运行或排队任务时请先等待处理。禁用再开启不会恢复旧申请的权限。切换 CLI 保留这些限制。这里只约束面板代办的操作，直接使用 CLI 的文件与命令权限需在工具环境中单独管理。
+
 ### 成员推理强度
 
 平台管理员可用 `GET /api/groups/{group_id}/members/{member_id}/effort` 查看成员的推理强度。向同一路径发送 `PUT`，例如 `{"expectedAdapter":"codex","effort":"low"}`。返回对象包含 `memberId`、`adapter` 和 `effort`。强度可选 `low`、`medium`、`high`，显式传 `null` 恢复工具默认值。

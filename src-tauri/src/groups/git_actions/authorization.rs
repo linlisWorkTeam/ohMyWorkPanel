@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     adapters::AdapterKind,
+    agents::panel_tools::{seal, Tool},
     groups::{completion, conversation, handoff, team, version_binding},
     models::TaskRun,
 };
@@ -81,6 +82,9 @@ fn eligible(c: &Connection, r: &TaskRun, user: Option<&str>) -> AppResult<Option
     {
         return Ok(None);
     }
+    let Some(profile) = seal(c, &r.agent_member_id, Tool::GitActions, &hash(&profile))? else {
+        return Ok(None);
+    };
     Ok(Some(Grant {
         group: group.id,
         user: user.map(str::to_owned),
@@ -90,7 +94,7 @@ fn eligible(c: &Connection, r: &TaskRun, user: Option<&str>) -> AppResult<Option
         version,
         workspace: group.workspace_path,
         actor,
-        profile: hash(&profile),
+        profile,
         content: hash(&content),
         previous: None,
     }))

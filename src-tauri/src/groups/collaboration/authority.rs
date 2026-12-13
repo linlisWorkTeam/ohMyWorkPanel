@@ -1,6 +1,7 @@
 //! An authenticated ordinary dispatch is the only source of a grant.
 use super::*;
 use crate::{
+    agents::panel_tools::{seal, Tool},
     groups::{conversation, guide_access, rules},
     workflow,
 };
@@ -83,12 +84,15 @@ pub(super) fn endpoint(
     } else {
         None
     };
+    let Some(profile) = seal(c, agent, Tool::CrossGroup, &hash(&profile))? else {
+        return Ok(None);
+    };
     Ok(Some(Endpoint {
         group: g.id,
         name: g.name,
         member,
         agent: agent.into(),
-        profile: hash(&profile),
+        profile,
         version,
         generation: workflow::approval::generation(c, group)?,
     }))
@@ -151,6 +155,15 @@ pub(crate) fn grant(c: &Connection, id: &str, user: Option<&str>) -> AppResult<(
             id,
             "collab_grant",
             &serde_json::to_string(&grant).map_err(|e| e.to_string())?,
+        )?;
+    } else if seal(c, &r.agent_member_id, Tool::CrossGroup, "")?.is_none() {
+        // The grant also pinned the dispatch to Web or desktop. Revoking the
+        // tool must not allow a regular run to move to the other environment.
+        db::insert_run_event(
+            c,
+            id,
+            "collab_environment",
+            &serde_json::json!({"web":user.is_some()}).to_string(),
         )?;
     }
     Ok(())
@@ -291,6 +304,10 @@ pub(super) fn target(c: &Connection, grant: &Grant, name: &str) -> AppResult<Opt
         if !destination(c, grant, &group, &agent)?.is_some_and(|site| available.contains(&site)) {
             return Ok(None);
         }
+    } else if seal(c, &agent, Tool::CrossGroup, "legacy")?.as_deref() != Some("legacy") {
+        // Old grants predate frozen destination hashes. They cannot authorize
+        // a target that entered a new permission epoch after dispatch.
+        return Ok(None);
     }
     workflow::versions::ensure_initial(c, &group)?;
     endpoint(c, &group, &agent, &grant.user, grant.web, false)

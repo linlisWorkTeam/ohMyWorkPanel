@@ -32,6 +32,7 @@ try {
   const createdStates = new Map();
   const workerPrompts = new Map();
   const efforts = new Map();
+  const panelTools = new Map();
   let reopenedProject;
   const projectRequests = [];
   const queueActions = [];
@@ -255,6 +256,16 @@ try {
         const selected = createdStates.get(args.groupId).group;
         selected.archived = args.archived;
         return selected;
+      }
+      case "get_member_panel_tools":
+      case "set_member_panel_tools": {
+        const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
+        if (args.input) {
+          const { expected, ...settings } = args.input;
+          assert.deepEqual(expected, panelTools.get(member) ?? { contextLookup: true, gitActions: true, crossGroup: true });
+          panelTools.set(member, settings);
+        }
+        return panelTools.get(member) ?? { contextLookup: true, gitActions: true, crossGroup: true };
       }
       case "get_member_effort":
       case "set_member_effort": {
@@ -1524,6 +1535,14 @@ try {
     assert.ok(!JSON.stringify(reopenedProject).includes("只在本成员使用"));
     workerPrompts.delete(sessionWorker);
     sessionWorker.roleDescription = previousRole;
+    // BR-281: narrow this member's panel access independently of CLI choice.
+    const configureTools = memberInfo.getByRole("button", { name: "配置面板工具", exact: true });
+    await configureTools.click();
+    const toolForm = memberInfo.getByRole("form", { name: "面板工具权限" });
+    await toolForm.getByRole("checkbox", { name: "跨群协作" }).uncheck();
+    await toolForm.getByRole("button", { name: "保存面板工具权限" }).click();
+    await memberInfo.getByText("面板工具权限已保存。", { exact: true }).waitFor();
+    assert.deepEqual(panelTools.get(sessionWorker), { contextLookup: true, gitActions: true, crossGroup: false });
     // BR-280: the choice belongs to this member and is loaded only on demand.
     const chooseEffort = memberInfo.getByRole("button", { name: "配置推理强度", exact: true });
     const level = memberInfo.getByRole("combobox", { name: "推理强度", exact: true });
@@ -1552,6 +1571,10 @@ try {
     assert.equal(calls.filter(c => c === "switch_member_cli").length, previousChanges + 1);
     assert.equal(sessionWorker.adapter, "claude-code");
     assert.ok(!efforts.has(sessionWorker));
+    await configureTools.click();
+    assert.equal(await toolForm.getByRole("checkbox", { name: "跨群协作" }).isChecked(), false);
+    await toolForm.getByRole("button", { name: "取消", exact: true }).click();
+    panelTools.delete(sessionWorker);
     sessionWorker.adapter = "mock";
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
     await memberInfo.getByText(/模型或角色.*保留会话/).waitFor({ state: "hidden" });
