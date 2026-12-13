@@ -19,7 +19,7 @@ async fn get(state: &Arc<AppState>, token: &str, path: &str) -> Value {
     request(state, token, path, Value::Null, 200).await
 }
 
-fn png_bytes(size: u32, metadata: bool) -> Vec<u8> {
+pub(super) fn png_bytes(size: u32, metadata: bool) -> Vec<u8> {
     let mut output = Vec::new();
     let mut encoder = png::Encoder::new(&mut output, size, size);
     encoder.set_color(png::ColorType::Rgba);
@@ -37,7 +37,7 @@ fn png_bytes(size: u32, metadata: bool) -> Vec<u8> {
     output
 }
 
-fn image(bytes: &[u8]) -> String {
+pub(super) fn image(bytes: &[u8]) -> String {
     format!("data:image/png;base64,{}", STANDARD.encode(bytes))
 }
 

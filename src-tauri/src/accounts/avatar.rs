@@ -22,7 +22,7 @@ fn static_image(bytes: &[u8]) -> Option<()> {
     }
 }
 
-pub(super) fn normalize(url: &str) -> Option<String> {
+pub(crate) fn normalize(url: &str) -> Option<String> {
     let encoded = url.strip_prefix(PREFIX)?;
     if encoded.len() > MAX_BYTES.div_ceil(3) * 4 {
         return None;

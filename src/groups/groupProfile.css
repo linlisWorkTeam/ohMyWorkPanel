@@ -1,0 +1,53 @@
+.group-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+  color: var(--lp-text-primary);
+}
+.group-profile-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.group-profile-line strong { flex: 1 1 100px; min-width: 0; }
+.group-profile-icon {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--lp-radius-md);
+  color: var(--lp-text-primary);
+  background: var(--lp-bg-panel);
+  flex: none;
+}
+.wp-head .group-profile-icon { margin-inline-end: 8px; }
+.group-profile-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.pv-root .group span:nth-child(2) { overflow-wrap: anywhere; }
+.pv-root .groupIcon, .pv-root .projectIcon { flex: none; }
+.pv-root .header .group-title { min-width: 0; }
+.pv-root .header .group-title h1, .chat-title h1 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 720px) {
+  .pv-root .header .projectIcon:has(.group-profile-avatar) {
+    display: grid;
+    width: 28px;
+    height: 28px;
+  }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .group-profile .ui-button { min-height: 44px; }
+}

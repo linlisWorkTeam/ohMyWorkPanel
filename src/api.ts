@@ -1,3 +1,4 @@
+import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
 import type { Waiting, WaitingInput, SendResult, Acceptance, ProjectVersion, VersionAcceptanceInput, UpdateRoadmapInput, VersionGitBinding, VersionGitPreview, GitReleaseMode, GitReleasePreview } from "./types";
@@ -25,6 +26,9 @@ export function onUnauthorized(_listener: () => void): () => void {
 }
 
 export const api = {
+  listGroupProfiles: () => invoke<GroupProfile[]>("list_group_profiles_cmd"),
+  updateGroupProfile: async (groupId: string, input: GroupIdentity) =>
+    invoke<GroupProfile>("update_group_profile_cmd", { groupId, ...checkedGroupInput(input) }),
   login: (_username: string, _password: string) =>
     Promise.reject(new Error("Desktop mode does not use web login")) as Promise<{ token: string; user_id: string; username: string; isAdmin?: boolean; is_admin?: boolean }>,
   register: (_username: string, _password: string) =>

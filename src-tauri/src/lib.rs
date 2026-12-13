@@ -212,6 +212,8 @@ pub fn run() {
             commands::clear_logs,
             commands::list_server_dir,
             commands::create_server_dir,
+            commands::group_profiles::list_group_profiles_cmd,
+            commands::group_profiles::update_group_profile_cmd,
             commands::update_group_workspace_cmd,
             commands::update_member_workspace_cmd,
             commands::get_group_rules,

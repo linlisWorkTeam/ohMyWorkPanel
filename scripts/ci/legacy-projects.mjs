@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright-core";
+import { seedProjects } from "./project-fixture.mjs";
 import { withWebServer } from "./web-fixture.mjs";
 
 const password = () => randomBytes(32).toString("hex");
@@ -13,25 +14,6 @@ const items = "/api/roadmap-items";
 const features = "/api/features";
 const tasks = "/api/feature-tasks";
 const controls = "/api/roadmap-orchestrations/";
-
-function seedProjects(dir) {
-  const db = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"));
-  try {
-    db.exec("PRAGMA busy_timeout=5000");
-    for (const id of ["visible", "hidden"]) {
-      db.prepare(`INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind)
-        VALUES(?,?,?,?,?,1,'project')`).run(id, id, dir, id + "-owner", id + "-agent");
-      db.prepare(`INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
-        VALUES(?,?,'user','Owner','','',1,'seed-user-root')`).run(id + "-owner", id);
-      db.prepare(`INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
-        VALUES(?,?,'agent','Offline','','',1)`).run(id + "-agent", id);
-      db.prepare(`INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
-        VALUES(?,'mock','ready',1)`).run(id + "-agent");
-    }
-  } finally {
-    db.close();
-  }
-}
 
 async function signInReader(origin, password) {
   const browser = await chromium.launch();
@@ -75,7 +57,7 @@ export async function verifyLegacyProjects() {
     const adminPassword = password();
     const origin = await start({ password: adminPassword });
     const { token } = await login("root", adminPassword);
-    seedProjects(dir);
+    seedProjects(dir, ["visible", "hidden"]);
     const guestPassword = password();
     const member = await api(groups + "visible/members", {
       token, body: {

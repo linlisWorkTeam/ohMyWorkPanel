@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { GroupRulesView } from "./GroupRulesView";
+import { GroupProfileSettings } from "./GroupProfileSettings";
 import { CliWorkspaceHint } from "../agents/CliSession";
 import { ServerPathPicker } from "./ServerPathPicker";
 import type { Group, Member } from "../types";
@@ -62,6 +63,7 @@ export function GroupSettingsView({
 
   return (
     <div className="project-workflow group-settings-view">
+      <GroupProfileSettings key={group.id} group={group} />
       <section className="wf-section">
         <h2>{group.groupKind === "chat" ? "群公告" : "项目群规则"}</h2>
         <GroupRulesView key={group.id} group={group} members={members}

@@ -25,6 +25,7 @@ use crate::scheduler::{schedule_group, SchedulerState};
 use crate::AppState;
 pub mod desktop;
 pub mod goals;
+pub mod group_profiles;
 pub use goals::*;
 pub mod workflow;
 pub use workflow::*;

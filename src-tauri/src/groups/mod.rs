@@ -12,6 +12,7 @@ pub(crate) mod guide_access;
 pub(crate) mod handoff;
 pub(crate) mod knowledge;
 pub(crate) mod personal_runs;
+pub(crate) mod profile;
 pub(crate) mod project;
 pub(crate) mod queue;
 pub(crate) mod queue_access;

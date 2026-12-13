@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { Modal } from "../components/ui";
 import { versionSendError } from "../workflow/versionOwnership";
 import { GroupRulesView } from "../groups/GroupRulesView";
+import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
 import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { DesktopGuide } from "../accounts/desktopSetup";
@@ -311,8 +312,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             {filteredGroups.map((g) => {
               const active = g.id === group?.id;
               return (
-                <button type="button" key={g.id} className={`group${active ? " active" : ""}`} onClick={() => { onSelectGroup(g); setSidebarOpen(false); }}>
-                  <span className="groupIcon">{g.groupKind === "chat" ? "☕" : "◈"}</span>
+                <button type="button" key={g.id} data-group-id={g.id} className={`group${active ? " active" : ""}`} onClick={() => { onSelectGroup(g); setSidebarOpen(false); }}>
+                  <span className="groupIcon"><GroupAvatar group={g} fallback={g.groupKind === "chat" ? "☕" : "◈"} /></span>
                   <span>{g.name}<small>{g.groupKind === "chat" ? "人与 Agent 的轻松交流" : "多 Agent 协作工作台"}</small></span>
                   {active && <b />}
                   {(g.unreadCount ?? 0) > 0 && <em>{g.unreadCount}</em>}
@@ -336,8 +337,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <main>
           <header className="header">
             <button type="button" className="icon mobileOnly" title="打开群列表" onClick={() => setSidebarOpen((v) => !v)}>☰</button>
-            <div className="projectIcon">◈</div>
-            <div>
+            <div className="projectIcon">{group ? <GroupAvatar group={group} fallback="◈" /> : "◈"}</div>
+            <div className="group-title">
               <h1>{group?.name ?? "未选择群"} <span>{isChatGroup ? "聊天群" : "项目群"}</span></h1>
               <p>{isGuideGroup ? "引导群 · 未绑定工作目录" : !isAdmin ? "使用群内已配置的 Agent" : `⌁ ${group?.workspacePath ?? "/workspace"}`}</p>
             </div>
@@ -714,6 +715,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
       )}
       {noticeOpen && group && createPortal(
         <Modal title={isChatGroup ? "群公告" : "项目群规则"} onClose={() => setNoticeOpen(false)}>
+          {!isGuideGroup && <GroupProfileSettings key={group.id} group={group} />}
           {isGuideGroup ? <p>{group.announcement?.trim() || "群公告尚未设置。"}</p> : (
             <GroupRulesView key={group.id} group={group} members={members} onSaved={() => {
               void Promise.resolve(onRefresh()).catch(() => showToast("公告已保存，请刷新群信息"));

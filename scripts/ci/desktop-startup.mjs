@@ -225,6 +225,16 @@ try {
       }
       case "save_experience":
       case "delete_experience": throw new Error("Knowledge cannot be written directly");
+      case "list_group_profiles_cmd":
+        return [...createdStates.values()].map(({ group }) => ({
+          groupId: group.id, name: group.name, avatar: null, canEdit: true,
+        }));
+      case "update_group_profile_cmd": {
+        assert.deepEqual(args, { groupId: "group-2", name: "更名后的团队", avatar: null });
+        const selected = createdStates.get(args.groupId).group;
+        selected.name = args.name;
+        return { ...args, canEdit: true };
+      }
       case "bootstrap":
         if (reopenedProject) return { groups: [reopenedProject.group, createdStates.get("group-1").group] };
         // Resuming setup after creating a chat must still open the tutorial first.
@@ -3201,6 +3211,30 @@ try {
     delete reopenedProject.collaborations;
     delete destination.collaborations;
   }
+  // BR-257. The narrow view writes only to the selected group. Re-open
+  // through the legacy settings pane to check that the name came from IPC.
+  const profile = page.getByRole("region", { name: "群资料", exact: true });
+  const editProfile = profile.getByRole("button", { name: "编辑群资料", exact: true });
+  const groupName = profile.getByLabel("群名称", { exact: true });
+  const otherName = destination.group.name;
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto("http://desktop.test/");
+  await page.getByTitle("群设置", { exact: true }).click();
+  await editProfile.click();
+  await groupName.fill("更名后的团队");
+  await profile.getByRole("button", { name: "保存群资料", exact: true }).click();
+  await profile.getByText("群资料已保存。", { exact: true }).waitFor();
+  assert.equal(calls.filter(c => c === "update_group_profile_cmd").length, 1);
+  assert.equal(destination.group.name, otherName);
+  await page.setViewportSize({ width: 1800, height: 980 });
+  await page.goto("http://desktop.test/?design=legacy");
+  await page.getByRole("tab", { name: "设置", exact: true }).click();
+  await editProfile.click();
+  assert.equal(await groupName.inputValue(), "更名后的团队");
+  await groupName.fill("不保存");
+  await profile.getByRole("button", { name: "取消", exact: true }).click();
+  assert.equal(calls.filter(c => c === "update_group_profile_cmd").length, 1);
+
   // Chat-only groups keep their announcement without project-only controls.
   reopenedProject = createdStates.get("group-3");
   groupRules = { groupId: reopenedProject.group.id, canEdit: true, announcement: "", reviewRules: [], conflictKeywords: [] };
@@ -3222,7 +3256,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status, project knowledge and private lookup summaries in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status, project knowledge private lookup summaries and group profiles in both layouts");
 } finally {
   await browser.close();
 }

@@ -1,3 +1,4 @@
+import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
 // Uses fetch() + WebSocket instead of Tauri invoke().
@@ -137,6 +138,11 @@ export const api = {
   },
 
   // Groups
+  listGroupProfiles: () => apiFetch<GroupProfile[]>("/api/group-profiles", profileOptions),
+  updateGroupProfile: async (groupId: string, input: GroupIdentity) =>
+    apiFetch<GroupProfile>(`/api/groups/${encodeURIComponent(groupId)}/profile`, {
+      ...profileOptions, method: "PUT", body: JSON.stringify(checkedGroupInput(input)),
+    }),
   getGroupState: (groupId: string) =>
     apiFetch<GroupState>(`/api/groups/${groupId}`, { cache: "no-store" }),
   markGroupRead: (groupId: string) =>
