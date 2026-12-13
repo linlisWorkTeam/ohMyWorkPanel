@@ -5,7 +5,7 @@ const pngPrefix = "data:image/png;base64,";
 const pngSignature = "\x89PNG\r\n\x1a\n";
 const maxBytes = 32 * 1024;
 
-function checkedAvatar(value: string): string {
+export function checkedAvatar(value: string): string {
   const invalid = new Error("头像必须为 64 × 64 的 PNG，大小不超过 32 KiB。");
   if (!value.startsWith(pngPrefix) || value.length > pngPrefix.length + Math.ceil(maxBytes / 3) * 4) throw invalid;
   const data = value.slice(pngPrefix.length);

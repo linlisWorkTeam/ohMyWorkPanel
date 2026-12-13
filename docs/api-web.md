@@ -70,6 +70,8 @@
 | GET | `/api/groups/{id}` 的 `isolatedCollaborationRunIds` 列出本群隔离运行。`collaborations` 的 `depth` 为 1 至 3，旧记录按 1 处理。`forwarded` 表示接收群正在转询。`holding` 表示当前是否实际保留执行位。卡片可包含 `waitMode`、`priority`、`attempt`、`nextRetryAt`（毫秒）。发起群的待人工卡片带本群 `runId`、`requesterMemberId`、一次性 `decisionId` |
 | POST | `/api/groups/{group_id}/queue` 的 `collab_retry` 和 `collab_end` 需提交 `action`、`groupId`、原 `runId`、本轮 `decisionId`，由原发起人、群创建者或平台管理员处理 |
 | GET | `/api/groups/{id}` 的 `reworks` 按运行 ID 返回轮次、公开意见、原任务及发起人。`collaborations` 按本群消息关联[跨群协作卡片](reference/group-collaboration.md)，无记录时可省略 |
+| GET | `/api/group-profiles`（返回可见群的 `{groupId, name, avatar, canEdit}` 数组，含只读群） |
+| PUT | `/api/groups/{id}/profile`（群创建者或平台管理员提交完整 `{name, avatar}`，返回更新后的单条群资料。系统群与归档群不可更新。名称去掉两端空白后为 1～64 个字符，拒绝控制字符。头像同个人资料格式，null 清除） |
 | GET/PUT | `/api/groups/{id}/announcement`（群成员可读，仅创建者可写） |
 | GET/POST | `/api/groups/{group_id}/rules`（[项目群规则与冲突处理](reference/project-rules.md)） |
 | PUT | `/api/groups/{id}/workspace` |

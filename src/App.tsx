@@ -3,6 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
 import { LeaveGroup } from "./groups/LeaveGroup";
+import { GroupAvatar, GroupDirectory, useGroupDirectory } from "./groups/GroupProfileSettings";
+import { projectGroup } from "./groups/groupProfiles";
 import { MemberProfiles, useGroupProfiles } from "./accounts/MemberProfile";
 import { watchDepartures } from "./groups/departure";
 import {
@@ -210,10 +212,17 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     requiresAuth && typeof window !== "undefined" ? parseInviteTokenFromPath(window.location.pathname) : null);
   // Web: never enter main UI until bootstrap succeeds; stale localStorage token → login.
   const [session, setSession] = useState<Session>(() => (requiresAuth ? "checking" : "ready"));
-  const [groups, setGroups] = useState<Group[]>([]);
+  const [rawGroups, setGroups] = useState<Group[]>([]);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
-  const [current, setCurrent] = useState<GroupState | null>(null);
+  const [rawCurrent, setCurrent] = useState<GroupState | null>(null);
+  const directory = useGroupDirectory(api, session === "ready" && groupsLoaded, rawGroups);
+  const groups = useMemo(() => rawGroups.map(group => projectGroup(group, directory.profiles)), [rawGroups, directory.profiles]);
+  const current = useMemo(() => {
+    if (!rawCurrent) return null;
+    const group = projectGroup(rawCurrent.group, directory.profiles);
+    return group === rawCurrent.group ? rawCurrent : { ...rawCurrent, group };
+  }, [rawCurrent, directory.profiles]);
   const [composer, setComposer] = useState("");
   const [error, setError] = useState<string | null>(loginNotice);
   const [invitation, setInvitation] = useState<InvitationWindow | null>(null);
@@ -583,7 +592,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       if (current && (!groupId || groupId === current.group.id) && projectGoals(current.group)) void goals.refresh();
       return refresh(groupId);
     },
-    resync: async () => { profiles.refresh(); await resyncAll(); await goals.refresh(); },
+    resync: async () => { profiles.refresh(); void directory.reload(); await resyncAll(); await goals.refresh(); },
     reportError: (reason: unknown) => setError(readError(reason)),
   };
 
@@ -635,6 +644,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     })();
     const unlisten = listen<ChatEvent>("chat-event", (event) => {
       const deps = bridgeDepsRef.current;
+      if (event.payload.kind === "group_updated") void directory.reload();
       if (requiresAuth && event.payload.kind.startsWith("member_")
         && (!event.payload.groupId || event.payload.groupId === currentGroupIdRef.current)) {
         profiles.refresh();
@@ -1515,12 +1525,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRefresh={async () => { if (current) await refresh(current.group.id); }}
       />
     );
-    return <MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
+    return <GroupDirectory.Provider value={directory}><MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
       {workbench}{createGroupDialog}
-    </VersionScope></MemberProfiles.Provider>;
+    </VersionScope></MemberProfiles.Provider></GroupDirectory.Provider>;
   }
 
-  return <MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
+  return <GroupDirectory.Provider value={directory}><MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
   <main className="app-shell" ref={frame.rootRef} style={{ ...frame.rootStyle, display: "flex", flexDirection: "column" }} data-left={frame.leftMode} data-right={frame.rightOpen ? "open" : "closed"}>
     {showMembers && <div className="members-backdrop" onClick={() => setShowMembers(false)} />}
     <div style={{ flex: 1, minHeight: 0, width: "100%" }}>
@@ -1538,8 +1548,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       <nav className="group-list">
         {activeGroups.map((group) => (
           <div key={group.id} className={`group-item-row ${group.id === current?.group.id ? "selected" : ""} ${(group.unreadCount ?? 0) > 0 ? "has-unread" : ""}`}>
-            <button type="button" className="group-item" onClick={() => selectGroup(group)}>
-              <span className="group-avatar">{group.name.slice(0, 1)}</span>
+            <button type="button" className="group-item" data-group-id={group.id} onClick={() => selectGroup(group)}>
+              <span className="group-avatar"><GroupAvatar group={group} /></span>
               <span className="group-name">{group.name}{group.groupKind === "chat" ? " · 聊" : ""}</span>
               {(group.unreadCount ?? 0) > 0 && (
                 <em className="unread-badge" aria-label={`${group.unreadCount} 条未读`}>{formatUnreadBadge(group.unreadCount ?? 0)}</em>
@@ -1555,8 +1565,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             </button>
             {showArchived && archivedGroups.map((group) => (
               <div key={group.id} className={`group-item-row archived ${group.id === current?.group.id ? "selected" : ""}`}>
-                <button type="button" className="group-item" onClick={() => selectGroup(group)}>
-                  <span className="group-avatar">{group.name.slice(0, 1)}</span>
+                <button type="button" className="group-item" data-group-id={group.id} onClick={() => selectGroup(group)}>
+                  <span className="group-avatar"><GroupAvatar group={group} /></span>
                   <span className="group-name">{group.name}</span>
                 </button>
                 <button type="button" className="group-archive-btn" title="取消归档" aria-label="取消归档" onClick={(e) => void archiveGroup(group, false, e)}>+</button>
@@ -1585,6 +1595,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       }
       header={current ? <>
           <button className="icon-button mobile-nav" onClick={frame.toggleLeft} aria-label="群列表">☰</button>
+          <span className="group-profile-icon"><GroupAvatar group={current.group} /></span>
           <div className="chat-title">
             <h1>
               {current.group.name}
@@ -2339,7 +2350,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       </Modal>
     )}
   </main>
-  </VersionScope></MemberProfiles.Provider>;
+  </VersionScope></MemberProfiles.Provider></GroupDirectory.Provider>;
 }
 
 function DSHView({ onClose }: { onClose?: () => void }) {

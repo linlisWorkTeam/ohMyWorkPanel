@@ -1,4 +1,5 @@
 mod account_management;
+mod group_profiles;
 mod leave;
 mod personal_runs;
 mod profile;

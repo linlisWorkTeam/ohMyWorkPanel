@@ -1,7 +1,7 @@
 //! Personal Web profiles overlay active memberships. They never rename a login
 //! or mutate the historical Member records used by the desktop and scheduler.
 use super::{session::session_error, web_emit, AppState};
-use crate::{auth::WebSession, db};
+use crate::{accounts::avatar, auth::WebSession, db};
 use axum::{
     extract::{Path, RawQuery, State},
     http::StatusCode,
@@ -10,8 +10,6 @@ use axum::{
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-
-mod avatar;
 
 type Error = (StatusCode, &'static str);
 type Outcome<T> = Result<T, Error>;

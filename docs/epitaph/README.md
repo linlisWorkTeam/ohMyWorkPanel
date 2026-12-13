@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [群名与群头像](./2026-12-13-group-profile.md)
+
 - 2026-12-13 · [个人任务历史与用量](./2026-12-13-personal-history.md)
 
 - 2026-12-13 · [昵称与头像](./2026-12-13-account-profile.md)

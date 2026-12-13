@@ -21,7 +21,7 @@ export function accounts({ api, login, token, shared }) {
   return provision;
 }
 
-export function accountPages({ browser, origin, errors, marker }) {
+export function accountPages({ browser, origin, errors, marker, groupId }) {
   const loginPath = "/api/auth/login";
   async function open(person, legacy) {
     const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1800, height: 980 } });
@@ -39,6 +39,7 @@ export function accountPages({ browser, origin, errors, marker }) {
     ]);
     assert.equal(response.status(), 200);
     person.token = (await response.json()).token;
+    if (groupId) await page.locator('[data-group-id="' + groupId + '"]').first().click();
     await page.getByText(marker, { exact: true }).first().waitFor();
     return page;
   }
