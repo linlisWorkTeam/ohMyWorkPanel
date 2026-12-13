@@ -4,7 +4,7 @@
 use super::{approval, versions};
 use crate::{
     db::{self, AppResult},
-    groups::{conversation, handoff},
+    groups::{admin::manager_identity, conversation, handoff},
     models::TaskRun,
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -136,6 +136,9 @@ fn source(conn: &Connection, run: &str) -> AppResult<Option<Source>> {
         .optional()
         .map_err(|e| e.to_string())?;
     let Some(src) = row else { return Ok(None) };
+    if !manager_identity(conn, &src.group, &src.admin)? {
+        return Ok(None);
+    }
     let candidates = versions::candidates(conn, &src.group)?;
     Ok((candidates.len() == 1 && candidates[0] == src.version).then_some(src))
 }
@@ -266,6 +269,13 @@ pub(crate) fn view(conn: &Connection, version: &str) -> AppResult<Option<Clarifi
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
+    // An archived board is historical. A live draft is also an approval input.
+    if valid
+        && !db::group_archived(conn, &v.group_id)?
+        && !manager_identity(conn, &v.group_id, &data.admin_member_id)?
+    {
+        return Ok(None);
+    }
     Ok(valid.then_some(data))
 }
 
@@ -511,6 +521,29 @@ mod tests {
         )
         .unwrap();
         completion::finish(conn, id).unwrap().unwrap();
+    }
+
+    #[test]
+    fn legacy_manager_disguised_bot_cannot_create_or_reopen_an_ask_draft() {
+        for delivered in [false, true] {
+            let (_file, mut conn) = fixture();
+            let id = send(&mut conn, "plan");
+            if delivered {
+                finish(&mut conn, &id, PLAN);
+                assert!(view(&conn, "v").unwrap().unwrap().draft.is_some());
+            }
+            conn.execute(
+                "UPDATE agent_profiles SET adapter='chatbot-custom' WHERE member_id='a'",
+                [],
+            )
+            .unwrap();
+            if !delivered {
+                finish(&mut conn, &id, PLAN);
+                assert_eq!(get_version(&conn, "v").unwrap().status, "planning");
+            }
+            assert!(view(&conn, "v").unwrap().is_none());
+            assert!(review_draft(&conn, "v", &id).is_err());
+        }
     }
 
     #[test]

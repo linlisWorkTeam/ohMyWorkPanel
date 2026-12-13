@@ -307,7 +307,7 @@ fn management_does_not_grant_sender_impersonation_and_revocation_invalidates_dis
     let c = open_db(path).unwrap();
     c.execute_batch("UPDATE groups SET admin_member_id='a' WHERE id='grp-1';
  INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
- VALUES ('a','grp-1','chatbot','Manager','c','',1,2)").unwrap();
+ VALUES ('a','grp-1','agent','Manager','c','',1,2)").unwrap();
     assert!(create_as_manager(path, input(), "u-other").is_err());
     let g = create_as_manager(path, input(), "u-root").unwrap();
     let active = apply(path, &g.id, Some("u-root"), Action::Start).unwrap();
@@ -453,4 +453,39 @@ fn another_manager_cannot_enable_billing_as_the_original_user_and_approval_uses_
     assert_eq!(approved.web_user.as_deref(), Some("u-owner"));
     assert!(validate_run(&c, &next).is_err());
     assert!(apply(path, &g.id, Some("u-root"), Action::Auto(true)).is_err());
+}
+
+#[test]
+fn chatbot_manager_cannot_drive_a_goal_through_a_legacy_admin_reference() {
+    let file = db_with_owner();
+    let path = file.path();
+    let c = open_db(path).unwrap();
+    c.execute_batch("UPDATE groups SET admin_member_id='bot' WHERE id='grp-1';
+    INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
+    VALUES ('bot','grp-1','chatbot','Bot','c','',1,2)").unwrap();
+    assert!(actor(&c, "grp-1", Some("u-owner")).is_err());
+    let g = create_as_manager(path, input(), "u-owner").unwrap();
+    assert!(apply(path, &g.id, Some("u-owner"), Action::Start).is_err());
+    assert_eq!(
+        get_goal(path, &g.id).unwrap().unwrap().status,
+        GoalStatus::Draft
+    );
+    c.execute_batch(
+        "UPDATE members SET kind='agent' WHERE id='bot';
+        INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+        VALUES('bot','chatbot-custom','ready',1)",
+    )
+    .unwrap();
+    assert!(actor(&c, "grp-1", Some("u-owner")).is_err());
+    c.execute(
+        "UPDATE agent_profiles SET adapter='codex' WHERE member_id='bot'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        actor(&c, "grp-1", Some("u-owner"))
+            .unwrap()
+            .driver_member_id,
+        "bot"
+    );
 }

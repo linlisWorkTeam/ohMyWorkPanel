@@ -239,3 +239,86 @@ fn private_request_children_do_not_become_public_queue_counts() {
     db::insert_run_event(&c, &child, "review_request", "{}").unwrap();
     assert_eq!(snapshot(&c, "g").unwrap(), before);
 }
+
+fn transferred(c: &Connection) {
+    c.execute_batch(
+        "INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+         VALUES('a','codex','ready',1),('reviewer','codex','ready',1);",
+    )
+    .unwrap();
+    crate::groups::admin::set(c, "g", Some("reviewer")).unwrap();
+    assert_eq!(
+        crate::groups::admin::transfer::cards(c, "g").unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn manager_identity_repair_skips_false_handoff_and_clears_stale_term() {
+    use crate::groups::admin::{self, transfer};
+    let (_dir, c) = fixture();
+    transferred(&c);
+    c.execute_batch(
+        "UPDATE members SET kind='chatbot' WHERE id='a';
+        UPDATE agent_profiles SET adapter='chatbot-deepseek' WHERE member_id='a';
+        UPDATE groups SET admin_member_id='a' WHERE id='g';",
+    )
+    .unwrap();
+    admin::set(&c, "g", Some("reviewer")).unwrap();
+    assert_eq!(
+        db::get_group(&c, "g").unwrap().admin_member_id.as_deref(),
+        Some("reviewer")
+    );
+    assert!(
+        db::get_setting_str(&c, &format!("{}current", transfer::prefix("g")))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT COUNT(*) FROM app_settings WHERE key LIKE 'manager.a2a.%'",
+            [],
+            |r| r.get::<_, usize>(0)
+        )
+        .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn manager_identity_rechecked_at_both_handoff_claim_and_prompt() {
+    use crate::groups::{admin::transfer, completion};
+    for claimed in [false, true] {
+        let (_dir, mut c) = fixture();
+        transferred(&c);
+        let id = db::create_task_run(&c, "g", "root", "reviewer", None, 0).unwrap();
+        db::insert_run_event(&c, &id, "user_dispatch", "{}").unwrap();
+        c.execute("UPDATE task_runs SET status='running' WHERE id=?1", [&id])
+            .unwrap();
+        let task = completion::run_by_id(&c, &id).unwrap();
+        if claimed {
+            let tx = c.transaction().unwrap();
+            transfer::receive(&tx, "g", &id).unwrap();
+            tx.commit().unwrap();
+            assert!(transfer::input(&c, &task).unwrap().is_some());
+        }
+        c.execute(
+            "UPDATE agent_profiles SET adapter='chatbot-deepseek' WHERE member_id='reviewer'",
+            [],
+        )
+        .unwrap();
+        let tx = c.transaction().unwrap();
+        transfer::receive(&tx, "g", &id).unwrap();
+        tx.commit().unwrap();
+        let events: usize = c
+            .query_row(
+                "SELECT COUNT(*) FROM run_events WHERE kind='manager_transfer' AND run_id=?1",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(events, usize::from(claimed));
+        assert!(transfer::input(&c, &task).unwrap().is_none());
+        assert_eq!(transfer::cards(&c, "g").unwrap().len(), 1);
+    }
+}

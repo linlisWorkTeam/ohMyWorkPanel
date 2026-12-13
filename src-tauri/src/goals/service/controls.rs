@@ -47,6 +47,11 @@ pub fn apply(path: &Path, goal_id: &str, user: Option<&str>, action: Action) -> 
             Action::Pause => g.pause()?,
             Action::Start | Action::Approve => {
                 require_project(c, &g)?;
+                if let Some(admin) = db::get_group(c, &g.group_id)?.admin_member_id {
+                    if !crate::groups::admin::manager_identity(c, &g.group_id, &admin)? {
+                        return Err("当前项目管理员不可用，请先指定本群的 CLI Agent。".into());
+                    }
+                }
                 ensure_slot(c, &g)?;
                 if matches!(action, Action::Start) {
                     g.start(now())?

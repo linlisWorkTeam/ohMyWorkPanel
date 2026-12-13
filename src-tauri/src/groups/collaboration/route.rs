@@ -93,7 +93,7 @@ impl Record {
         for (alias, site) in self.request.via.iter().zip(&self.route.remaining) {
             if !visited.insert(&site.group)
                 || (alias != &site.name && alias != &site.group)
-                || db::get_group(c, &site.group)?.admin_member_id.as_ref() != Some(&site.agent)
+                || !crate::groups::admin::manager_identity(c, &site.group, &site.agent)?
                 || authority::endpoint(
                     c,
                     &site.group,

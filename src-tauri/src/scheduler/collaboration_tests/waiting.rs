@@ -84,6 +84,12 @@ fn hold_is_persistent_and_resumes_after_jumps_while_yield_uses_normal_fifo() {
 #[test]
 fn simultaneous_holds_allow_each_other_to_answer_and_never_overtake_pause() {
     let mut f = Fixture::new();
+    // Both sides are disclosure authorities in a reciprocal request.
+    f.c.execute_batch(
+        "UPDATE members SET kind='agent' WHERE id='a';
+         UPDATE agent_profiles SET adapter='mock' WHERE member_id='a';",
+    )
+    .unwrap();
     f.c.execute(
         "UPDATE groups SET group_kind='project',workspace_path=id WHERE id IN ('g','h')",
         [],

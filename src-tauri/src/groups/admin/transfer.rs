@@ -21,7 +21,22 @@ fn current(group: &str) -> String {
     format!("{}current", prefix(group))
 }
 
+// A damaged legacy reference cannot author a transfer. Preserve historical
+// cards but never let the next administrator receive an older term's report.
+pub(super) fn clear_current(tx: &Transaction<'_>, group: &str) -> AppResult<()> {
+    let key = current(group);
+    tx.execute("DELETE FROM app_settings WHERE key=?1", [&key])
+        .map_err(|_| INVALID)?;
+    if db::get_setting_str(tx, &key)?.is_some() {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+
 pub(super) fn record(tx: &Transaction<'_>, group: &str, from: &str, to: &str) -> AppResult<()> {
+    if !super::manager_identity(tx, group, from)? {
+        return clear_current(tx, group);
+    }
     let report = report::snapshot(tx, group)?;
     let id = db::id();
     let env = A2aEnvelope {
@@ -164,9 +179,10 @@ pub(crate) fn receive(tx: &Transaction<'_>, group: &str, run: &str) -> AppResult
             WHERE x.group_id=?2 AND e.kind='manager_transfer' AND e.payload=json_quote(?3))",
         params![run,group,id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
     if let Some(target) = target {
-        if read(tx, group, Some(&id))?
-            .first()
-            .is_some_and(|d| d.to == target)
+        if super::manager_identity(tx, group, &target)?
+            && read(tx, group, Some(&id))?
+                .first()
+                .is_some_and(|d| d.to == target)
         {
             db::insert_run_event(
                 tx,
@@ -185,10 +201,10 @@ pub(crate) fn input(c: &Connection, run: &TaskRun) -> AppResult<Option<String>> 
     };
     let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM run_events e JOIN task_runs t ON t.id=e.run_id
           JOIN groups g ON g.id=t.group_id WHERE e.run_id=?1 AND t.group_id=?2 AND t.status='running'
-          AND t.agent_member_id=?3 AND g.admin_member_id=?3 AND g.archived=0
+          AND t.agent_member_id=?3 AND g.admin_member_id=?3 AND g.group_kind='project' AND g.archived=0
           AND e.kind='manager_transfer' AND e.payload=json_quote(?4))",params![run.id,run.group_id,run.agent_member_id,id],
           |r|r.get(0)).map_err(|e|e.to_string())?;
-    if !valid {
+    if !valid || !super::manager_identity(c, &run.group_id, &run.agent_member_id)? {
         return Ok(None);
     }
     let Some(d) = read(c, &run.group_id, Some(&id))?.pop() else {

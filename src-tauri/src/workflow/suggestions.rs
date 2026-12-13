@@ -3,7 +3,7 @@
 use super::{versions, CreateVersionInput, ProjectVersion};
 use crate::{
     db::{self, AppResult},
-    groups::handoff,
+    groups::{admin::manager_identity, handoff},
     message_content::extract_channel_text,
     models::TaskRun,
 };
@@ -74,6 +74,9 @@ fn current_source(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>>
         .optional()
         .map_err(|e| e.to_string())?;
     let Some(id) = version else { return Ok(None) };
+    if !manager_identity(conn, &run.group_id, &run.agent_member_id)? {
+        return Ok(None);
+    }
     let current = versions::candidates(conn, &run.group_id)?;
     Ok((current.len() == 1 && current[0] == id).then_some(id))
 }
@@ -159,6 +162,9 @@ pub(crate) fn latest(conn: &Connection, group_id: &str) -> AppResult<Option<Sugg
     let Some((run_id, output, member, content, pointer)) = result else {
         return Ok(None);
     };
+    if !manager_identity(conn, group_id, &member)? {
+        return Ok(None);
+    }
     let Some(advice) = parse(&extract_channel_text(&content, "final")) else {
         return Ok(None);
     };
@@ -328,6 +334,30 @@ mod tests {
         mark_released(&conn, &new.id, None).unwrap();
         assert!(latest(&conn, "g").unwrap().is_none());
         assert!(accept(&conn, "g", &run, Some("u")).is_err());
+    }
+
+    #[test]
+    fn legacy_manager_disguised_bot_cannot_publish_or_reuse_admin_suggestions() {
+        for delivered in [false, true] {
+            let (_file, mut conn) = fixture();
+            let id = start(&mut conn, "a", NEXT);
+            if delivered {
+                completion::finish(&mut conn, &id).unwrap().unwrap();
+                assert!(latest(&conn, "g").unwrap().is_some());
+            }
+            conn.execute(
+                "INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+                          VALUES('a','chatbot-custom','ready',1)",
+                [],
+            )
+            .unwrap();
+            if !delivered {
+                completion::finish(&mut conn, &id).unwrap().unwrap();
+                let count:i64=conn.query_row("SELECT COUNT(*) FROM run_events WHERE run_id=?1 AND kind='version_suggestion'", [&id], |r|r.get(0)).unwrap();
+                assert_eq!(count, 0);
+            }
+            assert!(latest(&conn, "g").unwrap().is_none());
+        }
     }
 
     #[test]

@@ -62,6 +62,74 @@ const PLAN: &str = r#"!wave-plan {"title":"cache","tasks":[{"memberId":"b","inst
 const NEXT: &str = r#"!wave-check {"decision":"next","reason":"verified"}"#;
 const DONE: &str = r#"!wave-check {"decision":"complete","reason":"all verified"}"#;
 #[test]
+fn legacy_manager_chatbot_cannot_start_or_resume_a_wave() {
+    for resume in [false, true] {
+        let (_file, c, g, waves) = init(&[]);
+        if resume {
+            play(&c, &g);
+            wf::pause_version_roadmap(&c, "v").unwrap();
+        }
+        c.execute("UPDATE members SET kind='chatbot' WHERE id='a'", [])
+            .unwrap();
+        let before = db::get_runs(&c, "g").unwrap().len();
+        let result = wf::versions::write(&c, |c| {
+            let wave = wf::play_version_roadmap(c, "v")?.unwrap();
+            start(c, &g, "u", &wave)
+        });
+        assert!(result.is_err(), "resume={resume}");
+        assert_eq!(wf::get_wave(&c, &waves[0].id).unwrap().play_state, "paused");
+        assert_eq!(db::get_runs(&c, "g").unwrap().len(), before);
+        assert!(wf::approval::approved(&c, "v").unwrap());
+    }
+}
+
+#[test]
+fn legacy_manager_chatbot_cannot_claim_or_publish_an_already_assigned_plan() {
+    for claimed in [false, true] {
+        let (_file, c, g, waves) = init(&[]);
+        play(&c, &g);
+        let plan = queued(&c);
+        c.execute("UPDATE members SET kind='chatbot' WHERE id='a'", [])
+            .unwrap();
+        if claimed {
+            settle(&c, &plan, PLAN);
+            assert_eq!(run_by_id(&c, &plan.id).unwrap().status, "completed");
+        } else {
+            assert!(!ready(&c, &plan.id).unwrap());
+            assert_eq!(run_by_id(&c, &plan.id).unwrap().status, "cancelled");
+        }
+        let wave = wf::get_wave(&c, &waves[0].id).unwrap();
+        assert_eq!(wave.play_state, "paused");
+        assert!(!wave.summary.is_empty());
+        assert_eq!(db::get_runs(&c, "g").unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn legacy_manager_change_prevents_check_but_not_a_chatbot_worker_delivery() {
+    let (_file, c, g, waves) = init(&[]);
+    c.execute("UPDATE members SET kind='chatbot' WHERE id='b'", [])
+        .unwrap();
+    play(&c, &g);
+    settle(&c, &queued(&c), PLAN);
+    let worker = queued(&c);
+    assert_eq!(worker.agent_member_id, "b");
+    settle(&c, &worker, "analysis from bot");
+    settle(&c, &queued(&c), "tests passed");
+    let check = queued(&c);
+    assert!(prompt(&c, &check)
+        .unwrap()
+        .unwrap()
+        .contains("analysis from bot"));
+    c.execute("UPDATE members SET kind='chatbot' WHERE id='a'", [])
+        .unwrap();
+    settle(&c, &check, DONE);
+    assert_eq!(wf::get_wave(&c, &waves[0].id).unwrap().status, "paused");
+    assert_eq!(run_by_id(&c, &worker.id).unwrap().status, "completed");
+    assert_eq!(db::get_runs(&c, "g").unwrap().len(), 4);
+}
+
+#[test]
 fn approval_is_a_single_reservation_and_not_an_execution_or_release() {
     let (_file, c, g, waves) = init(&[]);
     assert_eq!(waves.len(), 1);

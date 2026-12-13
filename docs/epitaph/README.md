@@ -8,6 +8,12 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [ChatBot 工作区隔离](./2026-12-13-chatbot-context.md)
+
+- 2026-12-13 · [跨群披露授权](./2026-12-13-disclosure-authority.md)
+
+- 2026-12-13 · [项目管理身份](./2026-12-13-manager-identity.md)
+
 - 2026-12-13 · [派发前检查 CLI](./2026-12-13-dispatch-preflight.md)
 
 - 2026-12-13 · [不可用成员派发](./2026-12-13-member-availability.md)

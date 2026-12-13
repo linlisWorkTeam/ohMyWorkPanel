@@ -12,9 +12,9 @@ fn fixture() -> Fixture {
         VALUES ('third','Third','private-path','u3','a3',1,'chat'),('fourth','Fourth','private-path','u4','a4',1,'chat');
       INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id) VALUES
         ('u3','third','user','U3','','',1,'actor'),('u4','fourth','user','U4','','',1,'actor'),
-        ('a3','third','chatbot','Admin3','','',1,NULL),('a4','fourth','chatbot','Admin4','','',1,NULL);
+        ('a3','third','agent','Admin3','','',1,NULL),('a4','fourth','agent','Admin4','','',1,NULL);
       INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES
-        ('a3','chatbot','ready',1),('a4','chatbot','ready',1);
+        ('a3','mock','ready',1),('a4','mock','ready',1);
       INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at) VALUES
         ('sample3','third','u3','third-private','completed',1),
         ('sample4','fourth','u4','fourth-private','completed',1);").unwrap();

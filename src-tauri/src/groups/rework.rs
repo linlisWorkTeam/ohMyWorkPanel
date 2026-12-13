@@ -60,16 +60,16 @@ fn event(conn: &Connection, id: &str, kind: &str) -> AppResult<Option<String>> {
 }
 
 fn manager(conn: &Connection, group: &str) -> AppResult<Option<String>> {
-    conn.query_row(
-        "SELECT m.id FROM groups g JOIN members m ON m.id=g.admin_member_id AND m.group_id=g.id
-         LEFT JOIN agent_profiles p ON p.member_id=m.id
-         WHERE g.id=?1 AND m.kind='agent' AND m.is_active=1 AND m.roster_hidden=0
-           AND g.archived=0 AND COALESCE(p.system_locked,0)=0",
-        [group],
-        |r| r.get(0),
-    )
-    .optional()
-    .map_err(|e| e.to_string())
+    let current: Option<String> = conn
+        .query_row(
+            "SELECT admin_member_id FROM groups WHERE id=?1 AND admin_member_id IS NOT NULL",
+            [group],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(id) = current else { return Ok(None) };
+    Ok(super::admin::manager_identity(conn, group, &id)?.then_some(id))
 }
 
 fn control(text: &str) -> bool {
@@ -527,4 +527,95 @@ pub(super) fn finish_decision(conn: &Connection, run: &TaskRun, text: &str) -> A
         &serde_json::to_string(&attempt).map_err(|e| e.to_string())?,
     )?;
     queue::place_followup(conn, &group, &attempt.request.rejected_run_id, next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manager_identity_rework_returns_the_original_delivery_to_a_human() {
+        for timing in ["before", "queued", "running"] {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            db::init_db(file.path()).unwrap();
+            let c = db::open_db(file.path()).unwrap();
+            c.execute_batch("INSERT INTO groups(id,name,owner_member_id,admin_member_id,workspace_path,created_at)
+                VALUES('g','Project','u','manager','',1);
+                INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at) VALUES
+                 ('u','g','user','User','','',1),('manager','g','agent','Manager','','',1),
+                 ('worker','g','agent','Worker','','',1),('reviewer','g','chatbot','Reviewer','','',1);
+                INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES
+                 ('manager','codex','ready',1),('worker','codex','ready',1);
+                INSERT INTO messages VALUES('root','g','u',NULL,'request','completed',1),
+                 ('delivery','g','worker','original','original delivery','completed',2),
+                 ('feedback','g','reviewer','review','CHANGES_REQUESTED: test','completed',3);
+                INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,parent_run_id,depth,status,output_message_id,created_at,review_status,reviewer_member_id) VALUES
+                 ('original','g','root','worker',NULL,0,'awaiting_review','delivery',1,'pending','reviewer'),
+                 ('review','g','delivery','reviewer','original',1,'completed','feedback',2,NULL,NULL);").unwrap();
+            db::insert_run_event(&c, "original", "user_dispatch", "{}").unwrap();
+            db::insert_run_event(&c, "review", "review_request", "{}").unwrap();
+            let parent = run_by_id(&c, "original").unwrap();
+            let review = run_by_id(&c, "review").unwrap();
+            crate::groups::review_context::capture(
+                &c,
+                &parent,
+                "original",
+                "history",
+                "experience",
+            )
+            .unwrap();
+            let invalidate = || {
+                c.execute("UPDATE agent_profiles SET adapter='chatbot-deepseek' WHERE member_id='manager'",[]).unwrap()
+            };
+            if timing == "before" {
+                invalidate();
+            }
+            review_parent(&c, &review, "CHANGES_REQUESTED: test").unwrap();
+            let child: Option<String> = c
+                .query_row(
+                    "SELECT run_id FROM run_events WHERE kind='review_decision'",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()
+                .unwrap();
+            if timing == "before" {
+                assert!(child.is_none());
+            } else {
+                let id = child.unwrap();
+                let decision = run_by_id(&c, &id).unwrap();
+                assert!(decision_prompt(&c, &decision).unwrap().is_some());
+                if timing == "queued" {
+                    invalidate();
+                    assert!(retire_invalid(&c, &id).unwrap());
+                } else {
+                    c.execute("UPDATE task_runs SET status='running' WHERE id=?1", [&id])
+                        .unwrap();
+                    let running = run_by_id(&c, &id).unwrap();
+                    invalidate();
+                    assert!(decision_prompt(&c, &running).is_err());
+                    finish_decision(
+                        &c,
+                        &running,
+                        r#"!rework {"action":"rework","feedback":"fix it"}"#,
+                    )
+                    .unwrap();
+                }
+            }
+            let actual = run_by_id(&c, &parent.id).unwrap();
+            assert_eq!(actual.status, "awaiting_review");
+            assert!(actual.reviewer_member_id.is_none());
+            assert!(actual.error_message.as_deref().unwrap().contains("人工"));
+            assert_eq!(final_output(&c, &actual).unwrap(), "original delivery");
+            assert_eq!(
+                c.query_row(
+                    "SELECT COUNT(*) FROM run_events WHERE kind='review_rework'",
+                    [],
+                    |r| r.get::<_, usize>(0)
+                )
+                .unwrap(),
+                0
+            );
+        }
+    }
 }

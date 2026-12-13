@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     agents::panel_tools::{seal, Tool},
-    groups::{conversation, guide_access, rules},
+    groups::{admin::manager_identity, conversation, guide_access, rules},
     workflow,
 };
 use sha2::{Digest, Sha256};
@@ -249,6 +249,9 @@ fn addressed(c: &Connection, grant: &Grant) -> AppResult<Vec<String>> {
 }
 
 fn destination(c: &Connection, g: &Grant, id: &str, agent: &str) -> AppResult<Option<String>> {
+    if !manager_identity(c, id, agent)? {
+        return Ok(None);
+    }
     let Some(mut site) = endpoint(c, id, agent, &g.user, g.web, true)? else {
         return Ok(None);
     };
@@ -295,7 +298,10 @@ pub(super) fn target(c: &Connection, grant: &Grant, name: &str) -> AppResult<Opt
     let Some((group, Some(agent))) = found else {
         return Ok(None);
     };
-    if group == grant.source.group || !rules::assignable(c, &group, &agent)? {
+    if group == grant.source.group
+        || !manager_identity(c, &group, &agent)?
+        || !rules::assignable(c, &group, &agent)?
+    {
         return Ok(None);
     }
     if !addressed(c, grant)?.contains(&group) {
@@ -332,10 +338,7 @@ impl Record {
             )?
             .as_ref()
                 != Some(&self.target)
-            || db::get_group(c, &self.target.group)?
-                .admin_member_id
-                .as_ref()
-                != Some(&self.target.agent)
+            || !manager_identity(c, &self.target.group, &self.target.agent)?
         {
             return Ok(false);
         }

@@ -98,7 +98,7 @@ pub(crate) fn start(c: &Connection, g: &Group, sender: &str, w: &Wave) -> AppRes
         return Err(STALE.into());
     }
     let group = db::get_group(c, &w.group_id)?;
-    let admin = group.admin_member_id.as_deref().ok_or(STALE)?;
+    let admin = access::administrator(c, &group)?;
     access::require_step_owner(c, &group, sender)?;
     let mut s = load(c, &wave)?.unwrap_or_else(|| State::new(&wave, sender, admin));
     if let Some(id) = &s.progress.run_id {

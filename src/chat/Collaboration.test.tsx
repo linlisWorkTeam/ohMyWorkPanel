@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CollaborationCard, Message } from "../types";
-import { Collaboration } from "./Collaboration";
+import { Collaboration, CollaborationGuide } from "./Collaboration";
 import { QueueBar } from "./QueueBar";
 
 const entry: CollaborationCard = {
@@ -16,6 +16,12 @@ const render = (cards: unknown, msg: Message = message, user = false) =>
   renderToStaticMarkup(<Collaboration cards={cards as CollaborationCard[]} groupId="group" message={msg} user={user} />);
 
 describe("cross-group approvals", () => {
+  it("distinguishes a chat responder from a disclosure authority", () => {
+    const html = renderToStaticMarkup(<CollaborationGuide />);
+    expect(html).toContain("ChatBot 可以发起请求");
+    expect(html).toContain("不能批准向其他群分享信息");
+  });
+
   it("renders only accepted summaries as plain text, with an explicit direction and scope", () => {
     const html = render([entry]);
     expect(html).toContain("发往 同名组");

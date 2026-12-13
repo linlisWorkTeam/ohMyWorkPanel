@@ -7,10 +7,10 @@ fn start() -> Fixture {
     f.c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind)
       VALUES('i','CI third','other','w','c',1,'chat'),('j','CI fourth','other','x','d',1,'chat');
     INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
-     VALUES('w','i','user','Member','','',1,'member'),('c','i','chatbot','C','','',1,NULL),
-       ('x','j','user','Member','','',1,'member'),('d','j','chatbot','D','','',1,NULL);
+     VALUES('w','i','user','Member','','',1,'member'),('c','i','agent','C','','',1,NULL),
+       ('x','j','user','Member','','',1,'member'),('d','j','agent','D','','',1,NULL);
     INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
-       VALUES('c','chatbot','ready',1),('d','chatbot','ready',1);").unwrap();
+       VALUES('c','codex','ready',1),('d','codex','ready',1);").unwrap();
     f
 }
 fn source(f: &mut Fixture) -> String {
