@@ -1263,6 +1263,7 @@ try {
     const composer = legacy ? page.locator(".wp-composer textarea") : draft;
     const bubbles = page.locator(legacy ? ".wp-bub" : ".bubble");
     await bubbles.filter({ hasText: "已核对" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /扩展|按住说话|麦克风|朗读/ }).count(), 0);
     const updateDialog = page.getByRole("dialog", { name: "发现新版本" });
     await updateDialog.getByText("下载来源 · https://updates.invalid").waitFor();
     await updateDialog.getByText(updateCandidate, { exact: true }).waitFor({ timeout: 10000 });

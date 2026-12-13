@@ -14,14 +14,14 @@ import { sceneLabels, summarizeScene } from "../scene/sceneModel";
 import { ProfileAvatar } from "../accounts/MemberProfile";
 import { displayedModel } from "../members/modelChoice";
 import { unsupportedWorker, availableMember, blockedRuntime, canDetectMember } from "../members/memberForm";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, requiresAuth } from "../api";
 import { AccountSettings } from "../accounts/AccountSettings";
 import { VersionView } from "../workflow/VersionView";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
-  ExtensionStatus, Group, GroupState, Member, RuntimeSettings, TaskRun,
+  Group, GroupState, Member, RuntimeSettings, TaskRun,
 } from "../types";
 
 export type PreviewPageProps = {
@@ -153,58 +153,6 @@ export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | 
         </div>
       </div>
       <p className="small muted" style={{ marginTop: 18 }}>↗ 点击角色查看当前任务和成员资料。</p>
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------- 扩展 */
-
-export function ExtensionsPage(props: PreviewPageProps) {
-  const { group, onRefresh } = props;
-  const [extensions, setExtensions] = useState<ExtensionStatus[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!group) return;
-    try {
-      setExtensions(await api.listGroupExtensions(group.id));
-      setError(null);
-    } catch (reason) {
-      setError(errText(reason));
-    }
-  }, [group?.id]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  return (
-    <div className="pageScroll">
-      <Heading over="EXTENSIONS" title="连接更多可能" sub="扩展按群启用，始终保持在工作台上下文中。" />
-      {error && <PageError message={error} />}
-      {extensions.map((ext) => (
-        <div className="panel" key={ext.id}>
-          <div className="panelHead">
-            <h3>◉ {ext.name} <span className="tag">{ext.version}</span></h3>
-            <label className="pillSwitch">
-              <input
-                type="checkbox"
-                checked={ext.enabled}
-                disabled={busy}
-                onChange={(e) => {
-                  setBusy(true);
-                  void api.setExtensionEnabled(group?.id ?? "", ext.id, e.target.checked)
-                    .then(() => { void load(); void onRefresh(); })
-                    .catch((reason) => setError(errText(reason)))
-                    .finally(() => setBusy(false));
-                }}
-              />启用
-            </label>
-          </div>
-          <p className="small muted">{ext.healthDetail || "扩展运行空间。"} {ext.healthy ? "" : "（当前不可用）"}</p>
-          <button type="button" className="secondary" disabled={!ext.enabled}>打开扩展 ↗</button>
-        </div>
-      ))}
-      {extensions.length === 0 && <div className="panel"><p className="small muted">当前群还没有可用扩展。</p></div>}
     </div>
   );
 }

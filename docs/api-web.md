@@ -217,7 +217,7 @@ Agent 或 ChatBot 有运行时，提交成功后群状态中该成员的 `runtim
 归档项目保留旧路线图、功能、子任务及编排的原有查看权限。创建、修改、删除和编排控制都需先恢复群组。已归档群与其他项目共用工作目录时，按记录实际所属群判断。
 
 
-归档期间，已加入本群的用户可按原权限读取消息、反馈、运行记录、版本与目标。不能通过之前打开的页面修改反馈、清空队列、重试任务、批准或终止目标。扩展开关和新的群扩展派发会返回 403，原会话的停止和取消仍按原权限处理。
+归档期间，已加入本群的用户可按原权限读取消息、反馈、运行记录、版本与目标。不能通过之前打开的页面修改反馈、清空队列、重试任务、批准或终止目标。所有群均已关闭外部扩展接口，包含原 Live 会话的外部控制。
 
 
 归档期间，成员、群管理员、工作区和公告规则等配置接口拒绝写入。邀请预览返回不可用，接受邀请或通过邀请注册会返回 403，恢复群组后未撤销的邀请仍可用。管理员可撤销邀请或移出受邀人员，成员仍可主动退出。永久清除成员需先恢复群组。
@@ -249,11 +249,13 @@ Agent 或 ChatBot 有运行时，提交成功后群状态中该成员的 `runtim
 | POST | `/api/groups/{group_id}/members/{member_id}/revoke-invite`（管理员撤销尚未接受的邀请，已接受时返回 409） |
 | POST | `/api/invites/{token}/accept`（JWT；绑定当前用户） |
 | GET | `/api/users/joinable?groupId=`（管理员；尚未加入该群的登录用户） |
-| GET | `/api/groups/{id}/extensions`（Extend 列表 + health；`baseUrl` 为同源代理前缀） |
-| PUT | `/api/groups/{id}/extensions/panellive` body `{ enabled }`（未就绪 → 409） |
-| GET/POST | `/api/extensions/panellive/{*path}`（同源反代 PanelLive `:8790`，无 JWT） |
-| POST | `/api/extensions/panellive/events`（`X-Panellive-Token`；禁 PCM；仅 WS，不写群消息） |
-| POST | `/api/a2a/dispatch`（Live skills；禁 PCM；stop→cancel） |
+| — | 以下扩展及 Live 路由已关闭。保留路径兼容，认证通过后也会返回 403。原生群 A2A 交接不受影响。 |
+| GET | `/api/groups/{id}/extensions`（已关闭） |
+| PUT | `/api/groups/{id}/extensions/{ext_id}`（已关闭） |
+| PUT | `/api/groups/{id}/extensions/panellive`（已关闭） |
+| GET/POST | `/api/extensions/panellive/{*path}`（已关闭） |
+| POST | `/api/extensions/panellive/events`（已关闭） |
+| POST | `/api/a2a/dispatch`（已关闭） |
 | PUT | `/api/members/{member_id}/model` |
 | PUT | `/api/members/{member_id}/workspace` |
 | PUT | `/api/groups/{group_id}/admin`（`memberId`：活跃 agent **或 chatbot**；`null` 清除。聊天群=默认响应者；未设则无 @ 不兜底） |
