@@ -2,6 +2,7 @@
 //!
 //! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
 
+import { availableMember } from "../members/memberForm";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
@@ -102,7 +103,7 @@ export function ScenePage(props: PreviewPageProps) {
           {agents.map((agent, index) => (
             <button type="button" key={agent.id} className="pixel" onClick={() => onMember(agent)}>
               <div className={`pixelPerson tone-${["a", "b", "c", "d"][index % 4]}`} />
-              <small>{agent.displayName} · {working.has(agent.id) ? "工作中" : "空闲"}</small>
+              <small>{agent.displayName} · {agent.runtimeStatus === "retiring" ? "待移除" : working.has(agent.id) ? "工作中" : "空闲"}</small>
             </button>
           ))}
           {agents.length === 0 && <p className="small muted">还没有 Agent 成员。</p>}
@@ -112,7 +113,7 @@ export function ScenePage(props: PreviewPageProps) {
           {people.map((person) => (
             <button type="button" key={person.id} className="pixel" onClick={() => onMember(person)}>
               <div className="pixelPerson tone-d" />
-              <small>{person.displayName} · 在线</small>
+              <small>{person.displayName} · {person.runtimeStatus === "retiring" ? "待移除" : "在线"}</small>
             </button>
           ))}
         </div>
@@ -182,18 +183,18 @@ const ADAPTER_LABEL: Record<string, string> = {
 
 export function AgentsPage(props: PreviewPageProps) {
   const { members, onMember, onRefresh } = props;
-  const agents = members.filter((m) => m.kind === "agent");
+  const agents = members.filter((m) => m.isActive && m.kind === "agent");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const scan = useRef(0);
-  useEffect(() => () => { ++scan.current; }, [props.group?.id, props.group?.archived, props.isAdmin]);
+  useEffect(() => () => { ++scan.current; }, [props.group?.id, props.group?.archived, props.isAdmin, agents.filter(availableMember).map(m => m.id).join(",")]);
   const detectAll = async () => {
     if (!props.isAdmin || props.group?.archived) return;
     setBusy(true);
     try {
       const revision = scan.current;
-      for (const agent of agents) {
+      for (const agent of agents.filter(availableMember)) {
         if (revision !== scan.current) return;
         await api.detectAgent(agent.id).catch(() => undefined);
       }
@@ -211,7 +212,7 @@ export function AgentsPage(props: PreviewPageProps) {
         over="AGENT ENVIRONMENT"
         title="你的 Agent 同事"
         sub="适配器、模型与工作环境，在一处管理。"
-        action={props.isAdmin && !props.group?.archived && <button type="button" className="primary" disabled={busy} onClick={() => void detectAll()}>↻ 检测环境</button>}
+        action={props.isAdmin && !props.group?.archived && <button type="button" className="primary" disabled={busy || !agents.some(availableMember)} onClick={() => void detectAll()}>↻ 检测环境</button>}
       />
       {error && <PageError message={error} />}
       <div className="configGrid">
@@ -219,11 +220,11 @@ export function AgentsPage(props: PreviewPageProps) {
           <div className="panel" key={agent.id}>
             <div className="panelHead">
               <div className={`avatar ${["a", "b", "c", ""][index % 4]}`}>{agent.displayName.slice(0, 1)}</div>
-              <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "unavailable" ? "不可用" : "待检测"}</span>
+              <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : agent.runtimeStatus === "unavailable" ? "不可用" : "待检测"}</span>
             </div>
             <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{ADAPTER_LABEL[agent.adapter ?? ""] ?? agent.adapter ?? "未配置"}</span></h3>
             <p className="muted small">{agent.roleDescription || "—"}<br />{agent.model || "默认模型"}</p>
-            <button type="button" className="secondary" onClick={() => onMember(agent)}>{props.group?.archived ? "查看详情" : "配置与详情 ↗"}</button>
+            <button type="button" className="secondary" onClick={() => onMember(agent)}>{props.group?.archived || !availableMember(agent) ? "查看详情" : "配置与详情 ↗"}</button>
           </div>
         ))}
         {agents.length === 0 && <div className="panel"><p className="small muted">还没有 Agent 成员。</p></div>}

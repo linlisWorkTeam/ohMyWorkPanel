@@ -1,7 +1,7 @@
-//! Retire queued work by its original human author. The caller holds the same
+//! Retire queued work by human author or assigned executor. The caller holds the same
 //! SQLite transaction that changes membership, disables an account or claims work.
-use crate::db::AppResult;
-use rusqlite::Transaction;
+use crate::{db::AppResult, groups::rework};
+use rusqlite::{OptionalExtension, Transaction};
 
 enum Scope<'a> {
     Member(&'a str, &'a str),
@@ -118,4 +118,82 @@ pub(crate) fn retire_unavailable(tx: &Transaction<'_>, group: &str, run: &str) -
 
 pub(crate) fn recover(tx: &Transaction<'_>) -> AppResult<()> {
     cancel(tx, Scope::Recovery).map(|_| ())
+}
+
+// An executor may also have chat, background or derived tasks outside the
+// visible project queue. Do not terminate the request shared with siblings.
+pub(crate) fn cancel_assigned(tx: &Transaction<'_>, group: &str, agent: &str) -> AppResult<()> {
+    let ids = tx
+        .prepare(
+            "SELECT id FROM task_runs WHERE group_id=?1 AND agent_member_id=?2
+             AND status='queued' ORDER BY created_at,rowid",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map([group, agent], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| e.to_string())?;
+    for id in ids {
+        // A cancellation may already have retired a related review. Never
+        // follow a stale output link to another run's streaming message.
+        let safe: Option<bool> = tx
+            .query_row(
+                "SELECT t.output_message_id IS NULL OR EXISTS(
+                 SELECT 1 FROM messages m WHERE m.id=t.output_message_id
+                   AND m.group_id=t.group_id AND m.sender_member_id=t.agent_member_id
+                   AND m.parent_run_id=t.id)
+             FROM task_runs t WHERE t.id=?1 AND t.group_id=?2 AND t.agent_member_id=?3
+               AND t.status='queued'",
+                [&id, group, agent],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match safe {
+            None => continue,
+            Some(false) => return Err("等待任务的输出归属错误。".into()),
+            Some(true) => super::cancel_waiting(tx, &id)?,
+        }
+        if rework::is_review(tx, &id)? {
+            hand_back_review(tx, &id)?;
+        }
+    }
+    Ok(())
+}
+
+// A queued review cannot report a verdict once its reviewer leaves. Preserve
+// the original delivery for a human unless a live review still owns it.
+fn hand_back_review(tx: &Transaction<'_>, id: &str) -> AppResult<()> {
+    let parent: Option<String> = tx
+        .query_row(
+            "SELECT p.id FROM task_runs t JOIN task_runs p ON p.id=t.parent_run_id
+           AND p.group_id=t.group_id AND p.output_message_id=t.root_message_id
+           AND p.depth+1=t.depth AND p.reviewer_member_id=t.agent_member_id
+         WHERE t.id=?1 AND p.status='awaiting_review' AND p.review_status='pending'
+           AND NOT EXISTS(SELECT 1 FROM task_runs other
+               JOIN run_events e ON e.run_id=other.id AND e.kind='review_request'
+               WHERE other.parent_run_id=p.id AND other.group_id=p.group_id
+                 AND other.agent_member_id=t.agent_member_id
+                 AND other.status IN ('queued','running'))",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(parent) = parent {
+        let reason = "审查成员已移除，请人工处理。";
+        rework::manual(tx, &parent, reason)?;
+        let manual: bool = tx
+            .query_row(
+                "SELECT reviewer_member_id IS NULL AND error_message IS ?2
+             FROM task_runs WHERE id=?1",
+                [&parent, reason],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !manual {
+            return Err("未能转交人工审查。".into());
+        }
+    }
+    Ok(())
 }

@@ -185,6 +185,7 @@ fn try_claim_next(
         .map_err(|e| e.to_string())?;
     let settings = get_settings_from(&tx)?;
     *blocked |= crate::marketing::retirement::close_active(&tx, group_id)?;
+    crate::groups::retirement::settle(&tx, group_id)?;
     let (run_id, agent_id) = loop {
         let Some((run_id, agent_id)) =
             plan_queued_starts(&tx, group_id, settings.max_concurrent_runs)?
@@ -216,6 +217,12 @@ fn try_claim_next(
             && !crate::groups::rework::retire_invalid(&tx, &run_id)?
             && !crate::groups::rules::retire_unavailable_review(&tx, group_id, &run_id)?
         {
+            // Let workflow-specific retirement return control to its manager first.
+            if crate::groups::retirement::unavailable(&tx, group_id, &agent_id)? {
+                crate::groups::queue::withdrawal::cancel_assigned(&tx, group_id, &agent_id)?;
+                *blocked = true;
+                continue;
+            }
             if let Some(web) = web {
                 if !crate::groups::git_actions::matches_mode(&tx, &run_id, web)? {
                     tx.commit().map_err(|e| e.to_string())?;

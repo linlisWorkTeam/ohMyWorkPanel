@@ -1,5 +1,6 @@
 //! Removal, claim, dispatch and recovery all operate on one temporary database.
 mod disabled_account;
+mod retiring;
 
 use super::claim_next_run;
 use crate::{

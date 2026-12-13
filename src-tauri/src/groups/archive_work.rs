@@ -181,5 +181,5 @@ pub(crate) fn terminate(tx: &Transaction<'_>, group: &str, work: &Work) -> AppRe
     }
     goals::service::archive(tx, group, &work.goals)?;
     related::close(tx, group, now)?;
-    Ok(())
+    super::retirement::settle(tx, group)
 }

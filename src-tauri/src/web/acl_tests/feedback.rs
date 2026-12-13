@@ -115,7 +115,7 @@ async fn removal_revokes_both_operations_and_preserves_prior_vote() {
         .unwrap();
     let _ = remove_member_web(
         State(state.clone()),
-        claims("u-admin", "admin_u"),
+        admin_session(&state),
         Path(("g".into(), "sm".into())),
     )
     .await

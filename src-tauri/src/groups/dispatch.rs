@@ -135,6 +135,17 @@ pub(super) fn send_in_tx(
     {
         return Err(Denied("只能以本人成员身份发言".into()));
     }
+    for target in mentions {
+        if super::retirement::pending(tx, target).map_err(Storage)?
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM members WHERE group_id=?1 AND id=?2)",
+                params![group_id, target],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(Invalid(super::retirement::RETIRING.into()));
+        }
+    }
     reject_retired_command(&content)?;
     let message = insert_message(tx, group_id, sender, content)?;
     for mentioned in mentions {

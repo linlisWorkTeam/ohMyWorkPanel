@@ -89,7 +89,7 @@ export const api = {
   exitAndInstall: (installerPath: string) =>
     invoke<void>("exit_and_install", { installerPath }),
   removeMember: (groupId: string, memberId: string) => invoke<void>("remove_member", { groupId, memberId }),
-  purgeMember: (groupId: string, memberId: string) => invoke<void>("remove_member", { groupId, memberId }),
+  purgeMember: (groupId: string, memberId: string) => invoke<void>("purge_member", { groupId, memberId }),
   setAdmin: (groupId: string, memberId: string | null) => invoke<GroupState>("set_admin", { groupId, memberId }),
   listWaitingRequests: (groupId: string) => invoke<Waiting[]>("list_waiting_requests", { groupId }),
   saveWaitingRequest: (groupId: string, input: WaitingInput) => invoke<Waiting>("save_waiting_request", { groupId, input }),

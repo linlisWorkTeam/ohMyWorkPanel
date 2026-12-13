@@ -140,6 +140,7 @@ pub fn run() {
             commands::add_member,
             commands::list_joinable_users,
             commands::remove_member,
+            commands::purge_member,
             commands::set_admin,
             commands::send_message,
             commands::list_agent_git_actions,

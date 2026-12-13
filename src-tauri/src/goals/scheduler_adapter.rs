@@ -146,20 +146,26 @@ fn retire_attempt(c: &Connection, run: &str) -> AppResult<()> {
         WHERE status IN ('running','queued','awaiting_review') AND (id=?1 OR
             (parent_run_id=?1 AND group_id=(SELECT group_id FROM task_runs WHERE id=?1)
              AND EXISTS(SELECT 1 FROM run_events WHERE run_id=task_runs.id AND kind='review_request')))
-        RETURNING id").map_err(|e|e.to_string())?;
+        RETURNING id,group_id").map_err(|e|e.to_string())?;
     let retired = stmt
-        .query_map(params![run, db::now()], |row| row.get::<_, String>(0))
+        .query_map(params![run, db::now()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    for id in retired {
+    for (id, _) in &retired {
         c.execute(
             "UPDATE messages SET status='cancelled' WHERE parent_run_id=?1 AND status='streaming'",
-            [&id],
+            [id],
         )
         .map_err(|e| e.to_string())?;
-        crate::groups::review_context::release(c, &id)?;
-        db::insert_run_event(c, &id, "goal_retired", "{}")?;
+        crate::groups::review_context::release(c, id)?;
+        db::insert_run_event(c, id, "goal_retired", "{}")?;
+    }
+    // A Goal and its review requests belong to the same group.
+    if let Some((_, group)) = retired.first() {
+        crate::groups::retirement::settle(c, group)?;
     }
     Ok(())
 }

@@ -1,10 +1,12 @@
 //! 成员详情（设计 P04）：右栏详情分区，按成员类型展示事实与允许的操作。
 //!
-//! 移除与永久删除分开：本面板只做「移出群」，永久删除仍在成员菜单且需二次确认。
+//! 移出群与清除名册分别确认，等待执行中的任务结束后生效。
 
 import { useState } from "react";
 
 import { CliSessionHint } from "../agents/CliSession";
+import { availableMember } from "./memberForm";
+import { WorkerRemoval, type RemoveMember } from "./WorkerRemoval";
 import { ProjectAdminAction, protectedAdmin } from "./projectAdmin";
 import { modelsForAdapter } from "../agents/agentModels";
 import { queueCounts, runsForAgentActive } from "./queueCounts";
@@ -19,6 +21,7 @@ const KIND_LABEL: Record<string, string> = {
 const RUNTIME_LABEL: Record<string, string> = {
   ready: "就绪",
   unavailable: "不可用",
+  retiring: "待移除",
   unknown: "待检测",
 };
 
@@ -43,7 +46,7 @@ interface MemberDetailProps {
   onAdmin: (memberId: string | null) => void;
   canInvite?: boolean;
   isAdmin: boolean;
-  onRemove: (member: Member) => void;
+  onRemove: RemoveMember;
   onModel: (member: Member, model: string) => void;
   onApiKey: (member: Member, apiKey: string) => void;
   onError: (message: string) => void;
@@ -75,7 +78,7 @@ export function MemberDetail({
   const isAdminAgent = group.adminMemberId === member.id;
   const models = modelsForAdapter(member.adapter ?? "") ?? [];
   const locked = Boolean(member.systemLocked);
-  const writable = isAdmin && !group.archived;
+  const writable = isAdmin && !group.archived && (member.kind === "user" || availableMember(member));
   const rawWorkspace = member.workspacePath ?? "";
   const workspaceLabel = rawWorkspace.startsWith("\\\\?\\") ? rawWorkspace.slice(4) : rawWorkspace;
 
@@ -190,9 +193,13 @@ export function MemberDetail({
         </div>
       )}
 
+      {member.runtimeStatus === "retiring" && <p role="status">待移除，当前任务继续执行，结束后生效。</p>}
+      {isAdmin && member.kind !== "user" && (
+        <WorkerRemoval key={member.id} group={group} member={member} onRemove={onRemove} />
+      )}
       {writable && !formerUser && <div className="member-detail-actions">
         <ProjectAdminAction member={member} group={group} onAdmin={onAdmin} busy={adminBusy} />
-        {!protectedAdmin(group, member) && (member.invitePending ? (
+        {member.kind === "user" && !protectedAdmin(group, member) && (member.invitePending ? (
           canInvite && <button type="button" className="pm-btn sm danger" onClick={() => onRemove(member)}>撤销邀请</button>
         ) : <button
           type="button"
@@ -207,7 +214,7 @@ export function MemberDetail({
         </button>)}
       </div>}
 
-      {writable && !formerUser && !protectedAdmin(group, member) && <p className="member-detail-hint">
+      {writable && member.kind === "user" && !formerUser && !protectedAdmin(group, member) && <p className="member-detail-hint">
         {member.invitePending ? "对方尚未接受邀请。" : "永久删除仍在成员菜单中执行（需二次确认）；此处只移出当前群。"}
       </p>}
     </div>

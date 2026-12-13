@@ -11,7 +11,7 @@ export function protectedAdmin(group: Group, member: Member) {
 
 export function adminAction(group: Group, member: Member) {
   if (group.archived || group.isSystem || member.groupId !== group.id || member.systemLocked ||
-      !member.isActive || member.invitePending) return null;
+      !member.isActive || member.runtimeStatus === "retiring" || member.invitePending) return null;
   if (group.groupKind === "chat" && (member.kind === "agent" || member.kind === "chatbot")) {
     return group.adminMemberId === member.id
       ? { id: null, label: "撤销默认响应" }

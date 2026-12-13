@@ -211,7 +211,7 @@ pub(super) fn target(conn: &Connection, group: &str, name: &str) -> AppResult<Op
         "SELECT min(m.id) FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id
          WHERE m.group_id=?1 AND m.display_name=?2 AND m.kind IN ('agent','chatbot')
            AND m.is_active=1 AND m.roster_hidden=0 AND COALESCE(p.system_locked,0)=0
-         HAVING count(*)=1",
+         HAVING count(*)=1 AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key='member.retiring.'||m.id)",
         params![group, name],
         |r| r.get(0),
     )

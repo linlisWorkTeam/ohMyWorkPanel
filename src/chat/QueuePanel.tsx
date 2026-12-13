@@ -1,3 +1,4 @@
+import { availableMember } from "../members/memberForm";
 import { RunVersion } from "../workflow/VersionScope";
 import { useRef, useState } from "react";
 import { Badge, ButtonGroup, FormField, UiButton } from "../components/ui";
@@ -104,8 +105,10 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
   const [error, setError] = useState("");
   const drag = useRef<string | null>(null);
   const name = (id: string) => members.find(m => m.id === id)?.displayName ?? "已移除成员";
+  const unavailable = (item: QueueItem) => members.some(member =>
+    member.id === item.agentMemberId && !availableMember(member));
   const agents = members.filter(member =>
-    member.isActive && !member.systemLocked && (member.kind === "agent" || member.kind === "chatbot"),
+    availableMember(member) && !member.systemLocked && (member.kind === "agent" || member.kind === "chatbot"),
   );
 
   const submit = async (input: Omit<QueueAction, "groupId">) => {
@@ -131,7 +134,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
 
   const isolated = (item: QueueItem) => state?.isolatedCollaborationRunIds?.includes(item.runId);
   const controls = (item: QueueItem, failed: boolean) => {
-    if (!canDecide(item, viewerId, manager)) return null;
+    if (unavailable(item) || !canDecide(item, viewerId, manager)) return null;
     const { runId } = item;
     if (item.reviewDecision || isolated(item) || goalRunIds?.includes(runId)) return failed ? null : (
       <ButtonGroup align="start">
@@ -203,7 +206,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
       )}
       <ButtonGroup>
         {cancel}
-        <UiButton variant="primary" disabled={!value.trim()} onClick={() => submit({
+        <UiButton variant="primary" disabled={!value.trim() || (mode === "agent" && !alternatives.some(m => m.id === value))} onClick={() => submit({
           runId, action: mode === "edit" ? "edit" : "retry",
           ...(mode === "agent" ? { agentMemberId: value } : { instruction: (mode === "edit" ? prefix : "") + value.trim() }),
         })}>{mode === "edit" ? "保存指令" : "确认重试"}</UiButton>
@@ -213,7 +216,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
 
   const row = (item: QueueItem, index: number, failed: boolean) => {
     const { runId, priority } = item;
-    const sortable = !failed && manager && !busy;
+    const sortable = !unavailable(item) && !failed && manager && !busy;
     const collaboration = isolated(item);
     const goal = goalRunIds?.includes(runId);
     const tier = item.collaborationPriority ?? item.goalPriority;
@@ -265,7 +268,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running, goa
           {!item.reviewDecision && <AppendedInstructions entries={item.appended} />}
         </>}
         {controls(item, failed)}
-        {manager && !failed && (
+        {manager && !failed && !unavailable(item) && (
           <ButtonGroup align="start">
             <UiButton variant="primary" onClick={() => submit({ action: "jump", runId })}>插队</UiButton>
             <UiButton disabled={!samePriority(above)} onClick={() => move(runId, above.runId)}>上移</UiButton>

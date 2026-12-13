@@ -996,60 +996,64 @@ async fn leave_group_web(
 
 async fn remove_member_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
     Path((group_id, member_id)): Path<(String, String)>,
 ) -> Result<Json<()>, (StatusCode, String)> {
-    let mut conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let tx = conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    require_admin(&tx, &claims.sub).map_err(map_acl_err)?;
-    crate::groups::admin::deactivate(&tx, &group_id, &member_id).map_err(member_change_error)?;
-    tx.commit()
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    logger::warn(
-        &conn,
-        "member",
-        &format!("member {} removed from group {}", member_id, group_id),
-        None,
-    );
-    web_emit(
-        &state.tx,
-        &group_id,
-        "member_removed",
-        None,
-        None,
-        None,
-        None,
-    );
-    scheduler::schedule_group(state.sched.clone(), group_id);
-    Ok(Json(()))
+    remove_or_purge(&state, &session, group_id, member_id, false)
 }
 
 async fn purge_member_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
     Path((group_id, member_id)): Path<(String, String)>,
 ) -> Result<Json<()>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    crate::db::hard_delete_member_as(&conn, &group_id, &member_id, &claims.sub)
-        .map_err(member_change_error)?;
+    remove_or_purge(&state, &session, group_id, member_id, true)
+}
+
+fn remove_or_purge(
+    state: &AppState,
+    session: &crate::auth::WebSession,
+    group_id: String,
+    member_id: String,
+    purge: bool,
+) -> Result<Json<()>, (StatusCode, String)> {
+    let mut conn = message_connection(state)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    session
+        .check(&tx)
+        .map_err(|err| (session::session_error(err), "当前会话已失效。".into()))?;
+    require_admin(&tx, &session.claims.sub).map_err(map_acl_err)?;
+    if purge {
+        crate::db::purge_in_tx(&tx, &group_id, &member_id).map_err(member_change_error)?;
+    } else {
+        crate::groups::admin::deactivate(&tx, &group_id, &member_id)
+            .map_err(member_change_error)?;
+    }
+    let deferred =
+        crate::groups::retirement::pending(&tx, &member_id).map_err(member_change_error)?;
+    tx.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let action = if deferred {
+        "retiring"
+    } else if purge {
+        "purged"
+    } else {
+        "removed"
+    };
     logger::warn(
         &conn,
         "member",
-        &format!("member {} purged from group {}", member_id, group_id),
+        &format!("member {member_id} {action} in group {group_id}"),
         None,
     );
-    web_emit(
-        &state.tx,
-        &group_id,
-        "member_removed",
-        None,
-        None,
-        None,
-        None,
-    );
+    let event = if deferred {
+        "group_updated"
+    } else {
+        "member_removed"
+    };
+    web_emit(&state.tx, &group_id, event, None, None, None, None);
     scheduler::schedule_group(state.sched.clone(), group_id);
     Ok(Json(()))
 }
@@ -3427,14 +3431,18 @@ mod acl_tests {
         })
     }
 
-    /// 构建带真实 schema 的测试床：
-    /// - 用户 u-admin（is_admin=1）↔ 成员 am（群主/管理员）
-    /// - 用户 u-scoped（is_admin=0）↔ 成员 sm（普通成员）
-    /// - 用户 u-alone：无任何群成员身份
     fn admin_session(state: &AppState) -> axum::Extension<Arc<crate::auth::WebSession>> {
+        test_session(state, "u-admin", "admin_u")
+    }
+
+    fn test_session(
+        state: &AppState,
+        id: &str,
+        name: &str,
+    ) -> axum::Extension<Arc<crate::auth::WebSession>> {
         let mut login = open_db(&state.db_path).unwrap();
         let _ = crate::auth::initialize_web_signing_key(&login);
-        let token = crate::auth::finish_login(&mut login, "u-admin", "admin_u", "x")
+        let token = crate::auth::finish_login(&mut login, id, name, "x")
             .unwrap()
             .unwrap()
             .0;
@@ -3442,6 +3450,10 @@ mod acl_tests {
         axum::Extension(Arc::new(session))
     }
 
+    /// 构建带真实 schema 的测试床：
+    /// - 用户 u-admin（is_admin=1）↔ 成员 am（群主/管理员）
+    /// - 用户 u-scoped（is_admin=0）↔ 成员 sm（普通成员）
+    /// - 用户 u-alone：无任何群成员身份
     async fn test_state() -> (NamedTempFile, Arc<AppState>) {
         test_state_with_file(NamedTempFile::new().unwrap()).await
     }
@@ -5254,7 +5266,7 @@ mod acl_tests {
     #[tokio::test]
     async fn project_administrator_is_required_and_cannot_be_removed_from_another_group() {
         let (_file, state) = test_state().await;
-        let admin = || claims("u-admin", "admin_u");
+        let admin = || admin_session(&state);
         let conn = open_db(&state.db_path).unwrap();
         conn.execute_batch(
             "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
@@ -5296,7 +5308,12 @@ mod acl_tests {
             Err((StatusCode::NOT_FOUND, _))
         ));
         assert!(matches!(
-            remove_member_web(State(state), claims("u-scoped", "scoped_u"), member()).await,
+            remove_member_web(
+                State(state.clone()),
+                test_session(&state, "u-scoped", "scoped_u"),
+                member()
+            )
+            .await,
             Err((StatusCode::FORBIDDEN, _))
         ));
         assert!(crate::db::get_member(&conn, "lead").unwrap().is_active);

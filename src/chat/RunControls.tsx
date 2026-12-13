@@ -37,7 +37,9 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
   const decision = state?.reworks?.[runId]?.decision;
   const isolated = state?.isolatedCollaborationRunIds?.includes(runId);
   const goal = state?.queue?.goalRunIds?.includes(runId);
-  const editable = !decision && !isolated && !goal;
+  const showProgress = !decision && !isolated && !goal;
+  const retiring = state?.members.some(m => m.id === task.agentMemberId && m.runtimeStatus === "retiring");
+  const editable = showProgress && !retiring;
   const agent = state?.members.find(member => member.id === task.agentMemberId)?.displayName ?? "Agent";
   const length = Array.from(draft).length;
   const submit = async (input: QueueCommand) => {
@@ -81,6 +83,7 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
   return (
     <section aria-label="正在执行">
       <h3>{agent} · {decision && "管理员决策 · "}{isolated && "跨群协作 · "}{goal && "目标任务 · "}{runPhase(task, state)}</h3>
+      {retiring && <p role="status">待移除，当前任务结束后生效。</p>}
       <RunVersion runId={runId} />
       {warning}
       {failure}
@@ -103,7 +106,7 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
             onClick={() => submit({ action: "append", runId, instruction: draft.trim() })}>提交追加指令</UiButton>
         </ButtonGroup>
       </>}
-      {editable && <>
+      {showProgress && <>
         <AppendedInstructions entries={task.appended} />
         {children}
       </>}

@@ -116,7 +116,17 @@ impl Attempt {
             return Ok(true);
         }
         let (worker, _) = Stage::Worker.expected(g, &self.run, "")?;
-        work::can_assign(c, g, worker)
+        if crate::groups::retirement::pending(c, worker)? {
+            let claimed: bool = c.query_row(
+                "SELECT status IN ('running','completed','awaiting_review') FROM task_runs WHERE id=?1",
+                [&self.run],
+                |r| r.get(0),
+            ).map_err(|e|e.to_string())?;
+            if !claimed {
+                return Ok(false);
+            }
+        }
+        work::available_worker(c, g, worker)
     }
     pub(super) fn environment(&self) -> Option<bool> {
         self.record.as_ref().map(|r| r.web)

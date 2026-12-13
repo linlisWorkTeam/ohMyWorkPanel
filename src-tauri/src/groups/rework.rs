@@ -182,7 +182,7 @@ pub(crate) fn context(conn: &Connection, run: &TaskRun) -> AppResult<Option<Rewo
     }))
 }
 
-fn manual(conn: &Connection, parent: &str, reason: &str) -> AppResult<()> {
+pub(super) fn manual(conn: &Connection, parent: &str, reason: &str) -> AppResult<()> {
     let changed = conn
         .execute(
             "UPDATE task_runs SET reviewer_member_id=NULL,error_message=?2
@@ -298,7 +298,7 @@ fn request(conn: &Connection, parent: &TaskRun, review: &TaskRun, feedback: &str
     let Some(admin) = manager(conn, &parent.group_id)? else {
         return manual(conn, &parent.id, "群管理员不可用，请人工处理。");
     };
-    if !rules::available(conn, &parent.group_id, &parent.agent_member_id)? {
+    if !rules::assignable(conn, &parent.group_id, &parent.agent_member_id)? {
         return manual(conn, &parent.id, "原执行者不可用，请人工处理。");
     }
     if !super::review_context::saved(conn, &run_by_id(conn, &original)?)? {

@@ -186,6 +186,11 @@ fn a_late_answer_cannot_switch_back_after_directory_change_or_removal() {
             }
             "removal" => {
                 db::hard_delete_member(&another, "g", "a").unwrap();
+                assert!(crate::groups::retirement::pending(&another, "a").unwrap());
+                // Wait for the last worker to stop before simulating a
+                // restored roster. Its old completion must still be ignored.
+                db::cancel_run_in_tx(&another, &r.id).unwrap();
+                assert!(!crate::groups::retirement::pending(&another, "a").unwrap());
                 another
                     .execute(
                         "UPDATE members SET is_active=1,roster_hidden=0 WHERE id='a'",

@@ -82,6 +82,13 @@ pub(crate) fn creator(conn: &Connection, group: &str, user: Option<&str>) -> App
     .map_err(|e| e.to_string())
 }
 
+pub(crate) fn assignable(conn: &Connection, group: &str, id: &str) -> AppResult<bool> {
+    if super::retirement::pending(conn, id)? {
+        return Ok(false);
+    }
+    available(conn, group, id)
+}
+
 pub(crate) fn available(conn: &Connection, group: &str, id: &str) -> AppResult<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id
@@ -102,7 +109,7 @@ fn validate(conn: &Connection, fields: &mut Structured, group: &str) -> AppResul
             rule.keyword.as_mut(),
         ) {
             ("all", None, None) => String::new(),
-            ("agent", Some(id), None) if available(conn, group, id)? => id.to_owned(),
+            ("agent", Some(id), None) if assignable(conn, group, id)? => id.to_owned(),
             ("keyword", None, Some(word)) if !word.trim().is_empty() => {
                 *word = word.trim().to_string();
                 word.to_lowercase()
@@ -112,7 +119,7 @@ fn validate(conn: &Connection, fields: &mut Structured, group: &str) -> AppResul
         if !triggers.insert((&rule.mode, trigger)) {
             return Err("不能重复设置相同的审查条件。".into());
         }
-        if !available(conn, group, &rule.reviewer_member_id)? {
+        if !assignable(conn, group, &rule.reviewer_member_id)? {
             return Err("请选择本群可用的审查人。".into());
         }
     }
@@ -364,7 +371,7 @@ fn assign(conn: &Connection, group: &str, executor: &str, id: String) -> AppResu
     if id == executor {
         return Ok(Review::Human("审查人与执行者相同，需要人工审查。".into()));
     }
-    if !available(conn, group, &id)? {
+    if !assignable(conn, group, &id)? {
         return Ok(Review::Human("指定的审查人已不可用，需要人工审查。".into()));
     }
     Ok(Review::Agent(id))

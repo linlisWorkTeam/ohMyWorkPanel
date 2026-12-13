@@ -25,7 +25,7 @@ import { GuideNextStep } from "./accounts/AgentSetup";
 import { bootSession } from "./shell/bootSession";
 import { PreviewWorkbench } from "./design/PreviewWorkbench";
 import { dispatchChatEvent, type ChatEventBridgeDeps } from "./chat/chatEventBridge";
-import { currentMentionQuery, findMentionedMemberIds } from "./chat/mentions";
+import { checkWorkerMentions, currentMentionQuery, findMentionedMemberIds } from "./chat/mentions";
 import { defaultModelForAdapter, modelsForAdapter, applyAgentModelsPayload } from "./agents/agentModels";
 import {
   CONNECTER_REMOTE_ADAPTER,
@@ -35,7 +35,8 @@ import {
   type CliAdapterOption,
 } from "./agents/adaptersCatalog";
 import { createAdminSetter, protectedAdmin } from "./members/projectAdmin";
-import { canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
+import { availableMember, canSubmitUserMember, chatbotSlotTaken, memberRosterAction, type UserAddMode } from "./members/memberForm";
+import { createWorkerRemoval } from "./members/retirement";
 import { CloudStartup } from "./accounts/CloudStartup";
 import type { CloudAuth } from "./accounts/cloudSetup";
 import { AuthScreen } from "./accounts/AuthScreen";
@@ -360,6 +361,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   );
   const [sending, setSending] = useState(false);
   const [adminBusy, setAdminBusy] = useState(false);
+  const [submitRemoval] = useState(() => createWorkerRemoval(api));
   const [submitAdmin] = useState(() => createAdminSetter(api.setAdmin, setAdminBusy));
   const [detecting, setDetecting] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -387,6 +389,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   // The selection changes before markGroupRead/getGroupState resolve. A late
   // response must not switch the composer back, even after A → B → A.
   const selectionVersion = useRef(0);
+  const snapshots = useRef({ requested: 0, applied: 0 });
 
   // P1: composer 草稿按群持久化（localStorage；草稿/几何不进 DB）
   const draftKey = previewDesign ? undefined : composerDraftKey(current?.group.id, requiresAuth, authUser?.userId);
@@ -413,8 +416,11 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const refresh = async (groupId: string | null | undefined = current?.group.id) => {
     if (!groupId || groupId !== currentGroupIdRef.current) return;
     const version = selectionVersion.current;
+    // A delayed pre-removal snapshot must not restore a worker after the terminal run event.
+    const snapshot = ++snapshots.current.requested;
     const state = await api.getGroupState(groupId);
-    if (version !== selectionVersion.current || groupId !== state.group.id) return;
+    if (version !== selectionVersion.current || groupId !== state.group.id || snapshot < snapshots.current.applied) return;
+    snapshots.current.applied = snapshot;
     setCurrent((prev) => {
       if (!prev || prev.group.id !== state.group.id) {
         setVisibleCount(INITIAL_VISIBLE_MESSAGES);
@@ -996,7 +1002,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     );
   };
   const activeMembers = members.filter((member) => member.isActive);
-  const rosterHint = activeMembers
+  const available = activeMembers.filter(availableMember);
+  const rosterHint = available
     .filter((m) => m.kind === "agent" || m.kind === "chatbot")
     .map((m) => m.displayName)
     .slice(0, 5)
@@ -1005,7 +1012,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const isConnecterRemote = addMemberKind === "agent" && newMember.adapter === CONNECTER_REMOTE_ADAPTER.id;
   const activeGroups = sortGroupsForSidebar(groups.filter((g) => !g.archived));
   const archivedGroups = groups.filter((g) => g.archived);
-  const mentionSuggestions = mentionQuery === null ? [] : activeMembers.filter((member) => member.displayName.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 8);
+  const mentionSuggestions = mentionQuery === null ? [] : available.filter((member) => member.displayName.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 8);
   const visibleMessages = sliceVisibleMessages(allMessages, visibleCount);
   const totalHint = current?.messagesTotal ?? allMessages.length;
 
@@ -1022,32 +1029,32 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     void refresh(updated.id).catch(reason => setError(readError(reason)));
   };
   const changeMemberModel = async (member: Member, model: string) => {
-    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
+    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
     try {
       const updated = await api.updateMemberModel(member.id, model || null);
       setCurrent((prev) => {
         if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
+        return { ...prev, members: prev.members.map((m) => (m.id === updated.id && availableMember(m) ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberApiKey = async (member: Member, apiKey: string) => {
-    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
+    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
     try {
       const updated = await api.setMemberApiKey(member.id, apiKey || null);
       setCurrent((prev) => {
         if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
+        return { ...prev, members: prev.members.map((m) => (m.id === updated.id && availableMember(m) ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
   const changeMemberApiUrl = async (member: Member, apiUrl: string) => {
-    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
+    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
     try {
       const updated = await api.setMemberApiUrl(member.id, apiUrl || null);
       setCurrent((prev) => {
         if (!prev || prev.group.archived || prev.group.id !== member.groupId) return prev;
-        return { ...prev, members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
+        return { ...prev, members: prev.members.map((m) => (m.id === updated.id && availableMember(m) ? { ...m, ...updated, workspacePath: m.workspacePath } : m)) };
       });
     } catch (reason) { setError(readError(reason)); }
   };
@@ -1100,6 +1107,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   };
 
   const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers), knowledge = false) => {
+    checkWorkerMentions(text, mentions, members);
     if (archived) throw new Error("本群已归档，不能发送消息。");
     const actor = knowledge ? versionMemberId : senderMemberId;
     if (!current || !actor) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
@@ -1409,9 +1417,26 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       )}
     </>
   );
-  const removeMember = async (member: Member) => {
+  const removeMember = async (member: Member, purge?: boolean) => {
     if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
     if (!current || protectedAdmin(current.group, member)) return;
+    if (member.kind !== "user") {
+      let request = selectionVersion.current;
+      const isCurrent = () => request === selectionVersion.current && currentGroupIdRef.current === member.groupId;
+      try {
+        const removed = await submitRemoval(current.group, member, purge ?? !member.isActive, question => window.confirm(question));
+        if (removed && isCurrent()) {
+          request = ++selectionVersion.current;
+          await refresh(member.groupId);
+        }
+      } catch (reason) {
+        if (!isCurrent()) return;
+        const message = readError(reason);
+        if (previewDesign) return message;
+        setError(message);
+      }
+      return;
+    }
     const action = memberRosterAction(member);
     if (action === "revoke") {
       try { await revokeInvite(member); } catch (reason) { setError(readError(reason)); }
@@ -1448,7 +1473,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     }
   };
   const detect = async (member: Member) => {
-    if (!isAdmin || archived || member.groupId !== currentGroupIdRef.current) return;
+    if (!isAdmin || archived || !availableMember(member) || member.groupId !== currentGroupIdRef.current) return;
     if (detecting) return;
     setDetecting(member.id);
     try { await api.detectAgent(member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
@@ -1574,6 +1599,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         goalStrip={goalStrip}
         pendingGoalChange={pendingGoalChange}
         senderMemberId={senderMemberId}
+        onRemove={removeMember}
         adminBusy={adminBusy}
         onAdmin={setAdmin}
         isAdmin={isAdmin}
@@ -2189,7 +2215,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onDetect={(member) => void detect(member)}
           adminBusy={adminBusy}
           onAdmin={(memberId) => void setAdmin(memberId)}
-          onRemove={(member) => void removeMember(member)}
+          onRemove={removeMember}
           onModel={(member, model) => void changeMemberModel(member, model)}
           onApiKey={(member, key) => void changeMemberApiKey(member, key)}
           onError={(message) => setError(message)}
@@ -2333,7 +2359,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                 if (!prev || prev.group.archived || prev.group.id !== m.groupId || prev.group.workspacePath !== current.group.workspacePath) return prev;
                 return {
                   ...prev,
-                  members: prev.members.map((x) => (x.id === m.id ? { ...x, ...m } : x)),
+                  members: prev.members.map((x) => (x.id === m.id && availableMember(x) ? { ...x, ...m } : x)),
                 };
               });
             }}

@@ -188,11 +188,10 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     if run.status != "running" {
         return Ok(None);
     }
-    if crate::marketing::retirement::intercept(&tx, &run.group_id, id)? {
-        tx.commit().map_err(|e| e.to_string())?;
-        return Ok(None);
-    }
-    if !crate::goals::scheduler_adapter::ready(&tx, id)? {
+    if crate::marketing::retirement::intercept(&tx, &run.group_id, id)?
+        || !crate::goals::scheduler_adapter::ready(&tx, id)?
+    {
+        super::retirement::settle(&tx, &run.group_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(None);
     }
@@ -224,7 +223,12 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     {
         super::delivery::report(&tx, &run, &output)?;
     }
-    let continuing = !decision && !stopped && super::continuation::needs_next(&tx, id)?;
+    // An append accepted before removal remains in history. It cannot
+    // schedule a second round or roll back this worker's final answer.
+    let continuing = !decision
+        && !stopped
+        && super::continuation::needs_next(&tx, id)?
+        && !super::retirement::pending(&tx, &run.agent_member_id)?;
     let is_review = decision || (!stopped && !continuing && rework::is_review(&tx, id)?);
     let mut manual = None;
     let reviewer = if is_review || stopped || continuing {
@@ -312,6 +316,7 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
             publish(&tx, &run, &stored)?;
         }
     }
+    super::retirement::settle(&tx, &run.group_id)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(Some((output_id, pending)))
 }
