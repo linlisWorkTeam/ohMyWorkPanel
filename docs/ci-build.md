@@ -10,7 +10,7 @@ PR 以事件中的 base SHA 对比被检出的合并结果。推送使用 before
 
 ## 触发方式
 
-- Pull Request → main：执行质量门禁，并构建 Web/Server 与 Windows Desktop 产出件。
+- Pull Request → main：执行质量门禁，并构建 Web/Server、Linux 桌面与 Windows 桌面产出件。
 - Push → main 或 release/**：执行同一套门禁和构建。
 - workflow_dispatch：可从 GitHub Actions 页面手动执行。
 
@@ -20,7 +20,7 @@ PR 和持续集成构建产物保留 14 天；它们是验证产物，不是正�
 
 `Project gate and Linux isolation` 复用仓库现有 `pnpm run test:gate`，并额外执行 Rust all-features 编译检查、版本与文档 SSOT 检查。门禁覆盖前端 lint/build/test、Web build、Rust fmt/clippy/lib tests、AI Harness 和 Extension Host Purity。
 
-Linux Server 与 Windows Desktop 打包仅在质量门禁成功后并行执行。`Build, test, and Rust checks` 保留既有分支保护名称，等待质量门禁和两项打包全部成功。任一依赖失败、取消或跳过都无法通过。
+Linux 桌面在质量任务内分开构建交互测试程序和正式前端的可执行程序。前者验证管理员创建和重启，后者解包后验证等待创建管理员，归档不含测试探针。Linux Server 与 Windows Desktop 打包仅在质量门禁成功后并行执行。`Build, test, and Rust checks` 保留既有分支保护名称，等待质量门禁和两项打包全部成功。任一依赖失败、取消或跳过都无法通过。
 
 ## 复现与证据
 
@@ -35,7 +35,7 @@ pnpm exec playwright-core install --with-deps chromium --only-shell
 bash scripts/ci/rebuild-linux.sh
 ```
 
-Linux 在两个独立的 Cargo 构建目录中先后编译，并清空前端构建输出。归档固定顺序、属主、时间和 gzip 头。清单的 `built_at` 使用源码提交时间，可由 `SOURCE_DATE_EPOCH` 指定。比较范围是同一提交、构建类型及工具链下的 Web 和 Linux 压缩包，不含 GitHub 外层 ZIP。Windows 校验当次安装包及清单，尚未保证 NSIS 跨次字节一致。
+Linux 在两个独立的 Cargo 构建目录中先后编译，并清空前端构建输出。归档固定顺序、属主、时间和 gzip 头。清单的 `built_at` 使用源码提交时间，可由 `SOURCE_DATE_EPOCH` 指定。比较范围是同一提交、构建类型及工具链下的 Web 和 Linux Server 压缩包，不含 GitHub 外层 ZIP。Windows 校验当次安装包及清单，尚未保证 NSIS 跨次字节一致。
 
 `output/ci/suite.json` 记录两套单测的通过数和工具版本，单项记录见 `vitest.json`、`rust.log` 和各 Linux 专项日志。该报告仅覆盖运行到的步骤，合并以必需检查状态为准。
 
@@ -47,9 +47,22 @@ Linux 在两个独立的 Cargo 构建目录中先后编译，并清空前端构�
 | `ohmyworkpanel-web-dist-linux-x64` | Web 静态资源归档 |
 | `ohmyworkpanel-web-server-linux-x64` | Linux Server + Web 完整自托管部署包 |
 | `ohmyworkpanel-linux-build-metadata` | manifest.json、first-build.sha256 与 SHA256SUMS |
+| `ohmyworkpanel-desktop-linux-x64` | 可直接启动的 Linux 桌面程序压缩包与 SHA256SUMS |
 | `ohmyworkpanel-windows-x64-setup` | Tauri NSIS 安装程序、清单与校验值 |
 
 在对应 GitHub Actions run 的 **Artifacts** 区域下载。
+
+## Linux 桌面试用
+
+从可信的 main 成功构建中下载 `ohmyworkpanel-desktop-linux-x64`，将外层 ZIP 解压到空目录。在该目录执行以下命令，任一步失败就停止。
+
+```bash
+sha256sum --check SHA256SUMS &&
+  tar -xzf ohmyworkpanel-desktop-linux-x64.tar.gz &&
+  ./ohmyworkpanel
+```
+
+首次使用空数据目录时先创建本机管理员，再进入初始化向导。目标为兼容 Ubuntu 26.04 x86_64 的图形环境，依赖 GTK 3、WebKitGTK 4.1 和托盘运行库。此归档不能用于 AppImage 更新。CI 校验当次构建与解包后可执行文件的摘要，尚未验证桌面程序跨次编译字节一致。
 
 ## Linux Web + Server 部署
 

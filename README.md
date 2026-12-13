@@ -48,6 +48,10 @@ ohMyWorkPanel 提供 Web 和 Tauri 桌面两种使用方式，用群组管理成
 
 安装包包含桌面应用、前端资源、Rust 运行依赖和 WebView2 离线安装器。Codex、Claude Code、OpenCode、OpenClaw、Cursor 等外部 Agent CLI 以及登录凭据不会随包提供，需要在执行任务的机器上单独安装和登录。
 
+### Linux x64 桌面试用
+
+[从 CI 下载桌面归档并校验启动](docs/ci-build.md#linux-桌面试用)。这是验证构建，需要兼容的 Linux 图形环境。
+
 ### 环境依赖
 
 浏览器开发模式和 Web 服务构建需要：

@@ -82,7 +82,7 @@ function verifySnapshot(dir) {
   }
 }
 
-async function exercise(dir, identifier, exe) {
+async function exercise(dir, identifier, exe, packaged = false) {
   const data = join(dir, "data");
   const file = join(data, identifier, "ohmyworkpanel.sqlite3");
   assert.ok(!existsSync(file), "refuse to reuse a profile");
@@ -99,7 +99,8 @@ async function exercise(dir, identifier, exe) {
   };
 
   let identity;
-  for (const [index, expected] of ["environment", "ready", "environment"].entries()) {
+  const steps = packaged ? ["admin"] : ["environment", "ready", "environment"];
+  for (const [index, expected] of steps.entries()) {
     const { child, closed } = launch();
     try {
       const deadline = Date.now() + 45000;
@@ -110,6 +111,14 @@ async function exercise(dir, identifier, exe) {
         row = snapshot(file);
       } while (row?.step !== expected && Date.now() < deadline);
       assert.equal(row?.step, expected, "unexpected state after launch " + (index + 1));
+      if (packaged) {
+        // An instrumented build would fill in the form automatically.
+        await delay(2500);
+        assert.equal(child.exitCode ?? child.signalCode, null, "unpacked desktop exited early");
+        assert.equal(snapshot(file)?.step, "admin", "desktop must wait for the user");
+        console.log("Unpacked Linux desktop started with fresh administrator setup");
+        continue;
+      }
       assert.equal(row.username, "native_ci");
       assert.equal(row.admins, 1);
       if (index === 0) {
@@ -144,9 +153,17 @@ assert.ok(process.env.DISPLAY && process.env.DBUS_SESSION_BUS_ADDRESS, "run insi
 const dir = mkdtempSync(join(tmpdir(), "panel-native-"));
 try {
   verifySnapshot(dir);
-  const identifier = "com.ohmyworkpanel.ci" + randomBytes(12).toString("hex");
-  await exercise(dir, identifier, build(dir, identifier));
-  console.log("Native desktop OK: admin, detection, skip, single instance, resume");
+  if (process.argv[2] === "--package") {
+    const { packageDesktop } = await import("./linux-desktop.mjs");
+    const { identifier } = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+    const exe = packageDesktop(dir, join(process.env.CARGO_TARGET_DIR, "release", "ohmyworkpanel"));
+    await exercise(dir, identifier, exe, true);
+  } else {
+    assert.equal(process.argv.length, 2);
+    const identifier = "com.ohmyworkpanel.ci" + randomBytes(12).toString("hex");
+    await exercise(dir, identifier, build(dir, identifier));
+    console.log("Native desktop OK: admin, detection, skip, single instance, resume");
+  }
 } finally {
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 }

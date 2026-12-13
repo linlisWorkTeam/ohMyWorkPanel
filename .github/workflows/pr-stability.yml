@@ -70,6 +70,22 @@ jobs:
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml --all-features
       - name: Verify native Linux first run, restart and single instance
         run: xvfb-run -a dbus-run-session -- node scripts/ci/native-entry.mjs
+      - name: Build Linux desktop and launch the unpacked release executable
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/desktop-release
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          pnpm exec tauri build --no-bundle -- --locked
+          xvfb-run -a dbus-run-session -- node scripts/ci/native-entry.mjs --package
+      - name: Upload Linux desktop executable and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ohmyworkpanel-desktop-linux-x64
+          path: |
+            output/artifacts/desktop/ohmyworkpanel-desktop-linux-x64.tar.gz
+            output/artifacts/desktop/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
       - name: Check version and documentation consistency
         run: bash scripts/check-ssot.sh
 
