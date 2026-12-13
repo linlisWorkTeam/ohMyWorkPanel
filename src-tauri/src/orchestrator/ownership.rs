@@ -6,6 +6,11 @@ use crate::workflow::access::require_manager;
 pub(super) const DENIED: &str = "无权管理此项目编排。";
 
 pub(super) fn authorize(c: &Connection, group: &Group, user: Option<&str>) -> AppResult<()> {
+    // Both entry points load the group inside the write transaction. Desktop
+    // actions and old callbacks without a Web controller must also stay read-only.
+    if group.archived {
+        return Err(DENIED.into());
+    }
     if let Some(user) = user {
         // A stale token must not remain a creator if its account has gone.
         let exists: bool = c

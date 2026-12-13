@@ -2409,6 +2409,98 @@ pub fn resolve_target_agent_ids(
     Ok(agents)
 }
 
+// === Legacy project management ===
+
+pub(crate) const INVALID_PROJECT_LINKS: &str = "无权访问该项目或关联资源。";
+
+// A pending invitation is a roster placeholder, not an assignee.
+pub(crate) fn valid_feature_links(
+    conn: &Connection,
+    group: &str,
+    member: Option<&str>,
+    item: Option<&str>,
+) -> AppResult<bool> {
+    conn.prepare_cached(
+        "SELECT (?2 IS NULL OR EXISTS(
+            SELECT 1 FROM members WHERE id=?2 AND group_id=?1 AND is_active=1 AND roster_hidden=0
+                AND (kind<>'user' OR EXISTS(SELECT 1 FROM users WHERE users.id=members.auth_user_id))))
+         AND (?3 IS NULL OR EXISTS(
+            SELECT 1 FROM roadmap_items WHERE id=?3 AND group_id=?1))",
+    )
+    .map_err(|e| e.to_string())?
+    .query_row(params![group, member, item], |r| r.get(0))
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) enum ProjectResource<'a> {
+    Group(&'a str),
+    Item(&'a str),
+    Feature(&'a str),
+    Task(&'a str),
+}
+
+impl ProjectResource<'_> {
+    pub(crate) fn group(&self, conn: &Connection) -> AppResult<String> {
+        match *self {
+            Self::Group(id) => Ok(id.into()),
+            Self::Item(id) => conn
+                .query_row(
+                    "SELECT group_id FROM roadmap_items WHERE id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| INVALID_PROJECT_LINKS.to_owned()),
+            Self::Feature(id) => {
+                let (group, member, item): (String, Option<String>, Option<String>) = conn
+                    .query_row(
+                        "SELECT group_id,assignee_member_id,target_roadmap_item_id
+                         FROM features WHERE id=?1",
+                        [id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| INVALID_PROJECT_LINKS.to_owned())?;
+                if !valid_feature_links(conn, &group, member.as_deref(), item.as_deref())? {
+                    return Err(INVALID_PROJECT_LINKS.into());
+                }
+                Ok(group)
+            }
+            Self::Task(id) => {
+                let feature: String = conn
+                    .query_row(
+                        "SELECT feature_id FROM feature_tasks WHERE id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                    .ok_or_else(|| INVALID_PROJECT_LINKS.to_owned())?;
+                ProjectResource::Feature(&feature).group(conn)
+            }
+        }
+    }
+}
+
+// Both desktop commands and Web requests can carry identifiers retained
+// before archival. Resolve their actual parent under the same write lock as
+// the change. Web already holds that lock while checking manager privileges.
+fn edit_project_resource<T>(
+    conn: &Connection,
+    resource: ProjectResource<'_>,
+    change: impl FnOnce(&str) -> AppResult<T>,
+) -> AppResult<T> {
+    edit_group_config(conn, || {
+        let group = resource.group(conn)?;
+        if group_archived(conn, &group)? {
+            return Err(ARCHIVED_WORK.into());
+        }
+        change(&group)
+    })
+}
+
 // === PM: Roadmap Items ===
 
 pub fn roadmap_item_from_row(row: &Row<'_>) -> rusqlite::Result<RoadmapItem> {
@@ -2441,23 +2533,25 @@ pub fn create_roadmap_item_db(
     conn: &Connection,
     input: &crate::models::CreateRoadmapItemInput,
 ) -> AppResult<RoadmapItem> {
-    let item = RoadmapItem {
-        id: id(),
-        group_id: input.group_id.clone(),
-        title: input.title.clone(),
-        description: input.description.clone().unwrap_or_default(),
-        status: input.status.clone().unwrap_or_else(|| "backlog".into()),
-        priority: input.priority.clone().unwrap_or_else(|| "medium".into()),
-        target_date: input.target_date.clone(),
-        sort_order: 0,
-        created_at: now(),
-    };
-    conn.execute(
-         "INSERT INTO roadmap_items(id,group_id,title,description,status,priority,target_date,sort_order,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-         params![item.id, item.group_id, item.title, item.description, item.status, item.priority, item.target_date, item.sort_order, item.created_at],
-     )
-     .map_err(|e| e.to_string())?;
-    Ok(item)
+    edit_project_resource(conn, ProjectResource::Group(&input.group_id), |_| {
+        let item = RoadmapItem {
+            id: id(),
+            group_id: input.group_id.clone(),
+            title: input.title.clone(),
+            description: input.description.clone().unwrap_or_default(),
+            status: input.status.clone().unwrap_or_else(|| "backlog".into()),
+            priority: input.priority.clone().unwrap_or_else(|| "medium".into()),
+            target_date: input.target_date.clone(),
+            sort_order: 0,
+            created_at: now(),
+        };
+        conn.execute(
+             "INSERT INTO roadmap_items(id,group_id,title,description,status,priority,target_date,sort_order,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+             params![item.id, item.group_id, item.title, item.description, item.status, item.priority, item.target_date, item.sort_order, item.created_at],
+         )
+         .map_err(|e| e.to_string())?;
+        Ok(item)
+    })
 }
 
 pub fn update_roadmap_item_db(
@@ -2465,30 +2559,47 @@ pub fn update_roadmap_item_db(
     id: &str,
     input: &crate::models::UpdateRoadmapItemInput,
 ) -> AppResult<RoadmapItem> {
-    let orig: RoadmapItem = conn
-         .query_row("SELECT id,group_id,title,description,status,priority,target_date,sort_order,created_at FROM roadmap_items WHERE id=?1", params![id], roadmap_item_from_row)
-         .map_err(|e| format!("roadmap item not found: {e}"))?;
-    let updated = RoadmapItem {
-        title: input.title.clone().unwrap_or(orig.title),
-        description: input.description.clone().unwrap_or(orig.description),
-        status: input.status.clone().unwrap_or(orig.status),
-        priority: input.priority.clone().unwrap_or(orig.priority),
-        target_date: input.target_date.clone().or(orig.target_date),
-        sort_order: input.sort_order.unwrap_or(orig.sort_order),
-        ..orig
-    };
-    conn.execute(
-         "UPDATE roadmap_items SET title=?1,description=?2,status=?3,priority=?4,target_date=?5,sort_order=?6 WHERE id=?7",
-         params![updated.title, updated.description, updated.status, updated.priority, updated.target_date, updated.sort_order, id],
-     )
-     .map_err(|e| e.to_string())?;
-    Ok(updated)
+    edit_project_resource(conn, ProjectResource::Item(id), |_| {
+        let orig: RoadmapItem = conn
+             .query_row("SELECT id,group_id,title,description,status,priority,target_date,sort_order,created_at FROM roadmap_items WHERE id=?1", params![id], roadmap_item_from_row)
+             .map_err(|e| format!("roadmap item not found: {e}"))?;
+        let updated = RoadmapItem {
+            title: input.title.clone().unwrap_or(orig.title),
+            description: input.description.clone().unwrap_or(orig.description),
+            status: input.status.clone().unwrap_or(orig.status),
+            priority: input.priority.clone().unwrap_or(orig.priority),
+            target_date: input.target_date.clone().or(orig.target_date),
+            sort_order: input.sort_order.unwrap_or(orig.sort_order),
+            ..orig
+        };
+        conn.execute(
+             "UPDATE roadmap_items SET title=?1,description=?2,status=?3,priority=?4,target_date=?5,sort_order=?6 WHERE id=?7",
+             params![updated.title, updated.description, updated.status, updated.priority, updated.target_date, updated.sort_order, id],
+         )
+         .map_err(|e| e.to_string())?;
+        Ok(updated)
+    })
 }
 
 pub fn delete_roadmap_item_db(conn: &Connection, id: &str) -> AppResult<()> {
-    conn.execute("DELETE FROM roadmap_items WHERE id=?1", params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    edit_project_resource(conn, ProjectResource::Item(id), |group| {
+        // The FK uses ON DELETE SET NULL. A legacy mismatched link must
+        // never let deleting a local item update a different group's feature.
+        let foreign: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM features
+                        WHERE target_roadmap_item_id=?1 AND group_id<>?2)",
+                params![id, group],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if foreign {
+            return Err(INVALID_PROJECT_LINKS.into());
+        }
+        conn.execute("DELETE FROM roadmap_items WHERE id=?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 // === PM: Features ===
@@ -2526,27 +2637,37 @@ pub fn create_feature_db(
     conn: &Connection,
     input: &crate::models::CreateFeatureInput,
 ) -> AppResult<Feature> {
-    let now_ts = now();
-    let feature = Feature {
-        id: id(),
-        group_id: input.group_id.clone(),
-        title: input.title.clone(),
-        description: input.description.clone().unwrap_or_default(),
-        status: input.status.clone().unwrap_or_else(|| "backlog".into()),
-        priority: input.priority.clone().unwrap_or_else(|| "medium".into()),
-        area: input.area.clone().unwrap_or_default(),
-        assignee_member_id: input.assignee_member_id.clone(),
-        target_roadmap_item_id: input.target_roadmap_item_id.clone(),
-        sort_order: 0,
-        created_at: now_ts,
-        updated_at: now_ts,
-    };
-    conn.execute(
-         "INSERT INTO features(id,group_id,title,description,status,priority,area,assignee_member_id,target_roadmap_item_id,sort_order,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-         params![feature.id, feature.group_id, feature.title, feature.description, feature.status, feature.priority, feature.area, feature.assignee_member_id, feature.target_roadmap_item_id, feature.sort_order, feature.created_at, feature.updated_at],
-     )
-     .map_err(|e| e.to_string())?;
-    Ok(feature)
+    edit_project_resource(conn, ProjectResource::Group(&input.group_id), |group| {
+        if !valid_feature_links(
+            conn,
+            group,
+            input.assignee_member_id.as_deref(),
+            input.target_roadmap_item_id.as_deref(),
+        )? {
+            return Err(INVALID_PROJECT_LINKS.into());
+        }
+        let now_ts = now();
+        let feature = Feature {
+            id: id(),
+            group_id: input.group_id.clone(),
+            title: input.title.clone(),
+            description: input.description.clone().unwrap_or_default(),
+            status: input.status.clone().unwrap_or_else(|| "backlog".into()),
+            priority: input.priority.clone().unwrap_or_else(|| "medium".into()),
+            area: input.area.clone().unwrap_or_default(),
+            assignee_member_id: input.assignee_member_id.clone(),
+            target_roadmap_item_id: input.target_roadmap_item_id.clone(),
+            sort_order: 0,
+            created_at: now_ts,
+            updated_at: now_ts,
+        };
+        conn.execute(
+             "INSERT INTO features(id,group_id,title,description,status,priority,area,assignee_member_id,target_roadmap_item_id,sort_order,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+             params![feature.id, feature.group_id, feature.title, feature.description, feature.status, feature.priority, feature.area, feature.assignee_member_id, feature.target_roadmap_item_id, feature.sort_order, feature.created_at, feature.updated_at],
+         )
+         .map_err(|e| e.to_string())?;
+        Ok(feature)
+    })
 }
 
 pub fn update_feature_db(
@@ -2554,36 +2675,48 @@ pub fn update_feature_db(
     id: &str,
     input: &crate::models::UpdateFeatureInput,
 ) -> AppResult<Feature> {
-    let orig: Feature = conn
-         .query_row("SELECT id,group_id,title,description,status,priority,area,assignee_member_id,target_roadmap_item_id,sort_order,created_at,updated_at FROM features WHERE id=?1", params![id], feature_from_row)
-         .map_err(|e| format!("feature not found: {e}"))?;
-    let updated = Feature {
-        title: input.title.clone().unwrap_or(orig.title),
-        description: input.description.clone().unwrap_or(orig.description),
-        status: input.status.clone().unwrap_or(orig.status),
-        priority: input.priority.clone().unwrap_or(orig.priority),
-        area: input.area.clone().unwrap_or(orig.area),
-        assignee_member_id: input.assignee_member_id.clone().or(orig.assignee_member_id),
-        target_roadmap_item_id: input
-            .target_roadmap_item_id
-            .clone()
-            .or(orig.target_roadmap_item_id),
-        sort_order: input.sort_order.unwrap_or(orig.sort_order),
-        updated_at: now(),
-        ..orig
-    };
-    conn.execute(
-         "UPDATE features SET title=?1,description=?2,status=?3,priority=?4,area=?5,assignee_member_id=?6,target_roadmap_item_id=?7,sort_order=?8,updated_at=?9 WHERE id=?10",
-         params![updated.title, updated.description, updated.status, updated.priority, updated.area, updated.assignee_member_id, updated.target_roadmap_item_id, updated.sort_order, updated.updated_at, id],
-     )
-     .map_err(|e| e.to_string())?;
-    Ok(updated)
+    edit_project_resource(conn, ProjectResource::Feature(id), |group| {
+        if !valid_feature_links(
+            conn,
+            group,
+            input.assignee_member_id.as_deref(),
+            input.target_roadmap_item_id.as_deref(),
+        )? {
+            return Err(INVALID_PROJECT_LINKS.into());
+        }
+        let orig: Feature = conn
+             .query_row("SELECT id,group_id,title,description,status,priority,area,assignee_member_id,target_roadmap_item_id,sort_order,created_at,updated_at FROM features WHERE id=?1", params![id], feature_from_row)
+             .map_err(|e| format!("feature not found: {e}"))?;
+        let updated = Feature {
+            title: input.title.clone().unwrap_or(orig.title),
+            description: input.description.clone().unwrap_or(orig.description),
+            status: input.status.clone().unwrap_or(orig.status),
+            priority: input.priority.clone().unwrap_or(orig.priority),
+            area: input.area.clone().unwrap_or(orig.area),
+            assignee_member_id: input.assignee_member_id.clone().or(orig.assignee_member_id),
+            target_roadmap_item_id: input
+                .target_roadmap_item_id
+                .clone()
+                .or(orig.target_roadmap_item_id),
+            sort_order: input.sort_order.unwrap_or(orig.sort_order),
+            updated_at: now(),
+            ..orig
+        };
+        conn.execute(
+             "UPDATE features SET title=?1,description=?2,status=?3,priority=?4,area=?5,assignee_member_id=?6,target_roadmap_item_id=?7,sort_order=?8,updated_at=?9 WHERE id=?10",
+             params![updated.title, updated.description, updated.status, updated.priority, updated.area, updated.assignee_member_id, updated.target_roadmap_item_id, updated.sort_order, updated.updated_at, id],
+         )
+         .map_err(|e| e.to_string())?;
+        Ok(updated)
+    })
 }
 
 pub fn delete_feature_db(conn: &Connection, id: &str) -> AppResult<()> {
-    conn.execute("DELETE FROM features WHERE id=?1", params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    edit_project_resource(conn, ProjectResource::Feature(id), |_| {
+        conn.execute("DELETE FROM features WHERE id=?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 // === PM: Feature Tasks ===
@@ -2615,20 +2748,22 @@ pub fn create_feature_task_db(
     conn: &Connection,
     input: &crate::models::CreateFeatureTaskInput,
 ) -> AppResult<FeatureTask> {
-    let task = FeatureTask {
-        id: id(),
-        feature_id: input.feature_id.clone(),
-        title: input.title.clone(),
-        done: false,
-        sort_order: 0,
-        created_at: now(),
-    };
-    conn.execute(
-         "INSERT INTO feature_tasks(id,feature_id,title,done,sort_order,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
-         params![task.id, task.feature_id, task.title, 0i64, task.sort_order, task.created_at],
-     )
-     .map_err(|e| e.to_string())?;
-    Ok(task)
+    edit_project_resource(conn, ProjectResource::Feature(&input.feature_id), |_| {
+        let task = FeatureTask {
+            id: id(),
+            feature_id: input.feature_id.clone(),
+            title: input.title.clone(),
+            done: false,
+            sort_order: 0,
+            created_at: now(),
+        };
+        conn.execute(
+             "INSERT INTO feature_tasks(id,feature_id,title,done,sort_order,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+             params![task.id, task.feature_id, task.title, 0i64, task.sort_order, task.created_at],
+         )
+         .map_err(|e| e.to_string())?;
+        Ok(task)
+    })
 }
 
 pub fn update_feature_task_db(
@@ -2636,31 +2771,35 @@ pub fn update_feature_task_db(
     id: &str,
     input: &crate::models::UpdateFeatureTaskInput,
 ) -> AppResult<FeatureTask> {
-    let orig: FeatureTask = conn
-        .query_row(
-            "SELECT id,feature_id,title,done,sort_order,created_at FROM feature_tasks WHERE id=?1",
-            params![id],
-            feature_task_from_row,
+    edit_project_resource(conn, ProjectResource::Task(id), |_| {
+        let orig: FeatureTask = conn
+            .query_row(
+                "SELECT id,feature_id,title,done,sort_order,created_at FROM feature_tasks WHERE id=?1",
+                params![id],
+                feature_task_from_row,
+            )
+            .map_err(|e| format!("task not found: {e}"))?;
+        let updated = FeatureTask {
+            title: input.title.clone().unwrap_or(orig.title),
+            done: input.done.unwrap_or(orig.done),
+            sort_order: input.sort_order.unwrap_or(orig.sort_order),
+            ..orig
+        };
+        conn.execute(
+            "UPDATE feature_tasks SET title=?1,done=?2,sort_order=?3 WHERE id=?4",
+            params![updated.title, updated.done as i64, updated.sort_order, id],
         )
-        .map_err(|e| format!("task not found: {e}"))?;
-    let updated = FeatureTask {
-        title: input.title.clone().unwrap_or(orig.title),
-        done: input.done.unwrap_or(orig.done),
-        sort_order: input.sort_order.unwrap_or(orig.sort_order),
-        ..orig
-    };
-    conn.execute(
-        "UPDATE feature_tasks SET title=?1,done=?2,sort_order=?3 WHERE id=?4",
-        params![updated.title, updated.done as i64, updated.sort_order, id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(updated)
+        .map_err(|e| e.to_string())?;
+        Ok(updated)
+    })
 }
 
 pub fn delete_feature_task_db(conn: &Connection, id: &str) -> AppResult<()> {
-    conn.execute("DELETE FROM feature_tasks WHERE id=?1", params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    edit_project_resource(conn, ProjectResource::Task(id), |_| {
+        conn.execute("DELETE FROM feature_tasks WHERE id=?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
 }
 
 // === PM: Aggregated State ===
@@ -3603,5 +3742,116 @@ mod tests {
             .iter()
             .all(|m| m.id != "m-pending"));
         assert!(!user_can_access_group(&conn, "u2", "g1").unwrap());
+    }
+}
+
+#[cfg(test)]
+mod archived_project {
+    use super::*;
+    use serde_json::json;
+
+    fn project() -> (tempfile::NamedTempFile, Connection) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO groups(id,name,workspace_path,owner_member_id,group_kind,created_at,archived)
+             VALUES('g','Archived','.','owner','project',1,1),('live','Active','.','other','project',1,0);
+             INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+             VALUES('a','g','agent','Agent','','',1);
+             INSERT INTO roadmap_items(id,group_id,title,created_at)
+             VALUES('r','g','Plan',1),('r2','live','Current',1);
+             INSERT INTO features(id,group_id,title,assignee_member_id,target_roadmap_item_id,created_at,updated_at)
+             VALUES('f','g','Feature','a','r',1,1),('live-f','live','Live',NULL,'r2',1,1);
+             INSERT INTO feature_tasks(id,feature_id,title,created_at)
+             VALUES('t','f','Task',1),('live-t','live-f','Other task',1);"
+        ).unwrap();
+        (file, conn)
+    }
+
+    fn input<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn archived_project_rejects_all_nine_desktop_writes_and_preserves_history() {
+        let (_file, c) = project();
+        let create = || json!({"groupId":"g","title":"Late"});
+        let change = || json!({"groupId":"live","title":"Changed"});
+        let before = json!(get_roadmap_state_db(&c, "g").unwrap());
+        let results = [
+            create_roadmap_item_db(&c, &input(create())).map(|_| ()),
+            create_feature_db(&c, &input(create())).map(|_| ()),
+            create_feature_task_db(&c, &input(json!({"featureId":"f","title":"New"}))).map(|_| ()),
+            update_roadmap_item_db(&c, "r", &input(change())).map(|_| ()),
+            update_feature_db(&c, "f", &input(change())).map(|_| ()),
+            update_feature_task_db(&c, "t", &input(change())).map(|_| ()),
+            delete_feature_task_db(&c, "t"),
+            delete_feature_db(&c, "f"),
+            delete_roadmap_item_db(&c, "r"),
+        ];
+        assert!(
+            results
+                .iter()
+                .all(|r| r.as_ref().err().map(String::as_str) == Some(ARCHIVED_WORK)),
+            "{results:?}"
+        );
+        assert_eq!(before, json!(get_roadmap_state_db(&c, "g").unwrap()));
+        c.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+            .unwrap();
+        assert_eq!(
+            update_feature_task_db(&c, "t", &input(change()))
+                .unwrap()
+                .title,
+            "Changed"
+        );
+    }
+
+    #[test]
+    fn archived_project_foreign_links_never_change_another_group_by_cascade() {
+        let (_file, c) = project();
+        c.execute(
+            "UPDATE features SET target_roadmap_item_id='r2' WHERE id='f'",
+            [],
+        )
+        .unwrap();
+        assert!(delete_roadmap_item_db(&c, "r2").is_err());
+        assert_eq!(
+            get_features(&c, "g").unwrap()[0]
+                .target_roadmap_item_id
+                .as_deref(),
+            Some("r2")
+        );
+        assert_eq!(get_roadmap_items(&c, "live").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn archived_project_refuses_new_and_stale_mismatched_parents() {
+        let (_file, c) = project();
+        for link in [
+            json!({"targetRoadmapItemId":"r"}),
+            json!({"assigneeMemberId":"a"}),
+        ] {
+            let mut create = link.clone();
+            create["groupId"] = json!("live");
+            create["title"] = json!("New");
+            assert!(create_feature_db(&c, &input(create)).is_err());
+            assert!(update_feature_db(&c, "live-f", &input(link)).is_err());
+        }
+        c.execute(
+            "UPDATE features SET target_roadmap_item_id='r' WHERE id='live-f'",
+            [],
+        )
+        .unwrap();
+        let change = || json!({"title":"Changed", "featureId":"live-f","targetRoadmapItemId":"r2"});
+        assert!(create_feature_task_db(&c, &input(change())).is_err());
+        assert!(update_feature_task_db(&c, "live-t", &input(change())).is_err());
+        assert!(delete_feature_task_db(&c, "live-t").is_err());
+        assert!(update_feature_db(&c, "live-f", &input(change())).is_err());
+        assert!(delete_feature_db(&c, "live-f").is_err());
+        assert_eq!(
+            get_feature_tasks(&c, "live-f").unwrap()[0].title,
+            "Other task"
+        );
     }
 }

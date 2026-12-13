@@ -2,6 +2,8 @@ use super::*;
 use crate::db;
 use tempfile::NamedTempFile;
 
+mod archive;
+
 struct Fixture {
     file: NamedTempFile,
     c: Connection,

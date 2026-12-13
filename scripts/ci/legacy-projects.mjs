@@ -94,7 +94,7 @@ export async function verifyLegacyProjects() {
     const denied = (path, method, body, actor = guest.token) => api(path, {
       token: actor, status: 403, method, body, label: "Legacy project operation " + method + " " + path,
     });
-    for (const p of [a, b]) {
+    const rejectEdits = async (p, actor) => {
       const groupId = p.groupId;
       const attempts = [
         [items, p.item.id, { groupId, title: "new item" }],
@@ -102,12 +102,13 @@ export async function verifyLegacyProjects() {
         [tasks, p.task.id, { featureId: p.feature.id, title: "new task" }],
       ];
       for (const [path, id, input] of attempts) {
-        await denied(path, "POST", input);
-        await denied(path + "/" + id, "PUT", { title: "attempted change" });
-        await denied(path + "/" + id, "DELETE");
+        await denied(path, "POST", input, actor);
+        await denied(path + "/" + id, "PUT", { title: "attempted change" }, actor);
+        await denied(path + "/" + id, "DELETE", undefined, actor);
       }
-      await denied(items + "/" + p.item.id + "/start", "POST");
-    }
+      await denied(items + "/" + p.item.id + "/start", "POST", undefined, actor);
+    };
+    for (const p of [a, b]) await rejectEdits(p, guest.token);
     for (const patch of [{ targetRoadmapItemId: b.item.id }, { assigneeMemberId: "hidden-agent" }]) {
       await denied(features, "POST", { groupId: a.groupId, title: "wrong group", ...patch }, token);
       await denied(features + "/" + a.feature.id, "PUT", patch, token);
@@ -132,6 +133,19 @@ export async function verifyLegacyProjects() {
       for (const action of ["pause", "resume", "cancel"]) {
         await denied(controls + "ci-paused/" + action, "POST");
       }
+      // A platform administrator cannot mutate archived work, even with IDs
+      // and a paused orchestration obtained before the archive.
+      const archive = archived => api(a.base + "archive", { token, method: "PUT", body: { archived } });
+      await archive(true);
+      await read(a, 200);
+      await rejectEdits(a, token);
+      for (const action of ["pause", "resume", "cancel"]) {
+        await denied(controls + "ci-paused/" + action, "POST", undefined, token);
+      }
+      assert.deepEqual(await board(), before);
+      await api(tasks + "/" + b.task.id, { token, method: "PUT", body: { done: true } });
+      assert.equal((await api(b.base + "roadmap-state", { token })).tasks[0].done, true);
+      await archive(false);
       assert.equal(fixture.prepare("SELECT status FROM roadmap_orchestrations WHERE id='ci-paused'").get().status, "paused");
       assert.equal(fixture.prepare("SELECT count(*) AS n FROM task_runs WHERE group_id IN ('visible','hidden')").get().n, 0);
     } finally {
