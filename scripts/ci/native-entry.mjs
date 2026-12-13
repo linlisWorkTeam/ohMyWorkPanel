@@ -38,6 +38,7 @@ function snapshot(file) {
   try {
     const tables = db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('app_settings', 'users')").get();
     if (tables.n !== 2) return null;
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='is_admin'").get()) return null;
     return db.prepare(`
       SELECT (SELECT value FROM app_settings WHERE key='desktop_setup_step') AS step,
              (SELECT value FROM app_settings WHERE key='desktop_guide_access') AS access,
@@ -48,6 +49,34 @@ function snapshot(file) {
   } catch (error) {
     if (error.errcode === 5 || error.errcode === 6) return null;
     throw error;
+  } finally {
+    db.close();
+  }
+}
+
+// The first connection can observe db.rs before the role migration commits.
+function verifySnapshot(dir) {
+  const file = join(dir, "migration.sqlite3");
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`
+      CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE users(id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO users VALUES('seed-user-root', 'root', 'fixture', 0);
+    `);
+    assert.equal(snapshot(file), null, "wait for the role migration");
+    db.exec(`
+      ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+      UPDATE users SET is_admin=1 WHERE id='seed-user-root';
+      INSERT INTO app_settings VALUES('desktop_setup_step', 'admin');
+    `);
+    const row = snapshot(file);
+    assert.equal(row.step, "admin");
+    assert.equal(row.admins, 1);
+    assert.equal(row.username, "root");
+    db.exec("DROP TABLE app_settings; CREATE TABLE app_settings(key TEXT PRIMARY KEY)");
+    assert.throws(() => snapshot(file), /no such column: value/);
   } finally {
     db.close();
   }
@@ -114,6 +143,7 @@ assert.equal(process.platform, "linux");
 assert.ok(process.env.DISPLAY && process.env.DBUS_SESSION_BUS_ADDRESS, "run inside xvfb-run and dbus-run-session");
 const dir = mkdtempSync(join(tmpdir(), "panel-native-"));
 try {
+  verifySnapshot(dir);
   const identifier = "com.ohmyworkpanel.ci" + randomBytes(12).toString("hex");
   await exercise(dir, identifier, build(dir, identifier));
   console.log("Native desktop OK: admin, detection, skip, single instance, resume");
