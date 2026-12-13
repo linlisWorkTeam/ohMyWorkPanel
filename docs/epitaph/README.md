@@ -8,6 +8,10 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [原生桌面启动](./2026-12-14-native-entry.md)
+- 2026-12-14 · [用户登录时启动](./2026-12-14-desktop-autostart.md)
+- 2026-12-14 · [关闭选择与后台驻留](./2026-12-14-desktop-tray.md)
+- 2026-12-14 · [桌面重复启动](./2026-12-14-desktop-instance.md)
 - 2026-12-14 · [手机和平板工作台](./2026-12-14-compact-workbench.md)
 - 2026-12-14 · [消息排版与按需展开](./2026-12-14-message-markup.md)
 - 2026-12-14 · [侧栏宽度与收起状态](./2026-12-14-sidebar-width.md)

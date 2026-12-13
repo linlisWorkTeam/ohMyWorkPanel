@@ -85,7 +85,7 @@ pub fn exit_and_install(installer_path: String, app: tauri::AppHandle) -> AppRes
         use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
         let state = app.state::<AppState>();
         let mut conn = open_db(&state.db_path)?;
-        let result = crate::operations::update::running::stop_for_update(
+        let result = crate::operations::update::running::stop_before_exit(
             &mut conn,
             &state.cancellations,
             |count| {
