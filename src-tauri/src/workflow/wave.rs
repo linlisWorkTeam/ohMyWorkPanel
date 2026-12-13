@@ -155,10 +155,20 @@ fn run_by_id(c: &Connection, id: &str) -> AppResult<TaskRun> {
     .map_err(|e| e.to_string())
 }
 fn available(c: &Connection, group: &str, member: &str) -> AppResult<bool> {
-    if !rules::available(c, group, member)? {
-        return Ok(false);
+    rules::assignable(c, group, member)
+}
+
+// A fresh claim needs a working runtime. Finalizing output still checks the
+// original membership, permissions and run binding after a detection change.
+fn eligible(c: &Connection, group: &str, member: &str, r: &TaskRun) -> AppResult<bool> {
+    if matches!(
+        r.status.as_str(),
+        "completed" | "awaiting_review" | "running"
+    ) {
+        rules::available(c, group, member)
+    } else {
+        available(c, group, member)
     }
-    c.query_row("SELECT NOT EXISTS(SELECT 1 FROM agent_profiles WHERE member_id=?1 AND runtime_status='unavailable')",[member],|r|r.get(0)).map_err(|e|e.to_string())
 }
 
 fn approved_output(r: &TaskRun) -> bool {
@@ -213,7 +223,7 @@ fn current(c: &Connection, id: &str) -> AppResult<Option<(Wave, State)>> {
     Ok(Some((w, state)))
 }
 fn verify(c: &Connection, s: &State, r: &TaskRun) -> AppResult<Group> {
-    if !available(c, &s.group, &r.agent_member_id)? {
+    if !eligible(c, &s.group, &r.agent_member_id, r)? {
         return Err(STALE.into());
     }
     verify_assignment(c, s, r)
@@ -228,7 +238,7 @@ fn verify_assignment(c: &Connection, s: &State, r: &TaskRun) -> AppResult<Group>
     access::require_step_owner(c, &g, &s.owner)?;
     if g.admin_member_id.as_ref() != Some(&s.admin)
         || s.generation != approval::generation(c, &s.group)?
-        || !available(c, &g.id, &s.admin)?
+        || !eligible(c, &g.id, &s.admin, r)?
         || !bound(c, s, r, &s.progress.stage)?
         || (s.progress.stage != "work" && r.agent_member_id != s.admin)
     {

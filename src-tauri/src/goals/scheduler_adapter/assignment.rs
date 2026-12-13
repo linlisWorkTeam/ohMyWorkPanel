@@ -75,6 +75,11 @@ fn dispatch(
     } else {
         &actor.driver_member_id
     };
+    // A finished worker keeps its evidence even when the next reviewer
+    // can no longer accept a new assignment.
+    if !crate::groups::rules::can_receive(c, agent)? {
+        return service::pause_invalid(c, g, db::UNAVAILABLE);
+    }
     let root = db::id();
     let content = stage.message(g);
     c.execute(

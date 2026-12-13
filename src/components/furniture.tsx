@@ -7,7 +7,7 @@ import { displayedModel, editableModel, modelSuggestions } from "../members/mode
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { ProfileAvatar } from "../accounts/MemberProfile";
-import { unsupportedWorker, availableMember, memberRosterAction } from "../members/memberForm";
+import { unsupportedWorker, availableMember, canDetectMember, blockedRuntime, memberRosterAction } from "../members/memberForm";
 import { PHASE_LABEL, time, readError } from "./uiShared";
 import { applySelfDetailsToggle } from "../chat/detailsToggle";
 import type { Group, GroupState, Member, RunPhaseEntry, TaskRun } from "../types";
@@ -417,7 +417,7 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
   }, [responding]);
   const activeRuns = queueOpen ? runsForAgentActive(runs, member.id) : [];
   const idleRuntime =
-    member.runtimeStatus === "ready" ? "已就绪" : member.runtimeStatus === "unavailable" ? "不可用" : "待检测";
+    member.runtimeStatus === "ready" ? "已就绪" : blockedRuntime(member)?.label ?? "待检测";
   const statusText = member.kind === "agent"
     ? `${member.adapter}${modelName ? ` · ${modelName}` : ""}`
     : member.kind === "chatbot"
@@ -428,13 +428,13 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
   const stateLabel = member.kind === "user"
     ? (online ? "在线" : member.invitePending ? "等待" : "离线")
     : member.runtimeStatus === "retiring" ? "待移除" : !member.isActive ? "已停用" : unsupportedWorker(member) ? "接入已停用" : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
-  const stateKind = unsupportedWorker(member) ? "bad" : detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
+  const stateKind = unsupportedWorker(member) ? "bad" : detecting ? "" : busy ? "busy" : blockedRuntime(member) ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
   const rosterAction = memberRosterAction(member);
   const items: ActionItem[] = [];
-  if (availableMember(member) && member.kind === "agent") {
+  if (canDetectMember(member) && !group.isSystem) {
     items.push({
       id: "detect",
-      label: detecting ? "检测中" : "检测",
+      label: detecting ? "检测中" : blockedRuntime(member) ? "重新检测" : "检测",
       disabled: Boolean(detecting),
       onSelect: () => onDetect(member),
     });

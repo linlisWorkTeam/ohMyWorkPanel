@@ -87,6 +87,7 @@ pub(super) async fn request_method(
         if method == "POST"
             && path != "/api/presence/heartbeat"
             && !path.ends_with("/model-catalog")
+            && !path.ends_with("/detect")
         {
             assert!(result.is_null());
         }

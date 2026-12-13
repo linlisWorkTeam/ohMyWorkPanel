@@ -15,7 +15,7 @@ pub(crate) enum SendError {
 
 impl SendError {
     pub(super) fn target(error: String) -> Self {
-        if error == crate::adapters::RETIRED {
+        if error == crate::adapters::RETIRED || error == db::UNAVAILABLE {
             Self::Invalid(error)
         } else {
             Self::Storage(error)
@@ -217,7 +217,7 @@ pub(super) fn send_in_tx(
                     version = Some(current);
                 }
                 let run = db::create_task_run(tx, group_id, &message.id, &agent_id, None, 0)
-                    .map_err(Storage)?;
+                    .map_err(SendError::target)?;
                 if let Some(user) = web_user {
                     super::personal_runs::record(tx, user, &message, &run, &agent_id)
                         .map_err(Storage)?;
@@ -369,6 +369,48 @@ mod tests {
             assert_eq!(sent.result.message.content, text);
             assert_eq!(queued(&conn, &sent.result.message), ["claude"]);
         }
+    }
+
+    #[test]
+    fn availability_gate_rejects_mixed_and_default_requests_atomically_and_keeps_history() {
+        let (_file, mut c) = setup();
+        let run = post(&mut c, "owner", "history", &["codex"])
+            .result
+            .run_ids
+            .remove(0);
+        c.execute_batch(
+            "UPDATE task_runs SET status='failed' WHERE group_id='g';
+            UPDATE agent_profiles SET runtime_status='unavailable' WHERE member_id='codex'",
+        )
+        .unwrap();
+        for list in [
+            vec![],
+            vec!["codex".into()],
+            vec!["claude".into(), "codex".into(), "claude".into()],
+        ] {
+            assert!(
+                matches!(send(&mut c,"g","owner","blocked".into(),&list,None),Err(SendError::Invalid(e)) if e==db::UNAVAILABLE)
+            );
+        }
+        assert_eq!(db::retry_run(&c, &run).unwrap_err(), db::UNAVAILABLE);
+        let counts:(u32,u32)=c.query_row("SELECT (SELECT COUNT(*) FROM messages WHERE group_id='g'), (SELECT COUNT(*) FROM task_runs WHERE group_id='g')",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(counts, (1, 1));
+        assert!(post(&mut c, "owner", "human only", &["guest"])
+            .result
+            .run_ids
+            .is_empty());
+        c.execute(
+            "UPDATE agent_profiles SET runtime_status='unknown' WHERE member_id='codex'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            post(&mut c, "owner", "manual recovery", &[])
+                .result
+                .run_ids
+                .len(),
+            1
+        );
     }
 
     #[test]

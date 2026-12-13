@@ -95,6 +95,12 @@ fn unmarked_chat_receives_only_its_own_prompt_and_never_uses_a_foreign_member() 
         VALUES('h','Other','','v',1,'chat');
         INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at) VALUES
         ('v','h','user','V','','',1),('foreign','h','chatbot','B','','',1);").unwrap();
+    assert_eq!(
+        db::create_task_run(&c, "g", "m", "b", None, 0).unwrap_err(),
+        db::UNAVAILABLE
+    );
+    db::set_member_api_key(&c, "b", Some("test-key")).unwrap();
+    db::set_member_api_url(&c, "b", Some("https://example.invalid/v1")).unwrap();
     db::set_setting_str(&c, "worker.prompt.b", "bot-private").unwrap();
     db::set_setting_str(&c, "worker.prompt.foreign", "foreign-private").unwrap();
     let id = db::create_task_run(&c, "g", "m", "b", None, 0).unwrap();

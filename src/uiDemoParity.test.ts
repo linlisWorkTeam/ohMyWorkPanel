@@ -95,8 +95,9 @@ describe("ui-v2.1-shell.html chrome parity", () => {
   });
 
   it("moves member detect/admin/remove into the context menu", () => {
-    expect(furniture).toContain('label: detecting ? "检测中" : "检测"');
     for (const source of [furniture, roster]) {
+      expect(source).toContain("canDetectMember(member)");
+      expect(source).toContain('label: detecting ? "检测中" : blockedRuntime(member) ? "重新检测" : "检测"');
       expect(source).toContain("adminAction(group, member)");
       expect(source).toContain("onAdmin(assignment.id)");
       expect(source).toContain("!protectedAdmin(group, member)");

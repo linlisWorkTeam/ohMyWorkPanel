@@ -628,6 +628,7 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
             }
             match action.action.as_str() {
                 "jump" => {
+                    db::require_available_executor(conn, &state.waiting[index].agent_member_id)?;
                     let mut item = state.waiting.remove(index);
                     item.priority = true;
                     state.waiting.insert(0, item);

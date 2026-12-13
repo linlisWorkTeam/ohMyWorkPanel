@@ -128,6 +128,7 @@ pub fn add_member(input: AddMemberInput, state: State<'_, AppState>) -> AppResul
             params![member_id, adapter, created_at, crate::db::encrypt_secret(api_key)?, model, api_url],
         )
         .map_err(|e| e.to_string())?;
+        crate::agents::availability::refresh_bot(&conn, &member_id)?;
     }
     if invite_mode {
         let _ = crate::db::create_group_invite(&conn, &input.group_id, &member_id, None)?;

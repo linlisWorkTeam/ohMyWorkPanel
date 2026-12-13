@@ -316,3 +316,33 @@ fn changing_admin_then_switching_back_does_not_revive_a_previous_plan() {
     assert_eq!(get_wave(&c, &waves[0].id).unwrap().status, "paused");
     assert_eq!(db::get_runs(&c, "g").unwrap().len(), 1);
 }
+
+#[test]
+fn offline_after_claim_keeps_wave_result_and_rechecks_successor() {
+    for id in ["a", "b", "c"] {
+        let (_file, c, g, waves) = init(&["first"]);
+        play(&c, &g);
+        settle(&c, &queued(&c), PLAN);
+        let worker = queued(&c);
+        c.execute(
+            "UPDATE task_runs SET status='running' WHERE id=?1",
+            [&worker.id],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE agent_profiles SET runtime_status='unavailable' WHERE member_id=?1",
+            [id],
+        )
+        .unwrap();
+        settle(&c, &worker, "built");
+        let wave = wf::get_wave(&c, &waves[0].id).unwrap();
+        let state = load(&c, &wave).unwrap().unwrap();
+        assert_eq!(state.progress.tasks.first().unwrap().status, "completed");
+        if id == "b" {
+            assert_eq!(queued(&c).agent_member_id, "c");
+        } else {
+            assert_eq!(wave.play_state, "paused");
+            assert_eq!(db::get_runs(&c, "g").unwrap().len(), 2);
+        }
+    }
+}

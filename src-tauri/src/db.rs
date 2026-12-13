@@ -1284,7 +1284,7 @@ pub fn set_member_api_key(
         if n == 0 {
             return Err("找不到 Agent 配置。".into());
         }
-        Ok(())
+        crate::agents::availability::refresh_bot(connection, member_id)
     })
 }
 
@@ -1320,7 +1320,10 @@ pub fn set_member_executable(
         require_config_writable(connection, &former.group_id)?;
         let n = connection
             .execute(
-                "UPDATE agent_profiles SET executable_path=?1, updated_at=?2 WHERE member_id=?3",
+                "UPDATE agent_profiles SET executable_path=?1, updated_at=?2,
+                    runtime_status=CASE WHEN runtime_status IN ('unavailable','missing')
+                        AND executable_path IS NOT ?1 THEN 'unknown' ELSE runtime_status END
+                 WHERE member_id=?3",
                 params![
                     executable.map(str::trim).filter(|s| !s.is_empty()),
                     now(),
@@ -1555,7 +1558,7 @@ pub fn set_member_api_url(
         if n == 0 {
             return Err("找不到 Agent 配置。".into());
         }
-        Ok(())
+        crate::agents::availability::refresh_bot(connection, member_id)
     })
 }
 
@@ -2107,7 +2110,7 @@ pub fn create_task_run(
     if group_archived(conn, group_id)? {
         return Err("群已归档，无法创建任务。".into());
     }
-    require_supported_executor(conn, agent_member_id)?;
+    require_available_executor(conn, agent_member_id)?;
     if crate::groups::retirement::unavailable(conn, group_id, agent_member_id)? {
         return Err("执行成员已移除或正在等待移除，请更换成员。".into());
     }
@@ -2467,6 +2470,12 @@ pub(crate) fn require_supported_executor(conn: &Connection, member: &str) -> App
     Ok(())
 }
 
+pub(crate) const UNAVAILABLE: &str = "执行成员不可用，请检查配置并重新检测后再派发。";
+
+pub(crate) fn require_available_executor(conn: &Connection, member: &str) -> AppResult<()> {
+    crate::agents::availability::require(conn, member)
+}
+
 pub fn active_agent_ids(
     conn: &Connection,
     group_id: &str,
@@ -2505,7 +2514,7 @@ pub fn member_is_default_responder_candidate(
     if !matches!(kind.as_deref(), Some("agent") | Some("chatbot")) {
         return Ok(false);
     }
-    require_supported_executor(conn, member_id)?;
+    require_available_executor(conn, member_id)?;
     Ok(!crate::groups::retirement::pending(conn, member_id)?)
 }
 
@@ -2538,7 +2547,10 @@ pub fn resolve_target_agent_ids(
                 )
                 .optional()
                 .map_err(|e| e.to_string())?;
-            agents.extend(default_bot);
+            if let Some(bot) = default_bot {
+                require_available_executor(conn, &bot)?;
+                agents.push(bot);
+            }
         }
     }
     Ok(agents)

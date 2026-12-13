@@ -1,5 +1,5 @@
-import { availableMember } from "../members/memberForm";
-import type { Member } from "../types";
+import { blockedRuntime, availableMember } from "../members/memberForm";
+import type { Group, Member } from "../types";
 
 export function findMentions(content: string, members: Member[]) {
   if (!content.includes("@")) return [];
@@ -30,13 +30,26 @@ export function currentMentionQuery(content: string): string | null {
 }
 
 // Dropping an explicit @ would silently send the request to the default responder.
-export function checkWorkerMentions(content: string, ids: string[], members: Member[]) {
+export function checkWorkerMentions(content: string, ids: string[], members: Member[], group?: Group, guideChat = false) {
+  if (group?.groupKind === "project" && /^\s*\/\s*(?:board|approve|wave)(?:\s|$)/.test(content)) return;
   const blocked = members.filter(member => member.kind !== "user" && !availableMember(member));
-  if (!blocked.length) return;
   const targets = new Set(ids);
   if (content.includes("@")) {
     const roster = [...members.filter(availableMember), ...blocked.map(member => ({ ...member, isActive: true }))];
     for (const mention of findMentions(content, roster)) targets.add(mention.id);
+  }
+  if (!targets.size && group) {
+    if (group.adminMemberId) targets.add(group.adminMemberId);
+    else if (guideChat && group.isSystem) {
+      const bot = members.filter(m => m.kind === "chatbot" && m.isActive)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+      if (bot) targets.add(bot.id);
+    }
+  }
+  for (const member of members) {
+    if (!targets.has(member.id) || !availableMember(member)) continue;
+    const blocked = blockedRuntime(member);
+    if (blocked) throw new Error(blocked.notice);
   }
   if (blocked.some(member => targets.has(member.id))) {
     throw new Error("提及的成员待移除或已停用，请改选其他成员。");

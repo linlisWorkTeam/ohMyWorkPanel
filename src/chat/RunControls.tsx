@@ -1,3 +1,4 @@
+import { blockedRuntime } from "../members/memberForm";
 import { RunVersion } from "../workflow/VersionScope";
 import { useState, type ReactNode } from "react";
 import { PHASE_LABEL } from "../components/uiShared";
@@ -40,6 +41,7 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
   const showProgress = !decision && !isolated && !goal;
   const retiring = state?.members.some(m => m.id === task.agentMemberId && m.runtimeStatus === "retiring");
   const editable = showProgress && !retiring;
+  const canAppend = editable && !state?.members.some(m => m.id === task.agentMemberId && blockedRuntime(m));
   const agent = state?.members.find(member => member.id === task.agentMemberId)?.displayName ?? "Agent";
   const length = Array.from(draft).length;
   const submit = async (input: QueueCommand) => {
@@ -66,7 +68,7 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
       <UiButton variant="danger" disabled={busy} onClick={() => submit({ action: "stop", runId })}>立即停止</UiButton>
       {!warningOnly && !editor && editable && <>
         <UiButton disabled={busy} onClick={() => setEditor("pause")}>暂停任务</UiButton>
-        <UiButton disabled={busy} onClick={() => setEditor("append")}>追加指令</UiButton>
+        {canAppend && <UiButton disabled={busy} onClick={() => setEditor("append")}>追加指令</UiButton>}
       </>}
     </ButtonGroup>
   );
@@ -95,7 +97,7 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
           <UiButton variant="primary" disabled={busy} onClick={() => submit({ action: "pause", runId })}>确认中断</UiButton>
         </ButtonGroup>
       </>}
-      {allowed && editable && editor === "append" && <>
+      {allowed && canAppend && editor === "append" && <>
         <FormField label="追加内容" hint={`本轮结束后，原 Agent 将优先执行追加指令。已输入 ${length}/2000 字。`}>
           <textarea rows={3} value={draft} disabled={busy} aria-invalid={length > 2000}
             onChange={event => setDraft(event.target.value)} />

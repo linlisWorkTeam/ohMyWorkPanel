@@ -101,7 +101,9 @@ pub(crate) fn summary(text: &str) -> String {
 }
 
 pub(crate) fn can_assign(c: &Connection, g: &Goal, member: &str) -> AppResult<bool> {
-    Ok(!crate::groups::retirement::pending(c, member)? && available_worker(c, g, member)?)
+    Ok(!crate::groups::retirement::pending(c, member)?
+        && crate::groups::rules::can_receive(c, member)?
+        && available_worker(c, g, member)?)
 }
 
 /// A worker being removed can still finish an already claimed assignment.
@@ -109,9 +111,8 @@ pub(super) fn available_worker(c: &Connection, g: &Goal, member: &str) -> AppRes
     if !crate::groups::rules::available(c, &g.group_id, member)? {
         return Ok(false);
     }
-    c.query_row("SELECT EXISTS(SELECT 1 FROM groups g LEFT JOIN agent_profiles p ON p.member_id=?2
- WHERE g.id=?1 AND g.admin_member_id<>?2 AND g.archived=0 AND g.group_kind='project' AND g.is_system=0
- AND COALESCE(p.runtime_status,'unknown') NOT IN ('disabled','unavailable'))",
+    c.query_row("SELECT EXISTS(SELECT 1 FROM groups g
+ WHERE g.id=?1 AND g.admin_member_id<>?2 AND g.archived=0 AND g.group_kind='project' AND g.is_system=0)",
  rusqlite::params![g.group_id,member],|r|r.get(0)).map_err(|e|e.to_string())
 }
 

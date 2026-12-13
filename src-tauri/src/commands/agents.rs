@@ -7,70 +7,21 @@ use super::*;
 #[tauri::command]
 pub async fn detect_agent(member_id: String, state: State<'_, AppState>) -> AppResult<String> {
     let conn = open_db(&state.db_path)?;
-    guide_access::require_member_mutable(&conn, &member_id)?;
-    let record = conn
-        .query_row(
-            "SELECT p.adapter,COALESCE(p.executable_path,''),m.group_id FROM agent_profiles p JOIN members m ON m.id=p.member_id WHERE p.member_id=?1",
-            params![member_id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "找不到 Agent 配置。".to_string())?;
-    crate::db::require_config_writable(&conn, &record.2)?;
-    crate::db::require_supported_executor(&conn, &member_id)?;
-    let spec = crate::adapters::manifest::resolve_adapter(&record.0)?;
-    if spec.builtin_kind() == Some(AdapterKind::Mock) {
-        return save_detection(&conn, &member_id, &record, "ready");
-    }
-    let configured = if record.1.trim().is_empty() {
-        None
+    let probe = crate::agents::availability::probe(&conn, &member_id)?;
+    // ChatBot and mock checks are local. Only the desktop's existing
+    // built-in CLI check may ask the configured tool for its version.
+    let ready = if let Some(local) = probe.local {
+        local
     } else {
-        Some(record.1.as_str())
+        let kind = AdapterKind::parse(&probe.adapter)?;
+        let executable = kind.resolve_executable(probe.executable.as_deref())?;
+        matches!(tokio::time::timeout(
+            Duration::from_secs(5),
+            Command::new(&executable).arg("--version").kill_on_drop(true).output(),
+        )
+        .await, Ok(Ok(output)) if output.status.success())
     };
-    let executable = spec.resolve_executable(configured)?;
-    let status = match tokio::time::timeout(
-        Duration::from_secs(5),
-        Command::new(&executable).arg("--version").output(),
-    )
-    .await
-    {
-        Ok(Ok(output)) if output.status.success() => "ready",
-        _ => "unavailable",
-    };
-    save_detection(&conn, &member_id, &record, status)
-}
-
-// Detection runs outside SQLite. Revalidate the original group and executable
-// before publishing a late status, without holding a write lock over the CLI.
-fn save_detection(
-    conn: &rusqlite::Connection,
-    id: &str,
-    record: &(String, String, String),
-    status: &str,
-) -> AppResult<String> {
-    crate::db::edit_group_config(conn, || {
-        guide_access::require_member_mutable(conn, id)?;
-        crate::db::require_config_writable(conn, &record.2)?;
-        let n = conn
-            .execute(
-                "UPDATE agent_profiles SET runtime_status=?1,updated_at=?2
-             WHERE member_id=?3 AND adapter=?4 AND COALESCE(executable_path,'')=?5
-               AND EXISTS(SELECT 1 FROM members WHERE id=?3 AND group_id=?6)",
-                params![status, now(), id, record.0, record.1, record.2],
-            )
-            .map_err(|e| e.to_string())?;
-        if n != 1 {
-            return Err("Agent 配置已更改，请重新检测。".into());
-        }
-        Ok(status.into())
-    })
+    probe.save(&conn, &member_id, ready)
 }
 
 #[tauri::command]

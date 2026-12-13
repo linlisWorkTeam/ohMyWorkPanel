@@ -830,6 +830,8 @@ async fn add_member_web(
                 params![member_id, adapter, created_at, key, model, api_url],
             )
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            crate::agents::availability::refresh_bot(&tx, &member_id)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
         }
         let member = crate::db::get_member(&tx, &member_id)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -2932,6 +2934,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             put(put_panellive_extension_web),
         )
         .route("/api/a2a/dispatch", post(dispatch_a2a_web))
+        .route("/api/members/{member_id}/detect", post(cli_switch::detect))
         .route("/api/members/{member_id}/model", put(put_member_model_web))
         .route("/api/fs/list", get(list_server_dir_web))
         .route("/api/fs/mkdir", post(create_server_dir_web))

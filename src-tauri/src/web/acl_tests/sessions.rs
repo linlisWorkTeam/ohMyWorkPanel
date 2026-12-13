@@ -1,5 +1,6 @@
 mod account_management;
 mod adapter_scope;
+mod availability;
 mod cli_limits;
 mod cli_switch;
 mod deletion;

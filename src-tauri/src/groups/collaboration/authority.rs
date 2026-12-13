@@ -49,6 +49,7 @@ pub(super) fn endpoint(
         || (!web && guide_access::require_visible(c, group).is_err())
         || !db::user_can_access_group(c, user, group)?
         || !rules::available(c, group, agent)?
+        || !rules::can_receive(c, agent)?
     {
         return Ok(None);
     }

@@ -286,7 +286,13 @@ pub(crate) fn retry(
 ) -> Result<Option<(String, String)>, Error> {
     legacy(conn, user, run, |tx, group, ordinary, _| {
         if !ordinary {
-            return Ok(db::retry_run_in_tx(tx, run)?);
+            return db::retry_run_in_tx(tx, run).map_err(|e| {
+                if e == db::UNAVAILABLE {
+                    Error::Invalid(e)
+                } else {
+                    Error::Storage(e)
+                }
+            });
         }
         let input = QueueAction {
             group_id: group.clone(),

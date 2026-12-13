@@ -406,6 +406,26 @@ mod tests {
     }
 
     #[test]
+    fn availability_gate_rechecks_private_request_on_publish_and_retains_draft() {
+        let (_file, mut c) = fixture();
+        let first = save(&mut c, "g", GUEST, request(&["b", "a"])).unwrap();
+        c.execute(
+            "UPDATE agent_profiles SET runtime_status='unavailable' WHERE member_id='a'",
+            [],
+        )
+        .unwrap();
+        assert!(
+            matches!(save(&mut c,"g",GUEST,request(&[])),Err(Invalid(e)) if e==db::UNAVAILABLE)
+        );
+        next(&c);
+        assert!(
+            matches!(send(&mut c,"g",GUEST,&first.id,"v2"),Err(Invalid(e)) if e==db::UNAVAILABLE)
+        );
+        unsent(&c);
+        assert_eq!(list(&c, "g", GUEST).unwrap()[0].id, first.id);
+    }
+
+    #[test]
     fn retired_command_is_rejected_before_saving_or_checking_version_availability() {
         let (_file, mut c) = fixture();
         let mut input = request(&["b"]);

@@ -384,3 +384,34 @@ fn corrupt_goal_priority_cannot_block_unrelated_work_or_reorder_the_queue() {
     assert!(current.in_flight_run_id.is_none());
     assert_eq!(current.status, GoalStatus::Paused);
 }
+
+#[test]
+fn offline_after_claim_keeps_goal_result_and_blocks_only_new_assignments() {
+    for id in ["admin", "reviewer"] {
+        let (file, state, goal) = fixture();
+        let mut c = open_db(file.path()).unwrap();
+        c.execute_batch("INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES ('admin','mock','ready',1),('reviewer','mock','ready',1);").unwrap();
+        advance(&state, &goal.id, OWNER).unwrap();
+        let a = claim(&mut c);
+        finish(&mut c, &a, &plan("reviewer", "assign", "high"));
+        let w = claim(&mut c);
+        c.execute(
+            "UPDATE agent_profiles SET runtime_status='unavailable' WHERE member_id=?1",
+            [id],
+        )
+        .unwrap();
+        finish(&mut c, &w, "已完成检查");
+        let saved = service::get_goal(file.path(), &goal.id).unwrap().unwrap();
+        let work = saved.work.unwrap();
+        let last = work.history.last().unwrap();
+        assert_eq!(last.status, "completed");
+        assert!(last.summary.as_deref().unwrap().contains("已完成检查"));
+        if id == "admin" {
+            assert_eq!(saved.status, GoalStatus::Paused);
+            assert!(saved.in_flight_run_id.is_none());
+            assert_eq!(db::get_runs(&c, "g").unwrap().len(), 2);
+        } else {
+            assert_eq!(saved.in_flight_run_id.unwrap(), claim(&mut c));
+        }
+    }
+}
