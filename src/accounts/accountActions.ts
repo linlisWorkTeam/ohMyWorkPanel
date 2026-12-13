@@ -1,3 +1,5 @@
+import type { MemberProfile, Profile } from "./profile";
+
 export interface AccountSummary {
   id: string;
   username: string;
@@ -8,6 +10,9 @@ export interface AccountSummary {
 }
 
 export interface AccountClient {
+  profile(): Promise<Profile>;
+  saveProfile(profile: Profile): Promise<Profile>;
+  profiles(groupId: string): Promise<MemberProfile[]>;
   list(): Promise<AccountSummary[]>;
   leave(groupId: string): Promise<null>;
   close(currentPassword: string): Promise<null>;

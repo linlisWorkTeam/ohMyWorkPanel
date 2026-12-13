@@ -32,6 +32,7 @@ describe("web account controls", () => {
       for (const page of pages(isAdmin)) {
         expect(page).toContain("修改密码");
         expect(page).toContain("注销账号");
+        expect(page).toContain("编辑资料");
         expect(page.includes("账号管理")).toBe(isAdmin);
         expect(page.includes("刷新账号")).toBe(isAdmin);
       }
@@ -40,7 +41,7 @@ describe("web account controls", () => {
 
   it("does not offer web account actions on desktop", () => {
     env.web = false;
-    for (const page of pages(true)) expect(page).not.toMatch(/修改密码|账号管理|刷新账号|注销账号/);
+    for (const page of pages(true)) expect(page).not.toMatch(/修改密码|账号管理|刷新账号|注销账号|编辑资料/);
   });
 
   it("asks for explicit confirmation and masks all password fields", async () => {

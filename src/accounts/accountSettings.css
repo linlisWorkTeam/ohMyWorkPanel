@@ -38,7 +38,20 @@ article.account-line { border-top: 1px solid var(--lp-border-l1); }
   overflow-wrap: anywhere;
 }
 .account-dialog .ui-form-field { grid-template-columns: minmax(0, 1fr); }
-.account-dialog input { min-width: 0; padding: 10px; }
+.account-dialog input { min-width: 0; max-width: 100%; padding: 10px; }
+.account-dialog input[type="file"] { width: 100%; box-sizing: border-box; }
+.account-dialog img { border-radius: var(--lp-radius-md); }
+.member-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.member-profile-name { overflow-wrap: anywhere; line-height: 1.3; }
+.pv-root .messageMeta:has(.member-profile-name) { flex-wrap: wrap; }
 .account-settings [role="alert"],
 .account-dialog [role="alert"] { color: var(--lp-error); }
 .account-settings [role="status"] { margin: 0; }

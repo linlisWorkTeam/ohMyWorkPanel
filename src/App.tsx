@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
 import { LeaveGroup } from "./groups/LeaveGroup";
+import { MemberProfiles, useGroupProfiles } from "./accounts/MemberProfile";
 import { watchDepartures } from "./groups/departure";
 import {
   BOTTOM_THRESHOLD_PX,
@@ -250,6 +251,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => (!requiresAuth || getAuthToken()) ? loadAuthUser() : null);
   const isAdmin = authUser ? authUser.isAdmin === true : !requiresAuth;
+  const profiles = useGroupProfiles(webAccounts, current?.group.id, authUser?.userId);
   const [showAddMember, setShowAddMember] = useState(false);
   const [newMember, setNewMember] = useState<NewMember>(emptyMember);
   const [joinableUsers, setJoinableUsers] = useState<{ id: string; username: string }[]>([]);
@@ -581,7 +583,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       if (current && (!groupId || groupId === current.group.id) && projectGoals(current.group)) void goals.refresh();
       return refresh(groupId);
     },
-    resync: async () => { await resyncAll(); await goals.refresh(); },
+    resync: async () => { profiles.refresh(); await resyncAll(); await goals.refresh(); },
     reportError: (reason: unknown) => setError(readError(reason)),
   };
 
@@ -633,6 +635,10 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     })();
     const unlisten = listen<ChatEvent>("chat-event", (event) => {
       const deps = bridgeDepsRef.current;
+      if (requiresAuth && event.payload.kind.startsWith("member_")
+        && (!event.payload.groupId || event.payload.groupId === currentGroupIdRef.current)) {
+        profiles.refresh();
+      }
       if (deps) dispatchChatEvent(event.payload, deps);
     });
     return () => { disposed = true; void unlisten.then((unsubscribe) => unsubscribe()); };
@@ -1509,12 +1515,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRefresh={async () => { if (current) await refresh(current.group.id); }}
       />
     );
-    return <VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
+    return <MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
       {workbench}{createGroupDialog}
-    </VersionScope>;
+    </VersionScope></MemberProfiles.Provider>;
   }
 
-  return <VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
+  return <MemberProfiles.Provider value={profiles}><VersionScope key={authUser?.userId} runs={current?.runs} bindings={current?.versionBindings} names={goalBar?.versionNames}>
   <main className="app-shell" ref={frame.rootRef} style={{ ...frame.rootStyle, display: "flex", flexDirection: "column" }} data-left={frame.leftMode} data-right={frame.rightOpen ? "open" : "closed"}>
     {showMembers && <div className="members-backdrop" onClick={() => setShowMembers(false)} />}
     <div style={{ flex: 1, minHeight: 0, width: "100%" }}>
@@ -2333,7 +2339,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       </Modal>
     )}
   </main>
-  </VersionScope>;
+  </VersionScope></MemberProfiles.Provider>;
 }
 
 function DSHView({ onClose }: { onClose?: () => void }) {

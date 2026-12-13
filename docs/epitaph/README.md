@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [昵称与头像](./2026-12-13-account-profile.md)
+
 - 2026-12-13 · [主动退群](./2026-12-13-leave-group.md)
 
 - 2026-12-13 · [删除与注销账号](./2026-12-13-account-closure.md)

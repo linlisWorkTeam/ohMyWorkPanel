@@ -38,6 +38,7 @@ use crate::scheduler::{self, SchedulerState};
 use crate::workflow::access::Kickoff;
 
 mod account_management;
+mod profile;
 mod project_management;
 use project_management::*;
 mod session;
@@ -2931,6 +2932,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/account/close", post(account_management::close))
         .route("/api/account/password", post(account_management::change))
+        .route(
+            "/api/account/profile",
+            get(profile::get).put(profile::update),
+        )
+        .route("/api/groups/{id}/account-profiles", get(profile::group))
         // Groups
         .route("/api/groups", get(list_groups))
         .route("/api/groups", post(create_group_web))

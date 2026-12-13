@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
 
+import { checkedProfile, type MemberProfile, type Profile } from "./accounts/profile";
 import { AccountRequestError, type AccountClient, type AccountSummary } from "./accounts/accountActions";
 import { checkStoredSession, expireSession, getAuthToken, onTokenChange } from "./accounts/webSession";
 export { getAuthToken, setAuthToken, onUnauthorized } from "./accounts/webSession";
@@ -78,7 +79,17 @@ async function accountPost(path: string, body: Record<string, string | boolean>)
   return result;
 }
 
+const profileOptions = { cache: "no-store", redirect: "error" } as const;
+
 export const webAccounts: AccountClient = {
+  profile: async () => checkedProfile(await apiFetch<Profile>("/api/account/profile", profileOptions)),
+  saveProfile: async profile => checkedProfile(await apiFetch<Profile>("/api/account/profile", {
+    ...profileOptions, method: "PUT", body: JSON.stringify(checkedProfile(profile)),
+  })),
+  profiles: async groupId => {
+    const rows = await apiFetch<MemberProfile[]>(`/api/groups/${encodeURIComponent(groupId)}/account-profiles`, profileOptions);
+    return rows.map(row => ({ memberId: row.memberId, ...checkedProfile(row) }));
+  },
   list: () => apiFetch<AccountSummary[]>("/api/admin/accounts", { cache: "no-store", redirect: "error" }),
   leave: groupId => accountPost(`/api/groups/${encodeURIComponent(groupId)}/leave`, {}),
   close: async currentPassword => {

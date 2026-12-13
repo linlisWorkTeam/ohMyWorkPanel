@@ -2533,6 +2533,7 @@ dependencies = [
  "futures-util",
  "jsonwebtoken",
  "libc",
+ "png 0.18.1",
  "rand_core 0.6.4",
  "rusqlite",
  "serde",
