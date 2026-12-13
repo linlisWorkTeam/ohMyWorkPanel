@@ -212,6 +212,10 @@ pub(crate) fn save(
         .ok_or_else(|| Invalid("项目尚无已发布版本，暂时不能保存待发需求。".into()))?;
     let quote_fingerprint = quote_fingerprint(&tx, group, &input.content)?;
     let target_member_ids = targets(&tx, &g, &input.mention_member_ids)?;
+    for target in &target_member_ids {
+        crate::agents::availability::preflight(&tx, target, user.is_some())
+            .map_err(SendError::target)?;
+    }
     let manager_generation = if input.mention_member_ids.is_empty() {
         Some(workflow::approval::generation(&tx, group).map_err(Storage)?)
     } else {
@@ -321,6 +325,7 @@ pub(crate) fn send(
         return Err(Invalid("引用或执行者已变化，请重新核对后发送。".into()));
     }
     let sent = dispatch::send_in_tx(
+        crate::agents::availability::preflight,
         &tx,
         group,
         &inbox.member,
@@ -363,7 +368,7 @@ mod tests {
                   ('outside','x','user','Visitor','','',5,'u'),
                   ('other','x','agent','Other','','',6,NULL);
              INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES
-                  ('a','codex','ready',1),('b','claude-code','ready',1);
+                  ('a','mock','ready',1),('b','mock','ready',1);
              INSERT INTO messages VALUES
                   ('q','g','a',NULL,'original quote','completed',1),
                   ('qx','x','other',NULL,'cross-group quote','completed',1);
@@ -624,15 +629,19 @@ mod tests {
             [],
         )
         .unwrap();
+        // Only CLI members can take the manager role. The original draft
+        // must now be rejected by its recipient and generation check.
+        c.execute("UPDATE agent_profiles SET adapter='codex'", [])
+            .unwrap();
         crate::groups::admin::set(&c, "g", Some("b")).unwrap();
         assert!(matches!(
             send(&mut c, "g", GUEST, &implicit, "v2"),
-            Err(Invalid(_))
+            Err(Invalid(message)) if message.contains("执行者已变化")
         ));
         crate::groups::admin::set(&c, "g", Some("a")).unwrap();
         assert!(matches!(
             send(&mut c, "g", GUEST, &implicit, "v2"),
-            Err(Invalid(_))
+            Err(Invalid(message)) if message.contains("执行者已变化")
         ));
         assert_eq!(list(&c, "g", GUEST).unwrap().len(), 2);
         // Only the two administrative messages were published. Both

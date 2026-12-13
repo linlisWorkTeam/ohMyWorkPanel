@@ -12,7 +12,7 @@ fn fixture() -> (tempfile::TempDir, Connection, TaskRun) {
  ('u','g','user','Owner','c','',1,1,'seed-user-root'),
  ('a','g','agent','Admin','c','',1,2,NULL),
  ('b','g','agent','Worker','c','',1,3,NULL);
- INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES ('a','codex','ready',1),('b','codex','ready',1);").unwrap();
+ INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES ('a','mock','ready',1),('b','mock','ready',1);").unwrap();
     let runs = dispatch::send(
         &mut c,
         "g",
@@ -28,6 +28,10 @@ fn fixture() -> (tempfile::TempDir, Connection, TaskRun) {
         .unwrap()
         .unwrap();
     assert_eq!(runs.as_slice(), std::slice::from_ref(&id));
+    // The mock claims the task offline. Exercise real CLI lookup policy
+    // only while consuming the synthetic model output below.
+    c.execute("UPDATE agent_profiles SET adapter='codex'", [])
+        .unwrap();
     let r = c
         .query_row(
             &format!("{} WHERE id=?1", db::RUN_SELECT),

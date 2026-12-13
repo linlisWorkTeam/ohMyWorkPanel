@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [派发前检查 CLI](./2026-12-13-dispatch-preflight.md)
+
 - 2026-12-13 · [不可用成员派发](./2026-12-13-member-availability.md)
 
 - 2026-12-13 · [成员模型候选刷新](./2026-12-13-member-catalog.md)

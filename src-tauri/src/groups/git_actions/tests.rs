@@ -47,7 +47,7 @@ impl Fixture {
         }
     }
     fn send(&mut self, agent: &str) -> String {
-        dispatch::send(
+        dispatch::send_with_fixture_cli(
             &mut self.c,
             "g",
             "u",
@@ -177,10 +177,17 @@ fn only_authenticated_owner_to_active_local_cli_admits_a_single_final_command() 
         f.finish(&id, STATUS)
     }
     for web in ["guest", "admin"] {
-        let id = dispatch::send(&mut f.c, "g", "m", "hello".into(), &["b".into()], Some(web))
-            .unwrap()
-            .result
-            .run_ids[0]
+        let id = dispatch::send_with_fixture_cli(
+            &mut f.c,
+            "g",
+            "m",
+            "hello".into(),
+            &["b".into()],
+            Some(web),
+        )
+        .unwrap()
+        .result
+        .run_ids[0]
             .clone();
         f.finish(&id, STATUS)
     }
@@ -321,11 +328,12 @@ async fn paused_group_failed_retry_skip_and_other_group_are_independent() {
     assert!(claim(&mut f.c, "g", false).unwrap().is_none());
     db::insert_run_event(&f.c, &paused, "queue_resolved", "{}").unwrap();
     let job = claim(&mut f.c, "g", false).unwrap().unwrap();
-    let other = dispatch::send(&mut f.c, "h", "v", "work".into(), &["x".into()], None)
-        .unwrap()
-        .result
-        .run_ids[0]
-        .clone();
+    let other =
+        dispatch::send_with_fixture_cli(&mut f.c, "h", "v", "work".into(), &["x".into()], None)
+            .unwrap()
+            .result
+            .run_ids[0]
+            .clone();
     f.finish(&other, STATUS);
     assert!(claim(&mut f.c, "h", false).unwrap().is_some());
     execute(&f.db, job).await.unwrap();
@@ -488,10 +496,17 @@ fn member_specific_directories_cannot_elevate_to_repository_root() {
                 [configured],
             )
             .unwrap();
-            let id = dispatch::send(&mut f.c, "g", "u", "check".into(), &["b".into()], user)
-                .unwrap()
-                .result
-                .run_ids[0]
+            let id = dispatch::send_with_fixture_cli(
+                &mut f.c,
+                "g",
+                "u",
+                "check".into(),
+                &["b".into()],
+                user,
+            )
+            .unwrap()
+            .result
+            .run_ids[0]
                 .clone();
             let eligible = configured == "." || configured == root || configured.is_empty();
             assert_eq!(

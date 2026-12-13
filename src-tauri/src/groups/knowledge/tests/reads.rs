@@ -6,7 +6,7 @@ const KNOWLEDGE: &str = r#"!context-read {"kind":"knowledge","query":"ci"}"#;
 
 fn target(c: &mut Connection, text: &str, mentions: &[&str]) -> TaskRun {
     let ids = mentions.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let sent = dispatch::send(c, "g", "guest", text.into(), &ids, USER).unwrap();
+    let sent = dispatch::send_with_fixture_cli(c, "g", "guest", text.into(), &ids, USER).unwrap();
     let t = completion::run_by_id(c, &sent.result.run_ids[0]).unwrap();
     start(c, &t, "")
 }
@@ -122,7 +122,8 @@ fn active_member_only_and_every_fetch_rechecks_identity_scope_and_version() {
     assert!(lookup::fetch(&c, &normal, true, HISTORY).is_err());
     let manager = target(&mut c, "请整理", &[]);
     assert!(lookup::eligible(&c, &manager, true).unwrap());
-    let desktop = dispatch::send(&mut c, "g", "u", "请核实".into(), &[], None).unwrap();
+    let desktop =
+        dispatch::send_with_fixture_cli(&mut c, "g", "u", "请核实".into(), &[], None).unwrap();
     let owner = start(
         &c,
         &completion::run_by_id(&c, &desktop.result.run_ids[0]).unwrap(),
@@ -143,7 +144,7 @@ fn no_replays_quotes_other_workflows_or_impersonation() {
         let t = target(&mut c, text, &mentions);
         assert!(!lookup::eligible(&c, &t, true).unwrap());
     }
-    let fake = dispatch::send(
+    let fake = dispatch::send_with_fixture_cli(
         &mut c,
         "g",
         "guest",

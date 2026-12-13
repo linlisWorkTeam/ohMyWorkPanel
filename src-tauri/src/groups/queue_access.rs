@@ -94,6 +94,23 @@ fn require_requester(
     Ok(())
 }
 
+// Validate the actual replacement recorded by the queue, after authorization
+// and before the transaction publishes the new attempt or resolves its parent.
+fn preflight_run(c: &Connection, run: &str, web: bool) -> Result<(), Error> {
+    let agent: String = c.query_row(
+        "SELECT agent_member_id FROM task_runs WHERE id=?1",
+        [run],
+        |row| row.get(0),
+    )?;
+    crate::agents::availability::preflight(c, &agent, web).map_err(|e| {
+        if e == db::UNAVAILABLE {
+            Error::Invalid(e)
+        } else {
+            Error::Storage(e)
+        }
+    })
+}
+
 pub(crate) fn act(
     conn: &mut Connection,
     user: Option<&str>,
@@ -194,6 +211,18 @@ pub(crate) fn act(
         }
         _ => queue::apply(&tx, action).map_err(Error::Invalid)?,
     };
+    if let Some(id) = result.as_deref() {
+        preflight_run(&tx, id, user.is_some())?;
+    } else if matches!(action.action.as_str(), "jump" | "append") {
+        preflight_run(
+            &tx,
+            action
+                .run_id
+                .as_deref()
+                .ok_or_else(|| Error::Invalid("缺少任务。".into()))?,
+            user.is_some(),
+        )?;
+    }
     tx.commit()?;
     Ok(result)
 }
@@ -286,13 +315,17 @@ pub(crate) fn retry(
 ) -> Result<Option<(String, String)>, Error> {
     legacy(conn, user, run, |tx, group, ordinary, _| {
         if !ordinary {
-            return db::retry_run_in_tx(tx, run).map_err(|e| {
+            let created = db::retry_run_in_tx(tx, run).map_err(|e| {
                 if e == db::UNAVAILABLE {
                     Error::Invalid(e)
                 } else {
                     Error::Storage(e)
                 }
-            });
+            })?;
+            if let Some((id, _)) = &created {
+                preflight_run(tx, id, user.is_some())?;
+            }
+            return Ok(created);
         }
         let input = QueueAction {
             group_id: group.clone(),
@@ -303,6 +336,7 @@ pub(crate) fn retry(
         let id = queue::apply(tx, &input)
             .map_err(Error::Invalid)?
             .ok_or_else(|| Error::Invalid("任务不在待决队列。".into()))?;
+        preflight_run(tx, &id, user.is_some())?;
         Ok(Some((id, group)))
     })
 }

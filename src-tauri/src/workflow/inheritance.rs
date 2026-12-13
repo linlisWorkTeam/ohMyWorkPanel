@@ -284,7 +284,9 @@ mod tests {
         .unwrap()
     }
     fn send(c: &mut Connection, target: &str, text: &str) -> TaskRun {
-        let result = dispatch::send(c, "g", "u", text.into(), &[target.to_owned()], None).unwrap();
+        let result =
+            dispatch::send_with_fixture_cli(c, "g", "u", text.into(), &[target.to_owned()], None)
+                .unwrap();
         run(c, &result.result.run_ids[0])
     }
     fn start(c: &Connection, id: &str, text: &str) -> TaskRun {

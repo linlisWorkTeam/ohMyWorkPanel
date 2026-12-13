@@ -221,3 +221,124 @@ fn unavailable_legacy_chat_keeps_its_original_request_and_waits_for_manual_retry
         next
     );
 }
+
+fn synthetic_tool(c: &Connection, dir: &std::path::Path) -> std::path::PathBuf {
+    let tool = dir.join("offline-fixture.exe");
+    std::fs::write(&tool, b"fixture only; never run").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    c.execute("UPDATE agent_profiles SET adapter='codex',executable_path=?1,runtime_status='ready' WHERE member_id='b'",[tool.to_str().unwrap()]).unwrap();
+    tool
+}
+
+#[test]
+fn preflight_removal_before_dispatch_is_atomic_and_reinstall_requires_resend() {
+    let (_file, _state, mut c, _ctx) = prepared_reply("first", false);
+    let dir = tempfile::tempdir().unwrap();
+    let path = synthetic_tool(&c, dir.path());
+    std::fs::remove_file(path).unwrap();
+    let send = |c: &mut Connection| {
+        dispatch::send(
+            c,
+            "g",
+            "u",
+            "atomic-missing".into(),
+            &["a".into(), "b".into()],
+            None,
+        )
+    };
+    assert!(
+        matches!(send(&mut c),Err(dispatch::SendError::Invalid(reason)) if reason==db::UNAVAILABLE)
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT count(*) FROM messages WHERE content='atomic-missing'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    synthetic_tool(&c, dir.path());
+    assert_eq!(db::get_runs(&c, "g").unwrap().len(), 1);
+    assert_eq!(send(&mut c).unwrap().result.run_ids.len(), 2);
+}
+
+#[test]
+fn preflight_removed_or_foreign_tool_cannot_start_a_queued_task() {
+    for web in [false, true] {
+        let (_file, _state, mut c, ctx) = prepared_reply("first", false);
+        let dir = tempfile::tempdir().unwrap();
+        let tool = synthetic_tool(&c, dir.path());
+        let run = dispatch::send(
+            &mut c,
+            "g",
+            "u",
+            "run when ready".into(),
+            &["b".into()],
+            None,
+        )
+        .unwrap()
+        .result
+        .run_ids
+        .remove(0);
+        if !web {
+            std::fs::remove_file(tool).unwrap();
+        }
+        completion::finish(&mut c, &ctx.run.id).unwrap().unwrap();
+        let mut changed = false;
+        assert!(
+            scheduler::try_claim_next(&mut c, "g", &mut changed, Some(web))
+                .unwrap()
+                .is_none()
+        );
+        assert!(changed);
+        let stopped = db::get_runs(&c, "g")
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == run)
+            .unwrap();
+        assert_eq!(stopped.status, "failed");
+        assert!(stopped.started_at.is_none() && stopped.output_message_id.is_none());
+        assert_eq!(queue::snapshot(&c, "g").unwrap().pending[0].run_id, run);
+        assert_eq!(
+            db::require_available_executor(&c, "b").unwrap_err(),
+            db::UNAVAILABLE
+        );
+    }
+}
+
+#[test]
+fn preflight_removed_worker_cannot_jump_or_retry_before_repair() {
+    let (_file, _state, mut c, ctx) = prepared_reply("first", true);
+    let dir = tempfile::tempdir().unwrap();
+    let tool = synthetic_tool(&c, dir.path());
+    let run = queue::snapshot(&c, "g").unwrap().waiting[0].run_id.clone();
+    std::fs::remove_file(tool).unwrap();
+    rejected(&mut c, action("jump", &run, None));
+    completion::finish(&mut c, &ctx.run.id).unwrap().unwrap();
+    assert!(
+        scheduler::try_claim_next(&mut c, "g", &mut false, Some(false))
+            .unwrap()
+            .is_none()
+    );
+    status(&c, "b", "ready");
+    rejected(&mut c, action("retry", &run, None));
+    assert!(
+        matches!(queue_access::retry(&mut c,None,&run),Err(queue_access::Error::Invalid(e)) if e==db::UNAVAILABLE)
+    );
+    assert_eq!(db::get_runs(&c, "g").unwrap().len(), 2);
+    let retry = queue_access::act(&mut c, None, &action("retry", &run, Some("a")))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        scheduler::try_claim_next(&mut c, "g", &mut false, Some(false))
+            .unwrap()
+            .unwrap()
+            .0,
+        retry
+    );
+}

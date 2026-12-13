@@ -495,7 +495,7 @@ mod tests {
     }
 
     fn send(conn: &mut Connection, text: &str) -> String {
-        dispatch::send(conn, "g", "u", text.into(), &[], None)
+        dispatch::send_with_fixture_cli(conn, "g", "u", text.into(), &[], None)
             .unwrap()
             .result
             .run_ids
@@ -618,8 +618,11 @@ mod tests {
     #[test]
     fn false_identity_unbound_member_and_parallel_targets_never_steer_planning() {
         let (_file, mut conn) = fixture();
-        assert!(dispatch::send(&mut conn, "g", "x", "spoof".into(), &[], None).is_err());
-        let relayed = dispatch::send(
+        assert!(
+            dispatch::send_with_fixture_cli(&mut conn, "g", "x", "spoof".into(), &[], None)
+                .is_err()
+        );
+        let relayed = dispatch::send_with_fixture_cli(
             &mut conn,
             "g",
             "x",
@@ -635,13 +638,14 @@ mod tests {
         assert!(view(&conn, "v").unwrap().is_none());
         conn.execute("UPDATE members SET auth_user_id=NULL WHERE id='x'", [])
             .unwrap();
-        let outsider = dispatch::send(&mut conn, "g", "x", "ordinary".into(), &[], None)
-            .unwrap()
-            .result
-            .run_ids
-            .remove(0);
+        let outsider =
+            dispatch::send_with_fixture_cli(&mut conn, "g", "x", "ordinary".into(), &[], None)
+                .unwrap()
+                .result
+                .run_ids
+                .remove(0);
         finish(&mut conn, &outsider, PLAN);
-        let team = dispatch::send(
+        let team = dispatch::send_with_fixture_cli(
             &mut conn,
             "g",
             "u",
