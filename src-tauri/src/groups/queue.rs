@@ -15,6 +15,8 @@ pub struct QueueState {
     pub running: Option<super::run_control::Running>,
     #[serde(default)]
     pub append_history: HashMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goal_run_ids: Vec<String>,
     pub pending: Vec<QueueItem>,
     pub waiting: Vec<QueueItem>,
 }
@@ -89,7 +91,7 @@ WITH RECURSIVE requests(id,root,sender,agent,output,depth) AS (
       AND (u.kind='user' OR (u.id=t.agent_member_id AND u.kind IN ('agent','chatbot')
            AND EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind='collab_request')))
       AND m.parent_run_id IS NULL AND m.status='completed'
-      AND t.id IN (SELECT run_id FROM run_events WHERE kind='user_dispatch')
+      AND t.id IN (SELECT run_id FROM run_events WHERE kind IN ('user_dispatch','goal_round'))
     UNION ALL
     SELECT child.id,p.root,p.sender,child.agent_member_id,child.output_message_id,child.depth
     FROM requests p JOIN task_runs child ON child.parent_run_id=p.id
@@ -151,6 +153,7 @@ pub(crate) fn snapshot(conn: &Connection, group_id: &str) -> AppResult<QueueStat
     let mut state = load(conn, group_id, true)?;
     state.git_activity = db::get_setting_str(conn, &format!("group.git.activity.{group_id}"))?;
     state.running = super::run_control::running(conn, group_id)?;
+    state.goal_run_ids = readiness::task_ids(conn, group_id, ["goal_round", "goal_round"])?;
     // Match the task window used in group_state, including retries whose
     // user message is older than the visible message window.
     let mut stmt = conn
@@ -518,6 +521,11 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
         matches!(action.action.as_str(), "retry" | "resume"),
     )?;
     let id = action.run_id.as_deref().unwrap_or_default();
+    if matches!(action.action.as_str(), "edit" | "retry" | "resume")
+        && crate::goals::scheduler_adapter::related(conn, id)?
+    {
+        return Err("目标任务不能修改、转派或重试。".into());
+    }
     if matches!(action.action.as_str(), "edit" | "retry" | "resume")
         && super::collaboration::isolated(conn, id)?
     {

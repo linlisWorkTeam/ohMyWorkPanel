@@ -36,7 +36,8 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
   const { runId, warningId } = task;
   const decision = state?.reworks?.[runId]?.decision;
   const isolated = state?.isolatedCollaborationRunIds?.includes(runId);
-  const editable = !decision && !isolated;
+  const goal = state?.queue?.goalRunIds?.includes(runId);
+  const editable = !decision && !isolated && !goal;
   const agent = state?.members.find(member => member.id === task.agentMemberId)?.displayName ?? "Agent";
   const length = Array.from(draft).length;
   const submit = async (input: QueueCommand) => {
@@ -79,7 +80,7 @@ export function RunControls({ task, state, allowed, onAction, children, warningO
   const back = <UiButton disabled={busy} onClick={() => setEditor(null)}>返回</UiButton>;
   return (
     <section aria-label="正在执行">
-      <h3>{agent} · {decision && "管理员决策 · "}{isolated && "跨群协作 · "}{runPhase(task, state)}</h3>
+      <h3>{agent} · {decision && "管理员决策 · "}{isolated && "跨群协作 · "}{goal && "目标任务 · "}{runPhase(task, state)}</h3>
       <RunVersion runId={runId} />
       {warning}
       {failure}

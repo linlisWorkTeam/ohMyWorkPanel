@@ -4,6 +4,7 @@ use crate::db::{
     member_from_row, now, open_db, run_from_row, set_run_phase, AppResult,
 };
 use crate::event_sender::EventSender;
+use crate::goals::scheduler_adapter as goal_round;
 use crate::groups::{collaboration as exchange, conversation};
 mod collaboration;
 use crate::logger;
@@ -184,7 +185,7 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         };
-        let mode = exchange::environment(&tx, &run_id)?;
+        let mode = exchange::environment(&tx, &run_id)?.or(goal_round::environment(&tx, &run_id)?);
         if web
             .zip(mode)
             .is_some_and(|(current, bound)| current != bound)
@@ -192,7 +193,8 @@ fn try_claim_next(
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(None);
         }
-        if !exchange::retire_invalid(&tx, &run_id, web.or(mode).unwrap_or(false))?
+        if goal_round::ready(&tx, &run_id)?
+            && !exchange::retire_invalid(&tx, &run_id, web.or(mode).unwrap_or(false))?
             && crate::workflow::wave::ready(&tx, &run_id)?
             && crate::workflow::precheck::ready(&tx, &run_id)?
             && !crate::workflow::ask::retire(&tx, &run_id)?
@@ -209,6 +211,10 @@ fn try_claim_next(
                 break (run_id, agent_id);
             }
             *blocked = true;
+            if goal_round::fail(&tx, &run_id, "目标与群规则冲突，请确认后继续。")? {
+                insert_run_event(&tx, &run_id, "queue_resolved", "{}")?;
+                continue;
+            }
             if !exchange::isolated(&tx, &run_id)? {
                 tx.commit().map_err(|e| e.to_string())?;
                 return Ok(None);
@@ -725,6 +731,10 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         )
         .map_err(|e| e.to_string())?;
     let mut group = get_group(&conn, &run.group_id)?;
+    if goal_round::environment(&conn, run_id)?.is_some_and(|web| web != web_sender(state).is_some())
+    {
+        return Err("目标任务所属环境已变化。".into());
+    }
     let exchange_instruction = exchange::instructions(&conn, &run, web_sender(state).is_some())?;
     let agent = conn
         .query_row(
@@ -1852,6 +1862,12 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
     if let Ok(Some((run, ordinary))) = result {
         let group_id = run.group_id;
         let message_id = run.output_message_id;
+        let goal = open_db(&state.db_path)
+            .and_then(|c| goal_round::related(&c, run_id))
+            .unwrap_or(false);
+        if goal {
+            emit(state, ChatEvent::bare("refresh", &group_id));
+        }
         emit(
             state,
             ChatEvent {
@@ -1872,7 +1888,7 @@ async fn finish_failed(state: &SchedulerState, run_id: &str, error: &str) {
                 rss_mib: None,
             },
         );
-        if isolated {
+        if isolated || goal {
             return;
         }
         if let Some(tx) = web_sender(state) {
@@ -1941,6 +1957,13 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
                 rss_mib: None,
             },
         );
+        if open_db(&state.db_path)
+            .and_then(|c| goal_round::related(&c, &context.run.id))
+            .unwrap_or(false)
+        {
+            emit(state, ChatEvent::bare("refresh", &context.group.id));
+            return;
+        }
         if !is_review
             && !open_db(&state.db_path)
                 .and_then(|c| exchange::isolated(&c, &context.run.id))
@@ -1963,6 +1986,8 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
 
 #[cfg(test)]
 mod collaboration_tests;
+#[cfg(test)]
+mod goal_tests;
 #[cfg(test)]
 mod wave_tests;
 

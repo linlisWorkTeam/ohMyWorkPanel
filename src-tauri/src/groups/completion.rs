@@ -46,7 +46,8 @@ fn publish(conn: &Connection, run: &TaskRun, output: &str) -> AppResult<()> {
     }
     // Both direct success and later human/Agent approval enter here. A
     // workflow owns its downstream actions, including stale or invalid replies.
-    if crate::workflow::precheck::publish(conn, run, output)?
+    if crate::goals::scheduler_adapter::publish(conn, run, output)?
+        || crate::workflow::precheck::publish(conn, run, output)?
         || crate::workflow::wave::publish(conn, run, output)?
         || handoff::workflow_control(output)
     {
@@ -91,6 +92,11 @@ pub(super) fn decide(
         &format!("review_{decision}"),
         &serde_json::json!({"reviewer":reviewer,"decision":decision}).to_string(),
     )?;
+    if decision == "rejected"
+        && crate::goals::scheduler_adapter::fail(conn, id, "本轮审查未通过，请核实后继续。")?
+    {
+        super::review_context::release(conn, id)?;
+    }
     if decision == "rejected" && reviewer == "human" {
         super::collaboration::unavailable(conn, id)?;
         let reason = "人工审查未通过，请处理后继续。";
@@ -173,6 +179,10 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     if run.status != "running" {
         return Ok(None);
     }
+    if !crate::goals::scheduler_adapter::ready(&tx, id)? {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(None);
+    }
     let output_id = run.output_message_id.clone().ok_or("任务缺少输出消息。")?;
     let output = final_output(&tx, &run)?;
     let stopped = terminated(&tx, &run)?;
@@ -194,6 +204,7 @@ pub(crate) fn finish(conn: &mut Connection, id: &str) -> AppResult<Option<(Strin
     } else if !collaboration
         && !planning
         && !workflow_command
+        && !crate::goals::scheduler_adapter::related(&tx, id)?
         && !crate::workflow::precheck::marked(&tx, id)?
     {
         super::delivery::report(&tx, &run, &output)?;

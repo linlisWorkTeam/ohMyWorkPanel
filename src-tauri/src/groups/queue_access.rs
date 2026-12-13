@@ -144,6 +144,21 @@ pub(crate) fn act(
         if !here || !db::is_ordinary_run(&tx, run)? {
             return Err(Error::Missing("找不到本群队列任务。".into()));
         }
+        if crate::goals::scheduler_adapter::related(&tx, run)? {
+            if !all {
+                return Err(Error::Forbidden(
+                    "仅群主或平台管理员可管理目标任务。".into(),
+                ));
+            }
+            if !matches!(
+                action.action.as_str(),
+                "jump" | "cancel" | "continue_waiting"
+            ) {
+                return Err(Error::Invalid(
+                    "目标任务仅能在目标页暂停、恢复或终止。".into(),
+                ));
+            }
+        }
         if !matches!(
             action.action.as_str(),
             "jump" | "cancel" | "continue_waiting"
@@ -199,6 +214,11 @@ fn legacy<T>(
     };
     let all = manager(&tx, &group, user)?;
     let ordinary = db::is_ordinary_run(&tx, run)?;
+    if !all && crate::goals::scheduler_adapter::related(&tx, run)? {
+        return Err(Error::Forbidden(
+            "仅群主或平台管理员可管理目标任务。".into(),
+        ));
+    }
     if ordinary && !all {
         require_requester(&tx, &group, user, run)?;
     }

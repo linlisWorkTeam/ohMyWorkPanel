@@ -95,6 +95,23 @@
 | GET | `/api/preset-roles` |
 | GET | `/api/adapters`（CLI 目录：内置 ∪ `OHMYWORKPANEL_ADAPTER_ROOTS` 的 `*.adapter.json`） |
 
+## 项目目标
+
+读取要求群访问权。修改要求群创建者或平台管理员权限。[目标状态与终验](reference/project-goals.md)说明范围和恢复规则。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET /api/groups/{group_id}/goals` | 列出本群目标。 |
+| `POST /api/groups/{group_id}/goals` | 创建草稿。传 `groupId` 和 `objective`，可选 `versionId`、`autoAdvance`、`requireApprovalEachRound` 和旧版 `budget`。 |
+| `GET /api/goals/{goal_id}` | 查询状态、轮次、`inFlightRunId`、`pauseReason` 和 `acceptance`。 |
+| `POST /api/goals/{goal_id}/start` | 启动草稿或恢复暂停的目标。 |
+| `POST /api/goals/{goal_id}/advance` | 请求推进一轮。入队后返回，查询目标获取后续结果。 |
+| `POST /api/goals/{goal_id}/auto-advance` | 传 `enabled` 切换自动推进。 |
+| `POST /api/goals/{goal_id}/approve` | 批准普通进展。 |
+| `POST /api/goals/{goal_id}/acceptance` | 传 `goalId`、当前证据的 `decisionId`，以及 `decision` 为 `accept` 或 `return`，仅生效一次。 |
+| `POST /api/goals/{goal_id}/pause` | 暂停推进。 |
+| `POST /api/goals/{goal_id}/abort` | 终止并保留历史。 |
+
 ## 项目版本
 
 | 方法 | 路径 | 说明 |

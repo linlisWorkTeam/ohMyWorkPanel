@@ -1,8 +1,4 @@
-//! 群组级 Goal：自治循环的领域模型与停止条件。
-//!
-//! 设计原则：**循环可以无限跑，但预算不是无限的**。任何一次 `record_round`
-//! 之后，只要触碰轮次、时长、token、无进展、连续失败中的任意一条，就必须停。
-//! 这个模块不碰数据库、不调度 Agent，纯粹决定「该不该继续」。
+//! 用户创建项目目标。推进、暂停和人工验收使用独立状态。
 
 pub mod autopilot;
 pub mod autopilot_loop;
@@ -17,9 +13,9 @@ use serde::{Deserialize, Serialize};
 
 pub type Timestamp = i64;
 
-/// 预算与护栏。`0` 表示该项不限制，其余为硬上限。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// 兼容旧客户端的暂停提醒，0 表示不限制。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct GoalBudget {
     pub max_rounds: u32,
     pub max_wall_time_ms: u64,
@@ -30,18 +26,6 @@ pub struct GoalBudget {
     pub max_consecutive_failures: u32,
 }
 
-impl Default for GoalBudget {
-    fn default() -> Self {
-        Self {
-            max_rounds: 20,
-            max_wall_time_ms: 6 * 60 * 60 * 1000,
-            max_tokens: 2_000_000,
-            max_no_progress_rounds: 3,
-            max_consecutive_failures: 2,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GoalStatus {
@@ -49,6 +33,7 @@ pub enum GoalStatus {
     Active,
     Paused,
     AwaitingApproval,
+    AwaitingAcceptance,
     Completed,
     Aborted,
 }
@@ -65,7 +50,7 @@ pub enum RoundVerdict {
     Progress,
     NoProgress,
     Failed,
-    /// 判定目标已达成，立即终止。
+    /// Agent 认为已达成，需附证据并等待用户终验。
     GoalMet,
 }
 
@@ -91,6 +76,8 @@ pub struct GoalRound {
     /// 本轮观察摘要（证据账本）；旧数据为空串。
     #[serde(default)]
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
 }
 
 /// 记录一轮之后引擎给出的下一步。
@@ -98,6 +85,8 @@ pub struct GoalRound {
 pub enum RoundOutcome {
     Continue,
     AwaitApproval,
+    AwaitAcceptance,
+    Paused,
     Stopped(StopReason),
 }
 
@@ -131,6 +120,8 @@ impl From<GoalError> for String {
 #[serde(rename_all = "camelCase")]
 pub struct CreateGoalInput {
     pub group_id: String,
+    #[serde(default)]
+    pub version_id: Option<String>,
     pub objective: String,
     #[serde(default)]
     pub budget: Option<GoalBudget>,
@@ -143,8 +134,38 @@ pub struct CreateGoalInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Acceptance {
+    pub decision_id: String,
+    pub round_index: u32,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AcceptanceInput {
+    pub goal_id: String,
+    pub decision_id: String,
+    pub decision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Goal {
     pub id: String,
+    #[serde(default)]
+    pub version_id: Option<String>,
+    #[serde(default)]
+    pub acceptance: Option<Acceptance>,
+    #[serde(default)]
+    pub pause_reason: Option<String>,
+    #[serde(default)]
+    pub in_flight_run_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) generation: String,
+    #[serde(skip)]
+    pub(crate) web_user: Option<String>,
+    #[serde(skip)]
+    reminder: Reminder,
     pub group_id: String,
     pub objective: String,
     pub budget: GoalBudget,
@@ -170,6 +191,13 @@ impl Goal {
     ) -> Self {
         Self {
             id: id.into(),
+            generation: String::new(),
+            web_user: None,
+            version_id: None,
+            acceptance: None,
+            pause_reason: None,
+            in_flight_run_id: None,
+            reminder: Reminder::default(),
             group_id: group_id.into(),
             objective: objective.into(),
             budget,
@@ -194,7 +222,9 @@ impl Goal {
     }
 
     pub fn total_tokens(&self) -> u64 {
-        self.rounds.iter().map(|round| round.tokens_used).sum()
+        self.rounds
+            .iter()
+            .fold(0_u64, |n, r| n.saturating_add(r.tokens_used))
     }
 
     /// 启动或从暂停恢复。
@@ -206,6 +236,15 @@ impl Goal {
                 Ok(())
             }
             GoalStatus::Paused => {
+                if self.stop_reason.take().is_some() {
+                    self.reminder = Reminder {
+                        rounds: self.rounds.len() as u32,
+                        tokens: self.total_tokens(),
+                        from: Some(now),
+                    };
+                }
+                self.acceptance = None;
+                self.pause_reason = None;
                 self.status = GoalStatus::Active;
                 Ok(())
             }
@@ -219,6 +258,7 @@ impl Goal {
             return Err(GoalError::NotActive);
         }
         self.status = GoalStatus::Paused;
+        self.pause_reason = Some("用户已暂停目标。".into());
         Ok(())
     }
 
@@ -236,6 +276,7 @@ impl Goal {
             return Err(GoalError::Terminal);
         }
         self.status = GoalStatus::Aborted;
+        self.pause_reason = None;
         self.stop_reason = Some(StopReason::AbortedByHuman);
         Ok(())
     }
@@ -247,6 +288,17 @@ impl Goal {
         tokens_used: u64,
         now: Timestamp,
     ) -> Result<RoundOutcome, GoalError> {
+        self.record_observed(verdict, tokens_used, now, String::new(), vec![])
+    }
+
+    pub(crate) fn record_observed(
+        &mut self,
+        verdict: RoundVerdict,
+        tokens_used: u64,
+        now: Timestamp,
+        summary: String,
+        evidence: Vec<String>,
+    ) -> Result<RoundOutcome, GoalError> {
         if self.status.is_terminal() {
             return Err(GoalError::Terminal);
         }
@@ -254,21 +306,54 @@ impl Goal {
             return Err(GoalError::NotActive);
         }
 
+        let index = self.rounds.len() as u32;
         self.rounds.push(GoalRound {
-            index: self.rounds.len() as u32,
+            index,
             verdict,
             tokens_used,
             finished_at: now,
-            summary: String::new(),
+            evidence: if verdict == RoundVerdict::GoalMet && valid_evidence(&evidence) {
+                evidence.clone()
+            } else {
+                vec![]
+            },
+            summary,
         });
 
-        if verdict == RoundVerdict::GoalMet {
-            self.finish(GoalStatus::Completed, StopReason::GoalMet);
-            return Ok(RoundOutcome::Stopped(StopReason::GoalMet));
+        if verdict == RoundVerdict::GoalMet && valid_evidence(&evidence) {
+            self.status = GoalStatus::AwaitingAcceptance;
+            self.acceptance = Some(Acceptance {
+                decision_id: crate::db::id(),
+                round_index: index,
+                evidence,
+            });
+            return Ok(RoundOutcome::AwaitAcceptance);
         }
         if let Some(reason) = self.exhausted(now) {
-            self.finish(GoalStatus::Aborted, reason);
-            return Ok(RoundOutcome::Stopped(reason));
+            self.pause()?;
+            self.stop_reason = Some(reason);
+            let limit = match reason {
+                StopReason::RoundsExhausted => "轮数",
+                StopReason::TokensExhausted => "Token",
+                StopReason::WallTimeExhausted => "时长",
+                StopReason::NoProgress => "无进展轮数",
+                StopReason::ConsecutiveFailures => "连续失败次数",
+                _ => "预算",
+            };
+            self.pause_reason = Some(format!("已达旧版{limit}提醒值。确认继续后将重新计数。"));
+            return Ok(RoundOutcome::Paused);
+        }
+        if verdict != RoundVerdict::Progress {
+            self.pause()?;
+            self.pause_reason = Some(
+                match verdict {
+                    RoundVerdict::GoalMet => "管理员未提供有效的达成证据，请核实后继续。",
+                    RoundVerdict::Failed => "本轮执行失败，请核实后继续。",
+                    _ => "尚不能确认本轮进展，请核实后继续。",
+                }
+                .into(),
+            );
+            return Ok(RoundOutcome::Paused);
         }
         if self.require_approval_each_round {
             self.status = GoalStatus::AwaitingApproval;
@@ -280,18 +365,22 @@ impl Goal {
     /// 不修改状态，供 UI 或调度器提前展示「下一轮会被哪条护栏挡住」。
     pub fn exhausted(&self, now: Timestamp) -> Option<StopReason> {
         let budget = &self.budget;
-        if budget.max_rounds > 0 && self.rounds.len() as u32 >= budget.max_rounds {
+        if budget.max_rounds > 0
+            && (self.rounds.len() as u32).saturating_sub(self.reminder.rounds) >= budget.max_rounds
+        {
             return Some(StopReason::RoundsExhausted);
         }
         if budget.max_wall_time_ms > 0 {
-            if let Some(started_at) = self.started_at {
-                let elapsed = now.saturating_sub(started_at) as u64;
+            if let Some(started_at) = self.reminder.from.or(self.started_at) {
+                let elapsed = now.saturating_sub(started_at).max(0) as u64;
                 if elapsed >= budget.max_wall_time_ms {
                     return Some(StopReason::WallTimeExhausted);
                 }
             }
         }
-        if budget.max_tokens > 0 && self.total_tokens() >= budget.max_tokens {
+        if budget.max_tokens > 0
+            && self.total_tokens().saturating_sub(self.reminder.tokens) >= budget.max_tokens
+        {
             return Some(StopReason::TokensExhausted);
         }
         if budget.max_no_progress_rounds > 0
@@ -307,15 +396,15 @@ impl Goal {
         None
     }
 
-    fn finish(&mut self, status: GoalStatus, reason: StopReason) {
-        self.status = status;
-        self.stop_reason = Some(reason);
-    }
-
     fn trailing_no_progress(&self) -> u32 {
         self.rounds
             .iter()
             .rev()
+            .take(
+                self.rounds
+                    .len()
+                    .saturating_sub(self.reminder.rounds as usize),
+            )
             .take_while(|round| round.verdict == RoundVerdict::NoProgress)
             .count() as u32
     }
@@ -324,9 +413,28 @@ impl Goal {
         self.rounds
             .iter()
             .rev()
+            .take(
+                self.rounds
+                    .len()
+                    .saturating_sub(self.reminder.rounds as usize),
+            )
             .take_while(|round| round.verdict == RoundVerdict::Failed)
             .count() as u32
     }
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Reminder {
+    rounds: u32,
+    tokens: u64,
+    from: Option<i64>,
+}
+
+fn valid_evidence(evidence: &[String]) -> bool {
+    (1..=8).contains(&evidence.len())
+        && evidence
+            .iter()
+            .all(|e| !e.trim().is_empty() && !e.contains(['\n', '\r']))
 }
 
 #[cfg(test)]
@@ -353,103 +461,101 @@ mod tests {
     }
 
     #[test]
-    fn goal_met_finishes_immediately() {
-        let mut goal = active(GoalBudget::default());
-        let outcome = goal.record_round(RoundVerdict::GoalMet, 10, 2_000).unwrap();
-        assert_eq!(outcome, RoundOutcome::Stopped(StopReason::GoalMet));
-        assert_eq!(goal.status, GoalStatus::Completed);
-        assert_eq!(goal.stop_reason, Some(StopReason::GoalMet));
-    }
-
-    #[test]
-    fn round_budget_stops_the_loop() {
-        let mut goal = active(GoalBudget {
-            max_rounds: 2,
-            ..GoalBudget::default()
-        });
-        assert_eq!(
-            goal.record_round(RoundVerdict::Progress, 1, 2_000).unwrap(),
-            RoundOutcome::Continue
-        );
-        assert_eq!(
-            goal.record_round(RoundVerdict::Progress, 1, 3_000).unwrap(),
-            RoundOutcome::Stopped(StopReason::RoundsExhausted)
-        );
-        assert_eq!(goal.status, GoalStatus::Aborted);
-    }
-
-    #[test]
-    fn wall_time_budget_stops_the_loop() {
-        let mut goal = active(GoalBudget {
-            max_wall_time_ms: 1_000,
-            ..GoalBudget::default()
-        });
-        let outcome = goal.record_round(RoundVerdict::Progress, 1, 2_000).unwrap();
-        assert_eq!(
-            outcome,
-            RoundOutcome::Stopped(StopReason::WallTimeExhausted)
-        );
-    }
-
-    #[test]
-    fn token_budget_stops_the_loop() {
-        let mut goal = active(GoalBudget {
-            max_tokens: 100,
-            ..GoalBudget::default()
-        });
-        let outcome = goal
-            .record_round(RoundVerdict::Progress, 100, 2_000)
+    fn only_valid_evidence_can_open_acceptance() {
+        for evidence in [
+            vec![],
+            vec!["   ".into()],
+            vec!["one\ntwo".into()],
+            vec!["x".into(); 9],
+        ] {
+            let mut goal = active(GoalBudget::default());
+            let outcome = goal
+                .record_observed(RoundVerdict::GoalMet, 1, 2000, String::new(), evidence)
+                .unwrap();
+            assert_eq!(outcome, RoundOutcome::Paused);
+            assert!(goal.acceptance.is_none() && goal.pause_reason.is_some());
+        }
+        let mut g = active(GoalBudget::default()).with_round_approval();
+        let outcome = g
+            .record_observed(
+                RoundVerdict::GoalMet,
+                1,
+                2000,
+                "done".into(),
+                vec!["x".into(); 8],
+            )
             .unwrap();
-        assert_eq!(outcome, RoundOutcome::Stopped(StopReason::TokensExhausted));
-        assert_eq!(goal.total_tokens(), 100);
+        assert_eq!(outcome, RoundOutcome::AwaitAcceptance);
+        assert_eq!(g.status, GoalStatus::AwaitingAcceptance);
+        assert!(g.approve().is_err());
     }
-
     #[test]
-    fn repeated_no_progress_stops_the_loop() {
-        let mut goal = active(GoalBudget {
-            max_no_progress_rounds: 2,
-            ..GoalBudget::default()
-        });
-        assert_eq!(
-            goal.record_round(RoundVerdict::NoProgress, 1, 2_000)
-                .unwrap(),
-            RoundOutcome::Continue
-        );
-        assert_eq!(
-            goal.record_round(RoundVerdict::NoProgress, 1, 3_000)
-                .unwrap(),
-            RoundOutcome::Stopped(StopReason::NoProgress)
-        );
+    fn all_legacy_caps_only_pause_and_human_confirmation_resets_the_interval() {
+        for (limit, v, reason) in [
+            (
+                "maxRounds",
+                RoundVerdict::Progress,
+                StopReason::RoundsExhausted,
+            ),
+            (
+                "maxTokens",
+                RoundVerdict::Progress,
+                StopReason::TokensExhausted,
+            ),
+            (
+                "maxWallTimeMs",
+                RoundVerdict::Progress,
+                StopReason::WallTimeExhausted,
+            ),
+            (
+                "maxNoProgressRounds",
+                RoundVerdict::NoProgress,
+                StopReason::NoProgress,
+            ),
+            (
+                "maxConsecutiveFailures",
+                RoundVerdict::Failed,
+                StopReason::ConsecutiveFailures,
+            ),
+        ] {
+            let b = serde_json::from_value(serde_json::json!({(limit):2})).unwrap();
+            let mut g = active(b);
+            let initial = g.record_round(v, 1, 1001).unwrap();
+            if v != RoundVerdict::Progress {
+                assert_eq!(initial, RoundOutcome::Paused);
+                g.start(1001).unwrap()
+            }
+            assert_eq!(g.record_round(v, 1, 1002).unwrap(), RoundOutcome::Paused);
+            assert_eq!(g.status, GoalStatus::Paused);
+            assert_eq!(g.stop_reason, Some(reason));
+            g.start(2000).unwrap();
+            assert_eq!(
+                g.record_round(RoundVerdict::Progress, 1, 2001).unwrap(),
+                RoundOutcome::Continue
+            );
+            assert_eq!(g.stop_reason, None);
+            assert_eq!(g.total_tokens(), 3);
+        }
     }
 
     #[test]
     fn progress_resets_the_no_progress_streak() {
         let mut goal = active(GoalBudget {
             max_no_progress_rounds: 2,
-            ..GoalBudget::default()
+            ..Default::default()
         });
-        goal.record_round(RoundVerdict::NoProgress, 1, 2_000)
-            .unwrap();
-        goal.record_round(RoundVerdict::Progress, 1, 3_000).unwrap();
-        let outcome = goal
-            .record_round(RoundVerdict::NoProgress, 1, 4_000)
-            .unwrap();
-        assert_eq!(outcome, RoundOutcome::Continue);
+        for i in 1..=3 {
+            let verdict = if i == 2 {
+                RoundVerdict::Progress
+            } else {
+                RoundVerdict::NoProgress
+            };
+            if goal.record_round(verdict, 1, 1000 + i).unwrap() == RoundOutcome::Paused {
+                goal.start(1000 + i).unwrap()
+            }
+            assert_eq!(goal.stop_reason, None)
+        }
     }
-
-    #[test]
-    fn consecutive_failures_stop_the_loop() {
-        let mut goal = active(GoalBudget {
-            max_consecutive_failures: 2,
-            ..GoalBudget::default()
-        });
-        goal.record_round(RoundVerdict::Failed, 1, 2_000).unwrap();
-        assert_eq!(
-            goal.record_round(RoundVerdict::Failed, 1, 3_000).unwrap(),
-            RoundOutcome::Stopped(StopReason::ConsecutiveFailures)
-        );
-    }
-
     #[test]
     fn approval_gate_blocks_until_human_approves() {
         let mut goal = active(GoalBudget::default()).with_round_approval();
@@ -475,7 +581,7 @@ mod tests {
     #[test]
     fn terminal_goal_rejects_further_changes() {
         let mut goal = active(GoalBudget::default());
-        goal.record_round(RoundVerdict::GoalMet, 1, 2_000).unwrap();
+        goal.abort_by_human().unwrap();
         assert_eq!(
             goal.record_round(RoundVerdict::Progress, 1, 3_000),
             Err(GoalError::Terminal)

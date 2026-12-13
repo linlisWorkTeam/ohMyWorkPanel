@@ -53,6 +53,13 @@ describe("queue operations", () => {
     expect(runRoute(state, run, "bob", false)).toBeNull();
     expect(runRoute(state, run, "bob", true)).toBe("queue");
     expect(runRoute(state, run, "alice", false)).toBe("queue");
+    state.queue!.goalRunIds = ["r"];
+    expect(runRoute(state, run, "owner", true)).toBeNull();
+    run.status = "awaiting_review";
+    state.queue!.pending = [];
+    expect(runRoute(state, run, "owner", true)).toBe("legacy");
+    run.status = "failed";
+    delete state.queue!.goalRunIds;
     state.isolatedCollaborationRunIds = ["r"];
     expect(runRoute(state, run, "owner", true)).toBeNull();
     run.status = "queued";

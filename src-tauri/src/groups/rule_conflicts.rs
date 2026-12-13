@@ -88,7 +88,7 @@ pub(crate) fn prepare(conn: &Connection, group: &str, id: &str) -> AppResult<boo
     let keys = rules::conflicts(&config, body);
     if !keys.is_empty() && db::is_ordinary_run(conn, id)? {
         let user: bool=conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind IN ('user_dispatch','queue_instruction'))",
+            "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind IN ('user_dispatch','queue_instruction','goal_round'))",
             [id], |r|r.get(0)
         ).map_err(|e|e.to_string())?;
         if user || !super::continuation::notes(conn, &run)?.is_empty() {

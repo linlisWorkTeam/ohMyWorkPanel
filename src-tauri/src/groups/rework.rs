@@ -261,7 +261,11 @@ pub(super) fn review_parent(conn: &Connection, run: &TaskRun, output: &str) -> A
     } else if let Some((_, feedback)) = verdict.split_once([':', '：']).filter(|(key, text)| {
         key.trim().eq_ignore_ascii_case("CHANGES_REQUESTED") && valid_feedback(text)
     }) {
-        request(conn, &parent, run, feedback.trim())?;
+        if crate::goals::scheduler_adapter::marked(conn, parent_id)? {
+            decide(conn, parent_id, "rejected", &run.agent_member_id)?;
+        } else {
+            request(conn, &parent, run, feedback.trim())?;
+        }
     } else {
         manual(
             conn,

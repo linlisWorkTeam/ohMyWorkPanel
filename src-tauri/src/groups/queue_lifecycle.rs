@@ -45,7 +45,10 @@ pub(crate) fn fail(
     insert_run_event(&tx, run_id, "failed", error)?;
     if isolated {
         close_private(&tx, &run)?;
-    } else if ordinary && !super::rework::fallback(&tx, run_id, "管理员决策执行失败。")? {
+    } else if ordinary
+        && !crate::goals::scheduler_adapter::fail(&tx, run_id, "本轮执行失败，请核实后继续。")?
+        && !super::rework::fallback(&tx, run_id, "管理员决策执行失败。")?
+    {
         insert_run_event(&tx, run_id, "queue_pending", "{}")?;
     }
     tx.commit().map_err(|e| e.to_string())?;
@@ -92,7 +95,12 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
         if super::collaboration::isolated(&tx, &id)? {
             let run = super::completion::run_by_id(&tx, &id)?;
             close_private(&tx, &run)?;
-        } else if !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")? {
+        } else if !crate::goals::scheduler_adapter::fail(
+            &tx,
+            &id,
+            "上次目标任务意外中断，请确认后继续。",
+        )? && !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")?
+        {
             insert_run_event(&tx, &id, "queue_pending", "{}")?;
         }
     }
@@ -104,7 +112,7 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
          error_message='recovered_after_restart'
          WHERE status IN ('queued','running') AND NOT EXISTS (
            SELECT 1 FROM run_events WHERE run_id=task_runs.id
-           AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision'))",
+           AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision','goal_round'))",
         [ts],
     )
     .map_err(|e| e.to_string())?;

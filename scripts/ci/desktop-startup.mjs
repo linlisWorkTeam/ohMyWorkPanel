@@ -33,6 +33,19 @@ try {
   let reopenedProject;
   const projectRequests = [];
   const queueActions = [];
+  const goalActions = [];
+  const goalRows = [];
+  const noLimits = { maxRounds: 0, maxWallTimeMs: 0, maxTokens: 0, maxNoProgressRounds: 0, maxConsecutiveFailures: 0 };
+  const finishGoalRound = goal => {
+    const index = goal.rounds.length;
+    const progress = index === 0;
+    goal.inFlightRunId = null;
+    const evidence = progress ? [] : ["通过离线构建", "<img>第 " + (index + 1) + " 轮验收"];
+    goal.rounds.push({ index, evidence, verdict: progress ? "progress" : "goal_met", tokensUsed: 24, finishedAt: 2 + index,
+      summary: progress ? "已检查构建" : "请核查测试结果" });
+    goal.status = progress ? "awaiting_approval" : "awaiting_acceptance";
+    if (!progress) goal.acceptance = { decisionId: "private-token-" + index, roundIndex: index, evidence };
+  };
   let gitOps;
   const gitDecisions = [];
   const queueItem = (runId, instruction, error = null) => ({
@@ -578,7 +591,41 @@ try {
         git: { isGitRepo: false, headMatchesLatestTag: false, finishLastRound: false, tags: [], recentCommits: [] },
         ...(versionBoard && reopenedProject?.group.id === args.groupId ? versionBoard : {}),
       };
-      case "list_goals": return [];
+      case "list_goals": return goalRows.filter(goal => goal.groupId === args.groupId);
+      case "create_goal": {
+        goalActions.push({ name, args });
+        const goal = { id: "goal" + goalRows.length, budget: noLimits, status: "draft", createdAt: 1, startedAt: null,
+          rounds: [], stopReason: null, ...args.input };
+        goalRows.unshift(goal);
+        return goal;
+      }
+      case "start_goal":
+      case "pause_goal":
+      case "abort_goal":
+      case "approve_goal":
+      case "advance_goal":
+      case "set_goal_auto_advance":
+      case "decide_goal_acceptance": {
+        goalActions.push({ name, args });
+        const goal = goalRows.find(row => row.id === (args.goalId ?? args.input?.goalId));
+        assert.ok(goal);
+        if (name === "start_goal" || name === "approve_goal") {
+          Object.assign(goal, { status: "active", pauseReason: null, startedAt: 1 });
+        } else if (name === "pause_goal") goal.status = "paused";
+        else if (name === "abort_goal") goal.status = "aborted";
+        else if (name === "set_goal_auto_advance") goal.autoAdvance = args.enabled;
+        else if (name === "advance_goal") {
+          assert.equal(goal.status, "active");
+          assert.ok(!goal.inFlightRunId);
+          goal.inFlightRunId = "in-flight";
+        } else {
+          assert.equal(goal.status, "awaiting_acceptance");
+          assert.equal(goal.acceptance.decisionId, args.input.decisionId);
+          if (args.input.decision === "accept") goal.status = "completed";
+          else Object.assign(goal, { status: "paused", pauseReason: "本轮终验已退回" });
+        }
+        return goal;
+      }
       case "get_preset_roles_command": return state.guideAccess === "project" ? availableRoles : [];
       case "create_server_dir":
         assert.deepEqual(args, { parent: "/workspace", name: "child" });
@@ -1483,6 +1530,123 @@ try {
     await queue.waitFor({ state: "hidden" });
     delete reopenedProject.queue;
     delete reopenedProject.reworks;
+    // BR-176–196. Both layouts must offer a real goal form, not a link back to chat.
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    versionBoard = { activeVersionId: "goal-bound", conflictVersionIds: [],
+      versions: [projectVersion("old", "昔日版本", "released"), projectVersion("goal-bound", "本期目标版本")] };
+    const goalTab = () => groupTabs.getByRole("button", { name: /目标/ }).click();
+    await goalTab();
+    await page.getByRole("heading", { name: /^(项目目标|目标与证据|目标)$/ }).first().waitFor();
+    assert.equal(await button("新建目标").count(), 1, "BR-179: project users need a real goal creation entry");
+
+    const goalStart = goalActions.length;
+    const goalPage = page.getByRole("region", { name: "项目目标", exact: true });
+    const goalButton = label => goalPage.getByRole("button", { name: label, exact: true });
+    const goalCheck = label => goalPage.getByRole("checkbox", { name: label, exact: true });
+    const newGoal = async title => {
+      await goalButton("新建目标").click();
+      await goalPage.getByLabel("目标内容", { exact: true }).fill(title);
+      assert.equal(await goalCheck("自动推进").isChecked(), false);
+      assert.equal(await goalCheck("绑定当前版本").isChecked(), false);
+      assert.match(await goalPage.innerText(), /不设费用上限/);
+    };
+    const goalTitle = "离线验收标准";
+    const goalStats = goalPage.getByRole("region", { name: "目标详情" });
+    await newGoal(goalTitle);
+    await goalCheck("逐轮确认").check();
+    if (!legacy) {
+      assert.ok(await goalPage.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.ok(await goalButton("创建草稿").evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+    }
+    await goalButton("创建草稿").click();
+    await goalButton("启动目标").waitFor();
+    assert.equal(goalActions.length, goalStart + 1);
+    const inputGoal = goalActions.at(-1).args.input;
+    assert.equal(inputGoal.groupId, groupId);
+    assert.equal(inputGoal.objective, goalTitle);
+    assert.equal(inputGoal.versionId ?? null, null);
+    assert.equal(inputGoal.autoAdvance, false);
+    assert.equal(inputGoal.requireApprovalEachRound, true);
+    assert.deepEqual(inputGoal.budget ?? noLimits, noLimits);
+    assert.match(await goalStats.innerText(), /独立目标/);
+    await goalButton("启动目标").click();
+    await goalButton("暂停目标").click();
+    await goalButton("恢复目标").click();
+    const finishRound = async () => {
+      await goalButton("推进一轮").click();
+      await goalStats.getByText(/本轮执行中/).waitFor();
+      assert.ok(await goalButton("推进一轮").isDisabled());
+      assert.ok(await goalButton("暂停目标").isEnabled());
+      finishGoalRound(goalRows[0]);
+      await goalButton("刷新目标").click();
+    };
+    await finishRound();
+    await goalButton("批准本轮").waitFor();
+    assert.equal(await goalButton("通过终验").count(), 0);
+    await goalButton("批准本轮").click();
+    await finishRound();
+    await goalButton("退回").waitFor();
+    assert.equal(await goalButton("批准本轮").count(), 0);
+    assert.match(await goalStats.innerText(), /<img>第 2 轮验收/);
+    assert.doesNotMatch(await goalStats.innerText(), /private-token|in-flight/);
+    assert.equal(await goalStats.locator("img").count(), 0);
+    await goalButton("退回").click();
+    await goalStats.getByText(/本轮终验已退回/).waitFor();
+    assert.deepEqual(goalActions.at(-1).args, {
+      input: { goalId: goalRows[0].id, decisionId: "private-token-1", decision: "return" },
+    });
+    await goalButton("恢复目标").click();
+    await finishRound();
+    await goalButton("通过终验").click();
+    await goalStats.getByText("已完成", { exact: true }).waitFor();
+    assert.deepEqual(goalActions.at(-1).args, {
+      input: { goalId: goalRows[0].id, decisionId: "private-token-2", decision: "accept" },
+    });
+    assert.match(await goalStats.innerText(), /<img>第 3 轮验收/);
+    assert.match(await goalStats.innerText(), /<img>第 2 轮验收/, "Returned evidence remains in the round history");
+    assert.equal(await goalButton("启动目标").count(), 0);
+    assert.equal(await goalButton("通过终验").count(), 0);
+    const boundTitle = "版本内验收";
+    await newGoal(boundTitle);
+    await goalCheck("绑定当前版本").check();
+    await goalCheck("自动推进").check();
+    await goalButton("创建草稿").click();
+    await goalButton("启动目标").waitFor();
+    assert.equal(goalActions.at(-1).args.input.versionId, "goal-bound");
+    assert.equal(goalRows[0].autoAdvance, true);
+    assert.match(await goalStats.innerText(), /本期目标版本/);
+    Object.assign(goalRows[0], { status: "paused", pauseReason: "进程重新启动，请确认后继续" });
+    const beforeResume = goalActions.length;
+    await page.reload();
+    await goalTab();
+    await goalStats.getByText(/进程重新启动/).waitFor();
+    assert.ok(await goalCheck("自动推进").isChecked());
+    assert.equal(goalActions.length, beforeResume);
+    versionBoard.activeVersionId = null;
+    versionBoard.versions[1].status = "released";
+    await goalButton("刷新目标").click();
+    await goalStats.getByText(/绑定版本已失效/).waitFor();
+    assert.ok(await goalButton("恢复目标").isDisabled());
+    assert.equal(goalActions.length, beforeResume);
+    await goalButton("终止目标").click();
+    assert.equal(goalActions.length, beforeResume);
+    await goalButton("确认终止").click();
+    await goalStats.getByText("已停止", { exact: true }).waitFor();
+    assert.equal(goalActions.at(-1).name, "abort_goal");
+    if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
+    await holdResponse("list_goals", groupId);
+    await goalButton("刷新目标").click();
+    await waitForHeldResponse();
+    await groupButton(destination.group.name).click();
+    await goalTab();
+    await goalPage.getByText(/还没有目标/).waitFor();
+    await releaseResponse();
+    assert.doesNotMatch(await page.locator("body").innerText(), /离线验收标准|版本内验收|通过离线构建/);
+    await groupButton(reopenedProject.group.name).click();
+    await latest.waitFor();
+    goalRows.length = 0;
+    versionBoard = undefined;
+
     // B15: task history follows its persisted version, not the active version or list order.
     const ownershipStart = versionActions.length;
     const sentBeforeVersions = projectRequests.length;
@@ -2675,7 +2839,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval and cross-group cards, priority, retries and manual decisions in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle in both layouts");
 } finally {
   await browser.close();
 }

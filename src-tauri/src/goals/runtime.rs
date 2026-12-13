@@ -73,7 +73,7 @@ mod tests {
     use crate::db::{init_db, open_db};
     use crate::goals::driver::{GoalJudge, GoalRunner, RoundObservation};
     use crate::goals::service;
-    use crate::goals::{GoalBudget, GoalStatus, RoundVerdict, StopReason};
+    use crate::goals::{GoalBudget, GoalStatus, RoundVerdict};
     use tempfile::NamedTempFile;
 
     struct FixedRunner {
@@ -127,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn tick_persists_round_and_terminal_state() {
+    fn tick_persists_round_and_pauses_without_evidence() {
         let file = db_with_group();
         let goal = started_goal(&file);
         let runner = FixedRunner {
@@ -140,8 +140,8 @@ mod tests {
         let report = tick(file.path(), &goal.id, &driver).unwrap();
 
         assert_eq!(report.step.round_index, 0);
-        assert_eq!(report.goal.status, GoalStatus::Completed);
-        assert_eq!(report.goal.stop_reason, Some(StopReason::GoalMet));
+        assert_eq!(report.goal.status, GoalStatus::Paused);
+        assert!(report.goal.pause_reason.is_some());
         let loaded = service::get_goal(file.path(), &goal.id).unwrap().unwrap();
         assert_eq!(loaded.rounds.len(), 1);
         assert_eq!(loaded.rounds[0].tokens_used, 12);

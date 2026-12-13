@@ -98,7 +98,7 @@ function GitActionList({ git, name, manager, state }: {
 
 type Editor = { mode: "append" | "agent" | "edit" | "terminate" | "clear"; runId?: string; value: string };
 
-export function QueueBoard({ state, git, queue: { pending, waiting, running }, members, manager, creator, viewerId, onAction }: QueueProps) {
+export function QueueBoard({ state, git, queue: { pending, waiting, running, goalRunIds }, members, manager, creator, viewerId, onAction }: QueueProps) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -133,7 +133,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
   const controls = (item: QueueItem, failed: boolean) => {
     if (!canDecide(item, viewerId, manager)) return null;
     const { runId } = item;
-    if (item.reviewDecision || isolated(item)) return failed ? null : (
+    if (item.reviewDecision || isolated(item) || goalRunIds?.includes(runId)) return failed ? null : (
       <ButtonGroup align="start">
         <UiButton onClick={() => submit({ action: "cancel", runId })}>取消任务</UiButton>
       </ButtonGroup>
@@ -215,6 +215,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
     const { runId, priority } = item;
     const sortable = !failed && manager && !busy;
     const collaboration = isolated(item);
+    const goal = goalRunIds?.includes(runId);
     const priorityName = item.collaborationPriority && Object.hasOwn(priorityNames, item.collaborationPriority)
       ? priorityNames[item.collaborationPriority] : "";
     const samePriority = (other?: QueueItem) => other && waitingPriority(item) === waitingPriority(other);
@@ -238,6 +239,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
           <strong>{index + 1}. {name(item.agentMemberId)}</strong>
           <span>{name(item.requesterMemberId)} 发起</span>
           {priority && <Badge tone="accent">手动插队</Badge>}
+          {goal && <Badge tone="accent">目标任务</Badge>}
           {collaboration && <Badge tone="accent">跨群协作{priorityName && " · " + priorityName}</Badge>}
           {item.reviewDecision && <Badge tone="accent">管理员决策</Badge>}
           {item.waveStage && <Badge tone="accent">{item.waveStage === "plan" ? "管理员规划" :
@@ -252,7 +254,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
           )}
         </div>
         <RunVersion runId={runId} />
-        {!collaboration && <>
+        {!collaboration && !goal && <>
           {!item.reviewDecision && <p>{displayReply(item.instruction, () => undefined)}</p>}
           {!!item.conflictKeywords?.length && <>
             <p className="queue-error">命中冲突关键词 · {item.conflictKeywords.join("、")}</p>

@@ -297,6 +297,7 @@ export interface AgentGitView {
 export type AgentGitDecision = "retry" | "skip" | "approve" | "reject";
 
 export interface QueueState {
+  goalRunIds?: string[];
   gitActivity?: string | null;
   pending: QueueItem[];
   waiting: QueueItem[];
@@ -782,6 +783,7 @@ export interface UpdateCheckResult {
 // === 群组级 Goal（P3 自治循环） ===
 
 export type GoalStatus =
+  | "awaiting_acceptance"
   | "draft"
   | "active"
   | "paused"
@@ -810,14 +812,25 @@ export interface GoalBudget {
 
 export interface GoalRound {
   index: number;
+  evidence?: string[];
   verdict: GoalRoundVerdict;
   tokensUsed: number;
   finishedAt: number;
   summary: string;
 }
 
+export interface GoalAcceptanceInput {
+  goalId: string;
+  decisionId: string;
+  decision: "accept" | "return";
+}
+
 export interface Goal {
   id: string;
+  versionId?: string | null;
+  inFlightRunId?: string | null;
+  acceptance?: { decisionId: string; roundIndex: number; evidence: string[] } | null;
+  pauseReason?: string | null;
   groupId: string;
   objective: string;
   budget: GoalBudget;
@@ -832,6 +845,7 @@ export interface Goal {
 
 export interface CreateGoalInput {
   groupId: string;
+  versionId?: string;
   objective: string;
   budget?: GoalBudget;
   requireApprovalEachRound?: boolean;

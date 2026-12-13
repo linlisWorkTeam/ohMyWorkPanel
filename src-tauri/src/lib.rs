@@ -55,6 +55,8 @@ use tauri::Manager;
 
 #[derive(Clone)]
 pub struct AppState {
+    #[cfg(feature = "gui")]
+    pub app_handle: tauri::AppHandle,
     pub db_path: PathBuf,
     pub cancellations: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub scheduling_groups: Arc<Mutex<HashSet<String>>>,
@@ -73,12 +75,14 @@ pub fn run() {
             fs::create_dir_all(&dir)?;
             let db_path = dir.join("ohmyworkpanel.sqlite3");
             init_desktop_db(&db_path).map_err(std::io::Error::other)?;
+            goals::service::recover_on_startup(&db_path).map_err(std::io::Error::other)?;
             if let Ok(groups) = groups::rule_access::groups(&db_path) {
                 for id in groups {
                     let _ = groups::rule_access::desktop_check(&db_path, &id);
                 }
             }
             let state = AppState {
+                app_handle: app.handle().clone(),
                 db_path,
                 cancellations: Arc::new(Mutex::new(HashMap::new())),
                 scheduling_groups: Arc::new(Mutex::new(HashSet::new())),
@@ -232,6 +236,7 @@ pub fn run() {
             commands::start_goal,
             commands::pause_goal,
             commands::approve_goal,
+            commands::decide_goal_acceptance,
             commands::abort_goal,
             commands::advance_goal,
             commands::set_goal_auto_advance,

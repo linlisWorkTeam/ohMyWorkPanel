@@ -8,7 +8,7 @@ import { api } from "../api";
 import { VersionView } from "../workflow/VersionView";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
-  ExtensionStatus, Goal, Group, LogEntry, Member, RuntimeSettings, TaskRun,
+  ExtensionStatus, Group, LogEntry, Member, RuntimeSettings, TaskRun,
 } from "../types";
 import type { ContentCampaign } from "../marketing/types";
 
@@ -72,114 +72,6 @@ export function DeliveryPage({ group, members, senderMemberId, onView }: Preview
       {error && <PageError message={error} />}
       <VersionView group={group} members={members} senderMemberId={senderMemberId}
         onError={setError} onGotoChat={() => onView("chat")} />
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------- 目标 */
-
-const GOAL_LABEL: Record<string, string> = {
-  draft: "草稿",
-  active: "进行中",
-  paused: "已暂停",
-  awaiting_approval: "等待批准",
-  completed: "已完成",
-  aborted: "已停止",
-};
-
-export function GoalsPage(props: PreviewPageProps) {
-  const { group, onView } = props;
-  const [goals, setGoals] = useState<Goal[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const goal = goals[0] ?? null;
-
-  const load = useCallback(async () => {
-    if (!group) return;
-    try {
-      setGoals(await api.listGoals(group.id));
-      setError(null);
-    } catch (reason) {
-      setError(errText(reason));
-    }
-  }, [group?.id]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true);
-    try {
-      await action();
-      await load();
-    } catch (reason) {
-      setError(errText(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const rounds = goal?.rounds.length ?? 0;
-  const tokens = goal?.rounds.reduce((sum, round) => sum + round.tokensUsed, 0) ?? 0;
-  const elapsedMin = goal?.startedAt ? Math.round((Date.now() - goal.startedAt) / 60000) : 0;
-  const maxRounds = goal?.budget.maxRounds ?? 10;
-
-  return (
-    <div className="pageScroll">
-      <Heading
-        over="AUTONOMY / HUMAN IN THE LOOP"
-        title="目标与证据"
-        sub="给出目标与预算，在关键节点拍板。"
-        action={<button type="button" className="secondary" onClick={() => onView("chat")}>＋ 新建目标（在群内）</button>}
-      />
-      {error && <PageError message={error} />}
-      <div className="panel">
-        <div className="panelHead">
-          <span className={`tag ${goal?.status === "active" ? "green" : "amber"}`}>● {GOAL_LABEL[goal?.status ?? ""] ?? "未建立"}</span>
-          <small>{goal ? `GOAL-${goal.id.slice(0, 4).toUpperCase()} · 自动推进 ${goal.autoAdvance ? "开" : "关"}` : "尚无目标"}</small>
-        </div>
-        <h3 style={{ fontWeight: 500, fontSize: 18, lineHeight: 1.8, margin: "12px 0" }}>
-          {goal?.objective ?? "创建 Goal 后，这里会显示目标、预算与证据账本。"}
-        </h3>
-        <div className="budget">
-          <div>已用轮次<strong>{rounds} <small>/ {maxRounds} 轮</small></strong><div className="progress"><i style={{ width: `${maxRounds ? (rounds / maxRounds) * 100 : 0}%` }} /></div></div>
-          <div>Token 预算<strong>{(tokens / 1000).toFixed(1)}k <small>/ {Math.round((goal?.budget.maxTokens ?? 200000) / 1000)}k</small></strong><div className="progress"><i style={{ width: `${goal?.budget.maxTokens ? Math.min(100, (tokens / goal.budget.maxTokens) * 100) : 0}%` }} /></div></div>
-          <div>运行时间<strong>{elapsedMin} min <small>/ {Math.round((goal?.budget.maxWallTimeMs ?? 3600000) / 60000)} min</small></strong><div className="progress"><i style={{ width: `${goal?.budget.maxWallTimeMs ? Math.min(100, ((elapsedMin * 60000) / goal.budget.maxWallTimeMs) * 100) : 0}%` }} /></div></div>
-        </div>
-        <div className="buttonRow">
-          {goal && (goal.status === "completed" || goal.status === "aborted") ? (
-            <span className="muted small">当前目标已结束（{GOAL_LABEL[goal.status]}），终态只读。</span>
-          ) : goal ? (
-            <>
-              <button type="button" className="primary" disabled={busy} onClick={() => void run(() => goal.status === "awaiting_approval" ? api.approveGoal(goal.id) : goal.status === "paused" ? api.startGoal(goal.id) : api.advanceGoal(goal.id))}>
-                {goal.status === "awaiting_approval" ? "✓ 批准本轮" : goal.status === "paused" ? "▶ 继续推进" : "推进一步 →"}
-              </button>
-              <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => goal.status === "paused" ? api.startGoal(goal.id) : api.pauseGoal(goal.id))}>
-                {goal.status === "paused" ? "继续" : "Ⅱ 暂停"}
-              </button>
-              <button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api.abortGoal(goal.id))}>停止目标</button>
-              <label className="pillSwitch" style={{ marginLeft: "auto" }}>
-                <input type="checkbox" checked={goal.autoAdvance} onChange={(e) => void run(() => api.setGoalAutoAdvance(goal.id, e.target.checked))} />自动推进
-              </label>
-            </>
-          ) : (
-            <button type="button" className="primary" onClick={() => onView("chat")}>去群内创建目标 ↗</button>
-          )}
-        </div>
-      </div>
-      <div className="panel">
-        <div className="panelHead"><h3>证据账本 <span className="tag">{rounds} 轮</span></h3><small>最近轮次优先</small></div>
-        {[...(goal?.rounds ?? [])].reverse().slice(0, 7).map((round) => (
-          <div className="round" key={round.index}>
-            <span className="roundNum">#{String(round.index).padStart(2, "0")}</span>
-            <div>
-              <span className="tag green">{round.verdict}</span>
-              <p className="small">{round.summary || "（无摘要）"}</p>
-              <small className="muted">{(round.tokensUsed / 1000).toFixed(1)}k tokens · {new Date(round.finishedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</small>
-            </div>
-          </div>
-        ))}
-        {rounds === 0 && <p className="small muted">还没有轮次记录。</p>}
-      </div>
     </div>
   );
 }
