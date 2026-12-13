@@ -29,6 +29,7 @@ pub(crate) mod rule_conflicts;
 pub(crate) mod rule_files;
 pub(crate) mod rules;
 pub(crate) mod run_control;
+pub(crate) mod scene;
 pub(crate) mod team;
 pub(crate) mod version_binding;
 pub(crate) mod waiting;

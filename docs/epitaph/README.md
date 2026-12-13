@@ -8,6 +8,12 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [共享场景布置](./2026-12-13-scene-room.md)
+
+- 2026-12-13 · [协作关系与任务进度](./2026-12-13-scene-flow.md)
+
+- 2026-12-13 · [场景中的执行状态](./2026-12-13-scene-activity.md)
+
 - 2026-12-13 · [ChatBot 工作区隔离](./2026-12-13-chatbot-context.md)
 
 - 2026-12-13 · [跨群披露授权](./2026-12-13-disclosure-authority.md)

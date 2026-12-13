@@ -1,0 +1,22 @@
+.scene-view .scene-head { flex-wrap: wrap; gap: 8px 14px; }
+.scene-view .scene-hud { overflow-x: auto; min-width: 10em; }
+.scene-view .scene-canvas-wrap { min-height: 120px; }
+.scene-actors {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 3px;
+}
+.scene-actors button { flex: none; min-height: 44px; display: flex; gap: 10px; align-items: center; }
+.scene-actors span { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-actors strong { color: var(--lp-text-secondary); font-weight: 500; }
+.scene-actors [aria-pressed="true"] { border-color: var(--lp-accent); }
+.scene-actors [data-state="blocked"] strong { color: var(--lp-error); }
+.scene-actors [data-state="done"] strong { color: var(--lp-success); }
+.scene-actors [data-state="working"] strong,
+.scene-actors [data-state="thinking"] strong { color: var(--lp-accent); }
+@media (max-width: 720px) {
+  .scene-view .scene-hud { order: 3; flex-basis: 100%; }
+  .scene-actors span { max-width: 9em; }
+}

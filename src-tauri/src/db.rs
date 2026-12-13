@@ -1960,12 +1960,17 @@ fn group_state_with_queue(
     let messages = get_messages_recent(connection, group_id, HOT_MESSAGE_LIMIT)?;
     let total = count_messages(connection, group_id)?;
     let runs = get_runs_recent(connection, group_id, HOT_RUN_LIMIT)?;
+    let members = get_members(connection, group_id)?;
     Ok(GroupState {
         group: get_group(connection, group_id)?,
-        members: get_members(connection, group_id)?,
+        scene: crate::groups::scene::read(connection, group_id, &members)?,
+        members,
         messages_has_more: total > messages.len() as i64,
         messages_total: total,
         messages: project_messages_for_client(connection, messages)?,
+        delegations: crate::groups::delegation::projection::assignments(
+            connection, group_id, &runs,
+        )?,
         reworks: crate::groups::review_cards::cards(connection, group_id, &runs)?,
         version_bindings: crate::groups::version_binding::bindings(connection, group_id, &runs)?,
         runs,

@@ -32,6 +32,11 @@ fn delegated_results_return_to_the_admin_and_never_complete_a_goal() {
     finish(&mut c, &admin, &plan("reviewer", "assign", "high"));
     let step = read().in_flight_run_id.expect("worker queued");
     assert_ne!(step, admin);
+    let scene = serde_json::to_value(db::group_state(&c, "g").unwrap()).unwrap();
+    assert_eq!(
+        scene["delegations"],
+        serde_json::json!([{"runId":step,"fromMemberId":"admin","kind":"goal"}])
+    );
     let waiting = queue::snapshot(&c, "g").unwrap().waiting;
     assert_eq!(waiting[0].run_id, step);
     assert_eq!(

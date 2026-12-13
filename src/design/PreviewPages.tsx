@@ -2,6 +2,12 @@
 //!
 //! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
 
+import { RoomEditor, type RoomAccess } from "../scene/RoomEditor";
+import { PixelScene } from "../scene/PixelScene";
+import { roomDraft, seated } from "../scene/room";
+import { SceneFlow } from "../scene/SceneFlow";
+import { sceneActivity } from "../scene/activity";
+import { sceneLabels, summarizeScene } from "../scene/sceneModel";
 import { ProfileAvatar } from "../accounts/MemberProfile";
 import { displayedModel } from "../members/modelChoice";
 import { unsupportedWorker, availableMember, blockedRuntime, canDetectMember } from "../members/memberForm";
@@ -12,7 +18,7 @@ import { AccountSettings } from "../accounts/AccountSettings";
 import { VersionView } from "../workflow/VersionView";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
-  ExtensionStatus, Group, LogEntry, Member, RuntimeSettings, TaskRun,
+  ExtensionStatus, Group, GroupState, LogEntry, Member, RuntimeSettings, TaskRun,
 } from "../types";
 
 export type PreviewPageProps = {
@@ -82,45 +88,65 @@ export function DeliveryPage({ group, members, senderMemberId, onView }: Preview
 
 /* ---------------------------------------------------------------- 场景 */
 
-export function ScenePage(props: PreviewPageProps) {
-  const { runs, onMember, onView } = props;
-  const members = props.members.filter(member => member.isActive);
-  const agents = members.filter((m) => m.kind === "agent");
-  const people = members.filter((m) => m.kind !== "agent");
-  const active = runs.filter((run) => run.status === "running" || run.status === "queued");
-  const working = new Set(active.map((run) => run.agentMemberId));
+export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | "onlineUserIds"> & RoomAccess & { state: GroupState }) {
+  const { onMember, onView, state } = props;
+  const { runs, group } = state;
+  const members = state.members.filter(m => m.groupId === group.id && m.isActive);
+  const people = members.filter(m => m.kind === "user");
+  const byId = new Map(members.map(m => [m.id, m]));
+  const raw = sceneActivity(group.id, members, runs, state.queue);
+  const activity = seated(raw, roomDraft(raw, state.scene));
+  const summary = summarizeScene(activity);
+  const reviews = runs.filter(run => run.groupId === group.id && run.reviewStatus === "pending");
 
   return (
     <div className="pageScroll">
       <Heading
-        over="AGENT PLAYGROUND / READ ONLY"
+        over="AGENT PLAYGROUND"
         title="大家都在忙什么"
         sub="每个群一个房间，场景只是协作状态的另一种表达。"
         action={<button type="button" className="secondary" onClick={() => onView("chat")}>返回协作 ↗</button>}
       />
-      <Stats items={[["在场成员", String(members.length), "位"], ["正在工作", String(working.size), "位"], ["等待审批", String(runs.filter((r) => r.reviewStatus === "pending").length), "项"]]} />
+      <Stats items={[
+        ["在场 Agent", String(summary.total), "位"],
+        ["正在工作", String(summary.working + summary.thinking), "位"],
+        ["等待审批", String(reviews.length), "项"],
+      ]} />
+      <RoomEditor state={state} agents={raw} viewerId={props.viewerId} onRefresh={props.onRefresh} />
+      <SceneFlow state={state} />
+      {state.scene && <div className="room-preview">
+        <PixelScene room={state.scene} agents={activity} onSelectAgent={id => {
+          const actor = byId.get(id);
+          if (actor) onMember(actor);
+        }} />
+      </div>}
       <div className="scene">
-        <div className="zone">
+        <div className="zone" role="group" aria-label="成员执行状态">
           <h4>WORK ZONE / 工位区</h4>
-          {agents.map((agent, index) => (
-            <button type="button" key={agent.id} className="pixel" onClick={() => onMember(agent)}>
-              <div className={`pixelPerson tone-${["a", "b", "c", "d"][index % 4]}`} />
-              <small>{agent.displayName} · {agent.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(agent)?.label ?? (working.has(agent.id) ? "工作中" : "空闲")}</small>
-            </button>
-          ))}
-          {agents.length === 0 && <p className="small muted">还没有 Agent 成员。</p>}
+          {activity.map(({ id, state }, index) => {
+            const agent = byId.get(id);
+            if (!agent) return null;
+            const availability = agent.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(agent)?.label;
+            return (
+              <button type="button" key={id} className="pixel" data-state={state} onClick={() => onMember(agent)}>
+                {!props.state.scene && <div className={`pixelPerson tone-${["a", "b", "c", "d"][index % 4]}`} />}
+                <small>{agent.displayName} · {sceneLabels[state]}{availability && ` · ${availability}`}</small>
+              </button>
+            );
+          })}
+          {activity.length === 0 && <p className="small muted">还没有 Agent 成员。</p>}
         </div>
         <div className="zone">
           <h4>MEETING / 交流区</h4>
           {people.map((person) => (
             <button type="button" key={person.id} className="pixel" onClick={() => onMember(person)}>
               <div className="pixelPerson tone-d" />
-              <small>{person.displayName} · {person.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(person)?.label ?? "在线"}</small>
+              <small>{person.displayName} · {person.authUserId && props.onlineUserIds?.has(person.authUserId) ? "在线" : "群成员"}</small>
             </button>
           ))}
         </div>
       </div>
-      <p className="small muted" style={{ marginTop: 18 }}>↗ 点击成员查看详情。场景为只读投影，不直接触发任务。</p>
+      <p className="small muted" style={{ marginTop: 18 }}>↗ 点击成员查看详情。布置场景不会派发任务。</p>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import type { SceneRoom } from "./scene/room";
 import { memberInput, type AddMemberInput } from "./members/addMember";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
@@ -29,6 +30,8 @@ export const api = {
   ...desktopCliLimits(invoke),
   ...desktopPanelTools(invoke),
   bootstrap: () => invoke<{ groups: GroupState["group"][] }>("bootstrap"),
+  updateGroupScene: (groupId: string, input: SceneRoom) =>
+    invoke<SceneRoom>("update_group_scene_cmd", { groupId, input }),
   getGroupState: (groupId: string) => invoke<GroupState>("get_group_state", { groupId }),
   listMessagesBefore: (groupId: string, beforeCreatedAt: number, beforeId: string, limit?: number) =>
     invoke<MessagePage>("list_messages_before", { groupId, beforeCreatedAt, beforeId, limit }),

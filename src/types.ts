@@ -317,6 +317,8 @@ export interface ReworkInfo {
 }
 
 export interface GroupState {
+  scene?: import("./scene/room").SceneRoom;
+  delegations?: Array<{ runId: string; fromMemberId: string; kind: "task" | "goal" }>;
   versionBindings?: Record<string, string>;
   reworks?: Record<string, ReworkInfo>;
   queue?: QueueState;

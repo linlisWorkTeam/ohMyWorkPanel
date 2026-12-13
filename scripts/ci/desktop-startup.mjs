@@ -333,6 +333,12 @@ try {
         return [...createdStates.values()].map(({ group }) => ({
           groupId: group.id, name: group.name, avatar: null, canEdit: !group.archived, canManage: true,
         }));
+      case "update_group_scene_cmd": {
+        assert.equal(args.groupId, reopenedProject.group.id);
+        assert.equal(args.input.revision, reopenedProject.scene?.revision ?? "");
+        reopenedProject.scene = { ...args.input, revision: "room-saved" };
+        return reopenedProject.scene;
+      }
       case "update_group_profile_cmd": {
         assert.deepEqual(args, { groupId: "group-2", name: "更名后的团队", avatar: null });
         const selected = createdStates.get(args.groupId).group;
@@ -1275,6 +1281,20 @@ try {
       decisions: "保持原协议", verification: "单测通过", openIssues: "无", nextSteps: "验证重启",
     };
     const statuses = ["delivered", "declined", "invalid", "missing"];
+    const previousRuns = reopenedProject.runs;
+    logsOwner.authUserId = "seed-user-root";
+    const sceneGroup = reopenedProject.group.id;
+    reopenedProject.runs = [
+      { id: "scene-from", groupId: sceneGroup, agentMemberId: "Codex", depth: 0,
+        outputMessageId: "source-delivered", createdAt: 1, status: "completed" },
+      { id: "scene-to", groupId: sceneGroup, agentMemberId: "Claude Code", depth: 1, createdAt: 2,
+        rootMessageId: "source-delivered", parentRunId: "scene-from", status: "completed" },
+    ];
+    reopenedProject.delegations = [{ runId: "scene-to", fromMemberId: "Codex", kind: "task" }];
+    reopenedProject.collaborations = [{
+      id: "scene-request", messageId: "source-declined", direction: "outgoing", question: "核对进度",
+      scope: "tasks", status: "pending", peerName: "设计组", summary: "ci-withheld-answer",
+    }];
     reopenedProject.messages = statuses.map((status, index) => ({
       id: "source-" + status, groupId: reopenedProject.group.id, senderMemberId: "Codex",
       content: "交接场景 " + (index + 1), createdAt: index + 1, status: "completed",
@@ -1316,6 +1336,43 @@ try {
       assert.match(await warning.innerText(), /可继续执行/);
       assert.equal(await warning.locator("dd").count(), 0);
     }
+    await page.locator(legacy ? ".group-nav" : "#tabs").getByRole("button", { name: /场景/ }).click();
+    const scene = page.getByRole("region", { name: "任务与协作" });
+    await scene.getByText("协作关系 · 委派 1 · A2A 交接 4 · 跨群 1", { exact: true }).click();
+    const edge = scene.getByRole("list", { name: "任务委派关系" });
+    assert.match(await edge.innerText(), /Codex\s*→\s*Claude Code/);
+    assert.equal(await scene.getByRole("group", { name: "交接卡片" }).count(), 4);
+    await scene.getByText("等待授权", { exact: true }).waitFor();
+    assert.doesNotMatch(await scene.innerText(), /ci-withheld-answer/);
+    assert.ok(await scene.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    const beforeDecoration = calls.length;
+    const decorate = button("布置场景");
+    await decorate.click();
+    const editor = page.getByRole("dialog", { name: "布置场景" });
+    await editor.getByLabel("房间主题").selectOption("garden");
+    await editor.getByLabel("场景布局").selectOption("circle");
+    await editor.getByLabel("角色配色").first().selectOption("amber");
+    await editor.getByLabel("头饰").first().selectOption("ears");
+    await editor.getByRole("button", { name: "后移", exact: true }).first().click();
+    assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await editor.locator('[data-layout="circle"][data-theme-name="garden"] canvas').waitFor();
+    await button("保存场景").click();
+    await editor.waitFor({ state: "hidden" });
+    await page.locator('[data-layout="circle"][data-theme-name="garden"] canvas').waitFor();
+    assert.deepEqual(reopenedProject.scene.actors[1], {
+      memberId: reopenedProject.members.find(m => m.kind === "agent").id, tone: "amber", accessory: "ears",
+    });
+    await decorate.click();
+    await button("恢复默认").click();
+    await editor.locator('[data-layout="zones"] canvas').waitFor();
+    await editor.getByRole("button", { name: "取消", exact: true }).click();
+    assert.equal(calls.slice(beforeDecoration).filter(c => c === "update_group_scene_cmd").length, 1);
+    await button(legacy ? "返回聊天" : "返回协作 ↗").click();
+    delete reopenedProject.scene;
+    logsOwner.authUserId = ownerAccount;
+    reopenedProject.runs = previousRuns;
+    delete reopenedProject.delegations;
+    delete reopenedProject.collaborations;
     await sendProject("继续处理", "继续处理");
     assert.equal(projectRequests.length, start + 8);
     delete reopenedProject.handoffs;
@@ -1405,6 +1462,22 @@ try {
     projectRun("active");
     await page.reload();
     await bubbles.filter({ hasText: "检查源文件" }).waitFor();
+    const sceneStatus = async label => {
+      await page.locator(legacy ? ".group-nav" : "#tabs").getByRole("button", { name: /场景/ }).click();
+      const actors = page.getByRole("group", { name: "成员执行状态" });
+      await actors.getByRole("button", { name: new RegExp("Codex.*" + label) }).waitFor();
+      assert.equal(await actors.getByText("alice", { exact: true }).count(), 0);
+      const progress = page.getByRole("region", { name: "任务与协作" });
+      if (label === "工作") {
+        await progress.getByText("检查源文件", { exact: true }).waitFor();
+        await progress.getByText("Codex · 流式输出", { exact: true }).waitFor();
+      } else {
+        await progress.getByText("暂无执行中的任务", { exact: true }).waitFor();
+      }
+      assert.ok(await actors.getByRole("button").first().evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
+      await button(legacy ? "返回聊天" : "返回协作 ↗").click();
+    };
+    await sceneStatus("工作");
     const bar = page.getByRole("region", { name: "群任务队列" });
     assert.ok(await bar.isVisible(), "BR-082: a running task must expose progress without waiting items");
     await bar.getByText(/流式输出/).waitFor();
@@ -1462,6 +1535,7 @@ try {
     if (!legacy) await bubbles.filter({ hasText: "当前进度 active" }).getByText("已中断").waitFor();
     await queue.getByText("请同时核对日志", { exact: true }).waitFor();
     await page.reload();
+    await sceneStatus("暂停");
     await manage.click();
     assert.equal(queueActions.length, controlStart + 3, "Reload must not automatically resume");
     await button("恢复执行").click();

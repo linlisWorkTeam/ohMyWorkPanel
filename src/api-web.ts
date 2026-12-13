@@ -1,3 +1,4 @@
+import type { SceneRoom } from "./scene/room";
 import { mergeCliAdapters } from "./agents/adaptersCatalog";
 import { memberInput, type AddMemberInput } from "./members/addMember";
 import type { DeletionPreview } from "./groups/groupDeletion";
@@ -217,6 +218,10 @@ export const api = {
   updateGroupProfile: async (groupId: string, input: GroupIdentity) =>
     apiFetch<GroupProfile>(`/api/groups/${encodeURIComponent(groupId)}/profile`, {
       ...profileOptions, method: "PUT", body: JSON.stringify(checkedGroupInput(input)),
+    }),
+  updateGroupScene: (groupId: string, input: SceneRoom) =>
+    apiFetch<SceneRoom>(`/api/groups/${encodeURIComponent(groupId)}/scene`, {
+      ...profileOptions, method: "PUT", body: JSON.stringify(input),
     }),
   getGroupState: (groupId: string) =>
     apiFetch<GroupState>(`/api/groups/${groupId}`, { cache: "no-store" }),

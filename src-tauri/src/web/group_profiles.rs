@@ -65,3 +65,37 @@ pub(super) async fn update(
     web_emit(&state.tx, &id, "group_updated", None, None, None, None);
     Ok(Json(saved))
 }
+
+pub(super) async fn update_scene(
+    State(state): State<Arc<AppState>>,
+    Extension(session): Extension<Arc<WebSession>>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+    Json(input): Json<serde_json::Value>,
+) -> Result<Json<crate::groups::scene::Room>, Failure> {
+    use crate::groups::scene::{self, Error as SceneError};
+    if query.is_some_and(|q| !q.is_empty()) || !input.is_object() {
+        return Err((StatusCode::BAD_REQUEST, SceneError::Invalid.message()));
+    }
+    let change = serde_json::from_value(input)
+        .map_err(|_| (StatusCode::BAD_REQUEST, SceneError::Invalid.message()))?;
+    let mut conn = db::open_db(&state.db_path).map_err(|_| STORAGE)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| STORAGE)?;
+    session
+        .check(&tx)
+        .map_err(|e| (session_error(e), "无法验证当前会话。"))?;
+    let saved = scene::save(&tx, &id, Some(&session.claims.sub), change).map_err(|error| {
+        let code = match error {
+            SceneError::Denied => StatusCode::FORBIDDEN,
+            SceneError::Conflict => StatusCode::CONFLICT,
+            SceneError::Invalid => StatusCode::BAD_REQUEST,
+            SceneError::Storage => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        (code, error.message())
+    })?;
+    tx.commit().map_err(|_| STORAGE)?;
+    web_emit(&state.tx, &id, "group_updated", None, None, None, None);
+    Ok(Json(saved))
+}

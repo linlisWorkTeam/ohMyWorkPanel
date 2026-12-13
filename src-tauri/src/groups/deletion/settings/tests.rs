@@ -38,6 +38,7 @@ fn seed(c: &Connection, g: &str) -> Vec<String> {
     let mut keys = vec![
         format!("group_avatar:{g}"),
         format!("project_rules:{g}"),
+        format!("group.scene.v1.{g}"),
         format!("rule_files.notice.{g}"),
         format!("queue.order.{g}"),
         format!("group.git.activity.{g}"),

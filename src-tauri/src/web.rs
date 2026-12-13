@@ -2906,6 +2906,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(worker_profiles::get).put(worker_profiles::update),
         )
         .route("/api/groups/{id}/profile", put(group_profiles::update))
+        .route("/api/groups/{id}/scene", put(group_profiles::update_scene))
         .route("/api/groups", get(list_groups))
         .route("/api/groups", post(create_group_web))
         .route("/api/groups/{id}", get(get_group).delete(deletion::apply))

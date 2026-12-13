@@ -151,6 +151,10 @@ pub struct GroupState {
     pub collaborations: Vec<crate::groups::collaboration::Card>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub isolated_collaboration_run_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegations: Vec<crate::groups::delegation::projection::Assignment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<crate::groups::scene::Room>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub reworks: std::collections::HashMap<String, crate::groups::review_cards::Card>,
     #[serde(default)]

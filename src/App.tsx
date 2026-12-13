@@ -179,7 +179,7 @@ function RuntimeHeaderThemePop(props: { open: boolean; onPick: () => void }) {
  * 每个群通过 `ctx.fork()` 开一个独立作用域（群专属房间配置），卸载即释放。
  * 插件缺失/装载失败时给出提示，不影响聊天等既有视图（fail-open）。
  */
-function SceneSlot({ groupId, ...props }: SceneViewProps & { groupId: string }) {
+function SceneSlot({ groupId, ...props }: SceneViewProps) {
   const View = resolveSceneView();
   const [roomSeed, setRoomSeed] = useState(0);
 
@@ -197,7 +197,7 @@ function SceneSlot({ groupId, ...props }: SceneViewProps & { groupId: string }) 
       </div>
     );
   }
-  return <View {...props} roomSeed={roomSeed} />;
+  return <View key={groupId} {...props} groupId={groupId} roomSeed={roomSeed} />;
 }
 
 export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDeparture }: {
@@ -1839,9 +1839,11 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           />
         ) : mainView === "scene" ? (
           <SceneSlot
+            key={current.group.id}
+            viewerId={versionMemberId}
+            onRefresh={() => refresh(current.group.id)}
+            state={current}
             groupId={current.group.id}
-            members={members}
-            runs={current.runs}
             onExit={() => setMainView("chat")}
             onSelectAgent={() => setShowMembers(true)}
           />
