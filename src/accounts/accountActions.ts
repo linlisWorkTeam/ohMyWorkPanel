@@ -1,4 +1,5 @@
 import type { MemberProfile, Profile } from "./profile";
+import type { HistoryReader } from "./runHistory";
 
 export interface AccountSummary {
   id: string;
@@ -9,7 +10,7 @@ export interface AccountSummary {
   disabled: boolean;
 }
 
-export interface AccountClient {
+export interface AccountClient extends HistoryReader {
   profile(): Promise<Profile>;
   saveProfile(profile: Profile): Promise<Profile>;
   profiles(groupId: string): Promise<MemberProfile[]>;

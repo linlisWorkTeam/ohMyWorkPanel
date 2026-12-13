@@ -1,15 +1,12 @@
 // BR-253. The viewer watches an actual chat while its author edits a
 // profile in the other layout. No host photo or device account is needed.
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { accounts, accountPages, button, secret } from "./account-fixture.mjs";
 import { chromium } from "playwright-core";
 import { withWebServer } from "./web-fixture.mjs";
 
 const profile = "/api/account/profile";
 const groups = "/api/groups";
-const loginPath = "/api/auth/login";
-const secret = () => randomBytes(32).toString("hex");
-const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const defaults = { nickname: "", avatar: null };
 const nickname = "青叶🌿";
 
@@ -26,16 +23,7 @@ export async function verifyProfile() {
     const other = await create("Private");
     const path = groups + "/" + shared.id;
     const list = path + "/account-profiles";
-    async function provision(username) {
-      const password = secret();
-      const member = await api(path + "/members", {
-        token, body: {
-          groupId: shared.id, kind: "user", displayName: username, roleDescription: "CI",
-          loginUsername: username, loginPassword: password,
-        },
-      });
-      return { username, password, id: member.id, ...(await login(username, password)) };
-    }
+    const provision = accounts({ api, login, token, shared });
     const editor = await provision("author");
     const viewer = await provision("observer");
     const update = (body, status = 200) => api(profile, {
@@ -51,25 +39,7 @@ export async function verifyProfile() {
     const browser = await chromium.launch();
     const errors = [];
     try {
-      async function open(person, legacy) {
-        const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1800, height: 980 } });
-        page.setDefaultTimeout(15000);
-        page.on("pageerror", e => errors.push(e.name));
-        await page.route("**/*", route => new URL(route.request().url()).origin === origin
-          ? route.continue() : route.abort());
-        await page.goto(origin + (legacy ? "/?design=legacy" : "/"));
-        await page.locator('.auth-form input[autocomplete="username"]').fill(person.username);
-        await page.locator('.auth-form input[type="password"]').fill(person.password)
-          .catch(() => { throw Error("Could not enter temporary password"); });
-        const [response] = await Promise.all([
-          page.waitForResponse(origin + loginPath),
-          page.locator('.auth-form button[type="submit"]').click(),
-        ]);
-        assert.equal(response.status(), 200);
-        person.token = (await response.json()).token;
-        await page.getByText(marker, { exact: true }).first().waitFor();
-        return page;
-      }
+      const open = accountPages({ browser, origin, errors, marker });
       const observer = await open(viewer, false);
       const page = await open(editor, true);
       const original = await page.evaluate(() => {

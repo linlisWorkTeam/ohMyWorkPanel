@@ -1,0 +1,36 @@
+.account-runs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.account-runs :is(p, dl, dd) { margin: 0; }
+.account-runs :is(dt, p) { color: var(--lp-text-secondary); }
+.account-runs [role="alert"] { color: var(--lp-error); }
+.account-runs-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr));
+  gap: 10px;
+}
+.account-runs-summary dd {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.account-run-list {
+  max-height: min(40dvh, 28rem);
+  overflow: auto;
+}
+.account-run-list article {
+  border-top: 1px solid var(--lp-border-l1);
+  padding-bottom: 12px;
+}
+.account-run-list dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  font-size: 13px;
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .account-runs button.ui-button { min-height: 44px; }
+}

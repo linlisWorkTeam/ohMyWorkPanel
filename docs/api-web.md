@@ -26,10 +26,13 @@
 | `POST /api/admin/accounts/{id}/enabled` | 平台管理员提交 `{enabled: false}` 禁用他人账号，提交 `{enabled: true}` 启用。禁用撤销登录，保留成员关系及历史。各群运行中的任务继续，等待中的本人任务取消。启用后必须重新登录。 |
 | `POST /api/admin/accounts/{id}/delete` | 管理员删除他人账号。提交 `{username}`，须与目标登录名相符。 |
 | `POST /api/account/close` | 本人提交 `{currentPassword}` 注销。最后一位有效管理员不能注销，返回 409。 |
+| `GET /api/account/runs?offset=0&limit=20` | 读取当前账号的任务历史和 Token 用量。`offset` 从 0 起，`limit` 取 1 至 50，默认 20。按运行创建时间和编号降序排列。 |
 | `GET /api/account/profile` | 读取本人昵称和头像。默认返回 `{"nickname":"","avatar":null}`。 |
 | `PUT /api/account/profile` | 提交完整的 `{nickname, avatar}`，返回保存结果。昵称最多 32 个字符。头像为 64 × 64 的 PNG 数据 URL，图片数据不超过 32 KiB。空昵称与 null 头像恢复默认。 |
 | `GET /api/groups/{id}/account-profiles` | 查看当前群有效人类成员的非默认资料，返回 `{memberId, nickname, avatar}` 数组。 |
 | `POST /api/account/password` | 当前用户修改本人密码，提交 `{currentPassword, newPassword}`。 |
+
+个人任务历史返回 `{totalRuns, knownTokens, unknownRuns, runs}`。前三项是全部可见运行的总数、已知用量之和、未提供用量的运行数。没有有效用量时 `knownTokens` 为 null。每项运行包含 `runId`、`groupId`、`groupName`、`agentName`、`status`、`createdAt` 和 `tokens`。未知的 `tokens` 为 null。只能读取有可信发起人记录、且当时的本人群成员身份仍有效的任务。此处不提供按他人账号查询的参数。
 
 删除和注销会永久撤销登录并保留原有历史。成员姓名标注「已删除」，原登录名不能重新注册。运行中的任务继续，等待中的本人任务取消。
 
