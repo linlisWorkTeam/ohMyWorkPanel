@@ -29,11 +29,12 @@ export type RosterProps = {
 
 export function Roster(props: RosterProps): JSX.Element {
   const { members } = props;
+  const canManageMembers = props.canManageMembers && !props.group.archived;
   return (
     <div className="wp-roster">
-      {props.canManageMembers && <p className="wp-roster-hint">右键或长按成员：检测 / 设管理 / 移除（行上不摊按钮）</p>}
+      {canManageMembers && <p className="wp-roster-hint">右键或长按成员：检测 / 设管理 / 移除（行上不摊按钮）</p>}
       {members.map((member) => (
-        <RosterRow key={member.id} {...props} member={member} />
+        <RosterRow key={member.id} {...props} member={member} canManageMembers={canManageMembers} />
       ))}
     </div>
   );

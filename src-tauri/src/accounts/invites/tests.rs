@@ -290,3 +290,22 @@ fn web_session_registration_is_atomic_with_invite_consumption() {
         .unwrap();
     assert!(digest == format!("{:x}", Sha256::digest(b"signed")));
 }
+
+#[test]
+fn archived_invite_survives_signup_recheck_and_can_still_be_revoked() {
+    let (_file, c) = fixture();
+    let code = issue(&c);
+    let revoked = create_group_invite(&c, "g", "slot2", None).unwrap().token;
+    assert!(super::registration_grant(&c, &code).is_ok());
+    db::set_group_archived(&c, "g", true).unwrap();
+    assert_eq!(signup(&c, &code, "new"), Err(Failure::Forbidden));
+    assert_eq!(new_accounts(&c), 0);
+    assert!(create_group_invite(&c, "g", "slot", None).is_err());
+    assert!(accept_invite(&c, &code, "known").is_err());
+    revoke(&c, "seed-user-root", "g", "slot2").unwrap();
+    db::set_group_archived(&c, "g", false).unwrap();
+    assert!(preview_invite(&c, &code).unwrap().valid);
+    assert!(!preview_invite(&c, &revoked).unwrap().valid);
+    signup(&c, &code, "new").unwrap();
+    assert_eq!(new_accounts(&c), 1);
+}

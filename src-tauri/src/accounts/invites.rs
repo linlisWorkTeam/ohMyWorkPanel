@@ -71,14 +71,14 @@ struct Grant {
 fn lookup(c: &Connection, token: &str) -> AppResult<Grant> {
     let row = c.query_row(
         "SELECT i.group_id,i.member_id,i.expires_at,i.consumed_at IS NOT NULL OR m.auth_user_id IS NOT NULL,
-                g.name,m.display_name,m.is_active=1 AND COALESCE(m.roster_hidden,0)=0
+                g.name,m.display_name,m.is_active=1 AND COALESCE(m.roster_hidden,0)=0,COALESCE(g.archived,0)<>0
          FROM group_invites i JOIN groups g ON g.id=i.group_id
          JOIN members m ON m.id=i.member_id AND m.group_id=i.group_id
-         WHERE i.token=?1 AND COALESCE(g.archived,0)=0 AND m.kind='user' AND m.id<>g.owner_member_id",
+         WHERE i.token=?1 AND m.kind='user' AND m.id<>g.owner_member_id",
         [token],
         |r| Ok((
             r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,i64>(2)?,
-            r.get::<_,bool>(3)?, r.get::<_,String>(4)?, r.get::<_,String>(5)?, r.get::<_,bool>(6)?
+            r.get::<_,bool>(3)?, r.get::<_,String>(4)?, r.get::<_,String>(5)?, r.get::<_,bool>(6)?, r.get::<_,bool>(7)?
         )),
     ).optional().map_err(|_| "无法核对邀请。".to_string())?;
     let reason = match row {
@@ -88,11 +88,12 @@ fn lookup(c: &Connection, token: &str) -> AppResult<Grant> {
         Some((_, _, deadline, ..)) if deadline != NO_EXPIRY && deadline <= db::now() => {
             "邀请已过期"
         }
-        Some((_, _, _, _, _, _, false)) => "邀请成员已移除",
+        Some((_, _, _, _, _, _, false, _)) => "邀请成员已移除",
         Some((ref group, ..)) if guide_access::require_mutable(c, group).is_err() => {
             "邀请不存在或已失效"
         }
-        Some((group_id, member_id, expires_at, _, group_name, display_name, _)) => {
+        Some((_, _, _, _, _, _, _, true)) => "群已归档，请先恢复群。",
+        Some((group_id, member_id, expires_at, _, group_name, display_name, _, false)) => {
             return Ok(Grant {
                 group_id,
                 member_id,

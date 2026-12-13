@@ -13,7 +13,8 @@ export default function GroupRulesForm({ initial, group, members, onSaved }: Gro
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { canEdit, announcement, reviewRules, notice } = rules;
+  const { announcement, reviewRules, notice } = rules;
+  const canEdit = rules.canEdit && !group.archived;
   const project = group.groupKind !== "chat";
   const agents = members.filter(m => m.isActive && !m.systemLocked && (m.kind === "agent" || m.kind === "chatbot"));
   const eligible = new Set(agents.map(m => m.id));
@@ -66,7 +67,7 @@ export default function GroupRulesForm({ initial, group, members, onSaved }: Gro
 
   return (
     <>
-      {!canEdit && <p>仅群创建者可修改规则。</p>}
+      {group.archived ? <p>群已归档，恢复后可修改。</p> : !canEdit && <p>仅群创建者可修改规则。</p>}
       {project && <p>规则仅用于本群。任务开始时读取规则，已运行的任务不受修改影响。结构化规则优先于群公告。</p>}
       <fieldset role="presentation" disabled={busy || !canEdit} onChange={() => setSaved(false)}>
         <FormField label="群公告">

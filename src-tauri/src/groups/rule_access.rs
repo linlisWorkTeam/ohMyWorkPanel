@@ -20,8 +20,9 @@ pub(crate) struct RuleView {
 pub(crate) fn view(conn: &Connection, group: &str, user: Option<&str>) -> AppResult<RuleView> {
     guide_access::require_visible(conn, group)?;
     let config = rules::read(conn, group)?;
-    let can_edit =
-        guide_access::require_mutable(conn, group).is_ok() && rules::creator(conn, group, user)?;
+    let can_edit = !db::group_archived(conn, group)?
+        && guide_access::require_mutable(conn, group).is_ok()
+        && rules::creator(conn, group, user)?;
     let notice =
         db::get_setting_str(conn, &format!("rule_files.notice.{group}"))?.filter(|s| !s.is_empty());
     Ok(RuleView {
@@ -80,15 +81,38 @@ fn notify(path: &Path, group: &str, result: AppResult<Option<String>>) -> AppRes
         Ok(Some(text)) => text,
         Err(_) => "未能核对工作区的旧公告文件，请在该工作区检查是否仍有通用规则。".to_string(),
     };
-    db::set_setting_str(
-        &db::open_db(path)?,
-        &format!("rule_files.notice.{group}"),
-        &message,
-    )
+    let conn = db::open_db(path)?;
+    db::edit_group_config(&conn, || {
+        if db::group_archived(&conn, group)? {
+            return Ok(());
+        }
+        db::set_setting_str(&conn, &format!("rule_files.notice.{group}"), &message)
+    })
 }
 
 pub(crate) async fn web_check(path: &Path, group: &str) -> AppResult<()> {
     notify(path, group, super::rule_files::web(path, group).await)
+}
+
+#[cfg(test)]
+#[test]
+fn archive_settings_discard_late_background_migration_notice() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    db::init_db(file.path()).unwrap();
+    let conn = db::open_db(file.path()).unwrap();
+    conn.execute("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at) VALUES('g','G','shared','u',1)",[]).unwrap();
+    notify(file.path(), "g", Ok(Some("before".into()))).unwrap();
+    conn.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+        .unwrap();
+    for outcome in [Ok(Some("late".into())), Err("late".into())] {
+        notify(file.path(), "g", outcome).unwrap();
+        assert_eq!(
+            db::get_setting_str(&conn, "rule_files.notice.g")
+                .unwrap()
+                .as_deref(),
+            Some("before")
+        );
+    }
 }
 
 #[cfg(feature = "gui")]

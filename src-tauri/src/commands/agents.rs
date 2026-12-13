@@ -23,24 +23,15 @@ pub async fn detect_agent(member_id: String, state: State<'_, AppState>) -> AppR
         .optional()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "找不到 Agent 配置。".to_string())?;
+    crate::db::require_config_writable(&conn, &record.2)?;
     if crate::agents::adapters::connecter_remote::is_connecter_remote(&record.0) {
         let profile = crate::db::get_connecter_provider_profile(&conn, &member_id)?;
         crate::agents::adapters::connecter_remote::validate_stored_profile(&profile)?;
-        conn.execute(
-            "UPDATE agent_profiles SET runtime_status='ready',updated_at=?1 WHERE member_id=?2",
-            params![now(), member_id],
-        )
-        .map_err(|e| e.to_string())?;
-        return Ok("ready".into());
+        return save_detection(&conn, &member_id, &record, "ready");
     }
     let spec = crate::adapters::manifest::resolve_adapter(&record.0)?;
     if spec.builtin_kind() == Some(AdapterKind::Mock) {
-        conn.execute(
-            "UPDATE agent_profiles SET runtime_status='ready',updated_at=?1 WHERE member_id=?2",
-            params![now(), member_id],
-        )
-        .map_err(|e| e.to_string())?;
-        return Ok("ready".into());
+        return save_detection(&conn, &member_id, &record, "ready");
     }
     let configured = if record.1.trim().is_empty() {
         None
@@ -57,12 +48,33 @@ pub async fn detect_agent(member_id: String, state: State<'_, AppState>) -> AppR
         Ok(Ok(output)) if output.status.success() => "ready",
         _ => "unavailable",
     };
-    conn.execute(
-        "UPDATE agent_profiles SET runtime_status=?1,updated_at=?2 WHERE member_id=?3",
-        params![status, now(), member_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(status.into())
+    save_detection(&conn, &member_id, &record, status)
+}
+
+// Detection runs outside SQLite. Revalidate the original group and executable
+// before publishing a late status, without holding a write lock over the CLI.
+fn save_detection(
+    conn: &rusqlite::Connection,
+    id: &str,
+    record: &(String, String, String),
+    status: &str,
+) -> AppResult<String> {
+    crate::db::edit_group_config(conn, || {
+        guide_access::require_member_mutable(conn, id)?;
+        crate::db::require_config_writable(conn, &record.2)?;
+        let n = conn
+            .execute(
+                "UPDATE agent_profiles SET runtime_status=?1,updated_at=?2
+             WHERE member_id=?3 AND adapter=?4 AND COALESCE(executable_path,'')=?5
+               AND EXISTS(SELECT 1 FROM members WHERE id=?3 AND group_id=?6)",
+                params![status, now(), id, record.0, record.1, record.2],
+            )
+            .map_err(|e| e.to_string())?;
+        if n != 1 {
+            return Err("Agent 配置已更改，请重新检测。".into());
+        }
+        Ok(status.into())
+    })
 }
 
 #[tauri::command]
@@ -89,16 +101,10 @@ pub async fn set_member_api_key(
     api_key: Option<String>,
     state: State<'_, AppState>,
 ) -> AppResult<Member> {
-    let state = state.inner().clone();
     let conn = open_db(&state.db_path)?;
-    assert_member_mutable(&conn, &member_id)?;
-    crate::db::set_member_api_key(&conn, &member_id, api_key.as_deref())?;
-    conn.query_row(
-        &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),
-        params![member_id],
-        member_from_row,
-    )
-    .map_err(|e| e.to_string())
+    edit_member_profile(&conn, &member_id, || {
+        crate::db::set_member_api_key(&conn, &member_id, api_key.as_deref())
+    })
 }
 
 #[tauri::command]
@@ -107,15 +113,9 @@ pub async fn set_member_api_url(
     api_url: Option<String>,
     state: State<'_, AppState>,
 ) -> AppResult<Member> {
-    let state = state.inner().clone();
     crate::adapters::chatbot::validate_api_url(api_url.as_deref())?;
     let conn = open_db(&state.db_path)?;
-    assert_member_mutable(&conn, &member_id)?;
-    crate::db::set_member_api_url(&conn, &member_id, api_url.as_deref())?;
-    conn.query_row(
-        &format!("{} WHERE m.id=?1", crate::db::MEMBER_SELECT),
-        params![member_id],
-        member_from_row,
-    )
-    .map_err(|e| e.to_string())
+    edit_member_profile(&conn, &member_id, || {
+        crate::db::set_member_api_url(&conn, &member_id, api_url.as_deref())
+    })
 }

@@ -25,12 +25,30 @@ fn writable_member_kind(
     Ok(kind)
 }
 
+pub(crate) fn require_open(tx: &Transaction<'_>, group_id: &str) -> AppResult<()> {
+    guide_access::require_mutable(tx, group_id)?;
+    db::require_config_writable(tx, group_id)
+}
+
+#[cfg(any(feature = "gui", test))]
 pub(crate) fn set(conn: &Connection, group_id: &str, member_id: Option<&str>) -> AppResult<()> {
+    set_as(conn, group_id, member_id, None)
+}
+
+pub(crate) fn set_as(
+    conn: &Connection,
+    group_id: &str,
+    member_id: Option<&str>,
+    actor: Option<&str>,
+) -> AppResult<()> {
     // Serialize against soft removal and purge so a checked member cannot
     // disappear between validation and assignment.
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    guide_access::require_mutable(&tx, group_id)?;
+    if let Some(user) = actor {
+        db::require_admin(&tx, user)?;
+    }
+    require_open(&tx, group_id)?;
     let group = db::get_group(&tx, group_id)?;
     let project = group.group_kind == "project";
     let mut warm_agent = None;
@@ -105,6 +123,21 @@ pub(crate) fn prepare_removal(
         return Err("不能移除群主。".into());
     }
     let kind = writable_member_kind(tx, group_id, member_id, false)?;
+    // Archiving preserves the roster, but an administrator must still be able
+    // to revoke real human access. Unbound slots use explicit invite revocation.
+    if group.archived {
+        let bound: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM members WHERE id=?1 AND group_id=?2 AND kind='user'
+                 AND is_active=1 AND COALESCE(auth_user_id,'')<>'')",
+                params![member_id, group_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !bound {
+            return Err(db::ARCHIVED_CONFIG.into());
+        }
+    }
     if group.admin_member_id.as_deref() == Some(member_id) {
         if group.group_kind == "project" {
             return Err("请先改派项目群管理员，再移除该成员。".into());
@@ -178,6 +211,22 @@ mod tests {
             }
         }
         (file, conn)
+    }
+
+    #[test]
+    fn archived_project_and_chat_block_desktop_assignment_and_member_changes() {
+        let (_file, mut conn) = setup();
+        for (group, candidate) in [("project", "b"), ("chat", "chat-bot")] {
+            db::set_group_archived(&conn, group, true).unwrap();
+            assert!(super::set(&conn, group, Some(candidate)).is_err());
+            let tx = conn.transaction().unwrap();
+            assert!(super::require_open(&tx, group).is_err());
+            assert!(super::deactivate(&tx, group, candidate).is_err());
+            drop(tx);
+            assert!(db::get_member(&conn, candidate).unwrap().is_active);
+            db::set_group_archived(&conn, group, false).unwrap();
+            super::set(&conn, group, Some(candidate)).unwrap();
+        }
     }
 
     #[test]

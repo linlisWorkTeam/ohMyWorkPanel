@@ -126,13 +126,18 @@ fn validate(conn: &Connection, fields: &mut Structured, group: &str) -> AppResul
     Ok(())
 }
 
-// The caller holds an IMMEDIATE transaction for both writes and authorization.
+// Never leave a structured change behind when the announcement is refused.
 pub(crate) fn save(conn: &Connection, user: Option<&str>, config: &RuleConfig) -> AppResult<()> {
+    db::edit_group_config(conn, || save_in_tx(conn, user, config))
+}
+
+fn save_in_tx(conn: &Connection, user: Option<&str>, config: &RuleConfig) -> AppResult<()> {
     let group = &config.group_id;
     super::guide_access::require_mutable(conn, group)?;
     if !creator(conn, group, user)? {
         return Err("仅群创建者可以修改群规则。".into());
     }
+    db::require_config_writable(conn, group)?;
     let old = read(conn, group)?;
     // A removed reviewer cannot block an announcement edit. Keep the rule
     // intact so execution still requires independent human review.
@@ -421,6 +426,86 @@ mod tests {
             db::run_from_row,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn archive_settings_block_legacy_and_structured_writes_without_partial_changes() {
+        use crate::groups::rule_access::{self, Change};
+        let (file, mut conn) = fixture();
+        let before = read(&conn, "g").unwrap();
+        assert!(rule_access::view(&conn, "g", None).unwrap().can_edit);
+        // Another writer archived the group after the original preview.
+        db::open_db(file.path())
+            .unwrap()
+            .execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+            .unwrap();
+        assert!(save(&conn, None, &config("g")).is_err());
+        assert!(rule_access::write(
+            &mut conn,
+            "g",
+            Some("seed-user-root"),
+            Change::Text("bad".into())
+        )
+        .is_err());
+        assert!(db::set_group_announcement(&conn, "g", "bad").is_err());
+        assert!(db::update_group_workspace(&conn, "g", "bad").is_err());
+        assert_eq!(read(&conn, "g").unwrap(), before);
+        assert_eq!(db::get_group(&conn, "g").unwrap().workspace_path, "shared");
+        assert!(!rule_access::view(&conn, "g", None).unwrap().can_edit);
+        assert!(creator(&conn, "g", None).unwrap());
+        db::set_group_announcement(&conn, "x", "independent").unwrap();
+        conn.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+            .unwrap();
+        save(&conn, None, &config("g")).unwrap();
+        assert_eq!(read(&conn, "g").unwrap(), config("g"));
+    }
+
+    #[test]
+    fn archive_settings_roll_back_the_whole_rule_if_announcement_update_fails() {
+        let (_file, c) = fixture();
+        let before = read(&c, "g").unwrap();
+        c.execute_batch(
+            "CREATE TRIGGER prevent_incomplete_rule BEFORE UPDATE OF announcement ON groups
+        BEGIN SELECT RAISE(ABORT,'not saved'); END;",
+        )
+        .unwrap();
+        assert!(save(&c, None, &config("g")).is_err());
+        assert_eq!(read(&c, "g").unwrap(), before);
+        assert!(c.is_autocommit());
+    }
+
+    #[test]
+    fn archive_settings_bind_each_profile_to_its_actual_group_and_preserve_sessions() {
+        let (_file, c) = fixture();
+        c.execute_batch("INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at,model,api_key,api_url,executable_path,workspace_path,cli_session_id)
+             VALUES('a','mock','ready',1,'old','fixture','old','old','old','same'),('f','mock','ready',1,'old',NULL,NULL,NULL,NULL,NULL);
+             UPDATE groups SET archived=1 WHERE id='g';").unwrap();
+        for nested in [false, true] {
+            let tx = nested.then(|| c.unchecked_transaction().unwrap());
+            let conn: &Connection = tx.as_deref().unwrap_or(&c);
+            for result in [
+                db::set_member_model(conn, "a", Some("new")),
+                db::set_member_api_url(conn, "a", None),
+                db::set_member_api_key(conn, "a", None),
+                db::set_member_workspace(conn, "a", "new"),
+                db::set_member_executable(conn, "a", None),
+            ] {
+                assert!(result.unwrap_err().contains("归档"));
+            }
+            db::set_member_model(conn, "f", Some("new")).unwrap();
+            assert_eq!(
+                db::set_member_model(conn, "missing", None).unwrap_err(),
+                "找不到 Agent 配置。"
+            );
+            if let Some(tx) = tx {
+                tx.commit().unwrap();
+            }
+        }
+        assert!(c.query_row("SELECT model='old' AND api_key='fixture' AND api_url='old' AND workspace_path='old'
+        AND executable_path='old' AND cli_session_id='same' AND updated_at=1 FROM agent_profiles WHERE member_id='a'",[],|r|r.get::<_,bool>(0)).unwrap());
+        c.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+            .unwrap();
+        db::set_member_model(&c, "a", Some("restored")).unwrap();
     }
 
     #[test]

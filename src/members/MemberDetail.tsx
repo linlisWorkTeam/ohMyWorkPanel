@@ -72,11 +72,12 @@ export function MemberDetail({
   const isAdminAgent = group.adminMemberId === member.id;
   const models = modelsForAdapter(member.adapter ?? "") ?? [];
   const locked = Boolean(member.systemLocked);
+  const writable = isAdmin && !group.archived;
   const rawWorkspace = member.workspacePath ?? "";
   const workspaceLabel = rawWorkspace.startsWith("\\\\?\\") ? rawWorkspace.slice(4) : rawWorkspace;
 
   const saveKey = async () => {
-    if (!isAdmin || !keyDraft.trim() || keyBusy) return;
+    if (!writable || !keyDraft.trim() || keyBusy) return;
     setKeyBusy(true);
     try {
       await onApiKey(member, keyDraft.trim());
@@ -147,7 +148,7 @@ export function MemberDetail({
       </dl>
 
       <CliSessionHint member={member} />
-      {isAdmin && member.kind === "agent" && (
+      {writable && member.kind === "agent" && (
         <div className="member-detail-actions">
           <button type="button" className="pm-btn sm" disabled={detecting} onClick={() => onDetect(member)}>
             {detecting ? "检测中…" : "检测"}
@@ -169,7 +170,7 @@ export function MemberDetail({
         </div>
       )}
 
-      {isAdmin && (member.kind === "agent" || member.kind === "chatbot") && (
+      {writable && (member.kind === "agent" || member.kind === "chatbot") && (
         <div className="member-detail-key">
           <label>
             更新 API Key
@@ -186,7 +187,7 @@ export function MemberDetail({
         </div>
       )}
 
-      {isAdmin && !formerUser && <div className="member-detail-actions">
+      {writable && !formerUser && <div className="member-detail-actions">
         {isOwner && member.kind === "agent" && (
           <button
             type="button"
@@ -212,7 +213,7 @@ export function MemberDetail({
         </button>}
       </div>}
 
-      {isAdmin && !formerUser && <p className="member-detail-hint">
+      {writable && !formerUser && <p className="member-detail-hint">
         {member.invitePending ? "对方尚未接受邀请。" : "永久删除仍在成员菜单中执行（需二次确认）；此处只移出当前群。"}
       </p>}
     </div>

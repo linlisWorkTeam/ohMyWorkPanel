@@ -16,7 +16,12 @@ interface Props {
 }
 
 /** Group announcement + workspace settings (restored after V1.3.0 removed 项目 tab). */
-export function GroupSettingsView({
+export function GroupSettingsView(props: Props) {
+  return <GroupSettings key={JSON.stringify([props.group.id, !!props.group.archived])}
+    {...props} isAdmin={props.isAdmin && !props.group.archived} />;
+}
+
+function GroupSettings({
   group,
   members,
   isAdmin,

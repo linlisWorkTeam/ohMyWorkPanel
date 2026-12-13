@@ -788,6 +788,13 @@ fn provision_agents(
     conn: &rusqlite::Connection,
     bundle: &AgentConfigBundle,
 ) -> Result<String, String> {
+    crate::db::edit_group_config(conn, || provision_open_agents(conn, bundle))
+}
+
+fn provision_open_agents(
+    conn: &rusqlite::Connection,
+    bundle: &AgentConfigBundle,
+) -> Result<String, String> {
     let rows = crate::db::list_agent_profiles(conn)?;
     if rows.is_empty() {
         return Ok(String::new());
@@ -820,6 +827,11 @@ fn provision_agents(
                 })
             });
         let Some(row) = target else { continue };
+        // Resolve explicit IDs before skipping. A rejected patch must not
+        // fall through to a different member with the same adapter or name.
+        if crate::db::group_archived(conn, &row.group_id)? {
+            continue;
+        }
         apply_patch(conn, row, patch);
         changed += 1;
         detail.push(row.display_name.clone());
@@ -871,6 +883,9 @@ fn provision_agents(
             .iter()
             .filter(|r| !r.system_locked && r.adapter == adapter)
         {
+            if crate::db::group_archived(conn, &row.group_id)? {
+                continue;
+            }
             let p = AgentProfilePatch {
                 adapter: adapter.to_string(),
                 model: model
@@ -1318,6 +1333,44 @@ mod tests {
         assert!(b.agents.iter().all(|a| a.api_key.is_none()));
         assert!(b.agents.iter().any(|a| a.adapter == "cursor"));
         assert!(b.auto_install.iter().any(|c| c == "cursor"));
+    }
+
+    #[test]
+    fn archive_settings_import_skips_explicit_and_adapter_patches_without_retargeting() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("test.sqlite3");
+        crate::db::init_db(&path).unwrap();
+        let c = crate::db::open_db(&path).unwrap();
+        c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,archived)
+            VALUES('arch','Archived','shared','u',1,1),('live','Live','shared','v',1,0);
+            INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+            VALUES('a','arch','agent','Archived','','',1),('b','live','agent','Live','','',1);
+            INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at,model)
+            VALUES('a','codex','ready',1,'old'),('b','codex','ready',1,'old');").unwrap();
+        let mut bundle = AgentConfigBundle::default();
+        bundle.agents.push(AgentProfilePatch {
+            member_id: Some("a".into()),
+            adapter: "codex".into(),
+            model: Some("specific".into()),
+            ..Default::default()
+        });
+        assert!(provision_agents(&c, &bundle).unwrap().is_empty());
+        assert_eq!(
+            crate::db::get_member(&c, "b").unwrap().model.as_deref(),
+            Some("old")
+        );
+        bundle.codex.enabled = true;
+        bundle.codex.model = Some("shared".into());
+        let detail = provision_agents(&c, &bundle).unwrap();
+        assert!(!detail.contains("Archived") && detail.contains("Live"));
+        assert_eq!(
+            crate::db::get_member(&c, "a").unwrap().model.as_deref(),
+            Some("old")
+        );
+        assert_eq!(
+            crate::db::get_member(&c, "b").unwrap().model.as_deref(),
+            Some("shared")
+        );
     }
 
     #[test]
