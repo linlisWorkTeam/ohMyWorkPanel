@@ -131,3 +131,79 @@ fn background_controls_remain_available_to_creator_admin_and_desktop() {
         .unwrap();
     assert!(cancel(&mut c, None, &next).unwrap().is_some());
 }
+
+#[test]
+fn restart_without_dispatch_marker_preserves_chat_and_requires_explicit_retry() {
+    let (file, mut c, run) = direct();
+    c.execute(
+        "INSERT INTO messages VALUES('partial','chat','bot',?1,'already generated','streaming',5)",
+        [&run],
+    )
+    .unwrap();
+    c.execute("UPDATE task_runs SET started_at=4,status='running',output_message_id='partial' WHERE id=?1",[&run]).unwrap();
+    let queued = dispatch::send(
+        &mut c,
+        "chat",
+        "a",
+        "@Bot waiting".into(),
+        &["bot".into()],
+        Some("alice"),
+    )
+    .unwrap()
+    .result
+    .run_ids[0]
+        .clone();
+    drop(c);
+    for _ in 0..2 {
+        db::init_db(file.path()).unwrap();
+        let c = db::open_db(file.path()).unwrap();
+        let rows = db::get_runs(&c, "chat").unwrap();
+        let old = rows.iter().find(|r| r.id == run).unwrap();
+        assert_eq!(old.status, "interrupted");
+        assert_eq!(old.output_message_id.as_deref(), Some("partial"));
+        assert_eq!(old.started_at, Some(4));
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|r| r.id == queued && r.status == "queued"));
+        let saved:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE id='partial' AND status='interrupted'
+            AND content='already generated') AND (SELECT count(*) FROM run_events WHERE run_id=?1 AND kind='interrupted')=1",
+            [&run],|r|r.get(0)).unwrap();
+        assert!(saved);
+    }
+    let mut c = db::open_db(file.path()).unwrap();
+    assert!(forbidden(retry(&mut c, Some("bob"), &run)));
+    let (next, _) = retry(&mut c, Some("alice"), &run).unwrap().unwrap();
+    assert_ne!(next, run);
+    assert!(db::get_runs(&c, "chat")
+        .unwrap()
+        .iter()
+        .any(|r| r.id == next && r.status == "queued"));
+}
+
+#[test]
+fn revoked_chat_recovery_cannot_cancel_a_different_groups_archived_output() {
+    let (file, c, run) = direct();
+    c.execute_batch(
+        "INSERT INTO groups(id,name,workspace_path,owner_member_id,group_kind,created_at,archived)
+            VALUES('history','History','','former','chat',1,1);
+         INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+            VALUES('old-bot','history','chatbot','Former','','',1);
+         INSERT INTO messages VALUES('foreign','history','old-bot',NULL,'original','streaming',1);
+         UPDATE members SET is_active=0 WHERE id='a';",
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE task_runs SET status='running',output_message_id='foreign' WHERE id=?1",
+        [&run],
+    )
+    .unwrap();
+    drop(c);
+    db::init_db(file.path()).unwrap();
+    let c = db::open_db(file.path()).unwrap();
+    assert_eq!(db::get_runs(&c, "chat").unwrap()[0].status, "cancelled");
+    let status: String = c
+        .query_row("SELECT status FROM messages WHERE id='foreign'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(status, "streaming");
+}

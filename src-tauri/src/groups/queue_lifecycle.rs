@@ -188,38 +188,39 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
             .map_err(|e| e.to_string())?
     };
     let ts = now();
+    let revoked = super::queue::withdrawal::revoked_chats(&tx)?;
     for (id, member, running) in interrupted {
         if retire_unsupported(&tx, &id, &member)? || !running {
             continue;
         }
         let ordinary = is_ordinary_run(&tx, &id)?;
-        // A retiring chat worker has no user_dispatch event. Interrupt its
-        // last run here so legacy recovery cannot erase or replay its output.
-        if !ordinary && !super::retirement::pending(&tx, &member)? {
+        if !ordinary && revoked.contains(&id) {
+            db::cancel_run_in_tx(&tx, &id)?;
             continue;
         }
-        let reason = if ordinary {
-            "上次执行意外中断，请确认是否重试。"
-        } else {
+        // Chat, legacy and orchestration attempts can already have side effects
+        // even when they carry no project-queue dispatch event.
+        let reason = if !ordinary && super::retirement::pending(&tx, &member)? {
             "上次执行意外中断，执行成员已移除。"
+        } else {
+            "上次执行意外中断，请确认是否重试。"
         };
         interrupt(&tx, &id, ordinary, reason)?;
     }
-    // Keep the existing restart contract for background workflows and legacy runs.
-    // An unstarted ordinary task must retain its initial queue position and phase.
+    // The controller must wait for a manager to resume with a new attempt.
     tx.execute(
-        "UPDATE task_runs SET status='queued', started_at=NULL, completed_at=NULL,
-         output_message_id=NULL, phase='recovering', phase_updated_at=?1,
-         error_message='recovered_after_restart'
-         WHERE status IN ('queued','running') AND group_id IN (SELECT id FROM groups WHERE archived=0)
-         AND NOT EXISTS (
-           SELECT 1 FROM run_events WHERE run_id=task_runs.id
-           AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision','goal_round'))",
+        "UPDATE roadmap_orchestrations SET status='paused',updated_at=?1,
+                error_message='执行意外中断，请确认后继续。'
+             WHERE status='running' AND EXISTS (
+                SELECT 1 FROM task_runs t JOIN groups g ON g.id=t.group_id
+                WHERE t.id=roadmap_orchestrations.current_run_id
+                  AND t.group_id=roadmap_orchestrations.group_id
+                  AND g.archived=0 AND t.status='interrupted'
+             )",
         [ts],
     )
     .map_err(|e| e.to_string())?;
-    // A chat that was running when a member left can become queued again
-    // through legacy recovery. Do not replay it on the member's behalf.
+    // Never-started entries retain their queue position and original phase.
     super::queue::withdrawal::recover(&tx)?;
     super::retirement::recover(&tx)?;
     tx.commit().map_err(|e| e.to_string())

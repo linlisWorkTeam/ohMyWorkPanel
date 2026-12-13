@@ -62,6 +62,13 @@ describe("queue operations", () => {
       messages: [{ id: "m", senderMemberId: "alice", groupId: "g", content: "hello", parentRunId: null, status: "completed", createdAt: 1 }],
       runs: [run],
     };
+    const interrupted = { ...run, status: "interrupted" } as TaskRun;
+    const afterRestart = { ...state, runs: [interrupted], queue: { pending: [], waiting: [] } };
+    expect(runRoute(afterRestart, interrupted, "alice", false)).toBe("legacy");
+    expect(runRoute(afterRestart, interrupted, "bob", false)).toBeNull();
+    expect(runRoute(afterRestart, interrupted, "owner", true)).toBe("legacy");
+    expect(runRoute({ ...afterRestart, group: { ...state.group, groupKind: "project" } },
+      interrupted, "owner", true)).toBeNull();
     const route = () => runRoute(state, run, "alice", false);
     expect(route()).toBe("legacy");
     expect(runRoute(state, run, "bob", false)).toBeNull();

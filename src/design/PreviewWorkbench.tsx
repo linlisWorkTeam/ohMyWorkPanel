@@ -42,6 +42,7 @@ import { CliSwitch } from "../members/CliSwitch";
 import type { SwitchCli } from "../members/memberCli";
 import { WorkerProfileEditor } from "../members/WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
+import { InterruptedChatRetry } from "../chat/InterruptedChatRetry";
 import { RunResult } from "../chat/RunResult";
 import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
@@ -112,6 +113,7 @@ export type PreviewWorkbenchProps = {
   versionMemberId: string | null;
   canChangeRun: (run: TaskRun) => boolean;
   onCancelRun: (run: TaskRun) => void;
+  onRetryRun?: (run: TaskRun) => Promise<void>;
   onOpenSettings: () => void;
   onRefresh: () => Promise<void> | void;
 };
@@ -233,6 +235,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const messages = current?.messages ?? [];
   const runs = current?.runs ?? [];
   const isChatGroup = group?.groupKind === "chat";
+  const { onRetryRun } = props;
   const isGuideGroup = guide && isChatGroup && group?.isSystem;
   const agents = activeMembers.filter((m) => m.kind === "agent" || (isGuideGroup && m.kind === "chatbot"));
   const people = activeMembers.filter((m) => m.kind === "user" || (!isGuideGroup && m.kind === "chatbot"));
@@ -522,6 +525,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                           )}
                           {!decision && <MessageCards message={message} members={members} state={current} />}
                           {run && current && <RunResult run={run} scope={current} onOpenRun={setRunView} />}
+                          {onRetryRun && isChatGroup && !decision && !own && !streaming && run?.status === "interrupted" && canChangeRun(run) && (
+                            <InterruptedChatRetry key={run.id} onRetry={() => onRetryRun(run)} />
+                          )}
                           {!decision && !own && !streaming && (
                             <div className="messageTools">
                               {run?.reviewStatus === "pending" && canChangeRun(run) && <>

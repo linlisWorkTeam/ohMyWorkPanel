@@ -66,8 +66,8 @@ struct Stored {
     evidence: Evidence,
 }
 
-// A background run may be requeued under the same id after a restart. Bind
-// evidence to the specific output and check the live state in the INSERT.
+// Older releases could reuse the run id on restart. Keep evidence bound
+// to the exact output and check the live state in the INSERT.
 fn store(conn: &Connection, run: &TaskRun, kind: &str, evidence: Evidence) -> AppResult<()> {
     let Some(output) = &run.output_message_id else {
         return Ok(());

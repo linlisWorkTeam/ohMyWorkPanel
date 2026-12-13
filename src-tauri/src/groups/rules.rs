@@ -218,8 +218,8 @@ pub(crate) fn capture(
     if run.output_message_id.is_some() && run.output_message_id != output {
         return Err("任务的执行轮次已变化。".into());
     }
-    // The scheduler may capture just before assigning an output. A recovered
-    // background run is queued again without an output and gets fresh rules.
+    // Capture may precede output assignment. A second capture for the same
+    // output must never replace its policy, even after interruption.
     if output.is_some()
         && latest(conn, run)?.is_some_and(|previous| {
             previous.output_message_id.is_none() || previous.output_message_id == output
@@ -678,9 +678,9 @@ mod tests {
     #[test]
     fn queued_claims_use_their_own_output_even_after_background_recovery() {
         let (_file, conn) = fixture();
-        let mut run = create(&conn, "a", "workflow");
         let mut cfg = config("g");
         for attempt in ["first", "second"] {
+            let mut run = create(&conn, "a", "workflow");
             cfg.announcement = attempt.to_string();
             capture(&conn, &run, &cfg, "hotfix").unwrap();
             conn.execute(
@@ -692,7 +692,14 @@ mod tests {
             assert!(prompt(&conn, &run).unwrap().contains(attempt));
             assert_eq!(review(&conn, &run).unwrap(), Review::None);
             super::super::queue_lifecycle::recover(&conn).unwrap();
-            run.output_message_id = None;
+            let saved = crate::groups::completion::run_by_id(&conn, &run.id).unwrap();
+            assert_eq!(saved.status, "interrupted");
+            assert_eq!(saved.output_message_id.as_deref(), Some(attempt));
+            cfg.announcement = "changed later".into();
+            capture(&conn, &saved, &cfg, "other").unwrap();
+            let pinned = prompt(&conn, &saved).unwrap();
+            assert!(pinned.contains(attempt));
+            assert!(!pinned.contains("changed later"));
         }
     }
 
@@ -719,7 +726,7 @@ mod tests {
         capture(&conn, &first, &config, "hotfix").unwrap();
         capture(&conn, &first, &new, "other").unwrap();
         assert_eq!(review(&conn, &first).unwrap(), Review::Agent("c".into()));
-        // Background recovery can give the same run a new output message.
+        // Historic rows may have reused the same run with a different output.
         let second = start("second");
         capture(&conn, &second, &new, "other").unwrap();
         assert_eq!(prompt(&conn, &second).unwrap(), "next attempt");

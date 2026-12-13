@@ -1462,6 +1462,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         }}
         onReview={(run, decision) => void changeRunReview(run, decision)}
         onCancelRun={(run) => void changeRun(run, "cancel")}
+      onRetryRun={(run) => changeRun(run, "retry")}
         onOpenSettings={() => setMainView("settings")}
         onRefresh={async () => { if (current) await refresh(current.group.id); }}
       />

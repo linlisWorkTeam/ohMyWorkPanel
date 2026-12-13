@@ -7,6 +7,7 @@ enum Scope<'a> {
     Member(&'a str, &'a str),
     Claim(&'a str, &'a str),
     Recovery,
+    InterruptedChat,
 }
 
 // As in queue::REQUESTS, a parent link counts only when its output message,
@@ -16,7 +17,16 @@ fn waiting(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<Vec<String>> {
     let unavailable = "u.is_active=0 OR u.roster_hidden=1 OR EXISTS (
         SELECT 1 FROM app_settings s
         WHERE s.key='web_account_status:'||u.auth_user_id AND s.value IN ('disabled','deleted'))";
+    let status = if matches!(scope, Scope::InterruptedChat) {
+        "running"
+    } else {
+        "queued"
+    };
     let (candidates, author) = match scope {
+        Scope::InterruptedChat => (
+            "t.group_id IN (SELECT id FROM groups WHERE archived=0 AND group_kind='chat')",
+            unavailable,
+        ),
         Scope::Member(..) => ("t.group_id=?1", "u.id=?2"),
         Scope::Claim(..) => ("t.group_id=?1 AND t.id=?2", unavailable),
         Scope::Recovery => (
@@ -30,7 +40,7 @@ fn waiting(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<Vec<String>> {
     // since legacy databases have no run_events(run_id) index.
     let mut stmt = tx.prepare_cached(&format!(
         "WITH RECURSIVE lineage(waiting,id) AS (
-            SELECT t.id,t.id FROM task_runs t WHERE t.status='queued' AND {candidates}
+            SELECT t.id,t.id FROM task_runs t WHERE t.status='{status}' AND {candidates}
             UNION
             SELECT l.waiting,p.id FROM lineage l
             JOIN task_runs child ON child.id=l.id
@@ -60,7 +70,7 @@ fn waiting(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<Vec<String>> {
     )).map_err(|e|e.to_string())?;
     let mut rows = match scope {
         Scope::Member(group, id) | Scope::Claim(group, id) => stmt.query([group, id]),
-        Scope::Recovery => stmt.query([]),
+        Scope::Recovery | Scope::InterruptedChat => stmt.query([]),
     }
     .map_err(|e| e.to_string())?;
     let mut ids = Vec::new();
@@ -114,6 +124,12 @@ pub(crate) fn cancel_account(tx: &Transaction<'_>, user: &str) -> AppResult<Vec<
 
 pub(crate) fn retire_unavailable(tx: &Transaction<'_>, group: &str, run: &str) -> AppResult<bool> {
     cancel(tx, Scope::Claim(group, run))
+}
+
+// Only during startup: the previous worker has already stopped. Preserve
+// withdrawal semantics without ever moving its attempt back into the queue.
+pub(crate) fn revoked_chats(tx: &Transaction<'_>) -> AppResult<std::collections::HashSet<String>> {
+    Ok(waiting(tx, Scope::InterruptedChat)?.into_iter().collect())
 }
 
 pub(crate) fn recover(tx: &Transaction<'_>) -> AppResult<()> {
