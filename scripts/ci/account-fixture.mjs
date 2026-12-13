@@ -23,7 +23,7 @@ export function accounts({ api, login, token, shared }) {
 
 export function accountPages({ browser, origin, errors, marker, groupId }) {
   const loginPath = "/api/auth/login";
-  async function open(person, legacy) {
+  async function open(person, legacy, archived = false) {
     const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1800, height: 980 } });
     page.setDefaultTimeout(15000);
     page.on("pageerror", e => errors.push(e.name));
@@ -39,7 +39,10 @@ export function accountPages({ browser, origin, errors, marker, groupId }) {
     ]);
     assert.equal(response.status(), 200);
     person.token = (await response.json()).token;
-    if (groupId) await page.locator('[data-group-id="' + groupId + '"]').first().click();
+    if (groupId) {
+      if (archived) await button(page, "已归档").click();
+      await page.locator('[data-group-id="' + groupId + '"]').first().click();
+    }
     await page.getByText(marker, { exact: true }).first().waitFor();
     return page;
   }

@@ -26,6 +26,7 @@ use crate::AppState;
 pub mod desktop;
 pub mod goals;
 pub mod group_profiles;
+pub mod lifecycle;
 pub use goals::*;
 pub mod workflow;
 pub use workflow::*;
@@ -241,8 +242,7 @@ pub fn set_group_archived_cmd(
     archived: bool,
     state: State<'_, AppState>,
 ) -> AppResult<crate::models::Group> {
-    let conn = open_db(&state.db_path)?;
-    crate::db::set_group_archived(&conn, &group_id, archived)
+    lifecycle::apply_group_archive_cmd(group_id, archived, None, state)
 }
 
 #[tauri::command]

@@ -34,6 +34,7 @@ use serde::Deserialize;
 use std::path::Path;
 
 mod approval;
+pub(super) mod archive;
 mod authorization;
 #[cfg(test)]
 mod tests;

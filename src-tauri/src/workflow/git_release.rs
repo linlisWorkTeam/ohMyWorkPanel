@@ -237,6 +237,19 @@ pub(super) fn discard(c: &Connection, version: &str) -> AppResult<()> {
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+pub(crate) fn archive_safe(c: &Connection, group: &str, version: &str) -> AppResult<bool> {
+    Ok(read(c, &operation_key(version))?.is_none_or(|op| {
+        op.scope.group == group
+            && op.scope.version == version
+            && matches!(op.status.as_str(), "failed" | "released")
+    }))
+}
+
+pub(crate) fn expire_previews(c: &Connection, version: &str) -> AppResult<()> {
+    discard(c, version)?;
+    super::git_access::discard(c, version)
+}
+
 pub(super) fn ensure_clear(c: &Connection, version: &str) -> AppResult<()> {
     if read(c, &operation_key(version))?.is_some_and(|op| op.status == "pending") {
         return Err(PENDING.into());

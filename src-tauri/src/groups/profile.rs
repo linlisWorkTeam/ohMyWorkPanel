@@ -17,6 +17,7 @@ pub struct Profile {
     pub name: String,
     pub avatar: Option<String>,
     pub can_edit: bool,
+    pub can_manage: bool,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +51,12 @@ pub(crate) fn list(conn: &Connection, user: Option<&str>) -> AppResult<Vec<Profi
     select(conn, user, None)
 }
 
+pub(crate) fn can_manage(conn: &Connection, user: Option<&str>, id: &str) -> AppResult<bool> {
+    Ok(select(conn, user, Some(id))?
+        .pop()
+        .is_some_and(|group| group.can_manage))
+}
+
 fn select(conn: &Connection, user: Option<&str>, target: Option<&str>) -> AppResult<Vec<Profile>> {
     let admin = match user {
         Some(user) if auth::account_blocked(conn, user)? => return Ok(Vec::new()),
@@ -76,7 +83,7 @@ fn select(conn: &Connection, user: Option<&str>, target: Option<&str>) -> AppRes
                    AND is_active=1 AND COALESCE(roster_hidden,0)=0
              )
              SELECT g.id,g.name,s.value,
-                    COALESCE(g.archived,0)=0 AND COALESCE(g.is_system,0)=0
+                    COALESCE(g.archived,0)=0, COALESCE(g.is_system,0)=0
                     AND (g.id<>:guide OR NOT :locked)
                     AND (:admin OR EXISTS(SELECT 1 FROM seats WHERE group_id=g.id AND id=g.owner_member_id))
              FROM groups g LEFT JOIN app_settings s ON s.key=:prefix||g.id
@@ -98,11 +105,13 @@ fn select(conn: &Connection, user: Option<&str>, target: Option<&str>) -> AppRes
                 ":target": target,
             },
             |row| {
+                let can_manage: bool = row.get(4)?;
                 Ok(Profile {
                     group_id: row.get(0)?,
                     name: row.get(1)?,
                     avatar: row.get(2)?,
-                    can_edit: row.get(3)?,
+                    can_edit: can_manage && row.get::<_, bool>(3)?,
+                    can_manage,
                 })
             },
         )

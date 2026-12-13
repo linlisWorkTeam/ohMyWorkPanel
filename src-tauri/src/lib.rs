@@ -224,6 +224,8 @@ pub fn run() {
             commands::ops_job_status,
             commands::ops_run_test_gate,
             commands::ops_deploy_canary,
+            commands::lifecycle::preview_group_archive_cmd,
+            commands::lifecycle::apply_group_archive_cmd,
             commands::set_group_archived_cmd,
             commands::update_member_model_cmd,
             commands::create_marketing_campaign,

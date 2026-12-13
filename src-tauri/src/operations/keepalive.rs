@@ -24,7 +24,7 @@ async fn heartbeat_once(state: &SchedulerState) -> AppResult<()> {
              JOIN agent_profiles p ON p.member_id=m.id
              JOIN groups g ON g.id=m.group_id
              WHERE m.is_active=1 AND m.kind='agent' AND COALESCE(p.keep_alive,0)=1
-               AND g.admin_member_id=m.id AND p.adapter='cursor'",
+               AND g.archived=0 AND g.admin_member_id=m.id AND p.adapter='cursor'",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
@@ -49,7 +49,9 @@ async fn heartbeat_once(state: &SchedulerState) -> AppResult<()> {
         };
         let conn = open_db(&state.db_path)?;
         conn.execute(
-            "UPDATE agent_profiles SET warm_status=?1, last_heartbeat_at=?2, updated_at=?2 WHERE member_id=?3",
+            "UPDATE agent_profiles SET warm_status=?1, last_heartbeat_at=?2, updated_at=?2 WHERE member_id=?3
+             AND EXISTS(SELECT 1 FROM members m JOIN groups g ON g.id=m.group_id
+                        WHERE m.id=?3 AND g.archived=0 AND m.is_active=1 AND g.admin_member_id=m.id)",
             params![warm, now(), member_id],
         )
         .map_err(|e| e.to_string())?;

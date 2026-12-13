@@ -1,3 +1,4 @@
+import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 // Web API layer - replaces api.ts when running in browser (non-Tauri mode).
@@ -65,6 +66,8 @@ async function apiFetch<T>(
     if (path.startsWith("/api/admin/accounts/") || path.startsWith("/api/account/")) {
       throw new AccountRequestError(res.status);
     }
+    if (path.endsWith("/archive") && res.status === 409) throw new Error(archiveChanged);
+    if (path.includes("/archive") && res.status === 403) throw new Error(archiveForbidden);
     throw new Error(friendlyError(res.status, await res.text()));
   }
   const value = await res.json();
@@ -225,6 +228,12 @@ export const api = {
       { method: "POST" },
     ),
 
+  previewGroupArchive: (groupId: string, archived: boolean) =>
+    apiFetch<ArchivePreview>(`/api/groups/${encodeURIComponent(groupId)}/archive-preview?archived=${archived}`, profileOptions),
+  applyGroupArchive: (groupId: string, archived: boolean, confirmation: string | null) =>
+    apiFetch<Group>(`/api/groups/${encodeURIComponent(groupId)}/archive`, {
+      ...profileOptions, method: "PUT", body: JSON.stringify({ archived, confirmation }),
+    }),
   setGroupArchived: (groupId: string, archived: boolean) =>
     apiFetch<Group>(`/api/groups/${groupId}/archive`, {
       method: "PUT",

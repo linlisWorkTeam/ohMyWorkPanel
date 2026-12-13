@@ -418,7 +418,7 @@ pub(super) fn select_goals(
         )
     } else {
         (
-            "SELECT id FROM goals WHERE status=?1 ORDER BY created_at,rowid",
+            "SELECT id FROM goals WHERE status=?1 AND group_id NOT IN (SELECT id FROM groups WHERE archived<>0) ORDER BY created_at,rowid",
             "active",
         )
     };

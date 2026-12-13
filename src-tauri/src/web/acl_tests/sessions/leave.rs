@@ -5,7 +5,7 @@ use crate::db;
 const LEAVE: &str = "/api/groups/g/leave";
 const OTHER: &str = "/api/groups/other/leave";
 
-async fn enrolled() -> (
+pub(super) async fn enrolled() -> (
     NamedTempFile,
     Arc<AppState>,
     rusqlite::Connection,
@@ -45,7 +45,7 @@ async fn enrolled() -> (
     (file, state, conn, admin, member)
 }
 
-fn status(conn: &rusqlite::Connection, id: &str) -> String {
+pub(super) fn status(conn: &rusqlite::Connection, id: &str) -> String {
     conn.query_row("SELECT status FROM task_runs WHERE id=?1", [id], |r| {
         r.get(0)
     })

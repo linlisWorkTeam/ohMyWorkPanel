@@ -72,13 +72,17 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     super::git_actions::recover(&tx)?;
     tx.execute(
-        "UPDATE messages SET status='interrupted' WHERE status='streaming'",
+        "UPDATE messages SET status='interrupted' WHERE status='streaming'
+         AND group_id IN (SELECT id FROM groups WHERE archived=0)",
         [],
     )
     .map_err(|e| e.to_string())?;
     let interrupted = {
         let mut stmt = tx
-            .prepare("SELECT id FROM task_runs WHERE status='running'")
+            .prepare(
+                "SELECT id FROM task_runs WHERE status='running'
+                   AND group_id IN (SELECT id FROM groups WHERE archived=0)",
+            )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| row.get::<_, String>(0))
@@ -116,7 +120,8 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
         "UPDATE task_runs SET status='queued', started_at=NULL, completed_at=NULL,
          output_message_id=NULL, phase='recovering', phase_updated_at=?1,
          error_message='recovered_after_restart'
-         WHERE status IN ('queued','running') AND NOT EXISTS (
+         WHERE status IN ('queued','running') AND group_id IN (SELECT id FROM groups WHERE archived=0)
+         AND NOT EXISTS (
            SELECT 1 FROM run_events WHERE run_id=task_runs.id
            AND kind IN ('user_dispatch','delegated','delegation_summary','review_request','review_decision','goal_round'))",
         [ts],

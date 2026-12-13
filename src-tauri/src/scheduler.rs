@@ -95,6 +95,7 @@ fn emit_phase(state: &SchedulerState, group_id: &str, run_id: &str, phase: &str)
     let active: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND group_id=?2
+        AND EXISTS(SELECT 1 FROM groups WHERE id=?2 AND archived=0)
         AND (status='running' OR (status=?3 AND status IN ('completed','awaiting_review'))))",
             params![run_id, group_id, phase],
             |r| r.get(0),
@@ -144,7 +145,10 @@ fn plan_queued_starts(
     group_id: &str,
     available: i64,
 ) -> AppResult<Option<(String, String)>> {
-    if available <= 0 || crate::release_drain::is_enabled(conn)? {
+    if available <= 0
+        || crate::release_drain::is_enabled(conn)?
+        || crate::db::group_archived(conn, group_id)?
+    {
         return Ok(None);
     }
     let running: bool = conn
@@ -1152,7 +1156,9 @@ impl CliDirectory {
 
 async fn execute_run(state: SchedulerState, run_id: String, token: Arc<AtomicBool>) {
     let context = match get_execution_context(&state, &run_id) {
-        Ok(v) if v.run.status != "running" || token.load(Ordering::SeqCst) => return,
+        Ok(v) if v.group.archived || v.run.status != "running" || token.load(Ordering::SeqCst) => {
+            return
+        }
         Ok(v) => {
             emit_phase(&state, &v.group.id, &run_id, "preparing");
             if !v.context_ledger.is_empty() {
@@ -1894,7 +1900,8 @@ fn append_delta(
         .query_row(
             "SELECT m.content FROM messages m JOIN task_runs t ON t.id=m.parent_run_id
              AND t.output_message_id=m.id AND t.group_id=m.group_id
-             WHERE m.id=?1 AND t.id=?2 AND m.status='streaming' AND t.status='running'",
+             WHERE m.id=?1 AND t.id=?2 AND m.status='streaming' AND t.status='running'
+             AND EXISTS(SELECT 1 FROM groups WHERE id=t.group_id AND archived=0)",
             params![output_id, run.id],
             |r| r.get(0),
         )
@@ -2190,6 +2197,73 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn archived_group_blocks_legacy_queue_without_touching_history() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let mut conn = open_db(file.path()).unwrap();
+        conn.execute_batch(
+            "UPDATE groups SET archived=1 WHERE id='g';
+             UPDATE task_runs SET status='completed' WHERE id='r-run';",
+        )
+        .unwrap();
+        assert!(plan_queued_starts(&conn, "g", 1).unwrap().is_none());
+        assert!(super::claim_next_run(&mut conn, "g").unwrap().is_none());
+        assert_eq!(crate::db::get_runs(&conn, "g").unwrap().len(), 3);
+    }
+
+    #[test]
+    fn archived_group_refuses_plain_messages_and_background_work() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let mut conn = open_db(file.path()).unwrap();
+        conn.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+            .unwrap();
+        assert!(crate::groups::dispatch::send(
+            &mut conn,
+            "g",
+            "u",
+            "hello".into(),
+            &["u".into()],
+            None
+        )
+        .is_err());
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE group_id='g'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert!(crate::db::create_task_run(&conn, "g", "m", "a", None, 0).is_err());
+    }
+
+    #[test]
+    fn archived_group_recovery_never_requeues_or_rewrites_old_work() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        seed_group(file.path());
+        let conn = open_db(file.path()).unwrap();
+        conn.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+            .unwrap();
+        drop(conn);
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        let prior: String = conn
+            .query_row("SELECT status FROM task_runs WHERE id='r-run'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            prior, "running",
+            "legacy work must await explicit confirmation before restoration"
+        );
+        assert!(crate::groups::queue_lifecycle::desktop_wakeups(&conn)
+            .unwrap()
+            .is_empty());
     }
 
     fn prepared_reply(

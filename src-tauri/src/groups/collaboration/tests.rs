@@ -85,6 +85,27 @@ impl Fixture {
         (incoming[0].id.clone(), run)
     }
 }
+#[test]
+fn archive_work_retires_a_request_at_either_end_without_cancelling_remote_work() {
+    use crate::groups::archive_work;
+    for group in ["g", "h"] {
+        let mut f = Fixture::new();
+        let (id, run) = f.request();
+        let tx = f.c.transaction().unwrap();
+        let work = archive_work::inspect(&tx, group).unwrap();
+        assert_eq!(work.queued.len() + work.waiting.len(), 1);
+        archive_work::terminate(&tx, group, &work).unwrap();
+        assert_eq!(load(&tx, &id).unwrap().unwrap().status, "unavailable");
+        let status = completion::run_by_id(&tx, &run.id).unwrap().status;
+        if group == "g" {
+            assert_eq!(status, "queued");
+            assert!(retire_invalid(&tx, &run.id, true).unwrap());
+        } else {
+            assert_eq!(status, "cancelled");
+        }
+        assert!(instructions(&tx, &run, true).is_err());
+    }
+}
 fn accepted(id: &str) -> String {
     format!(
         r#"!collab-result {{"requestId":"{id}","decision":"accept","summary":"approved only"}}"#

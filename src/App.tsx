@@ -1,8 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
 import { LeaveGroup } from "./groups/LeaveGroup";
+import { ArchiveControl, ArchivedNotice } from "./groups/ArchiveControl";
 import { GroupAvatar, GroupDirectory, useGroupDirectory } from "./groups/GroupProfileSettings";
 import { projectGroup } from "./groups/groupProfiles";
 import { MemberProfiles, useGroupProfiles } from "./accounts/MemberProfile";
@@ -244,7 +245,16 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   );
   const [dock, setDock] = useState<DockGeom>(() => readDockGeom());
   const unreadJumpRef = useRef(0);
-  const [mainView, setMainView] = useState<string>("chat");
+  const [requestedView, setMainView] = useState<string>("chat");
+  const archived = !!current?.group.archived;
+  const mainView = archived && ["extensions", "marketing", "dsh"].includes(requestedView) ? "chat" : requestedView;
+  useEffect(() => {
+    if (!archived) return;
+    setShowArchived(true);
+    setShowMarketing(false);
+    setQuote(null);
+    setVersionBlock(null);
+  }, [archived, current?.group.id]);
   const previewDesign = (() => {
     if (typeof window === "undefined") return false;
     const params = new URLSearchParams(window.location.search);
@@ -559,8 +569,11 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     return () => { disposed = true; };
   }, [session, inviteToken]);
 
+  const groupListVersion = useRef(0);
   const resyncAll = async () => {
+    const version = ++groupListVersion.current;
     const boot = await api.bootstrap();
+    if (version !== groupListVersion.current) return;
     setGroups(sortGroupsForSidebar(boot.groups));
     const gid = currentGroupIdRef.current ?? boot.groups[0]?.id;
     if (!gid) return;
@@ -644,7 +657,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     })();
     const unlisten = listen<ChatEvent>("chat-event", (event) => {
       const deps = bridgeDepsRef.current;
-      if (event.payload.kind === "group_updated") void directory.reload();
+      if (event.payload.kind === "group_updated") {
+        // A snapshot started before archival must not re-enable dispatch after this event.
+        if (event.payload.groupId === currentGroupIdRef.current) ++selectionVersion.current;
+        if (deps) void deps.resync().catch(deps.reportError);
+        return;
+      }
       if (requiresAuth && event.payload.kind.startsWith("member_")
         && (!event.payload.groupId || event.payload.groupId === currentGroupIdRef.current)) {
         profiles.refresh();
@@ -909,9 +927,9 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const senderMemberId = current
     ? resolveSenderMemberId(members, current.group.ownerMemberId, authUser?.userId, isAdmin)
     : null;
-  const versionMemberId = versionActor(members, requiresAuth ? authUser?.userId : "seed-user-root");
+  const versionMemberId = archived ? null : versionActor(members, requiresAuth ? authUser?.userId : "seed-user-root");
   const versionNotice = (text: string, clear: () => void) => {
-    if (!current || isChatGroup || current.group.isSystem) return null;
+    if (!current || archived || isChatGroup || current.group.isSystem) return null;
     const groupId = current.group.id;
     const content = quote ? formatQuotePrefix(quote.id) + text : text;
     const notice = versionBlock?.groupId === groupId && (!versionBlock.input || versionBlock.input.content === content)
@@ -946,15 +964,14 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const visibleMessages = sliceVisibleMessages(allMessages, visibleCount);
   const totalHint = current?.messagesTotal ?? allMessages.length;
 
-  const archiveGroup = async (group: Group, archived: boolean, event?: MouseEvent) => {
-    event?.stopPropagation();
-    try {
-      const updated = await api.setGroupArchived(group.id, archived);
-      setGroups((prev) => prev.map((g) => (g.id === updated.id ? { ...g, ...updated } : g)));
-      if (current?.group.id === updated.id) {
-        setCurrent((prev) => prev?.group.id === updated.id ? { ...prev, group: { ...prev.group, ...updated } } : prev);
-      }
-    } catch (reason) { setError(readError(reason)); }
+  const archiveApplied = (updated: Group) => {
+    ++groupListVersion.current;
+    if (updated.archived) setShowArchived(true);
+    setGroups(prev => prev.map(g => g.id === updated.id ? { ...g, ...updated } : g));
+    if (currentGroupIdRef.current !== updated.id) return;
+    ++selectionVersion.current;
+    setCurrent(prev => prev?.group.id === updated.id ? { ...prev, group: { ...prev.group, ...updated } } : prev);
+    void refresh(updated.id).catch(reason => setError(readError(reason)));
   };
   const changeMemberModel = async (member: Member, model: string) => {
     if (!isAdmin) return;
@@ -1035,6 +1052,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   };
 
   const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers), knowledge = false) => {
+    if (archived) throw new Error("本群已归档，不能发送消息。");
     const actor = knowledge ? versionMemberId : senderMemberId;
     if (!current || !actor) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
     if (currentGroupIdRef.current !== current.group.id) throw new Error("正在切换群，请稍后再发送");
@@ -1060,7 +1078,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   };
 
   const send = async () => {
-    if (!current || !composer.trim() || sending) return;
+    if (archived || !current || !composer.trim() || sending) return;
     if (!quote && composer.trim() === "/market") {
       if (current.group.groupKind === "chat") {
         setError("Self-Marketing 需要绑定 Git 工作区的项目群");
@@ -1084,7 +1102,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
 
   /** Doubao mode B: release → STT → append draft → send (with Live @responder when present). */
   const sendVoiceTranscript = async (transcript: string) => {
-    if (!current || !senderMemberId || voiceBusy || sending) return;
+    if (archived || !current || !senderMemberId || voiceBusy || sending) return;
     const combined = combineComposerAndTranscript(composer, transcript);
     if (!combined) return;
     const responder = resolveLiveResponder(current.group, members);
@@ -1233,7 +1251,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   };
 
   const liveExt = extensions.find((e) => e.id === "panellive") ?? null;
-  const liveReady = Boolean(liveExt?.enabled && liveExt.healthy);
+  const liveReady = !archived && Boolean(liveExt?.enabled && liveExt.healthy);
   const groupKind = current?.group.groupKind === "chat" ? "chat" : "project";
   const extTabViews = collectExtensionTabViews(extensions, groupKind);
   const extendTabs: UiContribution[] = extTabViews.map((view) => ({
@@ -1321,7 +1339,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       setNewMember(emptyMember); setShowAddMember(false); setJoinableUsers([]); await refresh();
     } catch (reason) { setError(readError(reason)); }
   };
-  const canInvite = Boolean(requiresAuth && isAdmin && current && !current.group.isSystem);
+  const canInvite = Boolean(!archived && requiresAuth && isAdmin && current && !current.group.isSystem);
   const revokeInvite = async (member: Member) => {
     if (!canInvite || !member.invitePending || member.groupId !== currentGroupIdRef.current) return;
     if (!confirm(`撤销 ${member.displayName} 的邀请？链接和邀请码都将失效。`)) return;
@@ -1382,9 +1400,9 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     try { await api.detectAgent(member.id); await refresh(); } catch (reason) { setError(readError(reason)); }
     finally { setDetecting(null); }
   };
-  const managesQueue = current ? mayManageQueue(current.group.ownerMemberId, senderMemberId, isAdmin) : false;
+  const managesQueue = current && !archived ? mayManageQueue(current.group.ownerMemberId, senderMemberId, isAdmin) : false;
   const queueAction = async (input: QueueCommand) => {
-    if (!current || currentGroupIdRef.current !== current.group.id) throw new Error("群已切换，未执行操作。");
+    if (archived || !current || currentGroupIdRef.current !== current.group.id) throw new Error("群已切换，未执行操作。");
     if (input.action === "stop") {
       const task = current.queue?.running;
       if (!task || input.runId !== task.runId || !canDecide(task, senderMemberId, managesQueue)) return;
@@ -1395,13 +1413,13 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     await refresh(current.group.id);
   };
   const hasGitActivity = !isChatGroup && !current?.group.isSystem && current?.queue?.gitActivity;
-  const queuePanel = current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length || hasGitActivity || activeRequests(current).length) ? (
+  const queuePanel = !archived && current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length || hasGitActivity || activeRequests(current).length) ? (
     <QueueBar key={current.group.id} state={{ ...current, messages: allMessages }} queue={current.queue} members={members} manager={managesQueue}
       viewerId={senderMemberId} onAction={queueAction} />
   ) : null;
-  const canChangeRun = (run: TaskRun) => Boolean(current && runRoute(current, run, senderMemberId, managesQueue));
+  const canChangeRun = (run: TaskRun) => Boolean(!archived && current && runRoute(current, run, senderMemberId, managesQueue));
   const changeRun = async (run: TaskRun, operation: "cancel" | "retry") => {
-    if (!current || currentGroupIdRef.current !== current.group.id) return;
+    if (archived || !current || currentGroupIdRef.current !== current.group.id) return;
     const route = runRoute(current, run, senderMemberId, managesQueue);
     if (!route) return;
     try {
@@ -1455,9 +1473,9 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     ...(!isChatGroup ? [{ id: "versions", label: "交付" } as GroupNavItem] : []),
     ...(knowledgePage ? [{ id: "knowledge", label: "项目知识" }] : []),
     ...(goalLabel ? [{ id: "goals", label: goalLabel } as GroupNavItem] : []),
-    ...(!isChatGroup ? [{ id: "marketing", label: "内容" } as GroupNavItem] : []),
+    ...(!archived && !isChatGroup ? [{ id: "marketing", label: "内容" } as GroupNavItem] : []),
     { id: "scene", label: "场景" },
-    { id: "extensions", label: "扩展" },
+    ...(!archived ? [{ id: "extensions", label: "扩展" } as GroupNavItem] : []),
   ];
   const activeGroupNav =
     mainView === "knowledge" || mainView === "goals" || mainView === "versions" || mainView === "scene" || mainView === "marketing" || mainView === "extensions"
@@ -1491,6 +1509,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         accountName={requiresAuth ? authUser?.username : desktopUsername || undefined}
         groups={groups}
         archived={archivedGroups}
+        onArchive={archiveApplied}
         current={current && { ...current, messages: allMessages }}
         onlineUserIds={onlineUserIds}
         connected={wsLink.state === "connected"}
@@ -1555,12 +1574,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                 <em className="unread-badge" aria-label={`${group.unreadCount} 条未读`}>{formatUnreadBadge(group.unreadCount ?? 0)}</em>
               )}
             </button>
-            {isAdmin && !(guide && group.isSystem) && <button type="button" className="group-archive-btn" title="归档群组" aria-label="归档群组" onClick={(e) => void archiveGroup(group, true, e)}>−</button>}
+            <ArchiveControl group={group} onArchive={archiveApplied} />
           </div>
         ))}
         {archivedGroups.length > 0 && (
           <div className="archived-section">
-            <button type="button" className="archived-toggle" onClick={() => setShowArchived((v) => !v)}>
+            <button type="button" className="archived-toggle" aria-label="已归档" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>
               {showArchived ? "▾" : "▸"} 已归档（{archivedGroups.length}）
             </button>
             {showArchived && archivedGroups.map((group) => (
@@ -1569,7 +1588,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
                   <span className="group-avatar"><GroupAvatar group={group} /></span>
                   <span className="group-name">{group.name}</span>
                 </button>
-                <button type="button" className="group-archive-btn" title="取消归档" aria-label="取消归档" onClick={(e) => void archiveGroup(group, false, e)}>+</button>
+                <ArchiveControl group={group} onArchive={archiveApplied} />
               </div>
             ))}
           </div>
@@ -1739,7 +1758,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         {queuePanel}
         <div className="message-list-shell">
         <div className="message-list" ref={messageListRef} onScroll={handleMessageScroll}>
-          {current.messages.length === 0 && <div className="empty-chat"><strong>{current.group.name}</strong><span>{isChatGroup ? "添加聊天机器人后，输入 @名称 开始对话。" : "添加 Agent 后，在消息中输入 @名称 开始协作。"}</span><span className="empty-chat-sub">{sendKeyHint(sendKeyMode)} · @ 触发成员菜单</span></div>}
+          {!archived && current.messages.length === 0 && <div className="empty-chat"><strong>{current.group.name}</strong><span>{isChatGroup ? "添加聊天机器人后，输入 @名称 开始对话。" : "添加 Agent 后，在消息中输入 @名称 开始协作。"}</span><span className="empty-chat-sub">{sendKeyHint(sendKeyMode)} · @ 触发成员菜单</span></div>}
           {(hasMoreOlder || visibleCount < allMessages.length || loadingOlder) && (
             <div className="day-divider history-load-hint">
               <span>
@@ -1763,7 +1782,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
               voiceUxEnabled={liveReady}
               playingMessageId={playingMessageId}
               onPlayVoice={playMessageVoice}
-              onQuote={(reply) => { setQuote(reply); composerRef.current?.focus(); }}
+              onQuote={archived ? undefined : (reply) => { setQuote(reply); composerRef.current?.focus(); }}
               onMarketingError={(message) => setError(message)}
               onOpenRun={openRun}
               onReview={(run, decision) => void changeRunReview(run, decision)}
@@ -1799,7 +1818,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       ) : groups.length === 0 && groupsLoaded ? (
         emptyHome ?? <EmptyHome canCreate={isAdmin} onCreate={() => setShowCreate(true)} />
       ) : <div className="loading">正在打开本地群聊…</div>}
-      composer={current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "marketing" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
+      composer={archived && mainView === "chat" ? <ArchivedNotice /> : current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "marketing" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
           {slashOpen && (
             <div className="mention-menu slash-menu">
               {SLASH_COMMANDS.map((c) => (
@@ -1916,7 +1935,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           </div>
         )}
         <Roster
-          canManageMembers={isAdmin}
+          canManageMembers={isAdmin && !archived}
           canInvite={canInvite}
           canChangeRun={canChangeRun}
           members={members}
@@ -1941,7 +1960,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           onOpenDsh={() => setMainView("dsh")}
         />
         {invitationControl}
-        {isAdmin && showAddMember ? <form className="add-member-form" onSubmit={addMember}>
+        {isAdmin && !archived && showAddMember ? <form className="add-member-form" onSubmit={addMember}>
           <p className="member-form-legend">成员类型</p>
           <select
             value={addMemberKind}
@@ -2103,7 +2122,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             <p className="form-hint">{isChatGroup ? "聊天群可添加多个机器人。" : "项目群仅可添加一个聊天机器人。"}</p>
           </>}
           <div><button type="button" className="quiet-button" onClick={() => setShowAddMember(false)}>取消</button><button type="submit">添加</button></div>
-        </form> : isAdmin ? <button className="add-member-button" onClick={() => { setNewMember(emptyMember); setShowAddMember(true); }}>＋ 邀请成员</button> : null}
+        </form> : isAdmin && !archived ? <button className="add-member-button" onClick={() => { setNewMember(emptyMember); setShowAddMember(true); }}>＋ 邀请成员</button> : null}
       </> : rightPanelTab === "core.queue" ? <RunQueuePane canChangeRun={canChangeRun} runs={current.runs} members={members} onCancel={(run) => void changeRun(run, "cancel")} onReview={(run, decision) => void changeRunReview(run, decision)} />
       : rightPanelTab === "core.details" ? (selectedRun ? (
         <RunDetails
@@ -2303,7 +2322,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     {releasingBannerText(wsLink.state, wsLink.elapsedMs) && (
       <Toast tone="warning" stacked={Boolean(error)}>{releasingBannerText(wsLink.state, wsLink.elapsedMs)}</Toast>
     )}
-    {showMarketing && current && senderMemberId && !isChatGroup && (
+    {showMarketing && !archived && current && senderMemberId && !isChatGroup && (
       <Modal title="生成项目宣传内容" onClose={() => setShowMarketing(false)}>
         <MarketingLaunchForm
           groupId={current.group.id}

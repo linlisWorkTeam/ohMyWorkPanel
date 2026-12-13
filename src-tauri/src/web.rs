@@ -39,6 +39,7 @@ use crate::workflow::access::Kickoff;
 
 mod account_management;
 mod group_profiles;
+mod lifecycle;
 mod personal_runs;
 mod profile;
 mod project_management;
@@ -1123,25 +1124,6 @@ async fn set_admin_web(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ArchiveBody {
-    archived: bool,
-}
-
-async fn put_group_archive_web(
-    State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
-    Path(group_id): Path<String>,
-    Json(body): Json<ArchiveBody>,
-) -> Result<Json<crate::models::Group>, (StatusCode, String)> {
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
-    crate::db::set_group_archived(&conn, &group_id, body.archived)
-        .map(Json)
-        .map_err(|e| (StatusCode::NOT_FOUND, e))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct MemberModelBody {
     model: Option<String>,
 }
@@ -1919,7 +1901,7 @@ pub fn start_scheduler_background(state: SchedulerState) {
         let groups: Vec<String> = match (|| -> Result<Vec<String>, String> {
             let conn = crate::db::open_db(&state.db_path)?;
             let mut stmt = conn
-                .prepare("SELECT id FROM groups")
+                .prepare("SELECT id FROM groups WHERE archived=0")
                 .map_err(|e| e.to_string())?;
             let ids = stmt
                 .query_map([], |r| r.get::<_, String>(0))
@@ -1940,7 +1922,10 @@ pub fn start_scheduler_background(state: SchedulerState) {
             let groups: Vec<String> = match (|| -> Result<Vec<String>, String> {
                 let conn = crate::db::open_db(&state.db_path)?;
                 let mut stmt = conn
-                    .prepare("SELECT DISTINCT group_id FROM task_runs WHERE status='queued'")
+                    .prepare(
+                        "SELECT DISTINCT t.group_id FROM task_runs t JOIN groups g ON g.id=t.group_id
+                         WHERE t.status='queued' AND g.archived=0",
+                    )
                     .map_err(|e| e.to_string())?;
                 let mut ids: Vec<_> = stmt
                     .query_map([], |r| r.get::<_, String>(0))
@@ -2955,7 +2940,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(get_announcement_web).put(put_announcement_web),
         )
         .route("/api/groups/{id}/workspace", put(put_workspace_web))
-        .route("/api/groups/{id}/archive", put(put_group_archive_web))
+        .route("/api/groups/{id}/archive-preview", get(lifecycle::preview))
+        .route("/api/groups/{id}/archive", put(lifecycle::apply))
         .route(
             "/api/groups/{id}/extensions",
             get(list_group_extensions_web),

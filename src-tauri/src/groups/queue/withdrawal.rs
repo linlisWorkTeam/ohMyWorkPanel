@@ -19,7 +19,10 @@ fn waiting(tx: &Transaction<'_>, scope: Scope<'_>) -> AppResult<Vec<String>> {
     let (candidates, author) = match scope {
         Scope::Member(..) => ("t.group_id=?1", "u.id=?2"),
         Scope::Claim(..) => ("t.group_id=?1 AND t.id=?2", unavailable),
-        Scope::Recovery => ("1", unavailable),
+        Scope::Recovery => (
+            "t.group_id IN (SELECT id FROM groups WHERE archived=0)",
+            unavailable,
+        ),
     };
     // Chat dispatches have no project marker. Exclude registered background
     // jobs by their stored IDs, never by user-controlled message text.

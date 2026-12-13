@@ -1,4 +1,5 @@
 //! Explicit, actor-bound inter-group A2A requests.
+pub(super) mod archive;
 mod authority;
 mod evidence;
 mod lifecycle;

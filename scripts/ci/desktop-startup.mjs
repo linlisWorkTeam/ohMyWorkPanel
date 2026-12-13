@@ -225,15 +225,31 @@ try {
       }
       case "save_experience":
       case "delete_experience": throw new Error("Knowledge cannot be written directly");
+      case "preview_group_archive_cmd": {
+        assert.equal(args.groupId, "group-2");
+        assert.equal(args.archived, !createdStates.get(args.groupId).group.archived);
+        return {
+          groupId: args.groupId, archived: args.archived,
+          running: 0, queued: 0, waiting: 0, goals: args.archived ? 1 : 0,
+          confirmation: args.archived ? "archive-snapshot" : null, blockedReason: null,
+        };
+      }
+      case "apply_group_archive_cmd": {
+        assert.equal(args.groupId, "group-2");
+        assert.equal(args.confirmation, args.archived ? "archive-snapshot" : null);
+        const selected = createdStates.get(args.groupId).group;
+        selected.archived = args.archived;
+        return selected;
+      }
       case "list_group_profiles_cmd":
         return [...createdStates.values()].map(({ group }) => ({
-          groupId: group.id, name: group.name, avatar: null, canEdit: true,
+          groupId: group.id, name: group.name, avatar: null, canEdit: !group.archived, canManage: true,
         }));
       case "update_group_profile_cmd": {
         assert.deepEqual(args, { groupId: "group-2", name: "更名后的团队", avatar: null });
         const selected = createdStates.get(args.groupId).group;
         selected.name = args.name;
-        return { ...args, canEdit: true };
+        return { ...args, canEdit: true, canManage: true };
       }
       case "bootstrap":
         if (reopenedProject) return { groups: [reopenedProject.group, createdStates.get("group-1").group] };
@@ -3235,6 +3251,25 @@ try {
   await profile.getByRole("button", { name: "取消", exact: true }).click();
   assert.equal(calls.filter(c => c === "update_group_profile_cmd").length, 1);
 
+  // BR-264. An active goal alone needs explicit confirmation. On restore
+  // the earlier confirmation must not be sent again.
+  const archive = page.locator('[data-archive-id="group-2"]');
+  await archive.click();
+  const archiveDialog = page.getByRole("dialog", { name: "归档群组", exact: true });
+  await archiveDialog.getByRole("button", { name: "确认归档" }).waitFor();
+  assert.deepEqual(await archiveDialog.locator("dd").allTextContents(), ["0", "0", "0", "1"]);
+  await archiveDialog.getByRole("button", { name: "取消" }).click();
+  assert.ok(!calls.includes("apply_group_archive_cmd"));
+  await archive.click();
+  await archiveDialog.getByRole("button", { name: "确认归档" }).click();
+  await page.getByText("本群已归档，仅可查看历史。", { exact: true }).first().waitFor();
+  assert.equal(await page.locator(".wp-composer textarea").count(), 0);
+  await archive.click();
+  await page.getByRole("dialog", { name: "恢复群组", exact: true }).getByRole("button", { name: "确认恢复" }).click();
+  await page.locator(".wp-composer textarea").waitFor();
+  assert.equal(calls.filter(c => c === "apply_group_archive_cmd").length, 2);
+  assert.ok(!calls.includes("set_group_archived_cmd"));
+
   // Chat-only groups keep their announcement without project-only controls.
   reopenedProject = createdStates.get("group-3");
   groupRules = { groupId: reopenedProject.group.id, canEdit: true, announcement: "", reviewRules: [], conflictKeywords: [] };
@@ -3256,7 +3291,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status, project knowledge private lookup summaries and group profiles in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status, project knowledge private lookup summaries, group profiles and archive confirmation");
 } finally {
   await browser.close();
 }

@@ -189,14 +189,15 @@ fn bound(c: &Connection, s: &State, r: &TaskRun, stage: &str) -> AppResult<bool>
 fn current(c: &Connection, id: &str) -> AppResult<Option<(Wave, State)>> {
     let wid: Option<String> = c
         .query_row(
-            "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.waveId') END
-           FROM run_events WHERE run_id=?1 AND kind='wave_step' LIMIT 1",
+            "SELECT w.id FROM run_events e JOIN task_runs t ON t.id=e.run_id
+             JOIN waves w ON w.group_id=t.group_id
+                AND w.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.waveId') END
+             WHERE e.run_id=?1 AND e.kind='wave_step' LIMIT 1",
             [id],
-            |r| r.get::<_, Option<String>>(0),
+            |r| r.get(0),
         )
         .optional()
-        .map_err(|e| e.to_string())?
-        .flatten();
+        .map_err(|e| e.to_string())?;
     let Some(id_wave) = wid else { return Ok(None) };
     let Ok(w) = get_wave(c, &id_wave) else {
         return Ok(None);

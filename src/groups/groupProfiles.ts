@@ -2,7 +2,7 @@ import { checkedAvatar } from "../accounts/profile";
 import type { Group } from "../types";
 
 export type GroupIdentity = { name: string; avatar: string | null };
-export type GroupProfile = GroupIdentity & { groupId: string; canEdit: boolean };
+export type GroupProfile = GroupIdentity & { groupId: string; canEdit: boolean; canManage?: boolean };
 export type GroupProfileClient = {
   listGroupProfiles(): Promise<GroupProfile[]>;
   updateGroupProfile(groupId: string, input: GroupIdentity): Promise<GroupProfile>;
@@ -16,8 +16,8 @@ export function checkedGroupInput({ name, avatar }: GroupIdentity): GroupIdentit
   return { name: name.trim(), avatar: avatar === null ? null : checkedAvatar(avatar) };
 }
 
-function checkedRow({ groupId, name, avatar, canEdit }: GroupProfile): GroupProfile {
-  return { groupId, name, avatar: avatar === null ? null : checkedAvatar(avatar), canEdit: canEdit === true };
+function checkedRow({ groupId, name, avatar, canEdit, canManage }: GroupProfile): GroupProfile {
+  return { groupId, name, avatar: avatar === null ? null : checkedAvatar(avatar), canEdit: canEdit === true, canManage };
 }
 
 // Keep permission and image data out of the group state shared by existing commands.

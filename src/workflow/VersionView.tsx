@@ -130,8 +130,9 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
   const receipt = selected ? board.gitReleases?.[selected.id] : undefined;
   const conflicts = board.conflictVersionIds ?? [];
   const candidates = conflicts.map(id => versions.find(v => v.id === id)).filter(v => !!v && v.status !== "released" && v.releasedAt == null);
-  const canCreate = board.canManage === true && board.activeVersionId === null && conflicts.length === 0;
-  const canManage = board.canManage === true && !!active && active.id === selectedId;
+  const writable = !group.archived && board.canManage === true;
+  const canCreate = writable && board.activeVersionId === null && conflicts.length === 0;
+  const canManage = writable && !!active && active.id === selectedId;
   const canEditBinding = canManage && receipt?.status !== "pending";
   const suggestion = board.nextSuggestion;
   const source = versions.find(v => v.id === suggestion?.versionId);
@@ -168,7 +169,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
         <strong>{active ? `当前版本 · ${active.name}` : conflicts.length ? "待选择当前版本" : "暂无活动版本"}</strong>
         {conflicts.length > 0 && <>
           <p>当前项目存在多个未发布版本。确认后，只有选中的版本可以修改，其余版本保留为只读历史。</p>
-          {board.canManage && <>
+          {writable && <>
             <FormField label="选择当前版本">
               <select value={candidateId} disabled={!!busy} onChange={event => { setCandidate(event.target.value); setSelectedId(event.target.value); }}>
                 <option value="">请选择</option>
@@ -194,7 +195,7 @@ export function VersionView({ group, members, senderMemberId, onError, onGotoCha
               onClick={() => void onCreate("import")}>导入版本</UiButton>}
           </div>
         </>}
-        {board.canManage && !senderMemberId && <p>请先将当前账号加入本群，再发起 Ask 或执行 Wave。</p>}
+        {writable && !senderMemberId && <p>请先将当前账号加入本群，再发起 Ask 或执行 Wave。</p>}
       </section>
       {showSuggestion && (
         <section className="version-suggestion" aria-label="下一版本建议">

@@ -140,7 +140,7 @@ pub fn recover_on_startup(path: &Path) -> AppResult<()> {
     store::write(path, |c| {
         changes::recover(c)?;
         let mut stmt = c
-            .prepare("SELECT id FROM goals WHERE status='active'")
+            .prepare("SELECT id FROM goals WHERE status='active' AND group_id NOT IN (SELECT id FROM groups WHERE archived<>0)")
             .map_err(|e| e.to_string())?;
         let ids = stmt
             .query_map([], |r| r.get::<_, String>(0))

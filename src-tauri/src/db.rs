@@ -1260,17 +1260,10 @@ pub fn set_group_archived(
     group_id: &str,
     archived: bool,
 ) -> AppResult<Group> {
-    crate::groups::guide_access::require_mutable(connection, group_id)?;
-    let n = connection
-        .execute(
-            "UPDATE groups SET archived=?1 WHERE id=?2",
-            params![if archived { 1 } else { 0 }, group_id],
-        )
-        .map_err(|e| e.to_string())?;
-    if n == 0 {
-        return Err("找不到群聊。".into());
-    }
-    get_group(connection, group_id)
+    // Legacy local callers have no confirmation step and cannot terminate work.
+    crate::groups::lifecycle::apply(connection, None, group_id, archived, None)
+        .map(|saved| saved.group)
+        .map_err(|error| error.message().to_owned())
 }
 
 pub fn set_member_model(
@@ -2012,6 +2005,17 @@ pub fn insert_run_event(
     Ok(())
 }
 
+/// Call from the same transaction that creates or claims work. A wakeup
+/// collected before another connection archived the group can arrive late.
+pub(crate) fn group_archived(conn: &Connection, group_id: &str) -> AppResult<bool> {
+    conn.query_row(
+        "SELECT COALESCE(archived,0) FROM groups WHERE id=?1",
+        [group_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
 pub fn create_task_run(
     conn: &Connection,
     group_id: &str,
@@ -2029,6 +2033,9 @@ pub fn create_task_run(
         })
         .transpose()
         .map_err(|e| e.to_string())?;
+    if group_archived(conn, group_id)? {
+        return Err("群已归档，无法创建任务。".into());
+    }
     let run_id = id();
     let ts = now();
     conn.execute(
@@ -2182,6 +2189,16 @@ pub(crate) fn retry_run_in_tx(
         return Ok(None);
     };
 
+    let terminated: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind='queue_terminated')",
+            [run_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if terminated {
+        return Err("任务已终止，请重新发送需求。".into());
+    }
     let new_id = create_task_run(
         conn,
         &run.group_id,
