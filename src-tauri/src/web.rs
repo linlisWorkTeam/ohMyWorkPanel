@@ -13,7 +13,7 @@ use serde_json::json;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-use crate::accounts::{events as audience, web_setup};
+use crate::accounts::{events as audience, invites, web_setup};
 use crate::adapters::runner::{RunnerWorkspace, WorkspaceUpdate};
 use crate::auth::Claims;
 use crate::db::{
@@ -164,7 +164,12 @@ async fn auth_middleware(mut req: Request<axum::body::Body>, next: Next) -> Resp
 async fn request_id_middleware(req: Request<axum::body::Body>, next: Next) -> Response {
     let request_id = crate::db::id();
     let method = req.method().clone();
-    let path = req.uri().path().to_string();
+    // The raw path can contain a bearer invitation. Never log it, even on errors.
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_default();
     let mut res = next.run(req).await;
     let header = axum::http::HeaderValue::from_str(&request_id)
         .unwrap_or_else(|_| axum::http::HeaderValue::from_static("-"));
@@ -178,8 +183,8 @@ async fn request_id_middleware(req: Request<axum::body::Body>, next: Next) -> Re
 
 // === Auth Routes ===
 
-#[derive(Debug, Deserialize)]
-struct RegisterInput {
+#[derive(Deserialize)]
+struct LoginInput {
     username: String,
     password: String,
 }
@@ -249,60 +254,64 @@ async fn setup_admin_web(
     Ok(Json(json!({ "required": false })))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InvitedRegistration {
+    username: String,
+    password: String,
+    invite_token: Option<String>,
+}
+
 async fn register(
     State(state): State<Arc<AppState>>,
-    Json(input): Json<RegisterInput>,
+    Json(input): Json<InvitedRegistration>,
 ) -> Result<Json<AuthResponse>, (StatusCode, String)> {
-    if input.username.trim().is_empty() || input.password.is_empty() {
+    let code = input.invite_token.unwrap_or_default();
+    if code.trim().is_empty() {
+        return Err((StatusCode::FORBIDDEN, "请使用有效邀请注册。".into()));
+    }
+    let username = input.username.trim().to_owned();
+    if username.is_empty() || input.password.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             "username and password required".into(),
         ));
     }
-    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    if web_setup::required(&conn).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))? {
-        return Err((StatusCode::FORBIDDEN, "请先完成管理员设置。".into()));
-    }
-    if conn
-        .query_row(
-            "SELECT id FROM users WHERE username=?1",
-            params![input.username],
-            |_| Ok(()),
-        )
-        .is_ok()
-    {
-        return Err((StatusCode::CONFLICT, "username taken".into()));
-    }
-
-    let user_id = id();
-    let password_hash = crate::auth::hash_password(&input.password)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    conn.execute(
-        "INSERT INTO users(id,username,password_hash,created_at,is_admin) VALUES(?1,?2,?3,?4,0)",
-        params![user_id, input.username.trim(), password_hash, now()],
-    )
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    let token = crate::auth::create_jwt(&user_id, input.username.trim())
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-
-    logger::info(
-        &conn,
-        "auth",
-        &format!("user registered: {}", input.username),
+    let path = state.db_path.clone();
+    let registration = tokio::task::spawn_blocking(move || {
+        let conn = open_db(&path).map_err(|_| invites::Failure::Storage)?;
+        invites::register(&conn, code.trim(), &input.username, &input.password)
+    })
+    .await
+    .unwrap_or(Err(invites::Failure::Storage))
+    .map_err(|err| match err {
+        invites::Failure::Forbidden => (StatusCode::FORBIDDEN, "请使用有效邀请注册。".to_string()),
+        invites::Failure::Conflict => (StatusCode::CONFLICT, "用户名已被占用。".to_string()),
+        invites::Failure::Storage => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "无法完成受邀注册。".to_string(),
+        ),
+    })?;
+    web_emit(
+        &state.tx,
+        &registration.group_id,
+        "member_updated",
+        None,
+        None,
+        None,
         None,
     );
     Ok(Json(AuthResponse {
-        token,
-        user_id,
-        username: input.username.trim().to_string(),
+        token: registration.jwt,
+        user_id: registration.user_id,
+        username,
         is_admin: false,
     }))
 }
 
 async fn login(
     State(state): State<Arc<AppState>>,
-    Json(input): Json<RegisterInput>,
+    Json(input): Json<LoginInput>,
 ) -> Result<Json<AuthResponse>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let (uid, hash): (String, String) = conn
@@ -792,7 +801,7 @@ struct AddMemberInputWeb {
     login_username: Option<String>,
     login_password: Option<String>,
     existing_auth_user_id: Option<String>,
-    /// kind=user：创建待接受邀请占位成员 + 24h 链接
+    /// kind=user：创建待接受邀请占位成员和一次性链接
     invite: Option<bool>,
 }
 
@@ -830,9 +839,11 @@ async fn list_joinable_users_web(
 async fn add_member_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
+    Path(group_id): Path<String>,
     Json(input): Json<AddMemberInputWeb>,
 ) -> Result<Json<MemberWithInvite>, (StatusCode, String)> {
-    if !matches!(input.kind.as_str(), "user" | "agent" | "chatbot")
+    if group_id != input.group_id
+        || !matches!(input.kind.as_str(), "user" | "agent" | "chatbot")
         || input.display_name.trim().is_empty()
     {
         return Err((
@@ -888,42 +899,65 @@ async fn add_member_web(
             "chatbot" => "#0ea5a0".into(),
             _ => "#5167f6".into(),
         });
-    let mut auth_user_id: Option<String> = None;
-    if input.kind == "user" && !invite_mode {
-        auth_user_id = Some(
-            crate::db::resolve_user_member_auth_id(
-                &conn,
-                &input.group_id,
-                input.existing_auth_user_id.as_deref(),
-                input.login_username.as_deref(),
-                input.login_password.as_deref(),
+    // Finish the complete human invitation or association in one short write
+    // before any asynchronous adapter work. No failed issuance leaves a slot.
+    let invite = {
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        require_admin(&tx, &claims.sub).map_err(map_acl_err)?;
+        crate::groups::guide_access::require_mutable(&tx, &input.group_id)
+            .map_err(member_change_error)?;
+        let mut auth_user_id: Option<String> = None;
+        if input.kind == "user" && !invite_mode {
+            auth_user_id = Some(
+                crate::db::resolve_user_member_auth_id(
+                    &tx,
+                    &input.group_id,
+                    input.existing_auth_user_id.as_deref(),
+                    input.login_username.as_deref(),
+                    input.login_password.as_deref(),
+                )
+                .map_err(|e| {
+                    let status = if e.contains("已被占用") || e.contains("已是本群") {
+                        StatusCode::CONFLICT
+                    } else if e.contains("不存在") {
+                        StatusCode::NOT_FOUND
+                    } else {
+                        StatusCode::BAD_REQUEST
+                    };
+                    (status, e)
+                })?,
+            );
+        }
+        tx.execute(
+            "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,
+                                 is_active,created_at,auth_user_id)
+             VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8)",
+            params![
+                member_id,
+                input.group_id,
+                input.kind,
+                input.display_name.trim(),
+                color,
+                input.role_description.trim(),
+                created_at,
+                auth_user_id
+            ],
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let invite = if invite_mode {
+            Some(
+                crate::db::create_group_invite(&tx, &input.group_id, &member_id, Some(&claims.sub))
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
             )
-            .map_err(|e| {
-                let status = if e.contains("已被占用") || e.contains("已是本群") {
-                    StatusCode::CONFLICT
-                } else if e.contains("不存在") {
-                    StatusCode::NOT_FOUND
-                } else {
-                    StatusCode::BAD_REQUEST
-                };
-                (status, e)
-            })?,
-        );
-    }
-    conn.execute(
-         "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,auth_user_id) VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8)",
-         params![
-             member_id,
-             input.group_id,
-             input.kind,
-             input.display_name.trim(),
-             color,
-             input.role_description.trim(),
-             created_at,
-             auth_user_id
-         ],
-     )
-     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        } else {
+            None
+        };
+        tx.commit()
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        invite
+    };
     if input.kind == "agent" {
         let adapter = input.adapter.unwrap_or_else(|| "mock".into());
         if !crate::agents::adapters::connecter_remote::is_connecter_remote(&adapter) {
@@ -1008,17 +1042,9 @@ async fn add_member_web(
     }
     let member = crate::db::get_member(&conn, &member_id)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let mut invite_token = None;
-    let mut invite_url = None;
-    let mut invite_expires_at = None;
-    if invite_mode {
-        let inv =
-            crate::db::create_group_invite(&conn, &input.group_id, &member_id, Some(&claims.sub))
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        invite_url = Some(format!("/invite/{}", inv.token));
-        invite_token = Some(inv.token);
-        invite_expires_at = Some(inv.expires_at);
-    }
+    let invite_url = invite.as_ref().map(|inv| format!("/invite/{}", inv.token));
+    let invite_expires_at = invite.as_ref().map(|inv| inv.expires_at);
+    let invite_token = invite.map(|inv| inv.token);
     logger::info(
         &conn,
         "member",
@@ -1114,6 +1140,24 @@ async fn purge_member_web(
         None,
     );
     Ok(Json(()))
+}
+
+async fn revoke_invite_web(
+    State(state): State<Arc<AppState>>,
+    ClaimsExtractor(claims): ClaimsExtractor,
+    Path((group, member)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    invites::revoke(&conn, &claims.sub, &group, &member).map_err(|err| match err {
+        invites::Failure::Forbidden => (StatusCode::FORBIDDEN, "需要管理员权限。".to_string()),
+        invites::Failure::Conflict => (StatusCode::CONFLICT, "没有可撤销的邀请。".to_string()),
+        invites::Failure::Storage => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "无法撤销邀请。".to_string(),
+        ),
+    })?;
+    web_emit(&state.tx, &group, "member_removed", None, None, None, None);
+    Ok(Json(json!({"revoked":true})))
 }
 
 async fn preview_invite_web(
@@ -3187,6 +3231,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/groups/{group_id}/members/{member_id}/purge",
             delete(purge_member_web),
         )
+        .route(
+            "/api/groups/{group_id}/members/{member_id}/revoke-invite",
+            post(revoke_invite_web),
+        )
         .route("/api/invites/{token}/accept", post(accept_invite_web))
         .route("/api/users/joinable", get(list_joinable_users_web))
         .route(
@@ -3715,6 +3763,115 @@ mod acl_tests {
             presence: Arc::new(PresenceRegistry::default()),
         });
         (file, state)
+    }
+
+    #[tokio::test]
+    async fn invite_registration_requires_a_valid_token_even_after_setup() {
+        let (file, state) = test_state().await;
+        for payload in [
+            json!({"username":"uninvited","password":"pw"}),
+            json!({"username":"uninvited","password":"pw","inviteToken":"invalid"}),
+        ] {
+            let input = serde_json::from_value(payload).unwrap();
+            let result = register(State(state.clone()), Json(input)).await;
+            assert!(matches!(result, Err((StatusCode::FORBIDDEN, _))));
+        }
+        let c = open_db(file.path()).unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM users WHERE username='uninvited'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn invite_issue_rolls_back_unbound_slot_on_write_failure() {
+        let (file, state) = test_state().await;
+        let c = open_db(file.path()).unwrap();
+        c.execute_batch(
+            "CREATE TRIGGER stop_invite BEFORE INSERT ON group_invites
+                         BEGIN SELECT RAISE(ABORT,'fail'); END;",
+        )
+        .unwrap();
+        let input = serde_json::from_value(json!({
+            "groupId":"g","kind":"user","displayName":"Placeholder","roleDescription":"","invite":true
+        })).unwrap();
+        let result = add_member_web(
+            State(state),
+            claims("u-admin", "admin_u"),
+            Path("g".into()),
+            Json(input),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM members WHERE display_name='Placeholder'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn invite_admin_revokes_only_the_matching_slot_and_only_once() {
+        let (_file, state) = test_state().await;
+        // Construct the real router too, including both member POST paths.
+        let _app = build_router(state.clone());
+        let issue = |group: &str| {
+            let input = serde_json::from_value(json!({
+                "groupId":"g","kind":"user","displayName":"Guest","roleDescription":"","invite":true
+            }))
+            .unwrap();
+            add_member_web(
+                State(state.clone()),
+                claims("u-admin", "admin_u"),
+                Path(group.into()),
+                Json(input),
+            )
+        };
+        assert!(matches!(
+            issue("other").await,
+            Err((StatusCode::BAD_REQUEST, _))
+        ));
+        let Json(link) = issue("g").await.unwrap();
+        assert!(link.member.invite_pending);
+        assert_eq!(link.invite_expires_at, Some(0));
+        let revoke = |actor: &str, group: &str| {
+            revoke_invite_web(
+                State(state.clone()),
+                claims(actor, actor),
+                Path((group.into(), link.member.id.clone())),
+            )
+        };
+        assert!(matches!(
+            revoke("u-scoped", "g").await,
+            Err((StatusCode::FORBIDDEN, _))
+        ));
+        assert!(matches!(
+            revoke("u-admin", "other").await,
+            Err((StatusCode::CONFLICT, _))
+        ));
+        let Json(result) = revoke("u-admin", "g").await.unwrap();
+        assert_eq!(result, json!({"revoked":true}));
+        assert!(matches!(
+            revoke("u-admin", "g").await,
+            Err((StatusCode::CONFLICT, _))
+        ));
+        let token = link.invite_token.unwrap();
+        let Json(preview) = preview_invite_web(State(state.clone()), Path(token.clone()))
+            .await
+            .unwrap();
+        assert!(!preview.valid);
+        let result =
+            accept_invite_web(State(state), claims("u-alone", "alone_u"), Path(token)).await;
+        assert!(matches!(result, Err((StatusCode::BAD_REQUEST, _))));
     }
 
     async fn queue_fixture() -> (NamedTempFile, Arc<AppState>, rusqlite::Connection) {

@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [受邀注册与撤销](./2026-12-13-invited-registration.md)
+
 - 2026-12-13 · [云端管理员初始化](./2026-12-13-cloud-bootstrap.md)
 
 - 2026-12-13 · [Agent 主动检索](./2026-12-13-context-reads.md)

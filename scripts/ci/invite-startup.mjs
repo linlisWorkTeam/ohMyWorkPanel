@@ -1,5 +1,5 @@
 // B29/B30: exercise the built invitation page and retain the same ordinary
-// user's API session across membership changes. No open registration needed.
+// user's API session across membership changes. New accounts need an invitation.
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
@@ -71,9 +71,108 @@ async function joinInBrowser(origin, link, username, password) {
   }
 }
 
+async function issueAndRevokeInBrowser(origin, password, target, api) {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.name));
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort());
+    await page.goto(origin);
+    await page.locator('.auth-form input[autocomplete="username"]').fill("root");
+    await page.locator('.auth-form input[type="password"]').fill(password)
+      .catch(() => { throw Error("Could not enter temporary credentials"); });
+    await page.locator('.auth-form button[type="submit"]').click();
+    await page.locator("button.group").filter({ hasText: target.name }).first().click();
+    await page.locator("main h1").filter({ hasText: target.name }).waitFor();
+    await page.getByRole("button", { name: "管理邀请", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "管理邀请" });
+    const label = "Pending invitation from UI";
+    await dialog.getByLabel("显示名称", { exact: true }).fill(label);
+    await dialog.getByRole("button", { name: "生成邀请", exact: true }).click();
+    const receipt = dialog.getByRole("region", { name: "邀请信息" });
+    const code = await receipt.getByLabel("邀请码", { exact: true }).inputValue();
+    const link = await receipt.getByLabel("邀请链接", { exact: true }).inputValue();
+    assert.ok(code && link === origin + "/invite/" + code);
+    const path = "/api/invites/" + code;
+    assert.equal((await api(path)).valid, true);
+    for (const name of ["复制邀请链接", "复制邀请码"]) {
+      await receipt.getByRole("button", { name, exact: true }).waitFor();
+    }
+    page.once("dialog", popup => popup.accept());
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/revoke-invite")),
+      dialog.getByRole("button", { name: "撤销邀请", exact: true }).click(),
+    ]);
+    assert.equal(response.status(), 200);
+    await receipt.waitFor({ state: "hidden" });
+    assert.equal((await api(path)).valid, false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function registerByCode(origin, link, username, password) {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    const writes = [];
+    page.on("pageerror", error => errors.push(error.name));
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort());
+    page.on("request", r => {
+      if (r.method() !== "POST") return;
+      const path = new URL(r.url()).pathname;
+      if (path.endsWith("/accept")) writes.push("accept");
+      if (path === "/api/auth/register") writes.push("register");
+    });
+    await page.goto(origin);
+    const button = name => page.getByRole("button", { name, exact: true });
+    await button("使用邀请码").waitFor();
+    assert.equal(await page.getByRole("button", { name: /注册/ }).count(), 0);
+    await button("使用邀请码").click();
+    await page.getByLabel("邀请码", { exact: true }).fill(link.inviteToken)
+      .catch(() => { throw Error("Could not enter generated invitation code"); });
+    await button("预览邀请").click();
+    await page.getByRole("heading", { name: "加入群组" }).waitFor();
+    await page.getByText(link.displayName, { exact: true }).waitFor();
+    await page.getByText(/长期有效/).first().waitFor();
+    await button("注册后加入").click();
+    await page.getByPlaceholder("用户名").fill(username);
+    await page.getByPlaceholder("密码", { exact: true }).fill(password)
+      .catch(() => { throw Error("Could not enter temporary password"); });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const [response] = await Promise.all([
+      page.waitForResponse(origin + "/api/auth/register"), button("注册并加入").click(),
+    ]);
+    assert.equal(response.status(), 200);
+    const auth = await response.json();
+    assert.equal(auth.isAdmin, false);
+    assert.ok(auth.user_id && auth.token);
+    await page.getByText(historyText, { exact: true }).first().waitFor();
+    assert.ok(page.url() === origin + "/");
+    assert.deepEqual(writes, ["register"]);
+    assert.equal(await page.getByRole("button", { name: "管理邀请", exact: true }).count(), 0);
+    assert.deepEqual(errors, []);
+    return auth;
+  } finally {
+    await browser.close();
+  }
+}
+
 await withWebServer(async ({ start, stop, login, api, dir }) => {
   const password = secret();
   const origin = await start({ password });
+  const register = "/api/auth/register";
+  const uninvited = { username: "not-invited", password: secret() };
+  await api(register, { body: uninvited, status: 403, label: "BR-213: no invitation" });
+  await api(register, { body: { ...uninvited, inviteToken: secret() }, status: 403 });
+  await api("/api/auth/login", { body: uninvited, status: 401 });
   const admin = await login("root", password);
   assert.equal(admin.isAdmin, true);
   const create = async (name) => (await api(groups, { token: admin.token, body: groupInput(name) })).group;
@@ -146,15 +245,19 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
     const path = "/api/invites/" + link.inviteToken;
     const preview = await api(path);
     assert.equal(preview.valid, true);
+    assert.equal(preview.expiresAt, 0);
+    assert.equal(link.inviteExpiresAt, 0);
     assert.equal(preview.groupName, target.name);
     assert.equal(preview.displayName, displayName);
     return { ...link, path };
   }
   // Bob is a separate valid login. A failure merely due to Alice already being
   // in the group would not prove that a used invitation stopped granting access.
-  async function invalid(link, label) {
-    assert.equal((await api(link.path)).valid, false, label);
-    await api(link.path + "/accept", { token: bob.token, method: "POST", status: 400, label });
+  async function invalid(link, label, status = 400) {
+    const preview = await api(link.path);
+    assert.equal(preview.valid, false, label);
+    assert.ok(!preview.groupName && !preview.displayName, "Invalid preview must not disclose member or group");
+    await api(link.path + "/accept", { token: bob.token, method: "POST", status, label });
     await visible(bob, home);
     await denied(bob);
   }
@@ -172,7 +275,68 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   assert.equal(joined.invitePending, false);
   assert.ok((await api(history, { token })).messages.some(m => m.id === prior.message.id && m.content === historyText));
 
+  const revoke = (invitation, actor, status) => api(members + "/" + invitation.id + "/revoke-invite",
+    { token: actor.token, method: "POST", status });
+  await revoke(link, admin, 409);
+  await visible(alice, target);
   await invalid(link, "BR-223: consumed invitation");
+
+  await issueAndRevokeInBrowser(origin, password, target, api);
+  const withdrawn = await issue("Cancelled before registration");
+  await revoke(withdrawn, alice, 403);
+  assert.equal((await api(withdrawn.path)).valid, true);
+  assert.deepEqual(await revoke(withdrawn, admin, 200), { revoked: true });
+  await revoke(withdrawn, admin, 409);
+  await invalid(withdrawn, "BR-225: dedicated revocation");
+
+  const signup = await issue("New invited member");
+  // Backdate issuance without trusting the client clock. A new link must
+  // still work after the old 24h deadline, while expired legacy links stay closed.
+  const legacy = await issue("Old expired link");
+  const aging = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"));
+  try {
+    aging.exec("PRAGMA busy_timeout=5000");
+    const age = aging.prepare("UPDATE group_invites SET created_at=1, expires_at=? WHERE member_id=?");
+    assert.equal(age.run(2, legacy.id).changes, 1);
+    assert.equal(aging.prepare("UPDATE group_invites SET created_at=1 WHERE member_id=?").run(signup.id).changes, 1);
+  } finally {
+    aging.close();
+  }
+  await invalid(legacy, "BR-224: do not reactivate expired legacy links", 410);
+  const oldMember = (await api(members, { token: admin.token })).find(m => m.id === legacy.id);
+  assert.equal(oldMember?.invitePending, false);
+  const newCredentials = { username: "by-code", password: secret() };
+  for (const invitation of [link, withdrawn, legacy]) {
+    await api(register, { body: { ...newCredentials, inviteToken: invitation.inviteToken }, status: 403 });
+  }
+  await api("/api/auth/login", { body: newCredentials, status: 401 });
+  await api(register, { body: { username: alice.username, password: secret(), inviteToken: signup.inviteToken }, status: 409 });
+  assert.equal((await api(signup.path)).valid, true, "Duplicate username must not consume an invitation");
+  const created = await registerByCode(origin, signup, newCredentials.username, newCredentials.password);
+  await visible(created, target);
+  const bound = (await api(members, { token: created.token })).find(m => m.id === signup.id);
+  assert.equal(bound?.authUserId, created.user_id);
+  await api(register, { body: { ...uninvited, inviteToken: signup.inviteToken }, status: 403 });
+  await api("/api/auth/login", { body: uninvited, status: 401 });
+  await invalid(signup, "BR-221: code and link share a single use");
+  await revoke(signup, admin, 409);
+  // Both new users have distinct names. Only the invitation itself is contested.
+  const contested = await issue("Registration race");
+  const racers = ["first", "second"].map(name => ({ username: "racer-" + name, password: secret() }));
+  const statuses = await Promise.all(racers.map(async account => {
+    const response = await fetch(origin + register, {
+      method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
+      body: JSON.stringify({ ...account, inviteToken: contested.inviteToken }),
+      signal: AbortSignal.timeout(15000),
+    });
+    await response.body?.cancel();
+    return response.status;
+  }));
+  assert.deepEqual([...statuses].sort(), [200, 403]);
+  const winner = racers[statuses.indexOf(200)];
+  await visible(await login(winner.username, winner.password), target);
+  await api("/api/auth/login", { body: racers[statuses.indexOf(403)], status: 401 });
+  await invalid(contested, "BR-223: concurrent registration");
   const unused = await issue("Withdrawn");
   await api(members + "/" + unused.id + "/purge", { token: admin.token, method: "DELETE" });
   await invalid(unused, "BR-225: withdrawn invitation");
@@ -241,5 +405,11 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   await denied(returning);
   assert.equal((await api(link.path)).valid, false);
   assert.equal((await api(unused.path)).valid, false);
-  console.log("Invite OK: browser join, single use, withdrawal, HTTP and live membership, presence, linked account, removal, restart");
+  assert.equal((await api(withdrawn.path)).valid, false);
+  assert.equal((await api(signup.path)).valid, false);
+  assert.equal((await api(legacy.path)).valid, false);
+  const reloaded = await login(newCredentials.username, newCredentials.password);
+  assert.equal(reloaded.user_id, created.user_id);
+  await visible(reloaded, target);
+  console.log("Invite OK: closed registration, browser link and code, atomic single use, withdrawal, HTTP and live membership, presence, linked account, removal, restart");
 });

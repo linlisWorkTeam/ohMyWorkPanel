@@ -71,11 +71,14 @@ describe("canSubmitUserMember", () => {
 });
 
 describe("memberRosterAction", () => {
-  it("uses delete for inactive or pending invite", () => {
+  it("keeps invitation revocation separate from deleting an inactive member", () => {
     expect(memberRosterAction(member({ id: "1", kind: "user", isActive: true }))).toBe("remove");
     expect(memberRosterAction(member({ id: "1", kind: "user", isActive: false }))).toBe("delete");
     expect(
       memberRosterAction(member({ id: "1", kind: "user", isActive: true, invitePending: true })),
-    ).toBe("delete");
+    ).toBe("revoke");
+    expect(
+      memberRosterAction(member({ id: "2", kind: "user", isActive: false, invitePending: true })),
+    ).toBe("revoke");
   });
 });

@@ -42,6 +42,7 @@ const CHAT_GROUPS_HIDE = new Set(["versions", "marketing"]);
 const AVATAR_TONES = ["", "a", "b", "c"];
 
 export type PreviewWorkbenchProps = {
+  invitationControl?: React.ReactNode;
   groups: Group[];
   archived: Group[];
   current: GroupState | null;
@@ -586,6 +587,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   );
                 })}
                 {!isGuideGroup && isAdmin && <button type="button" className="addMember" onClick={onCreateGroup}>＋ 新建群组</button>}
+                {props.invitationControl}
                 <div className="eyebrow">PEOPLE <span>{people.length} 位</span></div>
                 {people.map((person, index) => {
                   const online = Boolean(person.authUserId && onlineUserIds?.has(person.authUserId));
@@ -594,7 +596,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       <div className={`avatar ${index === 0 ? "you" : ""}`}>{person.displayName.slice(0, 1)}</div>
                       <div className="memberInfo">
                         {person.displayName}
-                        <small>{roleLabel(person)}{online ? " · 在线" : " · 离线"}</small>
+                        <small>{person.invitePending ? "邀请未接受" : roleLabel(person) + (online ? " · 在线" : " · 离线")}</small>
                       </div>
                     </button>
                   );

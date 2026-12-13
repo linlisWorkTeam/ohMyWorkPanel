@@ -39,6 +39,7 @@ interface MemberDetailProps {
   onClose: () => void;
   onDetect: (member: Member) => void;
   onAdmin: (memberId: string | null) => void;
+  canInvite?: boolean;
   onRemove: (member: Member) => void;
   onModel: (member: Member, model: string) => void;
   onApiKey: (member: Member, apiKey: string) => void;
@@ -54,6 +55,7 @@ export function MemberDetail({
   onClose,
   onDetect,
   onAdmin,
+  canInvite,
   onRemove,
   onModel,
   onApiKey,
@@ -192,7 +194,9 @@ export function MemberDetail({
             {isAdminAgent ? "取消管理员" : "设为管理员"}
           </button>
         )}
-        <button
+        {member.invitePending ? (
+          canInvite && <button type="button" className="pm-btn sm danger" onClick={() => onRemove(member)}>撤销邀请</button>
+        ) : <button
           type="button"
           className="pm-btn sm danger"
           disabled={locked || isOwner}
@@ -202,11 +206,11 @@ export function MemberDetail({
           }}
         >
           移出群
-        </button>
+        </button>}
       </div>
 
       <p className="member-detail-hint">
-        永久删除仍在成员菜单中执行（需二次确认）；此处只移出当前群。
+        {member.invitePending ? "对方尚未接受邀请。" : "永久删除仍在成员菜单中执行（需二次确认）；此处只移出当前群。"}
       </p>
     </div>
   );

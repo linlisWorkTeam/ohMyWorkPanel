@@ -1,144 +1,120 @@
-import { FormEvent, useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, setAuthToken } from "../api";
-import { saveAuthUser } from "./authSession";
-import type { InvitePreview } from "../types";
 import { Brand, ThemeSwitcher } from "../theme";
-
-function readError(reason: unknown): string {
-  if (reason instanceof Error) return reason.message;
-  if (typeof reason === "string") return reason;
-  return "操作失败";
-}
+import { FormField, PageShell, UiButton } from "../components/ui";
+import type { InvitePreview } from "../types";
+import { saveAuthUser } from "./authSession";
+import { inviteLifetime, joinInvitation, normalizeCode } from "./invitations";
+import "./invitations.css";
 
 export function parseInviteTokenFromPath(pathname: string): string | null {
   const m = pathname.match(/^\/invite\/([^/]+)\/?$/);
-  return m?.[1] ?? null;
+  return m ? normalizeCode(m[1]) : null;
 }
 
-export function InviteLanding({
-  token,
-  onDone,
-}: {
-  token: string;
-  onDone: () => void;
-}) {
+export function InviteCodeForm({ preview, cancel }: { preview: (token: string) => void; cancel: () => void }) {
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <>
+      <h1>使用邀请码</h1>
+      <form method="post" className="modal-form auth-form invite-entry" onSubmit={event => {
+        event.preventDefault();
+        const code = normalizeCode(String(new FormData(event.currentTarget).get("code")));
+        if (code) preview(code);
+        else setInvalid(true);
+      }}>
+        <FormField label="邀请码" hint="输入管理员提供的完整邀请码。预览不会消耗邀请。">
+          <input type="password" name="code" required autoComplete="off" autoFocus />
+        </FormField>
+        {invalid && <div role="alert" className="auth-error">请输入完整邀请码，无需粘贴链接。</div>}
+        <UiButton variant="primary" type="submit">预览邀请</UiButton>
+        <UiButton type="button" onClick={cancel}>返回登录</UiButton>
+      </form>
+    </>
+  );
+}
+
+export function InviteLanding({ token, onDone }: { token: string; onDone: () => void }) {
   const [preview, setPreview] = useState<InvitePreview | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let disposed = false;
-    void api
-      .getInvitePreview(token)
-      .then((p) => {
-        if (!disposed) setPreview(p);
-      })
-      .catch((reason) => {
-        if (!disposed) setLoadError(readError(reason));
-      });
-    return () => {
-      disposed = true;
-    };
+    void api.getInvitePreview(token).then(
+      value => { if (!disposed) setPreview(value); },
+      () => { if (!disposed) setLoadError(true); },
+    );
+    return () => { disposed = true; };
   }, [token]);
 
-  const submit = async (event: FormEvent) => {
+  function finish() {
+    window.history.replaceState({}, "", "/");
+    onDone();
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!preview?.valid) return;
+    if (!preview?.valid || busy) return;
+    const data = new FormData(event.currentTarget);
     setBusy(true);
     setError(null);
     try {
-      const auth =
-        mode === "login"
-          ? await api.login(username.trim(), password)
-          : await api.register(username.trim(), password);
+      const auth = await joinInvitation(api, mode, token, String(data.get("username")), String(data.get("password")));
       setAuthToken(auth.token);
       saveAuthUser({
         userId: auth.user_id,
         username: auth.username,
         isAdmin: Boolean(auth.isAdmin ?? auth.is_admin),
       });
-      await api.acceptInvite(token);
-      window.history.replaceState({}, "", "/");
-      onDone();
+      finish();
     } catch (reason) {
-      setError(readError(reason));
+      setError(reason instanceof Error ? reason.message : "加入失败，请重试。");
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   return (
-    <div className="auth-screen invite-landing">
-      <header className="auth-header">
-        <Brand />
-        <ThemeSwitcher />
-      </header>
-      <div className="auth-card">
+    <main className="auth-screen invite-landing">
+      <PageShell className="auth-card">
+        <header className="auth-header"><Brand /><ThemeSwitcher /></header>
         <h1>加入群组</h1>
-        {loadError && <p className="error">{loadError}</p>}
+        {loadError && <p role="alert">无法读取邀请，请检查邀请码或网络连接。</p>}
         {preview && !preview.valid && (
-          <>
-            <p className="error" role="alert">{preview.reason || "邀请无效"}</p>
-            <p className="muted">邀请已失效或被撤销。请联系群管理员重新发送邀请，或返回登录页。</p>
-            <button type="button" className="auth-switch" onClick={() => { window.history.replaceState({}, "", "/"); onDone(); }}>
-              返回登录
-            </button>
-          </>
+          <p role="alert">{preview.reason || "邀请无效"}。请联系群管理员重新发送邀请。</p>
         )}
         {preview?.valid && (
           <>
-            <p>
-              邀请你以 <strong>{preview.displayName}</strong> 加入
-              「{preview.groupName}」
-            </p>
-            <p className="muted">
-              链接有效期至{" "}
-              {new Date(preview.expiresAt).toLocaleString("zh-CN")}
-            </p>
+            <p>邀请你以 <strong>{preview.displayName}</strong> 加入「{preview.groupName}」</p>
+            <p className="auth-hint">{inviteLifetime(preview.expiresAt)}</p>
             <div className="auth-tabs">
-              <button
-                type="button"
-                className={mode === "login" ? "active" : ""}
-                onClick={() => setMode("login")}
-              >
-                登录后加入
-              </button>
-              <button
-                type="button"
-                className={mode === "register" ? "active" : ""}
-                onClick={() => setMode("register")}
-              >
-                注册后加入
-              </button>
+              {(["login", "register"] as const).map(tab => (
+                <button key={tab} type="button" className={mode === tab ? "active" : ""}
+                  aria-pressed={mode === tab} disabled={busy} onClick={() => { setMode(tab); setError(null); }}>
+                  {tab === "login" ? "登录后加入" : "注册后加入"}
+                </button>
+              ))}
             </div>
-            <form onSubmit={submit}>
-              <input
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="用户名"
-                autoComplete="username"
-                required
-              />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="密码"
-                autoComplete={mode === "login" ? "current-password" : "new-password"}
-                required
-              />
-              {error && <p className="error">{error}</p>}
-              <button type="submit" disabled={busy}>
+            <form key={mode} method="post" className="modal-form auth-form" onSubmit={submit}>
+              <FormField label="用户名">
+                <input name="username" placeholder="用户名" autoComplete="username" disabled={busy} required />
+              </FormField>
+              <FormField label="密码">
+                <input name="password" type="password" placeholder="密码" disabled={busy} required
+                  autoComplete={mode === "login" ? "current-password" : "new-password"} />
+              </FormField>
+              {error && <p className="auth-error" role="alert">{error}</p>}
+              <UiButton variant="primary" type="submit" disabled={busy}>
                 {busy ? "处理中…" : mode === "login" ? "登录并加入" : "注册并加入"}
-              </button>
+              </UiButton>
             </form>
           </>
         )}
-      </div>
-    </div>
+        <UiButton type="button" disabled={busy} onClick={finish}>返回登录</UiButton>
+      </PageShell>
+    </main>
   );
 }

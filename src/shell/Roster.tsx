@@ -13,6 +13,7 @@ export type RosterProps = {
   onlineUserIds?: ReadonlySet<string>;
   askMode?: boolean;
   onAdmin: (id: string | null) => void;
+  canInvite?: boolean;
   onRemove: (member: Member) => void;
   onDetect: (member: Member) => void;
   onModel: (member: Member, model: string) => void;
@@ -44,6 +45,7 @@ function RosterRow({
   onlineUserIds,
   askMode,
   onAdmin,
+  canInvite,
   onRemove,
   onDetect,
   onModel,
@@ -151,14 +153,14 @@ function RosterRow({
   if (member.kind === "agent" && member.adapter === "dsh") {
     items.push({ id: "dsh", label: "跳转 DSH Web", onSelect: () => onOpenDsh?.(member) });
   }
-  if (member.invitePending) {
+  if (member.invitePending && canInvite) {
     items.push({
       id: "revoke-invite",
       label: "撤销邀请",
       danger: true,
       onSelect: () => onRemove(member),
     });
-  } else if (!member.systemLocked && member.id !== group.ownerMemberId) {
+  } else if (!member.invitePending && !member.systemLocked && member.id !== group.ownerMemberId) {
     items.push({
       id: "remove",
       label: rosterAction === "delete" ? "删除" : "移除",
