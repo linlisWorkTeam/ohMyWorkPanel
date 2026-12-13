@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { api } from "../api";
+import { UiButton } from "./ui";
 import { hasRenderableContent, parseMessageContent } from "../chat/messageContent";
 import { markdownToHtml } from "../chat/markdownLite";
 import { modelsForAdapter } from "../agents/agentModels";
@@ -545,7 +546,18 @@ export function Status({ status }: { status: string }) { return <span className=
 export function ReviewBadge({ reviewStatus }: { reviewStatus: string }) { return <span className={`review-badge ${reviewStatus}`}>{({ pending: "审阅中", approved: "已通过", rejected: "被退回" } as Record<string, string>)[reviewStatus] ?? reviewStatus}</span>; }
 
 /** 无群欢迎页（替代永远"正在打开本地群聊…"的空态）。 */
-export function EmptyHome({ canCreate, onCreate }: { canCreate?: boolean; onCreate?: () => void }) {
+export function EmptyHome({ canCreate, onCreate, onSettings }: {
+  canCreate?: boolean; onCreate?: () => void; onSettings?: () => void;
+}) {
+  if (onSettings && !canCreate) {
+    return (
+      <div className="empty-home">
+        <strong className="eh-title">暂未加入任何群</strong>
+        <p className="eh-desc">你的账号仍然有效。收到新邀请后，可使用邀请链接或邀请码加入群聊。</p>
+        <div className="eh-actions"><UiButton type="button" variant="primary" onClick={onSettings}>个人设置</UiButton></div>
+      </div>
+    );
+  }
   return (
     <div className="empty-home">
       <div className="eh-mark">L</div>

@@ -901,6 +901,84 @@ fn member_change_error(e: String) -> (StatusCode, String) {
     (status, e)
 }
 
+async fn leave_group_web(
+    State(state): State<Arc<AppState>>,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
+    Path(group_id): Path<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<()>, (StatusCode, String)> {
+    use rusqlite::OptionalExtension;
+    if query.is_some_and(|q| !q.is_empty())
+        || !body.as_object().is_some_and(|object| object.is_empty())
+    {
+        return Err((StatusCode::BAD_REQUEST, "退群请求只接受空对象。".into()));
+    }
+    let mut conn = message_connection(&state)?;
+    let storage = |_: rusqlite::Error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "无法保存退群操作。".to_string(),
+        )
+    };
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    session.check(&tx).map_err(|err| {
+        (
+            session::session_error(err),
+            "无法确认当前会话。".to_string(),
+        )
+    })?;
+
+    // Platform access does not identify the caller's personal membership.
+    // Refuse ambiguous legacy bindings and never choose a row by display name.
+    let user = &session.claims.sub;
+    let member: String = tx
+        .query_row(
+            "SELECT MIN(m.id) FROM members m JOIN groups g ON g.id=m.group_id
+             WHERE g.id=?1 AND COALESCE(g.is_system,0)=0
+               AND m.auth_user_id=?2 AND m.kind='user'
+               AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0
+               AND NOT EXISTS(SELECT 1 FROM members owner
+                 WHERE owner.id=g.owner_member_id AND owner.group_id=g.id
+                   AND owner.auth_user_id=?2)
+             HAVING COUNT(*)=1",
+            params![group_id, user],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?
+        .ok_or_else(|| (StatusCode::FORBIDDEN, "当前账号不能退出该群。".to_string()))?;
+    crate::groups::admin::deactivate(&tx, &group_id, &member).map_err(member_change_error)?;
+    let inactive: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM members
+             WHERE id=?1 AND group_id=?2 AND auth_user_id=?3 AND is_active=0)",
+            params![member, group_id, user],
+            |row| row.get(0),
+        )
+        .map_err(storage)?;
+    if !inactive {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "无法保存退群操作。".into(),
+        ));
+    }
+    tx.commit().map_err(storage)?;
+    web_emit(
+        &state.tx,
+        &group_id,
+        "member_removed",
+        None,
+        None,
+        None,
+        None,
+    );
+    scheduler::schedule_group(state.sched.clone(), group_id);
+    Ok(Json(()))
+}
+
 async fn remove_member_web(
     State(state): State<Arc<AppState>>,
     ClaimsExtractor(claims): ClaimsExtractor,
@@ -2857,6 +2935,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/groups", get(list_groups))
         .route("/api/groups", post(create_group_web))
         .route("/api/groups/{id}", get(get_group))
+        .route("/api/groups/{id}/leave", post(leave_group_web))
         .route("/api/groups/{id}/read", put(mark_group_read_web))
         .route("/api/presence", get(list_presence_web))
         .route("/api/presence/heartbeat", post(heartbeat_presence_web))

@@ -1,7 +1,9 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
-import { api, getAuthToken, requiresAuth, setAuthToken } from "./api";
+import { api, getAuthToken, requiresAuth, setAuthToken, webAccounts } from "./api";
+import { LeaveGroup } from "./groups/LeaveGroup";
+import { watchDepartures } from "./groups/departure";
 import {
   BOTTOM_THRESHOLD_PX,
   firstUnreadIndex,
@@ -135,7 +137,7 @@ type NewMember = {
   userAddMode: UserAddMode;
   existingAuthUserId: string;
 };
-type Session = "checking" | "login" | "ready";
+type Session = "checking" | "login" | "ready" | "retry";
 const emptyMember: NewMember = {
   kind: "agent", displayName: "", roleDescription: "", adapter: "mock", executablePath: "",
   chatbotProvider: "opencode-go", apiKey: "", apiUrl: "", model: "",
@@ -194,7 +196,9 @@ function SceneSlot({ groupId, ...props }: SceneViewProps & { groupId: string }) 
   return <View {...props} roomSeed={roomSeed} />;
 }
 
-export function App({ loginNotice = null, onSignOut }: {
+export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDeparture }: {
+  resetWorkspace?: () => void;
+  afterDeparture?: boolean;
   loginNotice?: string | null;
   onSignOut?: (notice: string | null) => void;
 } = {}) {
@@ -447,6 +451,12 @@ export function App({ loginNotice = null, onSignOut }: {
     onSignOut?.(message);
   };
 
+  useEffect(() => {
+    if (requiresAuth && resetWorkspace && authUser?.userId && session === "ready") {
+      return watchDepartures(authUser.userId, resetWorkspace);
+    }
+  }, [resetWorkspace, authUser?.userId, session]);
+
   useEffect(() => subscribeWsLinkState((state, elapsedMs) => setWsLink({ state, elapsedMs })), []);
 
   useEffect(() => {
@@ -529,7 +539,10 @@ export function App({ loginNotice = null, onSignOut }: {
           { verify: true, presence: true, models: true },
         );
       } catch (reason) {
-        if (!disposed && getAuthToken() === token) goLogin(readError(reason));
+        if (disposed || getAuthToken() !== token) return;
+        // A 401 already expires the token. A failed reload after leaving is retryable.
+        if (afterDeparture) setSession("retry");
+        else goLogin(readError(reason));
       }
     })();
     return () => { disposed = true; };
@@ -839,6 +852,14 @@ export function App({ loginNotice = null, onSignOut }: {
         }}
       />
     );
+  }
+
+  if (requiresAuth && session === "retry") {
+    return <main className="auth-screen"><div className="auth-card">
+      <p role="alert">群列表加载失败，登录会话仍保留。</p>
+      <UiButton type="button" onClick={resetWorkspace}>重新加载</UiButton>
+      <UiButton type="button" onClick={() => goLogin(null)}>退出登录</UiButton>
+    </div></main>;
   }
 
   if (requiresAuth && session === "checking") {
@@ -1294,6 +1315,12 @@ export function App({ loginNotice = null, onSignOut }: {
       await refresh(member.groupId);
     }
   };
+  const leaveControl = requiresAuth && current && (
+    <LeaveGroup key={current.group.id} group={current.group} members={members} viewerId={authUser?.userId}
+      client={webAccounts} isAdmin={isAdmin} reset={resetWorkspace} />
+  );
+  const emptyHome = requiresAuth && !isAdmin && !current && groupsLoaded && groups.length === 0
+    ? <EmptyHome onSettings={() => setMainView("settings")} /> : null;
   const invitationControl = canInvite && current && (
     <>
       <UiButton className="invitation-open" onClick={() => setInvitation({ groupId: current.group.id })}>
@@ -1443,6 +1470,8 @@ export function App({ loginNotice = null, onSignOut }: {
     const workbench = (
       <PreviewWorkbench
         invitationControl={invitationControl}
+        leaveControl={leaveControl}
+        emptyHome={emptyHome}
         accountName={requiresAuth ? authUser?.username : desktopUsername || undefined}
         groups={groups}
         archived={archivedGroups}
@@ -1628,7 +1657,14 @@ export function App({ loginNotice = null, onSignOut }: {
         </div>
         </>
       ) : null}
-      chat={current ? (
+      chat={mainView === "settings" && (current || emptyHome) ? (
+        <SettingsPage
+          isAdmin={isAdmin}
+          sendKeyMode={sendKeyMode}
+          onSendKeyModeChange={(mode) => { setSendKeyMode(mode); saveSendKeyMode(mode); }}
+          onError={(msg) => setError(msg)}
+        />
+      ) : current ? (
         mainView === "extensions" ? (
           <ExtensionsPage
             group={current.group}
@@ -1637,13 +1673,6 @@ export function App({ loginNotice = null, onSignOut }: {
             senderMemberId={senderMemberId}
             views={extTabViews}
             onOpenSettings={() => setRightPanelTab("core.settings")}
-            onError={(msg) => setError(msg)}
-          />
-        ) : mainView === "settings" ? (
-          <SettingsPage
-            isAdmin={isAdmin}
-            sendKeyMode={sendKeyMode}
-            onSendKeyModeChange={(mode) => { setSendKeyMode(mode); saveSendKeyMode(mode); }}
             onError={(msg) => setError(msg)}
           />
         ) : mainView === "observability" ? (
@@ -1751,7 +1780,7 @@ export function App({ loginNotice = null, onSignOut }: {
         </div>
         </>
       ) : groups.length === 0 && groupsLoaded ? (
-        <EmptyHome canCreate={isAdmin} onCreate={() => setShowCreate(true)} />
+        emptyHome ?? <EmptyHome canCreate={isAdmin} onCreate={() => setShowCreate(true)} />
       ) : <div className="loading">正在打开本地群聊…</div>}
       composer={current && mainView !== "dsh" && mainView !== "agent-config" && mainView !== "scene" && mainView !== "knowledge" && mainView !== "goals" && mainView !== "marketing" && mainView !== "observability" && mainView !== "settings" && mainView !== "extensions" && !(!isChatGroup && mainView === "versions") ? <div className="wp-composer-anchor">
           {slashOpen && (
@@ -1863,6 +1892,7 @@ export function App({ loginNotice = null, onSignOut }: {
           {activeMembers.map(member => <p key={member.id}>{member.displayName}</p>)}
         </div>
       ) : rightPanelTab === "core.members" ? <>
+        {leaveControl}
         {(current.group.announcement ?? "").trim() && (
           <div className="announce-banner" title={current.group.announcement}>
             公告：{(current.group.announcement ?? "").slice(0, 120)}{(current.group.announcement ?? "").length > 120 ? "…" : ""}

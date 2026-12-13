@@ -28,7 +28,7 @@ impl axum::serve::Listener for OneRequest {
     }
 }
 
-async fn request(
+pub(super) async fn request(
     state: &Arc<AppState>,
     token: &str,
     path: &str,
@@ -82,7 +82,7 @@ async fn request(
     }
 }
 
-async fn tokens(state: &Arc<AppState>) -> (String, String) {
+pub(super) async fn tokens(state: &Arc<AppState>) -> (String, String) {
     let login = |name| sign_in(state, name, OLD);
     (
         login("admin_u").await.unwrap().0.token,

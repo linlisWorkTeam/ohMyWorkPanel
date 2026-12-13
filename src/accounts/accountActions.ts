@@ -9,6 +9,7 @@ export interface AccountSummary {
 
 export interface AccountClient {
   list(): Promise<AccountSummary[]>;
+  leave(groupId: string): Promise<null>;
   close(currentPassword: string): Promise<null>;
   remove(id: string, username: string): Promise<null>;
   change(currentPassword: string, newPassword: string): Promise<null>;

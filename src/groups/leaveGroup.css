@@ -1,0 +1,18 @@
+.leave-group { padding-block: 8px; }
+.leave-group .ui-button {
+  background: var(--lp-bg-panel);
+  color: var(--lp-text-primary);
+  border: 1px solid var(--lp-border-l1);
+  width: 100%;
+}
+.leave-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.leave-dialog p { margin: 0; }
+.leave-dialog [role="alert"] { color: var(--lp-error); }
+@media (max-width: 720px), (pointer: coarse) {
+  .leave-group button, .leave-dialog button, .empty-home .eh-actions button { min-height: 44px; }
+}

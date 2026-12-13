@@ -9,7 +9,7 @@ import { withWebServer } from "./web-fixture.mjs";
 
 const secret = () => randomBytes(32).toString("hex");
 
-export async function verifyRemovalQueue() {
+export async function verifyRemovalQueue({ leave = false } = {}) {
   await withWebServer(async ({ api, start, stop, login }) => {
     const password = secret();
     await start({ password });
@@ -74,7 +74,8 @@ export async function verifyRemovalQueue() {
         return [active, waiting, other].map(id => runs.find(r => r.id === id)?.status);
       };
       assert.deepEqual(await statuses(), ["running", "queued", "queued"]);
-      await api(base + "/members/" + first.id, { method: "DELETE", token });
+      if (leave) await api(base + "/leave", { token: first.token, body: {} });
+      else await api(base + "/members/" + first.id, { method: "DELETE", token });
       await api(base + "/runs", { token: first.token, status: 403 });
       assert.deepEqual(await statuses(), ["running", "cancelled", "queued"], "BR-246/247 after removal");
       release();
@@ -97,7 +98,7 @@ export async function verifyRemovalQueue() {
         assert.deepEqual(final.map(p => p.text), [expected]);
       }
       assert.ok(!history.messages.some(m => m.parentRunId === waiting));
-      console.log("Removal OK: running task, own waiting task, peer, history and restart");
+      console.log((leave ? "Voluntary departure" : "Removal") + " OK: running task, own waiting task, peer, history and restart");
     } finally {
       provider.close();
       provider.closeAllConnections();
