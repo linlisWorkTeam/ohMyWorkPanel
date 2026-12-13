@@ -1,0 +1,40 @@
+/* Drawers keep their constrained mobile widths. */
+@media (min-width: 1280px) {
+  .app-shell .wp-shell.is-left-open { --left: var(--left-w, 232px); }
+  .app-shell .wp-shell .wp-left { position: relative; min-width: 0; }
+}
+@media (min-width: 721px) {
+  .pv-root .app:not(.phone) .sidebar { position: relative; }
+  .pv-root .app:not(.phone)[data-groups="collapsed"] {
+    --pv-groups: 0px;
+  }
+  .pv-root .app:not(.phone)[data-groups="collapsed"] .sidebar {
+    visibility: hidden;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+  }
+}
+.pv-root .sidebar > .divider-left,
+.app-shell .wp-shell .wp-left > .divider-left {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 10px;
+  height: auto;
+  touch-action: none;
+  cursor: col-resize;
+  z-index: 2;
+}
+:is(.pv-root .sidebar, .app-shell .wp-left) > .divider-left:is(:hover, :focus-visible, .dragging) {
+  box-shadow: inset -2px 0 var(--lp-accent);
+}
+.pv-root .app.phone .divider-left { display: none; }
+@media (max-width: 720px) {
+  .pv-root .sidebar > .divider-left { display: none; }
+}
+@media (max-width: 1279px) {
+  .app-shell .wp-shell .wp-left > .divider-left { display: none; }
+}
+@media (pointer: coarse) {
+  .pv-root .rail .group-toggle { min-width: 44px; min-height: 44px; }
+}

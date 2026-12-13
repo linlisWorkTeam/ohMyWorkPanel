@@ -1,42 +1,56 @@
 /** Tiny Markdown → safe HTML for chat bubbles (no external deps). */
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+import { escapeHtml, highlightCode } from "./codeHighlight";
+import { findMentions } from "./mentions";
+import type { Member } from "../types";
+
+function plain(text: string, members: Member[]) {
+  if (!members.length || !text.includes("@")) return escapeHtml(text);
+  let html = "";
+  let cursor = 0;
+  for (const { start, end } of findMentions(text, members)) {
+    html += escapeHtml(text.slice(cursor, start));
+    html += `<span class="mention">${escapeHtml(text.slice(start, end))}</span>`;
+    cursor = end;
+  }
+  return html + escapeHtml(text.slice(cursor));
 }
 
-function inlineFormat(escaped: string): string {
-  return escaped
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
-    .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
-      '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>',
-    );
+// Match only original text. No replacement runs over previously emitted tags.
+function inlineFormat(raw: string, members: Member[]): string {
+  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(?<!\S)\*([^*\n]+)\*(?!\w)|\[([^[\]\n]+)\]\((https?:\/\/[^\s)"<>]+)\)/g;
+  let html = "";
+  let cursor = 0;
+  for (const match of raw.matchAll(pattern)) {
+    const [token, code, strong, emphasis, label, url] = match;
+    html += plain(raw.slice(cursor, match.index), members);
+    if (code) html += `<code>${escapeHtml(code)}</code>`;
+    else if (strong) html += `<strong>${plain(strong, members)}</strong>`;
+    else if (emphasis) html += `<em>${plain(emphasis, members)}</em>`;
+    else html += `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer noopener">${escapeHtml(label)}</a>`;
+    cursor = match.index + token.length;
+  }
+  return html + plain(raw.slice(cursor), members);
 }
 
 /** Convert a Markdown-ish string to sanitized HTML. */
-export function markdownToHtml(source: string): string {
+export function markdownToHtml(source: string, members: Member[] = []): string {
   const normalized = source.replace(/\r\n/g, "\n");
   const parts: string[] = [];
   const fence = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = fence.exec(normalized))) {
-    parts.push(renderBlocks(normalized.slice(last, match.index)));
+    parts.push(renderBlocks(normalized.slice(last, match.index), members));
     const lang = match[1] ? ` data-lang="${escapeHtml(match[1])}"` : "";
-    parts.push(`<pre class="md-code"${lang}><code>${escapeHtml(match[2].replace(/\n$/, ""))}</code></pre>`);
+    parts.push(`<pre class="md-code"${lang}><code>${highlightCode(match[2].replace(/\n$/, ""), match[1])}</code></pre>`);
     last = match.index + match[0].length;
   }
-  parts.push(renderBlocks(normalized.slice(last)));
+  parts.push(renderBlocks(normalized.slice(last), members));
   return parts.join("");
 }
 
-function renderBlocks(chunk: string): string {
+function renderBlocks(chunk: string, members: Member[]): string {
   if (!chunk.trim()) return "";
   const lines = chunk.split("\n");
   const out: string[] = [];
@@ -50,14 +64,14 @@ function renderBlocks(chunk: string): string {
     const heading = /^(#{1,4})\s+(.+)$/.exec(line);
     if (heading) {
       const level = heading[1].length;
-      out.push(`<h${level}>${inlineFormat(escapeHtml(heading[2]))}</h${level}>`);
+      out.push(`<h${level}>${inlineFormat(heading[2], members)}</h${level}>`);
       i += 1;
       continue;
     }
     if (/^[-*]\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^[-*]\s+/.test(lines[i])) {
-        items.push(`<li>${inlineFormat(escapeHtml(lines[i].replace(/^[-*]\s+/, "")))}</li>`);
+        items.push(`<li>${inlineFormat(lines[i].replace(/^[-*]\s+/, ""), members)}</li>`);
         i += 1;
       }
       out.push(`<ul>${items.join("")}</ul>`);
@@ -66,7 +80,7 @@ function renderBlocks(chunk: string): string {
     if (/^\d+\.\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
-        items.push(`<li>${inlineFormat(escapeHtml(lines[i].replace(/^\d+\.\s+/, "")))}</li>`);
+        items.push(`<li>${inlineFormat(lines[i].replace(/^\d+\.\s+/, ""), members)}</li>`);
         i += 1;
       }
       out.push(`<ol>${items.join("")}</ol>`);
@@ -78,7 +92,7 @@ function renderBlocks(chunk: string): string {
       para.push(lines[i]);
       i += 1;
     }
-    out.push(`<p>${inlineFormat(escapeHtml(para.join("\n"))).replace(/\n/g, "<br/>")}</p>`);
+    out.push(`<p>${inlineFormat(para.join("\n"), members).replace(/\n/g, "<br/>")}</p>`);
   }
   return out.join("");
 }

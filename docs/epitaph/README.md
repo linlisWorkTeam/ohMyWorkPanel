@@ -8,6 +8,11 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [手机和平板工作台](./2026-12-14-compact-workbench.md)
+- 2026-12-14 · [消息排版与按需展开](./2026-12-14-message-markup.md)
+- 2026-12-14 · [侧栏宽度与收起状态](./2026-12-14-sidebar-width.md)
+- 2026-12-14 · [字号、密度与发送快捷键](./2026-12-14-reading-controls.md)
+- 2026-12-14 · [统一主题选择](./2026-12-14-appearance-theme.md)
 - 2026-12-14 · [关闭外部扩展接口](./2026-12-14-extension-routes.md)
 - 2026-12-14 · [收起扩展和语音入口](./2026-12-14-extension-surface.md)
 - 2026-12-14 · [Linux 便携更新](./2026-12-14-update-appimage.md)

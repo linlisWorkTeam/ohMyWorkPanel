@@ -37,15 +37,20 @@ function writeNum(key: string, value: number): void {
 
 export type UseAppFrameOptions = {
   rightOpen?: boolean;
+  inlineSidebar?: boolean;
   onRightClose?: () => void;
 };
 
 export function useAppFrame(options: UseAppFrameOptions = {}) {
   const rootRef = useRef<HTMLElement | null>(null);
-  const [leftW, setLeftWState] = useState(() => readNum(LS.leftW, LEFT_START));
+  const [leftW, setLeftWState] = useState(() =>
+    Math.min(LEFT_MAX, Math.max(LEFT_MIN, readNum(LS.leftW, LEFT_START))),
+  );
   const [rightW, setRightWState] = useState(() => readNum(LS.rightW, RIGHT_START));
+  const inline = !!options.inlineSidebar;
+  const preferred = useRef<"open" | "rail">(readNum("lp.frame.collapsed", 0) ? "rail" : "open");
   const [leftMode, setLeftMode] = useState<"open" | "rail">(() =>
-    typeof window !== "undefined" && window.matchMedia("(max-width: 1279px)").matches ? "rail" : "open",
+    !inline && typeof window !== "undefined" && window.matchMedia("(max-width: 1279px)").matches ? "rail" : preferred.current,
   );
   const [dragging, setDragging] = useState(false);
   const leftWRef = useRef(leftW);
@@ -63,16 +68,28 @@ export function useAppFrame(options: UseAppFrameOptions = {}) {
     writeNum(LS.rightW, w);
   }, []);
 
-  const toggleLeft = useCallback(() => {
-    setLeftMode((mode) => (mode === "open" ? "rail" : "open"));
-  }, []);
+  const chooseLeft = useCallback((mode: "open" | "rail") => {
+    if (inline || window.innerWidth >= CONCEDE_LEFT) {
+      preferred.current = mode;
+      writeNum("lp.frame.collapsed", mode === "rail" ? 1 : 0);
+    }
+    setLeftMode(mode);
+  }, [inline]);
+  const toggleLeft = useCallback(() => chooseLeft(leftMode === "open" ? "rail" : "open"), [leftMode, chooseLeft]);
 
-  // 窄屏让步：按当前窗口宽度收敛（1280 以下侧栏折叠、右栏关闭）。
+  // A drawer is temporary. Restore the last desktop choice only on crossing
+  // the breakpoint, without resetting it when an unrelated panel rerenders.
+  useEffect(() => {
+    if (inline) return;
+    const query = window.matchMedia("(max-width: 1279px)");
+    const sync = () => setLeftMode(query.matches ? "rail" : preferred.current);
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, [inline]);
+
   useEffect(() => {
     const check = () => {
-      const width = typeof window !== "undefined" ? window.innerWidth : 1440;
-      if (width < CONCEDE_RIGHT && options.rightOpen) options.onRightClose?.();
-      if (width < CONCEDE_LEFT) setLeftMode((mode) => (mode === "open" ? "rail" : mode));
+      if (window.innerWidth < CONCEDE_RIGHT && options.rightOpen) options.onRightClose?.();
     };
     check();
     window.addEventListener("resize", check);
@@ -86,7 +103,7 @@ export function useAppFrame(options: UseAppFrameOptions = {}) {
     getWidth: () => leftWRef.current,
     onResize: setLeftW,
     onRelease: (w: number) => {
-      if (w <= LEFT_SNAP) setLeftMode("rail");
+      if (w <= LEFT_SNAP) chooseLeft("rail");
     },
     dragging,
     onDraggingChange: setDragging,

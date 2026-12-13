@@ -1,3 +1,4 @@
+import { ThemeProvider } from "../theme";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { api as desktop } from "../api";
@@ -94,13 +95,13 @@ it("keeps archived chat and project history visible without composer or reply", 
     const target = { ...archived, groupKind };
     const message = { id: "m", groupId: target.id, senderMemberId: "me", parentRunId: null, content: "归档消息", status: "completed", createdAt: 1 };
     const preview = render(<GroupDirectory.Provider value={value}>
-      <PreviewWorkbench current={{ group: target, members: [], messages: [message], runs: [] }}
+      <ThemeProvider><PreviewWorkbench current={{ group: target, members: [], messages: [message], runs: [] }}
         groups={[target]} archived={[target]} onlineUserIds={null} connected view="chat" goalBar={null}
         goalLabel={null} goalPage={null} knowledgePage={null} goalStrip={null} pendingGoalChange={false}
         senderMemberId="me" isAdmin={false} onSelectGroup={noop} onCreateGroup={noop} onView={noop}
         quote={null} onQuote={noop} onSend={noop} onMember={noop} onReview={noop} queuePanel={null}
         versionNotice={() => null} versionMemberId={null} canChangeRun={() => false} onCancelRun={noop}
-        onOpenSettings={noop} onRefresh={noop} onArchive={noop} />
+        onOpenSettings={noop} onRefresh={noop} onArchive={noop} /></ThemeProvider>
     </GroupDirectory.Provider>);
     expect(preview).toContain("归档消息");
     expect(preview).toContain("本群已归档，仅可查看历史。");

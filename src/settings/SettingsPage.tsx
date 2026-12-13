@@ -9,7 +9,8 @@ import { AccountSettings } from "../accounts/AccountSettings";
 import { UpdateDialog } from "./UpdateDialog";
 import { availableUpdate } from "./updateDiscovery";
 import { PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
-import { sendKeyHint, type SendKeyMode } from "../chat/sendKey";
+import type { SendKeyMode } from "../chat/sendKey";
+import { ReadingControls, SendKeyChoices } from "./ReadingControls";
 import { THEMES, useTheme } from "../theme";
 import type { RuntimeSettings, UpdateCheckResult } from "../types";
 
@@ -35,25 +36,13 @@ export function SettingsPage({ isAdmin, sendKeyMode, onSendKeyModeChange, onErro
 
       <AccountSettings isAdmin={isAdmin} />
 
-      <PageSection title="外观" description="七套主题共用同一套语义 token。">
+      <PageSection title="外观" description="调整主题、字号和界面密度。">
         <AppearanceSection />
+        <ReadingControls />
       </PageSection>
 
       <PageSection title="输入行为" description="发送键偏好保存在本机，草稿按账号与群隔离。">
-        <div className="settings-radios" role="radiogroup" aria-label="发送键">
-          {(["enter", "ctrlEnter"] as SendKeyMode[]).map((mode) => (
-            <label key={mode} className={`settings-radio${sendKeyMode === mode ? " is-active" : ""}`}>
-              <input
-                type="radio"
-                name="send-key"
-                checked={sendKeyMode === mode}
-                onChange={() => onSendKeyModeChange(mode)}
-              />
-              <span>{mode === "enter" ? "Enter 发送" : "Ctrl/⌘+Enter 发送"}</span>
-              <small>{sendKeyHint(mode)}</small>
-            </label>
-          ))}
-        </div>
+        <SendKeyChoices sendKeyMode={sendKeyMode} onSendKeyModeChange={onSendKeyModeChange} />
       </PageSection>
 
       {isAdmin && (
@@ -87,11 +76,6 @@ function AppearanceSection() {
           aria-pressed={theme === item.id}
           onClick={() => setTheme(item.id)}
         >
-          <span className="theme-swatch" aria-hidden>
-            {item.swatch.map((color) => (
-              <i key={color} style={{ background: color }} />
-            ))}
-          </span>
           <strong>{item.name}</strong>
           <small>{item.blurb}</small>
         </button>

@@ -2,6 +2,9 @@
 //!
 //! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
 
+import { loadSendKeyMode, saveSendKeyMode, type SendKeyMode } from "../chat/sendKey";
+import { ReadingControls, SendKeyChoices } from "../settings/ReadingControls";
+import { THEMES, useTheme } from "../theme";
 import { RoomEditor, type RoomAccess } from "../scene/RoomEditor";
 import { PixelScene } from "../scene/PixelScene";
 import { roomDraft, seated } from "../scene/room";
@@ -25,6 +28,8 @@ import type {
 } from "../types";
 
 export type PreviewPageProps = {
+  sendKeyMode?: SendKeyMode;
+  onSendKeyModeChange?: (mode: SendKeyMode) => void;
   isAdmin: boolean;
   group: Group | null;
   members: Member[];
@@ -32,8 +37,6 @@ export type PreviewPageProps = {
   onlineUserIds: ReadonlySet<string> | null;
   senderMemberId: string | null;
   goalBar: GoalBarState | null;
-  light: boolean;
-  onToggleLight: () => void;
   onView: (view: string) => void;
   onMember: (member: Member) => void;
   onRefresh: () => Promise<void> | void;
@@ -226,7 +229,8 @@ export function LogsPage(props: PreviewPageProps) {
 /* ---------------------------------------------------------------- 设置 */
 
 export function SettingsPage(props: PreviewPageProps) {
-  const { light, onToggleLight } = props;
+  const { theme, setTheme } = useTheme();
+  const [standaloneMode, setStandaloneMode] = useState(loadSendKeyMode);
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -242,12 +246,23 @@ export function SettingsPage(props: PreviewPageProps) {
       <AccountSettings isAdmin={props.isAdmin} />
       {error && <PageError message={error} />}
       <div className="panel">
-        <div className="panelHead"><h3>外观主题</h3><span className="tag">设计 1105</span></div>
-        <div className="buttonRow">
-          <button type="button" className={light ? "secondary" : "primary"} onClick={() => { if (light) onToggleLight(); }}>● Graphite · 深色</button>
-          <button type="button" className={light ? "primary" : "secondary"} onClick={() => { if (!light) onToggleLight(); }}>○ Atlas · 浅色</button>
+        <div className="panelHead"><h3>外观主题</h3></div>
+        <div className="buttonRow" role="group" aria-label="切换界面主题">
+          {THEMES.map(item => (
+            <button type="button" key={item.id} aria-pressed={theme === item.id}
+              className={theme === item.id ? "primary" : "secondary"}
+              onClick={() => setTheme(item.id)}>{item.name}</button>
+          ))}
         </div>
-        <p className="muted small">当前发布保留深浅两种视觉方向；旧七套主题在旧壳中仍可用。</p>
+        <ReadingControls />
+      </div>
+      <div className="panel">
+        <h3>输入行为</h3>
+        <SendKeyChoices sendKeyMode={props.sendKeyMode ?? standaloneMode}
+          onSendKeyModeChange={props.onSendKeyModeChange ?? (mode => {
+            setStandaloneMode(mode);
+            saveSendKeyMode(mode);
+          })} />
       </div>
       {props.isAdmin && <div className="panel">
         <h3>运行时偏好</h3>

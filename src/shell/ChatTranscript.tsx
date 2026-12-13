@@ -174,13 +174,6 @@ const TranscriptRow = memo(function TranscriptRow({
 
   const body = showParts ? (
     <>
-      {(message.hasThinking || message.hasArtifact) && (
-        <div className="wp-think">
-          {message.hasThinking ? "思考过程" : "中间产物"}
-          {message.hasThinking && message.hasArtifact ? " · 中间产物" : ""}
-          {responding ? "（生成中）" : ""}
-        </div>
-      )}
       <MessagePartsBody
         groupId={message.groupId}
         messageId={message.id}

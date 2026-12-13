@@ -1,3 +1,4 @@
+import { ThemeProvider } from "../theme";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { Group, GroupState, Member, TaskRun } from "../types";
@@ -42,13 +43,13 @@ it("keeps historical output without review or reply controls in classic chat", (
 });
 
 it("keeps review and queue actions out of archived preview chat with stale props", () => {
-  const html = render(<PreviewWorkbench current={current} groups={[group]} archived={[group]}
+  const html = render(<ThemeProvider><PreviewWorkbench current={current} groups={[group]} archived={[group]}
     onlineUserIds={null} connected view="chat" goalBar={null}
     goalLabel={null} goalPage={null} knowledgePage={null} goalStrip={null} pendingGoalChange={false}
     senderMemberId="me" isAdmin onSelectGroup={noop} onCreateGroup={noop} onView={noop}
     quote={null} onQuote={noop} onSend={noop} onMember={noop} onReview={noop} queuePanel={<button>管理队列</button>}
     versionNotice={() => null} versionMemberId={null} canChangeRun={() => true} onCancelRun={noop}
-    onOpenSettings={noop} onRefresh={noop} onArchive={noop} />);
+    onOpenSettings={noop} onRefresh={noop} onArchive={noop} /></ThemeProvider>);
   expect(html).toContain("保留交付记录");
   expect(html).toContain("审查记录");
   expect(html).not.toMatch(/通过审阅|要求修改|管理队列/);

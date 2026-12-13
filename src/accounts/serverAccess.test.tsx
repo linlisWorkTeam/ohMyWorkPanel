@@ -13,7 +13,7 @@ const agent = { id: "bot", groupId: "group", displayName: "Tester", kind: "agent
 const noop = () => {};
 const page = {
   group, runs: [], members: [agent], onlineUserIds: null, senderMemberId: "me", goalBar: null,
-  light: false, onToggleLight: noop, onMember: noop, onRefresh: noop, onView: noop,
+  onMember: noop, onRefresh: noop, onView: noop,
 };
 const project = { group, members: [agent], onGroupPatch: noop, onMemberPatch: noop, onError: noop };
 
@@ -27,7 +27,16 @@ describe("server settings belong to platform administrators", () => {
       expect(classic).toContain("输入行为");
       expect(classic.includes("运行时")).toBe(isAdmin);
       const props: PreviewPageProps = { ...page, isAdmin };
-      const preview = render(<PreviewSettings {...props} />);
+      const preview = render(<ThemeProvider><PreviewSettings {...props} /></ThemeProvider>);
+      for (const html of [classic,preview]) {
+        expect(html).toContain("跟随系统");
+        for (const text of ["字号", "界面密度", "紧凑", "舒适", "Ctrl/⌘+Enter 发送"]) {
+          expect(html).toContain(text);
+        }
+        expect(html).toContain("浅色");
+        expect(html).toContain("深色");
+        expect(html).not.toMatch(/Cyberpunk|Industrial|Atlas|Graphite|Forge|Noir|Moss/);
+      }
       expect(preview).toContain("外观主题");
       expect(preview.includes("运行时偏好")).toBe(isAdmin);
       expect(preview.includes("保存设置")).toBe(isAdmin);

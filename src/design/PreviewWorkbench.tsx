@@ -14,11 +14,14 @@ import { GroupWorkspace } from "../groups/GroupWorkspace";
 import { GroupRulesView } from "../groups/GroupRulesView";
 import { ArchiveControl, ArchivedNotice } from "../groups/ArchiveControl";
 import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
+import { sendKeyHint, shouldSendOnKey, type SendKeyMode } from "../chat/sendKey";
+import { Divider, type useAppFrame } from "../components/ui";
+import { useTheme } from "../theme";
 import { AgentsPage, DeliveryPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
 import { DesktopGuide } from "../accounts/desktopSetup";
 import { GuideNextStep } from "../accounts/AgentSetup";
-import { LazyChannelPart } from "../components/furniture";
+import { LazyChannelPart, MarkdownBlock } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
 import { canRemoveWorker } from "../members/retirement";
@@ -41,9 +44,8 @@ import { WorkerProfileEditor } from "../members/WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
 import { RunResult } from "../chat/RunResult";
 import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
-import { findMentions } from "../chat/mentions";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
-import { partsToPlainText, projectContentForList } from "../chat/messageContent";
+import { parseMessageContent, partsToPlainText, projectContentForList } from "../chat/messageContent";
 import { isRetiredCard, retiredCardNotice } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type { Group, GroupState, Member, Message, TaskRun } from "../types";
@@ -62,6 +64,9 @@ const CHAT_GROUPS_HIDE = new Set(["versions"]);
 const AVATAR_TONES = ["", "a", "b", "c"];
 
 export type PreviewWorkbenchProps = {
+  sidebar?: Pick<ReturnType<typeof useAppFrame>, "leftMode" | "toggleLeft" | "leftDivider" | "rootStyle">;
+  sendKeyMode?: SendKeyMode;
+  onSendKeyModeChange?: (mode: SendKeyMode) => void;
   notificationCenter?: React.ReactNode;
   sceneActions?: import("../scene/desk").SceneActions;
   invitationControl?: React.ReactNode;
@@ -126,20 +131,6 @@ function roleLabel(member: Member | undefined): string {
   return roleSummary(member.roleDescription) || member.adapter || "";
 }
 
-function renderContent(content: string, members: Member[]) {
-  const matches = findMentions(content, members);
-  if (!matches.length) return content;
-  const out: React.ReactNode[] = [];
-  let cursor = 0;
-  for (const { start, end } of matches) {
-    out.push(content.slice(cursor, start));
-    out.push(<span className="mention" key={start}>{content.slice(start, end)}</span>);
-    cursor = end;
-  }
-  out.push(content.slice(cursor));
-  return out;
-}
-
 function PreviewDialog({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   useEffect(() => {
@@ -183,7 +174,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const view = !isAdmin && ["observability", "agent-config"].includes(props.view) ? "chat" : props.view;
   const accountName = props.accountName || (isAdmin ? "管理员" : "群成员");
   const guide = useContext(DesktopGuide);
-  const [light, setLight] = useState(false);
+  const { light, setTheme } = useTheme();
   const [phone, setPhone] = useState(false);
   const [rightTab, setRightTab] = useState<"members" | "queue" | "details">("members");
   const [search, setSearch] = useState("");
@@ -192,6 +183,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [memberOpen, setMemberOpen] = useState(false);
+  const collapsed = props.sidebar?.leftMode === "rail";
+  const toggleGroups = props.sidebar?.toggleLeft;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [noRight, setNoRight] = useState(false);
   const [memberViewId, setMemberViewId] = useState<string | null>(null);
@@ -265,8 +258,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        if (collapsed && !phone && window.innerWidth > 720) toggleGroups?.();
         setSidebarOpen(true);
-        searchRef.current?.focus();
+        requestAnimationFrame(() => searchRef.current?.focus());
       }
       if (event.key === "Escape") {
         setSidebarOpen(false);
@@ -275,7 +269,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [collapsed, phone, toggleGroups]);
 
   const matches = (g: Group) => g.name.toLowerCase().includes(search.toLowerCase());
   const archivedGroups = props.archived.filter(matches);
@@ -338,16 +332,22 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <button type="button" id="mobilePreview" onClick={() => setPhone((v) => !v)}>
             {phone ? "▣" : "▯"} <span>{phone ? "桌面预览" : "手机预览"}</span>
           </button>
-          <button type="button" id="theme" onClick={() => setLight((v) => !v)}>
+          <button type="button" id="theme" onClick={() => setTheme(light ? "dark" : "light")}>
             ◐ <span>切换主题</span>
           </button>
           <button type="button" id="guideBtn" onClick={() => setShowGuide(true)}>设计说明 ↗</button>
         </div>
       </div>
 
-      <div className={`app${phone ? " phone" : ""}${noRight ? " noRight" : ""}`} id="app">
+      <div className={`app${phone ? " phone" : ""}${noRight ? " noRight" : ""}`} id="app"
+        data-groups={collapsed ? "collapsed" : "expanded"} style={props.sidebar?.rootStyle}>
         <nav className="rail">
           <div className="logo">w<span>•</span></div>
+          {toggleGroups && <button type="button" className="railItem group-toggle"
+            aria-label={collapsed ? "展开群列表" : "收起群列表"} aria-expanded={!collapsed}
+            title={collapsed ? "展开群列表" : "收起群列表"} onClick={toggleGroups}>
+            {collapsed ? "»" : "«"}
+          </button>}
           <button type="button" className={`railItem${view === "chat" ? " selected" : ""}`} title="工作台" onClick={() => onView("chat")}>▦</button>
           {isAdmin && <button type="button" className={`railItem${view === "agent-config" ? " selected" : ""}`} title="Agent 环境" onClick={() => onView("agent-config")}>♧</button>}
           {isAdmin && <button type="button" className={`railItem${view === "observability" ? " selected" : ""}`} title="可观测" onClick={() => onView("observability")}>▥</button>}
@@ -359,6 +359,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
 
         <aside className={`sidebar${sidebarOpen ? " open" : ""}`}>
           <div className="brand">ohMyWorkPanel<span>LOCAL WORKSPACE</span></div>
+          <button type="button" className="mobileOnly close-groups" aria-label="关闭群列表"
+            onClick={() => setSidebarOpen(false)}>×</button>
           <div className="sideHeading">
             工作空间 {isAdmin && <button type="button" title="创建群" onClick={onCreateGroup}>＋</button>}
           </div>
@@ -376,16 +378,20 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </div>
           <div className="sideHeading sub">工作台</div>
           {props.notificationCenter}
-          {isAdmin && <button type="button" className="sideLink" onClick={() => onView("agent-config")}>♧ Agent 环境 <em>{agents.length}</em></button>}
-          {isAdmin && <button type="button" className="sideLink" onClick={() => onView("observability")}>▥ 平台日志</button>}
+          {isAdmin && <button type="button" className="sideLink" onClick={() => { setSidebarOpen(false); onView("agent-config"); }}>♧ Agent 环境 <em>{agents.length}</em></button>}
+          {isAdmin && <button type="button" className="sideLink" onClick={() => { setSidebarOpen(false); onView("observability"); }}>▥ 平台日志</button>}
           <div className="sidebarFooter">
             <div className="server"><span className="dot" /> 本地服务运行中 <small>v2.1.2</small></div>
             <div className="profile">
               <div className="avatar you">{accountName.slice(0, 1)}</div>
               <div>{accountName}<small>{isAdmin ? "平台管理员" : "群成员"}</small></div>
-              <button type="button" onClick={onOpenSettings}>⋯</button>
+              <button type="button" aria-label="设置" onClick={() => {
+                setSidebarOpen(false);
+                onOpenSettings();
+              }}>设置</button>
             </div>
           </div>
+          {props.sidebar && !collapsed && <Divider {...props.sidebar.leftDivider} />}
         </aside>
 
         <main>
@@ -452,7 +458,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     const decision = current?.reworks?.[run?.id ?? message.parentRunId ?? ""]?.decision;
                     const reply = !group?.archived && !decision && !streaming ? quoteForMessage(message, sender) : null;
                     const projected = projectContentForList(message.content);
-                    const displayText = partsToPlainText(projected.content);
+                    const displayText = parseMessageContent(projected.content)?.parts
+                      .map(part => part.text).join("\n") ?? projected.content;
                     return (
                       <article key={message.id} className={`message${own ? " user" : ""}`}>
                         <div className={`avatar ${avatarTone}`}><ProfileAvatar member={sender} /></div>
@@ -472,19 +479,15 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                               if (window.innerWidth <= 1020) setMemberOpen(true);
                             }}
                           >
-                            {message.hasThinking && (
-                              <button type="button" className="disclosure" title="执行摘要">
-                                ▸ 分析与执行过程
-                                <span style={{ float: "right", color: "var(--faint)" }}>
-                                  {streaming ? "进行中…" : "已完成"}
-                                </span>
-                              </button>
+                            {message.hasThinking && group && (
+                              <LazyChannelPart groupId={group.id} messageId={message.id}
+                                channel="thinking" label="思考过程" streaming={streaming} />
                             )}
                             {message.hasArtifact && group && (
                               <LazyChannelPart groupId={group.id} messageId={message.id}
                                 channel="artifact" label="工具日志" streaming={streaming} />
                             )}
-                            <p>{renderContent(displayText || (streaming ? "…" : ""), members)}</p>
+                            <MarkdownBlock text={displayText || (streaming ? "…" : "")} members={members} />
                             {streaming && (
                               <div className="runLine">
                                 <span className="dot" />
@@ -560,7 +563,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        if (!e.nativeEvent.isComposing &&
+                            shouldSendOnKey(props.sendKeyMode ?? "enter", e.key, e.shiftKey, e.ctrlKey, e.metaKey)) {
                           e.preventDefault();
                           void send();
                         }
@@ -577,13 +581,15 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     </div>
                   </div>
                   <div className="composerFoot">
-                    <span>Enter 发送 · Shift + Enter 换行</span>
+                    <span>{sendKeyHint(props.sendKeyMode ?? "enter")}</span>
                     <span>⌁ 草稿仅保存在本次会话</span>
                   </div>
                 </div>}
               </>
             ) : (() => {
               const pageProps = {
+                sendKeyMode: props.sendKeyMode,
+                onSendKeyModeChange: props.onSendKeyModeChange,
                 isAdmin,
                 group,
                 members,
@@ -591,8 +597,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 onlineUserIds,
                 senderMemberId,
                 goalBar,
-                light,
-                onToggleLight: () => setLight((v) => !v),
                 onView,
                 onMember: (member: Member) => { setMemberView(member); onMember(member); },
                 onRefresh,

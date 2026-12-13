@@ -6,75 +6,24 @@ import {
   type ReactNode,
 } from "react";
 
-export type ThemeId = "atlas" | "cyberpunk" | "industrial" | "forge" | "moss" | "noir" | "minimal";
+import { parseReading, type Reading } from "./settings/reading";
+import { readAppearance } from "./settings/appearance";
 
-export type ThemeMeta = {
-  id: ThemeId;
-  name: string;
-  blurb: string;
-  vibe: string;
-  swatch: [string, string, string];
-  featured?: boolean;
-};
+export type ThemeId = ReturnType<typeof readAppearance>;
 
-export const THEMES: ThemeMeta[] = [
-  {
-    id: "cyberpunk",
-    name: "Cyberpunk",
-    blurb: "霓虹夜城",
-    vibe: "抖音赛博 · 粉青撞色 · 扫描线",
-    swatch: ["#0a0014", "#ff2bd6", "#00f0ff"],
-    featured: true,
-  },
-  {
-    id: "industrial",
-    name: "Industrial",
-    blurb: "机械工坊",
-    vibe: "钢板铆钉 · 警戒条 · 齿轮感",
-    swatch: ["#1a1c20", "#f5a623", "#ff6a00"],
-    featured: true,
-  },
-  {
-    id: "atlas",
-    name: "Atlas",
-    blurb: "航图控制室",
-    vibe: "清爽日间默认",
-    swatch: ["#e7eef5", "#0b1f33", "#1f9bb8"],
-  },
-  {
-    id: "forge",
-    name: "Forge",
-    blurb: "炭火工坊",
-    vibe: "暗暖炭火",
-    swatch: ["#141114", "#e08a3c", "#2a211c"],
-  },
-  {
-    id: "moss",
-    name: "Moss",
-    blurb: "苔痕工作室",
-    vibe: "柔和苔绿",
-    swatch: ["#e8efe6", "#1f3a2e", "#6a8f4e"],
-  },
-  {
-    id: "noir",
-    name: "Noir",
-    blurb: "墨稿夜台",
-    vibe: "高对比暗色",
-    swatch: ["#0c0d10", "#f2ebe0", "#d94b3d"],
-  },
-  {
-    id: "minimal",
-    name: "极简",
-    blurb: "冷灰纸面",
-    vibe: "纸面墨色 · 无装饰 · 无口音",
-    swatch: ["#f4f5f7", "#17181a", "#5c5f66"],
-  },
-];
+export const THEMES = [
+  { id: "light", name: "浅色", blurb: "始终使用浅色背景" },
+  { id: "dark", name: "深色", blurb: "始终使用深色背景" },
+  { id: "system", name: "跟随系统", blurb: "随设备外观自动切换" },
+] as const;
 
 const STORAGE_KEY = "ohmyworkpanel_theme";
 
 type ThemeContextValue = {
   theme: ThemeId;
+  light: boolean;
+  reading: Reading;
+  setReading: (next: Reading) => void;
   setTheme: (id: ThemeId) => void;
 };
 
@@ -82,38 +31,62 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function readStoredTheme(): ThemeId {
   try {
-    const value = localStorage.getItem(STORAGE_KEY);
-    if (value && THEMES.some((theme) => theme.id === value)) {
-      return value as ThemeId;
-    }
+    return readAppearance(localStorage.getItem(STORAGE_KEY));
   } catch {
-    /* ignore */
+    return "system";
   }
-  return "cyberpunk";
+}
+
+function darkMedia() {
+  return typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeId>(() => readStoredTheme());
+  const [reading, setReading] = useState(() => {
+    try {
+      return parseReading(localStorage.getItem("ohmyworkpanel_reading"));
+    } catch {
+      return parseReading(null);
+    }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.reading = reading.size;
+    document.documentElement.dataset.density = reading.density;
+    try {
+      localStorage.setItem("ohmyworkpanel_reading", JSON.stringify(reading));
+    } catch {
+      // Storage may be unavailable in a private browser window.
+    }
+  }, [reading]);
+
+  const [theme, setTheme] = useState<ThemeId>(readStoredTheme);
+  const [dark, setDark] = useState(() => darkMedia()?.matches ?? false);
+  const light = theme === "light" || (theme === "system" && !dark);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
+    const media = darkMedia();
+    if (!media) return;
+    const sync = () => setDark(media.matches);
+    media.addEventListener("change", sync);
+    sync();
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = light ? "atlas" : "noir";
+    root.style.colorScheme = light ? "light" : "dark";
     try {
       localStorage.setItem(STORAGE_KEY, theme);
     } catch {
-      /* ignore */
+      // The choice still works until the current window is closed.
     }
-    // bg-app 跟随主题背景（DSH 借鉴：meta theme-color 与页面底色一致）
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg-app").trim();
-      meta.setAttribute("content", bg || "#202a3a");
-    }
-  }, [theme]);
-
-  const setTheme = (id: ThemeId) => setThemeState(id);
+    const bg = getComputedStyle(root).getPropertyValue("--bg-app").trim();
+    if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
+  }, [theme, light]);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme }}>
+    <ThemeContext.Provider value={{ theme, setTheme, light, reading, setReading }}>
       {children}
     </ThemeContext.Provider>
   );
@@ -139,7 +112,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** Seven equal stage cards for 设置 · 外观. */
+/** Appearance choices for 设置 · 外观. */
 export function ThemeSwitcher() {
   const { theme, setTheme } = useTheme();
   return (
@@ -152,12 +125,6 @@ export function ThemeSwitcher() {
           aria-pressed={item.id === theme}
           onClick={() => setTheme(item.id)}
         >
-          <span
-            className="wp-theme-sw"
-            style={{
-              background: `linear-gradient(135deg, ${item.swatch[0]}, ${item.swatch[1]})`,
-            }}
-          />
           <b>{item.name}</b>
         </button>
       ))}
@@ -189,10 +156,6 @@ export function HeaderThemePop({
               onPick();
             }}
           >
-            <span
-              className="sw"
-              style={{ background: `linear-gradient(135deg, ${item.swatch[0]} 0%, ${item.swatch[2]} 50%, ${item.swatch[1]} 100%)` }}
-            />
             <b>{item.name}</b>
             <small>{item.blurb}</small>
           </button>

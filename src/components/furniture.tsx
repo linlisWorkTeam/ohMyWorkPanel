@@ -1,3 +1,4 @@
+import "../chat/markdown.css";
 import { memo, useEffect, useState } from "react";
 import { api } from "../api";
 import { UiButton } from "./ui";
@@ -282,11 +283,11 @@ export function LazyChannelPart({
   );
 }
 
-export function MarkdownBlock({ text }: { text: string }) {
+export function MarkdownBlock({ text, members }: { text: string; members?: Member[] }) {
   return (
     <div
       className="part-final md-body"
-      dangerouslySetInnerHTML={{ __html: markdownToHtml(text) }}
+      dangerouslySetInnerHTML={{ __html: markdownToHtml(text, members) }}
     />
   );
 }

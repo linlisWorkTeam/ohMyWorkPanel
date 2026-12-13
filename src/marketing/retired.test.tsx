@@ -1,3 +1,4 @@
+import { ThemeProvider } from "../theme";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { api as desktop } from "../api";
@@ -68,13 +69,13 @@ it.each(["classic", "preview"])("keeps only static notices for legacy agent card
   const html = layout === "classic"
     ? render(<ChatTranscript {...current} cardScope={current} viewerMemberId="user"
         canChangeRun={() => true} onRun={noop} onReview={noop} onQuote={noop} />)
-    : render(<PreviewWorkbench current={current} groups={[group]} archived={[]}
+    : render(<ThemeProvider><PreviewWorkbench current={current} groups={[group]} archived={[]}
         onlineUserIds={null} connected view="chat" goalBar={null}
         goalLabel={null} goalPage={null} knowledgePage={null} goalStrip={null} pendingGoalChange={false}
         senderMemberId="user" isAdmin onSelectGroup={noop} onCreateGroup={noop} onView={noop}
         quote={null} onQuote={noop} onSend={noop} onMember={noop} onReview={noop} queuePanel={null}
         versionNotice={() => null} versionMemberId={null} canChangeRun={() => true} onCancelRun={noop}
-        onOpenSettings={noop} onRefresh={noop} onArchive={noop} />);
+        onOpenSettings={noop} onRefresh={noop} onArchive={noop} /></ThemeProvider>);
   expect(html.match(/此历史卡片已停用。/g)).toHaveLength(2);
   expect(html).not.toMatch(/secret-campaign|secret-internal|生成宣传|>内容<|营销|marketing-progress/);
   for (const visible of ["user-example", "inline-example", "invalid-stage"]) expect(html).toContain(visible);

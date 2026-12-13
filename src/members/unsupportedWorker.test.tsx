@@ -19,8 +19,8 @@ it.each(["connecter-remote", "third-party", "custom", "constructor"])(
     for (const label of ["历史成员", "历史角色", "接入已停用", "移出群"]) expect(detail).toContain(label);
     expect(detail).not.toMatch(/>检测<|编辑成员资料|切换 CLI|已就绪|配置面板工具/);
     const html = render(<AgentsPage group={group} members={[member]} isAdmin runs={[]}
-      onlineUserIds={null} senderMemberId={null} goalBar={null} light={false}
-      onToggleLight={noop} onView={noop} onMember={noop} onRefresh={noop} />);
+      onlineUserIds={null} senderMemberId={null} goalBar={null}
+      onView={noop} onMember={noop} onRefresh={noop} />);
     expect(html).toContain("接入已停用");
     expect(html).toContain("查看详情");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>↻ 检测环境/);

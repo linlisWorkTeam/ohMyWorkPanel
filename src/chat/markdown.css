@@ -1,0 +1,26 @@
+.md-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+.md-body .md-code {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 10px 12px;
+  white-space: pre;
+  background: var(--lp-bg-elev);
+  border: 1px solid var(--lp-border);
+  border-radius: 6px;
+}
+.md-body .md-code code { white-space: inherit; font-size: 0.93em; }
+.md-code .md-keyword { color: var(--lp-accent-strong); font-weight: 700; }
+.md-code .md-string { color: var(--lp-success); }
+.md-code .md-number { color: var(--lp-accent); }
+.md-code .md-comment { color: var(--lp-text-secondary); font-style: italic; }
+.pv-root .bubble .md-body p { font-size: inherit; }
+.pv-root .bubble .part-thinking summary { cursor: pointer; }
+@media (max-width: 720px), (pointer: coarse) {
+  :is(.part-thinking, .part-artifact) summary { min-height: 44px; align-content: center; }
+}
