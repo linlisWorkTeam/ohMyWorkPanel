@@ -17,7 +17,7 @@
 .pv-root .review i{height:12px;width:1px;background:var(--border)}
 .pv-root .review button{font-size:11px;color:var(--dim)}
 .pv-root .sample{opacity:.65;font-size:10px;letter-spacing:0}
-.pv-root .app{display:grid;grid-template-columns:60px 234px minmax(0,1fr) 298px;height:calc(100dvh - 42px);min-height:550px}
+.pv-root .app{display:grid;grid-template-columns:60px var(--pv-groups, var(--left-w, 234px)) minmax(0,1fr) 298px;height:calc(100dvh - 42px);min-height:550px}
 .pv-root .rail{background:var(--surface);border-right:1px solid var(--border);display:flex;align-items:center;flex-direction:column;padding:18px 0;gap:13px}
 .pv-root .logo{color:var(--ink);font-size:29px;font-weight:700;line-height:1;margin-bottom:25px;letter-spacing:-4px}
 .pv-root .logo span{color:var(--accent)}
@@ -208,7 +208,7 @@
 .pv-root .pixel small{font-size:9px;color:var(--dim)}
 .pv-root .mobileOnly{display:none}
 .pv-root .hidden{display:none!important}
-.pv-root .app.noRight{grid-template-columns:60px 234px minmax(0,1fr)}
+.pv-root .app.noRight{grid-template-columns:60px var(--pv-groups, var(--left-w, 234px)) minmax(0,1fr)}
 .pv-root .app.noRight .inspector{display:none}
 .pv-root .app.phone{max-width:440px;grid-template-columns:1fr;margin:20px auto;height:calc(100dvh - 85px);border:1px solid var(--border);border-radius:18px;overflow:hidden}
 .pv-root .app.phone .rail, .pv-root .app.phone .sidebar, .pv-root .app.phone .inspector{display:none}
@@ -244,18 +244,18 @@
 .pv-root .log{font:10px/2 monospace;word-break:break-word}
 .pv-root .app.phone .sidebar.open{display:flex;position:fixed;inset:60px auto 20px 20px;width:270px;z-index:40;box-shadow:0 0 0 100vmax #0007}
 .pv-root .app.phone .inspector.open{display:flex;position:fixed;inset:70px 14px 20px auto;width:min(320px,calc(100% - 28px));z-index:40;box-shadow:0 0 0 100vmax #0007}
-@media(min-width:1650px){.pv-root .app{grid-template-columns:64px 252px minmax(0,1fr) 330px}
+@media(min-width:1650px){.pv-root .app{grid-template-columns:64px var(--pv-groups, var(--left-w, 252px)) minmax(0,1fr) 330px}
 .pv-root .transcript{padding-left:38px;padding-right:38px}}
-@media(max-width:1200px){.pv-root .app{grid-template-columns:56px 205px minmax(0,1fr) 265px}
+@media(max-width:1200px){.pv-root .app{grid-template-columns:56px var(--pv-groups, var(--left-w, 205px)) minmax(0,1fr) 265px}
 .pv-root .headRight .connected{display:none}
 .pv-root .header{padding:0 20px}
 .pv-root .tabs{gap:20px;padding:0 20px}
 .pv-root .membersBtn>span:last-child{display:none}
 .pv-root .review .sample{display:none}}
-@media(max-width:1020px){.pv-root .app{grid-template-columns:56px 205px minmax(0,1fr)}
+@media(max-width:1020px){.pv-root .app{grid-template-columns:56px var(--pv-groups, var(--left-w, 205px)) minmax(0,1fr)}
 .pv-root .inspector{display:none}
 .pv-root .inspector.open{display:flex;position:fixed;top:42px;right:0;bottom:0;width:298px;z-index:30;box-shadow:-30px 0 80px var(--shadow)}
-.pv-root .app.noRight{grid-template-columns:56px 205px minmax(0,1fr)}}
+.pv-root .app.noRight{grid-template-columns:56px var(--pv-groups, var(--left-w, 205px)) minmax(0,1fr)}}
 @media(max-width:720px){.pv-root .review{padding:0 12px}
 .pv-root .review>span{font-size:0;gap:0}
 .pv-root .review>span b{font-size:8px}

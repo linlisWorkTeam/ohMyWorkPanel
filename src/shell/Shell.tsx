@@ -1,6 +1,8 @@
+import { Divider, type DividerProps } from "../components/ui/Divider";
 import type { ReactNode } from "react";
 
 export function Shell({
+  leftDivider,
   leftOpen,
   onToggleLeft,
   onOpenSettings,
@@ -18,6 +20,7 @@ export function Shell({
   composer,
   right,
 }: {
+  leftDivider?: DividerProps;
   leftOpen: boolean;
   onToggleLeft: () => void;
   onOpenSettings: () => void;
@@ -39,7 +42,7 @@ export function Shell({
     <div className={`wp-shell${leftOpen ? " is-left-open" : ""}`}>
       <nav className="wp-rail" aria-label="控制轨">
         <span className="wp-rail-logo">L</span>
-        <button type="button" className="wp-rail-btn" title="展开群列表" onClick={onToggleLeft}>◉</button>
+        <button type="button" className="wp-rail-btn" title={leftOpen ? "收起群列表" : "展开群列表"} aria-expanded={leftOpen} onClick={onToggleLeft}>◉</button>
         <button type="button" className="wp-rail-btn" title="设置" onClick={onOpenSettings}>◎</button>
         {showAgentConfig && (
           <button type="button" className="wp-rail-btn" title="Agent 配置" onClick={onOpenAgentConfig}>◇</button>
@@ -52,6 +55,7 @@ export function Shell({
         {brand}
         {groups}
         {footer}
+        {leftOpen && leftDivider && <Divider {...leftDivider} />}
       </aside>
       <section className="wp-mid">
         <header className="wp-head">{header}</header>

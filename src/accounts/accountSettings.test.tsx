@@ -19,8 +19,8 @@ function pages(isAdmin: boolean) {
     render(<ThemeProvider>
       <SettingsPage isAdmin={isAdmin} sendKeyMode="enter" onSendKeyModeChange={noop} onError={noop} />
     </ThemeProvider>),
-    render(<Preview group={null} runs={[]} members={[]} onlineUserIds={null} senderMemberId={null}
-      isAdmin={isAdmin} goalBar={null} light={false} onToggleLight={noop} onMember={noop} onRefresh={noop} onView={noop} />),
+    render(<ThemeProvider><Preview group={null} runs={[]} members={[]} onlineUserIds={null} senderMemberId={null}
+      isAdmin={isAdmin} goalBar={null} onMember={noop} onRefresh={noop} onView={noop} /></ThemeProvider>),
   ];
 }
 

@@ -1,3 +1,4 @@
+import "./divider.css";
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 
 /**
@@ -41,27 +42,39 @@ export function Divider({
     startX.current = e.clientX;
     onDraggingChange?.(true);
 
-    const onMove = (ev: PointerEvent) => {
-      const delta = ev.clientX - startX.current;
-      const next = side === "left" ? baseWidth.current + delta : baseWidth.current - delta;
-      onResize(clamp(next));
-    };
-    const onUp = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      onDraggingChange?.(false);
-      const delta = ev.clientX - startX.current;
-      onRelease?.(clamp(side === "left" ? baseWidth.current + delta : baseWidth.current - delta));
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    e.currentTarget.setPointerCapture(e.pointerId);
   };
+
+  const widthAt = (e: ReactPointerEvent<HTMLDivElement>) =>
+    clamp(baseWidth.current + (e.clientX - startX.current) * (side === "left" ? 1 : -1));
 
   return (
     <div
       className={`divider divider-${side}${dragging ? " dragging" : ""}`}
       role="separator"
       aria-orientation="vertical"
+      aria-label={side === "left" ? "群列表宽度" : "详情宽度"}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={getWidth()}
+      tabIndex={0}
+      onKeyDown={event => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const delta = (event.key === "ArrowLeft" ? -10 : 10) * (side === "left" ? 1 : -1);
+        onResize(clamp(getWidth() + delta));
+      }}
+      onPointerMove={event => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) onResize(widthAt(event));
+      }}
+      onPointerUp={event => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const width = widthAt(event);
+        onResize(width);
+        onDraggingChange?.(false);
+        if (event.clientX !== startX.current) onRelease?.(width);
+      }}
+      onLostPointerCapture={() => onDraggingChange?.(false)}
       title="拖动调整宽度"
       onPointerDown={onPointerDown}
     />

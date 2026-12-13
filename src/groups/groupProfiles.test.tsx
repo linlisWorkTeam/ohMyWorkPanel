@@ -1,3 +1,4 @@
+import { ThemeProvider } from "../theme";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { api as web } from "../api-web";
@@ -110,13 +111,13 @@ it("keeps group icons and names in the active title, sidebar, and classic group 
   const current = projectGroup(group, value.profiles);
   const noop = () => {};
   const preview = render(<GroupDirectory.Provider value={value}>
-    <PreviewWorkbench current={{ group: current, members: [], messages: [], runs: [] }}
+    <ThemeProvider><PreviewWorkbench current={{ group: current, members: [], messages: [], runs: [] }}
       groups={[current, { ...current, id: second.groupId }]} archived={[]} onlineUserIds={null} connected view="chat"
       goalBar={null} goalLabel={null} goalPage={null} knowledgePage={null} goalStrip={null} pendingGoalChange={false}
       senderMemberId={null} isAdmin={false} onSelectGroup={noop} onCreateGroup={noop} onView={noop}
       quote={null} onQuote={noop} onSend={noop} onMember={noop} onReview={noop} queuePanel={null}
       versionNotice={() => null} versionMemberId={null} canChangeRun={() => false} onCancelRun={noop}
-      onOpenSettings={noop} onRefresh={noop} />
+      onOpenSettings={noop} onRefresh={noop} /></ThemeProvider>
   </GroupDirectory.Provider>);
   expect(preview).toContain('data-group-id="one/1"');
   expect(preview).toContain('data-group-id="two"');

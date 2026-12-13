@@ -84,6 +84,7 @@ import { Composer } from "./shell/Composer";
 import { Roster } from "./shell/Roster";
 import { useGoalBar } from "./hooks/useGoalBar";
 import { clearComposerDraft, composerDraftKey, useComposerDraft } from "./hooks/useComposerDraft";
+import "./shell/compact.css";
 import { Brand, ThemeSwitcher, HeaderThemePop } from "./theme";
 import { PHASE_LABEL, readError } from "./components/uiShared";
 import { ExperiencePanel } from "./observability/ExperiencePanel";
@@ -327,7 +328,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const [hasMoreOlder, setHasMoreOlder] = useState(false);
   const loadingOlderRef = useRef(false);
   const closeMembers = useCallback(() => setShowMembers(false), []);
-  const frame = useAppFrame({ rightOpen: showMembers, onRightClose: closeMembers });
+  const frame = useAppFrame({ inlineSidebar: previewDesign, rightOpen: showMembers, onRightClose: closeMembers });
   // The selection changes before markGroupRead/getGroupState resolve. A late
   // response must not switch the composer back, even after A → B → A.
   const selectionVersion = useRef(0);
@@ -805,6 +806,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   };
 
   const selectGroup = (group: Group, initial?: GroupState) => {
+    if (!previewDesign && window.innerWidth < 1280 && frame.leftMode === "open") frame.toggleLeft();
     const version = ++selectionVersion.current;
     currentGroupIdRef.current = group.id;
     if (group.id !== current?.group.id) {
@@ -1398,11 +1400,18 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   );
 
   const releaseDialog = updateNotice && <UpdateDialog offer={updateNotice} close={() => setUpdateNotice(null)} />;
+  const openSidebarView = (view: "settings" | "observability" | "agent-config") => {
+    if (window.innerWidth < 1280 && frame.leftMode === "open") frame.toggleLeft();
+    setMainView(view);
+  };
   const notificationCenter = <NotificationCenter isAdmin={isAdmin} key={authUser?.userId ?? "desktop"} />;
 
   if (previewDesign) {
     const workbench = (
       <PreviewWorkbench
+        sidebar={frame}
+        sendKeyMode={sendKeyMode}
+        onSendKeyModeChange={(mode) => { setSendKeyMode(mode); saveSendKeyMode(mode); }}
         notificationCenter={notificationCenter}
         sceneActions={sceneActions}
         invitationControl={invitationControl}
@@ -1467,13 +1476,14 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     {showMembers && <div className="members-backdrop" onClick={() => setShowMembers(false)} />}
     <div style={{ flex: 1, minHeight: 0, width: "100%" }}>
     <Shell
+      leftDivider={frame.leftDivider}
       leftOpen={frame.leftMode === "open"}
       onToggleLeft={frame.toggleLeft}
-      onOpenSettings={() => setMainView("settings")}
+      onOpenSettings={() => openSidebarView("settings")}
       showAgentConfig={isAdmin}
-      onOpenAgentConfig={() => setMainView("agent-config")}
+      onOpenAgentConfig={() => openSidebarView("agent-config")}
       showObservability
-      onOpenObservability={() => setMainView("observability")}
+      onOpenObservability={() => openSidebarView("observability")}
       brand={<BrandMark />}
       groups={<>
       <div className="sidebar-heading"><span>工作区 · 群</span>{isAdmin && <button className="icon-button" onClick={() => setShowCreate(true)} aria-label="新建群聊">＋</button>}</div>
@@ -1520,14 +1530,15 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           {frame.leftMode === "open" ? "◀◀" : "▶▶"}
         </button>
         {notificationCenter}
-        <button type="button" className="sidebar-link" onClick={() => setMainView("settings")}>设置</button>
-        <button type="button" className="sidebar-link" onClick={() => setMainView("observability")}>可观测</button>
-        {isAdmin && <button type="button" className="sidebar-link" onClick={() => setMainView("agent-config")}>Agent 配置</button>}
+        <button type="button" className="sidebar-link" onClick={() => openSidebarView("settings")}>设置</button>
+        <button type="button" className="sidebar-link" onClick={() => openSidebarView("observability")}>可观测</button>
+        {isAdmin && <button type="button" className="sidebar-link" onClick={() => openSidebarView("agent-config")}>Agent 配置</button>}
         {requiresAuth && <button onClick={() => goLogin(null)}>退出登录{authUser ? `（${authUser.username}）` : ""}</button>}
       </div>
       }
-      header={current ? <>
+      header={<>
           <button className="icon-button mobile-nav" onClick={frame.toggleLeft} aria-label="群列表">☰</button>
+          {current && <>
           <span className="group-profile-icon"><GroupAvatar group={current.group} /></span>
           <div className="chat-title">
             <h1>
@@ -1562,7 +1573,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
             </button>
             <RuntimeHeaderThemePop open={false} onPick={() => undefined} />
           </div>
-      </> : null}
+          </>}
+      </>}
       nav={current ? (
         <>
           <GroupNavigation items={groupNavItems} active={activeGroupNav} onSelect={(id) => setMainView(id)} />

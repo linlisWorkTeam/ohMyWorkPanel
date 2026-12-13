@@ -510,6 +510,10 @@ try {
         return;
       case "get_message_channel_part":
         assert.equal(args.groupId, reopenedProject.group.id);
+        if (args.channel === "thinking") {
+          assert.equal(args.messageId, "source-reply-42");
+          return { ...args, text: "示例过程记录" };
+        }
         assert.equal(args.channel, "artifact");
         return { ...args, text: "工具日志：已读取项目目录" };
       case "get_run_phases":
@@ -1196,6 +1200,7 @@ try {
   const sent = calls.filter(name => name === "send_message").length;
   await button("新建群聊").click();
   await dialog.getByLabel("群名称").fill("模板团队");
+  await dialog.getByRole("button", { name: /📁 workspace/ }).waitFor();
   await pathInput.fill("/workspace");
   await pathInput.press("Enter");
   await dialog.getByRole("status").waitFor();
@@ -1253,7 +1258,8 @@ try {
   for (const legacy of [false, true]) {
     reopenedProject.messages = [{
       id: sourceId, groupId: reopenedProject.group.id, senderMemberId: "Codex",
-      content: "已核对 @Codex 的结果", createdAt: 1, status: "completed",
+      content: "已核对 @Codex 的结果\n\n**示例**\n```ts\nconst x = '<tag>';\n```",
+      hasThinking: true, createdAt: 1, status: "completed",
     }];
     const start = projectRequests.length;
     updateCandidate = legacy ? "9.1.1" : "9.1.0";
@@ -1273,6 +1279,96 @@ try {
     assert.ok(calls.slice(updateCalls).includes("check_for_update"));
     assert.ok(!calls.slice(updateCalls).some(name => ["download_update", "exit_and_install"].includes(name)));
     updateCandidate = undefined;
+    // BR-373. Preference and effective palette are independent.
+    const expectPalette = mode => page.locator('html[data-theme="' + mode + '"]').waitFor();
+    if (!legacy) {
+      await page.setViewportSize({ width: 1800, height: 980 });
+      await page.getByTitle("设置", { exact: true }).first().click();
+      const choices = page.getByRole("group", { name: "切换界面主题" });
+      await choices.getByRole("button", { name: "跟随系统" }).click();
+      assert.equal(await choices.getByRole("button").count(), 3);
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expectPalette("noir");
+      await page.emulateMedia({ colorScheme: "light" });
+      await expectPalette("atlas");
+      await choices.getByRole("button", { name: "深色" }).click();
+      await expectPalette("noir");
+      await page.getByRole("combobox", { name: "字号", exact: true }).selectOption("large");
+      await page.getByRole("combobox", { name: "界面密度", exact: true }).selectOption("compact");
+      await page.getByRole("radio", { name: /Ctrl\/⌘/ }).check();
+      await page.reload();
+      await bubbles.filter({ hasText: "已核对" }).waitFor();
+      await page.setViewportSize({ width: 390, height: 740 });
+    }
+    await expectPalette("noir");
+    assert.equal(await page.evaluate(() => localStorage.getItem("ohmyworkpanel_theme")), "dark");
+    // BR-376–377. Verify actual grid geometry, not just the stored number.
+    await page.setViewportSize({ width: 1800, height: 980 });
+    const sidebar = page.locator(legacy ? ".wp-left" : ".pv-root .sidebar");
+    const grip = sidebar.getByRole("separator", { name: "群列表宽度" });
+    const leftWidth = () => sidebar.evaluate(el => Math.round(el.getBoundingClientRect().width));
+    assert.equal(await grip.count(), 1, "The visible group list must be resizable");
+    if (!legacy) {
+      const before = await leftWidth();
+      const bounds = await grip.boundingBox();
+      assert.ok(bounds);
+      const x = bounds.x + bounds.width / 2;
+      const y = bounds.y + bounds.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 40, y, { steps: 5 });
+      await page.mouse.up();
+      assert.equal(await leftWidth(), before + 40);
+      await grip.press("ArrowRight");
+      assert.equal(await leftWidth(), before + 50);
+      await page.getByRole("button", { name: "收起群列表", exact: true }).click();
+      await page.reload();
+      await page.getByRole("button", { name: "展开群列表", exact: true }).click();
+      await grip.waitFor();
+      assert.equal(await leftWidth(), before + 50);
+      await page.setViewportSize({ width: 390, height: 740 });
+      await page.getByTitle("打开群列表").click();
+      await sidebar.waitFor();
+      await page.keyboard.press("Escape");
+      await sidebar.waitFor({ state: "hidden" });
+    } else {
+      assert.equal(await leftWidth(), 282);
+      await grip.press("ArrowLeft");
+      assert.equal(await leftWidth(), 272);
+    }
+    const sampleBubble = bubbles.filter({ hasText: "已核对" }).first();
+    assert.equal(await sampleBubble.evaluate(el => getComputedStyle(el).fontSize), "18px");
+    assert.equal(await composer.evaluate(el => getComputedStyle(el).fontSize), "18px");
+    assert.equal(await sampleBubble.evaluate(el =>
+      getComputedStyle(el.closest(".wp-row, .message")).marginBottom), "8px");
+    if (!legacy) {
+      const before = projectRequests.length;
+      await composer.fill("line");
+      await composer.press("Enter");
+      assert.equal(await composer.inputValue(), "line\n");
+      await composer.fill("/market");
+      await composer.press("Control+Enter");
+      await page.getByText("该命令已停用。", { exact: false }).first().waitFor();
+      assert.equal(projectRequests.length, before);
+      await page.setViewportSize({ width: 1800, height: 980 });
+      await page.getByTitle("设置", { exact: true }).first().click();
+      await page.getByRole("radio", { name: /^Enter 发送/ }).check();
+      await page.reload();
+      await sampleBubble.waitFor();
+      await page.setViewportSize({ width: 390, height: 740 });
+    }
+    // BR-379–380. Neither opening a conversation nor a reload fetches hidden parts.
+    assert.equal(calls.slice(updateCalls).filter(n => n === "get_message_channel_part").length, 0);
+    assert.equal(await sampleBubble.locator("strong").filter({ hasText: "示例" }).count(), 1);
+    assert.equal(await sampleBubble.locator("pre.md-code code").textContent(), "const x = '<tag>';");
+    assert.equal(await sampleBubble.locator("pre .md-keyword").textContent(), "const");
+    const processPart = sampleBubble.locator("details.part-thinking");
+    assert.equal(await processPart.evaluate(el => el.open), false);
+    await processPart.locator("summary").click();
+    await processPart.getByText("示例过程记录", { exact: true }).waitFor();
+    assert.equal(calls.slice(updateCalls).filter(n => n === "get_message_channel_part").length, 1);
+    await processPart.locator("summary").click();
+    assert.equal(await processPart.evaluate(el => el.open), false);
     // BR-309. A stale command must not be forwarded to the general chat
     // transport. Exercise both layouts before the ordinary mention flow.
     const beforeRetired = calls.length;
@@ -1350,8 +1446,11 @@ try {
     assert.ok(await notices.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await page.setViewportSize({ width: 1800, height: 980 });
     await notices.getByRole("button", { name: "关闭弹窗" }).click();
-    // The legacy layout deliberately stays collapsed after widening.
+    // The narrow drawer must not overwrite the user's wide-layout choice.
     if (legacy) {
+      await page.locator('main.app-shell[data-left="open"]').waitFor();
+      await page.keyboard.press("Control+1");
+      await page.locator('main.app-shell[data-left="rail"]').waitFor();
       await page.keyboard.press("Control+1");
       await page.locator('main.app-shell[data-left="open"]').waitFor();
     }
@@ -2509,7 +2608,7 @@ try {
     await goalStats.getByText("已停止", { exact: true }).waitFor();
     assert.deepEqual(goalActions.at(-1).args.input, { goalId: changesGoal.id, decisionId: "replacement", decision: "apply" });
     await page.setViewportSize({ width: 1800, height: 980 });
-    if (legacy && !await groupButton(destination.group.name).isVisible()) await page.getByTitle("展开群列表", { exact: true }).click();
+    if (legacy) await page.locator('main.app-shell[data-left="open"]').waitFor();
     await holdResponse("list_goals", groupId);
     await goalButton("刷新目标").click();
     await waitForHeldResponse();

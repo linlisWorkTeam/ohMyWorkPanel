@@ -1,3 +1,4 @@
+import { ThemeProvider } from "../theme";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { api as desktop } from "../api";
@@ -106,13 +107,13 @@ it("publishes the name, role and local avatar in each roster without loading pri
   for (const view of [
     <Roster members={[agent]} runs={[]} group={group} canManageMembers={false} onAdmin={noop}
       onModel={noop} onDetect={noop} onRemove={noop} canChangeRun={() => false} onCancelRun={noop} />,
-    <PreviewWorkbench current={{ group, members: [agent], messages: [], runs: [] }}
+    <ThemeProvider><PreviewWorkbench current={{ group, members: [agent], messages: [], runs: [] }}
       groups={[group]} archived={[]} onlineUserIds={null} connected view="chat" goalBar={null}
       goalLabel={null} goalPage={null} knowledgePage={null} goalStrip={null} pendingGoalChange={false}
       senderMemberId="me" isAdmin={false} onSelectGroup={noop} onCreateGroup={noop} onView={noop}
       quote={null} onQuote={noop} onSend={noop} onMember={noop} onReview={noop} queuePanel={null}
       versionNotice={() => null} versionMemberId={null} canChangeRun={() => false} onCancelRun={noop}
-      onOpenSettings={noop} onRefresh={noop} />,
+      onOpenSettings={noop} onRefresh={noop} /></ThemeProvider>,
   ]) {
     const html = render(<MemberProfiles.Provider value={profiles}>{view}</MemberProfiles.Provider>);
     for (const text of [profile.displayName, profile.roleDescription, avatar]) expect(html).toContain(text);

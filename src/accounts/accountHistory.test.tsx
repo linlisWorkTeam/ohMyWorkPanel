@@ -1,3 +1,4 @@
+import { ThemeProvider } from "../theme";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { expect, it } from "vitest";
 import { ScenePage } from "../design/PreviewPages";
@@ -29,13 +30,13 @@ it("keeps inactive senders in both transcripts without counting them as present"
 });
 
 function workbench(members: Member[], messages: Message[]) {
-  return <PreviewWorkbench current={{ group, members, messages, runs: [] }}
+  return <ThemeProvider><PreviewWorkbench current={{ group, members, messages, runs: [] }}
     groups={[group]} archived={[]} onlineUserIds={onlineUserIds} connected view="chat" goalBar={null}
     goalLabel={null} goalPage={null} knowledgePage={null} goalStrip={null} pendingGoalChange={false}
     senderMemberId={active.id} isAdmin={false} onSelectGroup={noop} onCreateGroup={noop} onView={noop}
     quote={null} onQuote={noop} onSend={noop} onMember={noop} onReview={noop} queuePanel={null}
     versionNotice={() => null} versionMemberId={null} canChangeRun={() => false} onCancelRun={noop}
-    onOpenSettings={noop} onRefresh={noop} />;
+    onOpenSettings={noop} onRefresh={noop} /></ThemeProvider>;
 }
 
 it("overlays profiles only for active linked IDs in the current group, preserving both original names", async () => {

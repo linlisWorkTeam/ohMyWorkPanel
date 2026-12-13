@@ -1,3 +1,4 @@
+import { ThemeProvider } from "../theme";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { api } from "../api";
@@ -100,13 +101,13 @@ it("retains live output and pending badges in both preview roster sections", asy
   const message = { id: "m", groupId: group.id, senderMemberId: "a", content: "输出仍可见", status: "streaming",
     createdAt: 1, parentRunId: running.id };
   const current = { group, members, messages: [message], runs: [running], queue: { running: task, waiting: [], pending: [] } };
-  const preview = render(<PreviewWorkbench current={current}
+  const preview = render(<ThemeProvider><PreviewWorkbench current={current}
     groups={[group]} archived={[]} onlineUserIds={null} connected view="chat" goalBar={null}
     goalLabel={null} goalPage={null} knowledgePage={null} goalStrip={null} pendingGoalChange={false}
     senderMemberId="me" isAdmin onSelectGroup={noop} onCreateGroup={noop} onView={noop}
     quote={null} onQuote={noop} onSend={noop} onMember={noop} onReview={noop} queuePanel={null}
     versionNotice={() => null} versionMemberId={null} canChangeRun={() => true} onCancelRun={noop}
-    onOpenSettings={noop} onRefresh={noop} />);
+    onOpenSettings={noop} onRefresh={noop} /></ThemeProvider>);
   expect(preview).toContain("输出仍可见");
   expect(preview.match(/待移除/g)?.length).toBeGreaterThanOrEqual(2);
 });

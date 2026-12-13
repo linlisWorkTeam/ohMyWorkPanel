@@ -20,6 +20,18 @@ describe("markdownLite", () => {
   it("renders fenced code blocks", () => {
     const html = markdownToHtml("```js\nconst a = 1;\n```");
     expect(html).toContain('<pre class="md-code"');
-    expect(html).toContain("const a = 1;");
+    expect(html).toContain('<span class="md-keyword">const</span>');
+    expect(html.replace(/<[^>]*>/g, "")).toBe("const a = 1;");
   });
+});
+
+it("preserves code as text and keeps markup out of generated attributes", () => {
+  const result = markdownToHtml("```python\nif x == 42: # <img>\n  print('**ok**')\n```");
+  expect(result).toContain('<span class="md-comment"># &lt;img&gt;</span>');
+  expect(result).toContain('<span class="md-number">42</span>');
+  expect(result).not.toMatch(/<img|<strong>/);
+  expect(markdownToHtml("```unknown\nconst x = 2\n```")).not.toContain("md-keyword");
+  expect(markdownToHtml("[unsafe](javascript:alert(1))")).not.toContain("<a ");
+  expect(markdownToHtml("[safe](https://example.org/a?b=2&c=3)")).toContain('href="https://example.org/a?b=2&amp;c=3"');
+  expect(markdownToHtml("`[link](https://example.org)`")).not.toContain("<a ");
 });

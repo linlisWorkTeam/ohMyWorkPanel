@@ -1,0 +1,61 @@
+.reading-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 14px 4px;
+}
+.reading-controls label {
+  display: grid;
+  flex: 1 1 132px;
+  gap: 6px;
+  min-width: 0;
+}
+.reading-controls select {
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--lp-text-primary);
+  background: var(--lp-bg-elev);
+  border: 1px solid var(--lp-border);
+  border-radius: 6px;
+}
+html[data-reading="small"] { --lp-reading-size: 13px; }
+html[data-reading="large"] { --lp-reading-size: 18px; }
+
+html[data-reading] .pv-root .bubble,
+html[data-reading] .pv-root .composerWrap .composer textarea,
+html[data-reading] .app-shell .wp-bub,
+html[data-reading] .app-shell .wp-composer textarea {
+  font-size: var(--lp-reading-size, 14px);
+}
+html[data-reading] .pv-root .group span:nth-child(2),
+html[data-reading] .app-shell .group-name,
+html[data-reading] .reading-controls,
+html[data-reading] .reading-controls select,
+html[data-reading] .settings-radio {
+  font-size: var(--lp-reading-size, 13px);
+}
+html[data-density="compact"] .pv-root .message,
+html[data-density="compact"] .app-shell .wp-row {
+  margin-bottom: 8px;
+  gap: 6px;
+}
+html[data-density="compact"] .pv-root .message:not(.user) .bubble,
+html[data-density="compact"] .app-shell .wp-bub:not(:has(.wp-stop)) {
+  padding-block: 6px;
+}
+html[data-density="compact"] .pv-root .sidebar .group,
+html[data-density="compact"] .app-shell .group-item {
+  padding-block: 4px;
+  margin-block: 0;
+}
+html[data-density="compact"] .reading-controls { gap: 6px; }
+@media (max-width: 720px), (pointer: coarse) {
+  html[data-reading] .pv-root .composerWrap .composer textarea,
+  html[data-reading] .app-shell .wp-composer textarea {
+    font-size: max(16px, var(--lp-reading-size, 14px));
+  }
+  html[data-density] :is(.pv-root .group, .app-shell .group-item, .settings-radio, .reading-controls select) {
+    min-height: 44px;
+  }
+}

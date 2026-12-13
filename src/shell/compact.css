@@ -1,0 +1,42 @@
+/* The fixed drawer has its own scroll area on short phones. */
+.pv-root .sidebar .close-groups {
+  position: absolute;
+  inset: 4px 4px auto auto;
+  width: 44px;
+  min-height: 44px;
+  color: var(--lp-text-primary);
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .pv-root .sidebar.open {
+    max-width: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .pv-root .sidebar.open > * { flex-shrink: 0; }
+  .pv-root .app .composerTools .send,
+  .pv-root .app .composerTools button,
+  .pv-root .app .profile button,
+  .pv-root .app .mobileOnly.icon,
+  .pv-root .app .sidebar .sideLink,
+  .app-shell .wp-shell .wp-rail-btn,
+  .app-shell .wp-shell .mobile-nav,
+  .app-shell .wp-left .sidebar-link,
+  .app-shell .wp-left .rail-toggle,
+  .app-shell .wp-composer button,
+  .app-shell .wp-left .group-item {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .pv-root .app .composerTools,
+  .app-shell .wp-shell .wp-composer-tools {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
+@media (max-width: 720px) {
+  .pv-root .app .composerTools small { display: none; }
+  .pv-root .app .profile { padding-block: 6px; }
+  .pv-root .app .profile button { flex-shrink: 0; }
+  .app-shell .wp-shell .wp-left { left: var(--rail); width: min(290px, calc(100vw - var(--rail))); }
+  .app-shell .wp-shell:not(.is-left-open) .wp-left { visibility: hidden; }
+}

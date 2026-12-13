@@ -21,7 +21,7 @@ it("disables old workspace controls and environment checks even for administrato
     render(<GroupSettingsView {...props} />),
     render(<ProjectWorkflowView {...props} canManage />),
     render(<AgentsPage {...props} onlineUserIds={null} senderMemberId="owner" goalBar={null}
-      light={false} onToggleLight={noop} onMember={noop} onRefresh={noop} onView={noop} />),
+      onMember={noop} onRefresh={noop} onView={noop} />),
   ];
   for (const html of pages) {
     expect(html).not.toMatch(/更新群工作区|改工作区|server-path-picker|检测环境|配置与详情/);
