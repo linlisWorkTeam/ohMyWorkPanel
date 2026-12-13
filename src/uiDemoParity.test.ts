@@ -96,7 +96,12 @@ describe("ui-v2.1-shell.html chrome parity", () => {
 
   it("moves member detect/admin/remove into the context menu", () => {
     expect(furniture).toContain('label: detecting ? "检测中" : "检测"');
-    expect(furniture).toContain("设管理");
+    for (const source of [furniture, roster]) {
+      expect(source).toContain("adminAction(group, member)");
+      expect(source).toContain("onAdmin(assignment.id)");
+      expect(source).toContain("!protectedAdmin(group, member)");
+      expect(source).not.toContain("撤销管理");
+    }
     expect(furniture).not.toMatch(/<div className="member-actions">/);
   });
 

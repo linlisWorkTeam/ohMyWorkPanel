@@ -5,6 +5,7 @@ import { hasRenderableContent, parseMessageContent } from "../chat/messageConten
 import { markdownToHtml } from "../chat/markdownLite";
 import { modelsForAdapter } from "../agents/agentModels";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
+import { adminAction, protectedAdmin } from "../members/projectAdmin";
 import { memberRosterAction } from "../members/memberForm";
 import { PHASE_LABEL, time, readError } from "./uiShared";
 import { applySelfDetailsToggle } from "../chat/detailsToggle";
@@ -436,14 +437,9 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
       onSelect: () => onDetect(member),
     });
   }
-  if ((member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
-    items.push({
-      id: "admin",
-      label: isAdmin
-        ? (group.groupKind === "chat" ? "撤销默认响应" : "撤销管理")
-        : (group.groupKind === "chat" ? "设为默认响应" : "设管理"),
-      onSelect: () => onAdmin(isAdmin ? null : member.id),
-    });
+  const assignment = adminAction(group, member);
+  if (assignment) {
+    items.push({ id: "admin", label: assignment.label, onSelect: () => onAdmin(assignment.id) });
   }
   if (modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
     for (const model of modelOptions) {
@@ -464,7 +460,7 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
       danger: true,
       onSelect: () => onRemove(member),
     });
-  } else if (!member.systemLocked && member.id !== group.ownerMemberId) {
+  } else if (!member.systemLocked && member.id !== group.ownerMemberId && !protectedAdmin(group, member)) {
     items.push({
       id: "remove",
       label: rosterAction === "delete" ? "删除" : "移除",

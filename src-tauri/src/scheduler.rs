@@ -262,6 +262,7 @@ fn try_claim_next(
         && !crate::workflow::ask::followup(&tx, &run_id)?
     {
         crate::groups::handoff::receive(&tx, &run_id)?;
+        crate::groups::admin::transfer::receive(&tx, group_id, &run_id)?;
     }
     insert_run_event(&tx, &run_id, "started", "{}")?;
     set_run_phase(&tx, &run_id, "starting")?;
@@ -896,6 +897,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         collaboration_instructions.push_str(summary);
     }
     let handoff = if original.is_none() && decision.is_none() && !isolated {
+        if let Some(transfer) = crate::groups::admin::transfer::input(&conn, &run)? {
+            collaboration_instructions.push_str(&transfer);
+        }
         crate::groups::handoff::input(&conn, &run)?
     } else {
         None

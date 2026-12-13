@@ -391,11 +391,17 @@ mod tests {
     }
 
     fn unsent(c: &Connection) {
+        unsent_with_transfers(c, 0);
+    }
+
+    fn unsent_with_transfers(c: &Connection, expected: i64) {
+        let cards = crate::groups::admin::transfer::cards(c, "g").unwrap();
+        assert_eq!(cards.len() as i64, expected);
         let counts:(i64,i64,i64,i64)=c.query_row(
             "SELECT (SELECT count(*) FROM messages WHERE group_id='g'), (SELECT count(*) FROM mentions),
                     (SELECT count(*) FROM task_runs WHERE group_id='g'), (SELECT count(*) FROM run_events)",
             [],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
-        assert_eq!(counts, (1, 0, 0, 0));
+        assert_eq!(counts, (1 + expected, 0, 0, 0));
     }
 
     #[test]
@@ -608,7 +614,9 @@ mod tests {
             Err(Invalid(_))
         ));
         assert_eq!(list(&c, "g", GUEST).unwrap().len(), 2);
-        unsent(&c);
+        // Only the two administrative messages were published. Both
+        // user requests are still private, with no mentions or runs.
+        unsent_with_transfers(&c, 2);
     }
 
     #[test]

@@ -55,6 +55,8 @@ fn seed(c: &Connection, g: &str) -> Vec<String> {
             crate::groups::conversation::session::legacy_prefix(g),
             r#""member","version"].rules"#
         ),
+        format!("{}current", crate::groups::admin::transfer::prefix(g)),
+        format!("{}term", crate::groups::admin::transfer::prefix(g)),
         format!("cli.v3.{:x}.member.version", Sha256::digest(g.as_bytes())),
     ];
     for prefix in [

@@ -417,3 +417,67 @@ fn a_running_task_pins_its_workspace_until_completion() {
     complete(&c, &a, "done");
     change().unwrap();
 }
+
+#[test]
+fn manager_handoff_is_bound_to_the_first_direct_dispatch_of_a_single_term() {
+    use crate::groups::admin::{self, transfer};
+    let (_dir, mut c) = fixture();
+    c.execute_batch("UPDATE groups SET group_kind='project',admin_member_id='a' WHERE id='g';")
+        .unwrap();
+    admin::set(&c, "g", Some("b")).unwrap();
+    db::set_setting_str(&c, "version.readonly.v2", "g").unwrap();
+    let dispatch = |db: &mut Connection, member: &str| {
+        let id = db::create_task_run(db, "g", "m", member, None, 0).unwrap();
+        db::insert_run_event(db, &id, "user_dispatch", "{}").unwrap();
+        version_binding::bind(db, &id, "v1").unwrap();
+        assert_eq!(super::claim_next_run(db, "g").unwrap().unwrap().0, id);
+        db::get_runs(db, "g")
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap()
+    };
+    let finish = |db: &Connection, run: &TaskRun| {
+        assert_eq!(
+            db.execute(
+                "UPDATE task_runs SET status='completed' WHERE status='running' AND id=?1",
+                [&run.id]
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.execute(
+                "UPDATE messages SET status='completed' WHERE parent_run_id=?1",
+                [&run.id]
+            )
+            .unwrap(),
+            1
+        );
+    };
+    let a = dispatch(&mut c, "a");
+    assert!(transfer::input(&c, &a).unwrap().is_none());
+    finish(&c, &a);
+    let b = dispatch(&mut c, "b");
+    let text = transfer::input(&c, &b).unwrap().unwrap();
+    for field in [
+        "progress",
+        "pending",
+        "versions",
+        "goals",
+        "decisions",
+        "memory",
+    ] {
+        assert!(text.contains(field), "{field}");
+    }
+    finish(&c, &b);
+    let second = dispatch(&mut c, "b");
+    assert!(transfer::input(&c, &second).unwrap().is_none());
+    finish(&c, &second);
+    admin::set(&c, "g", Some("a")).unwrap();
+    let again = dispatch(&mut c, "a");
+    assert!(transfer::input(&c, &again).unwrap().is_some());
+    admin::set(&c, "g", Some("b")).unwrap();
+    admin::set(&c, "g", Some("a")).unwrap();
+    assert!(transfer::input(&c, &again).unwrap().is_none());
+}

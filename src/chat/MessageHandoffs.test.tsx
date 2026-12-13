@@ -38,3 +38,33 @@ describe("message handoffs", () => {
     }
   });
 });
+
+it("labels only matched, delivered administrator handoffs and preserves normal handoff fields", () => {
+  const content = "项目管理员已改派，以下是本次 A2A 交接记录。";
+  const transfer = { ...card, fields: { ...card.fields!, objective: "项目管理员交接", paths: "无",
+    nextSteps: "目标：第一行\n第二行\n记忆维护：由新管理员接手" } };
+  const markup = (text: string, cards: HandoffCard[], parentRunId: string | null = null, status = "completed") =>
+    renderToStaticMarkup(
+      <MessageHandoffs members={members} message={{ ...message, content: text, createdAt: 1, status, parentRunId }}
+        handoffs={cards} />,
+    );
+  const html = markup(content, [transfer]);
+  expect(html).toContain('aria-label="项目管理员交接"');
+  expect(html).toContain("Codex → Claude Code");
+  expect(html).toContain("1970-01-01T00:00:00.001Z");
+  for (const field of ["进度", "待办", "版本", "目标", "已确认决策", "记忆维护"]) {
+    expect(html).toContain(`<dt>${field}</dt>`);
+  }
+  expect(html).toContain("<dd>第一行\n第二行</dd>");
+  expect(html).toContain("<dd>由新管理员接手</dd>");
+  expect(html).not.toContain("修改路径");
+  expect(markup(content, [])).toBe("");
+  expect(markup(content + "!", [transfer])).toContain("修改路径");
+  expect(markup(content, [transfer], "real-run")).toContain("修改路径");
+  expect(markup(content, [transfer], null, "streaming")).toContain("修改路径");
+  for (const patch of [{ paths: "file.txt" }, { nextSteps: "目标：无\n记忆维护：" }]) {
+    expect(markup(content, [{ ...transfer, fields: { ...transfer.fields, ...patch } }])).toContain("修改路径");
+  }
+  expect(markup(content, [card])).toContain("修改路径");
+  expect(markup(content, [{ ...transfer, status: "invalid" }])).not.toContain("记忆维护");
+});

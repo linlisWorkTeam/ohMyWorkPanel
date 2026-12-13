@@ -414,7 +414,9 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<Option<String
 }
 
 pub(crate) fn cards(conn: &Connection, group_id: &str) -> AppResult<Vec<Card>> {
-    bound_cards(conn, group_id, None, None)
+    let mut cards = bound_cards(conn, group_id, None, None)?;
+    cards.extend(super::admin::transfer::cards(conn, group_id)?);
+    Ok(cards)
 }
 
 pub(crate) fn released_cards(
