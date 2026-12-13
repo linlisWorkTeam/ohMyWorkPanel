@@ -334,3 +334,35 @@ fn legacy_cross_group_links_cannot_be_read_or_controlled_or_advance_foreign_task
         0
     );
 }
+
+#[test]
+fn restart_without_dispatch_marker_pauses_running_orchestration_until_a_manager_resumes() {
+    let f = Fixture::new();
+    let orch = f.start("one", "road").unwrap();
+    let first = orch.current_run_id.as_deref().unwrap();
+    f.c.execute(
+        "UPDATE task_runs SET status='running',started_at=2 WHERE id=?1",
+        [first],
+    )
+    .unwrap();
+    let path = f.file.path();
+    let before = f.counts().2;
+    for _ in 0..2 {
+        db::init_db(path).unwrap();
+        let current = get_orchestration(&f.c, &orch.id).unwrap();
+        assert_eq!(current.status, "paused");
+        assert_eq!(current.current_run_id.as_deref(), Some(first));
+        assert_eq!(f.counts().2, before);
+    }
+    denied(resume_orchestration_web(
+        path,
+        &orch.id,
+        &f.events,
+        f.sched.clone(),
+        "two",
+    ));
+    let next = resume_orchestration_web(path, &orch.id, &f.events, f.sched.clone(), "one").unwrap();
+    assert_eq!(next.status, "running");
+    assert_ne!(next.current_run_id.as_deref(), Some(first));
+    assert_eq!(f.counts().2, before + 1);
+}

@@ -2226,14 +2226,15 @@ pub(crate) fn cancel_run_in_tx(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if let Some(message_id) = info.as_ref().and_then(|r| r.output_message_id.as_ref()) {
-        conn.execute(
-            "UPDATE messages SET status='cancelled' WHERE id=?1 AND status='streaming'",
-            params![message_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
     if let Some(cancelled) = &info {
+        if let Some(message_id) = &cancelled.output_message_id {
+            conn.execute(
+                "UPDATE messages SET status='cancelled' WHERE id=?1 AND status='streaming'
+                 AND group_id=?2 AND parent_run_id=?3",
+                params![message_id, cancelled.group_id, run_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if running {
             crate::groups::retirement::settle(conn, &cancelled.group_id)?;
             crate::groups::review_context::discard(conn, run_id)?;
@@ -3441,7 +3442,7 @@ mod tests {
     }
 
     #[test]
-    fn database_requeues_incomplete_runs_after_restart() {
+    fn database_interrupts_legacy_running_attempts_after_restart() {
         let file = tempfile::NamedTempFile::new().unwrap();
         init_db(file.path()).unwrap();
         let conn = open_db(file.path()).unwrap();
@@ -3486,8 +3487,8 @@ mod tests {
         let phase: Option<String> = conn
             .query_row("SELECT phase FROM task_runs WHERE id='r'", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(status, "queued");
-        assert_eq!(phase.as_deref(), Some("recovering"));
+        assert_eq!(status, "interrupted");
+        assert_eq!(phase.as_deref(), Some("interrupted"));
     }
 
     #[test]

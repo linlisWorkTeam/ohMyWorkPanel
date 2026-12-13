@@ -69,10 +69,13 @@ export function runRoute(state: GroupState, run: TaskRun, viewerId: string | nul
   if (item) return canDecide(item, viewerId, manager) ? "queue" : null;
   const source = state.messages.find(m => m.id === run.rootMessageId);
   const fromUser = source && state.members.some(m => m.id === source.senderMemberId && m.kind === "user");
-  if (state.queue && fromUser && ["failed", "cancelled", "interrupted"].includes(run.status)) return null;
+  const direct = source?.groupId === run.groupId && source.status === "completed" &&
+    !source.parentRunId && !run.parentRunId && run.depth === 0;
+  // Chat also has a queue projection, but direct chats have no project resume decision.
+  if (state.queue && fromUser && ["failed", "cancelled", "interrupted"].includes(run.status)) {
+    if (state.group.groupKind !== "chat" || !direct || run.status !== "interrupted") return null;
+  }
   if (!manager && state.group.groupKind === "chat") {
-    const direct = source?.groupId === run.groupId && source.status === "completed" &&
-      !source.parentRunId && !run.parentRunId && run.depth === 0;
     const active = viewerId && state.members.some(member => member.id === viewerId &&
       member.groupId === run.groupId && member.kind === "user" && member.isActive);
     return direct && active && source.senderMemberId === viewerId ? "legacy" : null;

@@ -470,13 +470,27 @@ try {
           displayName: chatbot ? "DeepSeek ChatBot" : codexKeySet ? "Codex" : "Claude",
         };
         return {
-          group, runs: [], members: [
-            { id: "owner", kind: "user", displayName: "alice", isActive: true }, responder,
+          group, queue: { pending: [], waiting: [] },
+          runs: chatbot ? [{
+            id: "chat-interrupted", groupId: group.id, agentMemberId: "responder",
+            status: "interrupted", rootMessageId: "question", outputMessageId: "partial",
+            startedAt: 2, completedAt: 4, depth: 0,
+          }] : [], members: [
+            { id: "owner", groupId: group.id, kind: "user", displayName: "alice", isActive: true }, responder,
             ...(!chatbot && codexKeySet ? [{ id: "helper", kind: "agent", isActive: true, displayName: "Claude Code" }] : []),
           ],
-          messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" }],
+          messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" },
+            ...(chatbot ? [
+              { id: "question", groupId: group.id, senderMemberId: "owner", content: "上次问题", createdAt: 2, status: "completed" },
+              { id: "partial", groupId: group.id, parentRunId: "chat-interrupted", senderMemberId: "responder",
+                content: "保留上次输出", createdAt: 3, status: "interrupted" },
+            ] : []),
+          ],
         };
       }
+      case "retry_run":
+        assert.equal(args.runId, "chat-interrupted");
+        return "chat-new-attempt";
       case "set_run_review": {
         if (args.runId === "desktop-review") {
           assert.equal(noticeDecision, "");
@@ -1187,6 +1201,16 @@ try {
   await button("完成初始化").click();
   await welcome.waitFor();
   await demonstrate(page.getByLabel("消息内容"), "DeepSeek ChatBot", "示例审查员");
+  await page.getByText("保留上次输出", { exact: true }).waitFor();
+  assert.equal(await button("重试中断任务").count(), 1, "BR-086: interrupted chat needs a manual recovery action");
+  await button("重试中断任务").click();
+  await button("取消重试").click();
+  assert.equal(calls.includes("retry_run"), false);
+  await button("重试中断任务").click();
+  await button("确认新建执行").click();
+  await button("确认新建执行").waitFor({ state: "hidden" });
+  assert.equal(calls.filter(c => c === "retry_run").length, 1);
+  await page.getByText("保留上次输出", { exact: true }).waitFor();
   assert.equal(countProbes(), beforeSave + 1, "Manual save must trigger a fresh probe");
   assert.equal(await button("创建项目群").count(), 0);
   await page.getByTitle("创建群").click();

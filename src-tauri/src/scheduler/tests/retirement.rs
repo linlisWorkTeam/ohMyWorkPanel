@@ -173,7 +173,15 @@ fn retired_marketing_ignores_archived_groups_and_foreign_or_mismatched_bindings(
     )
     .unwrap();
     db::init_db(file.path()).unwrap();
-    assert_eq!(status(&c, "r-run"), "queued");
+    assert_eq!(status(&c, "r-run"), "interrupted");
+    assert!(c.query_row("SELECT status='interrupted' AND content='keep partial' FROM messages WHERE id='partial'", [],|r|r.get::<_,bool>(0)).unwrap());
+    // Check an unstarted task in a separate database, without replaying the interrupted attempt.
+    let (_queued_file, mut c) = fixture();
+    c.execute(
+        "UPDATE task_runs SET status='queued',output_message_id=NULL WHERE id='r-run'",
+        [],
+    )
+    .unwrap();
     c.execute(
         "UPDATE content_campaigns SET group_id='g',planner_agent_id='b'",
         [],
