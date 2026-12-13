@@ -27,7 +27,10 @@
 }
 .chat-collaboration .collaboration-head strong { margin: 0; color: var(--lp-text-secondary); }
 .chat-collaboration .collaboration-head strong[data-status="accepted"] { color: var(--lp-success); }
-.chat-collaboration .collaboration-head strong[data-status="pending"] { color: var(--lp-warn); }
+.queue-task > .chat-collaboration { margin: 0; border: 0; }
+.queue-task > .chat-collaboration .collaboration-head { padding: 0 0 10px; }
+.queue-task > .chat-collaboration dl { padding: 10px 0 0; }
+.chat-collaboration .collaboration-head strong:is([data-status="pending"], [data-status="manual"], [data-status="retrying"]) { color: var(--lp-warn); }
 .pv-root .composerTools small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 720px), (pointer: coarse) {

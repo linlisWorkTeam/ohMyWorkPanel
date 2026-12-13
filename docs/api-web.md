@@ -28,6 +28,8 @@
 | PUT | `/api/groups/{id}/read`（进群清未读） |
 | GET | `/api/presence` 的 `onlineUserIds` 仅返回本人及同群在线账号。平台管理员保留全局范围 |
 | POST | `/api/presence/heartbeat` 延长在线状态，有效账号的可见范围同上 |
+| GET | `/api/groups/{id}` 的 `isolatedCollaborationRunIds` 列出本群隔离运行。`collaborations` 可包含 `waitMode`、`priority`、`attempt`、`nextRetryAt`（毫秒）。发起群的待人工卡片带本群 `runId`、`requesterMemberId`、一次性 `decisionId` |
+| POST | `/api/groups/{group_id}/queue` 的 `collab_retry` 和 `collab_end` 需提交 `action`、`groupId`、原 `runId`、本轮 `decisionId`，由原发起人、群创建者或平台管理员处理 |
 | GET | `/api/groups/{id}` 的 `reworks` 按运行 ID 返回轮次、公开意见、原任务及发起人。`collaborations` 按本群消息关联[跨群协作卡片](reference/group-collaboration.md)，无记录时可省略 |
 | GET/PUT | `/api/groups/{id}/announcement`（群成员可读，仅创建者可写） |
 | GET/POST | `/api/groups/{group_id}/rules`（[项目群规则与冲突处理](reference/project-rules.md)） |
@@ -63,7 +65,7 @@
 | GET | `/api/groups/{group_id}/messages/{message_id}/parts/{channel}` |
 | GET | `/api/groups/{group_id}/runs` |
 | GET | `/api/groups/{group_id}/runs/active`（queued/running，重连 resync） |
-| POST | `/api/groups/{group_id}/queue`（规则冲突、失败决策、等待队列及运行控制） |
+| POST | `/api/groups/{group_id}/queue`（规则冲突、失败决策、等待队列、运行控制及[跨群协作](reference/group-collaboration.md)的人工决定） |
 | GET | `/api/runs/{run_id}/delivery`（[单次运行的交付结果](reference/run-delivery.md)） |
 | GET | `/api/runs/{run_id}/phases`（执行阶段） |
 | POST | `/api/runs/{run_id}/review`（[人工审批与返工](reference/project-rules.md#审查和返工)） |

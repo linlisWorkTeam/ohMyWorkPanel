@@ -7,6 +7,9 @@ import { displayReply, splitReply } from "./chatUi";
 import { canDecide, moveWaiting, waitingPriority } from "./queueAccess";
 import { AppendedInstructions, RunControls } from "./RunControls";
 import type { GitActions } from "./useAgentGitActions";
+import { RunProgress } from "./RunProgress";
+import { CollaborationQueue } from "./CollaborationQueue";
+import { priorityNames } from "./Collaboration";
 import { GitApproval } from "./GitApproval";
 
 export type QueueCommand = Omit<QueueAction, "groupId"> | { action: "stop"; runId: string };
@@ -113,7 +116,9 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
       await onAction(input);
       setEditor(null);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(input.action.startsWith("collab_")
+        ? "协作决定未能确认，请刷新页面并核对最新状态。"
+        : reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
@@ -124,10 +129,11 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
     if (order) void submit({ action: "reorder", order });
   };
 
+  const isolated = (item: QueueItem) => state?.isolatedCollaborationRunIds?.includes(item.runId);
   const controls = (item: QueueItem, failed: boolean) => {
     if (!canDecide(item, viewerId, manager)) return null;
     const { runId } = item;
-    if (item.reviewDecision) return failed ? null : (
+    if (item.reviewDecision || isolated(item)) return failed ? null : (
       <ButtonGroup align="start">
         <UiButton onClick={() => submit({ action: "cancel", runId })}>取消任务</UiButton>
       </ButtonGroup>
@@ -208,6 +214,9 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
   const row = (item: QueueItem, index: number, failed: boolean) => {
     const { runId, priority } = item;
     const sortable = !failed && manager && !busy;
+    const collaboration = isolated(item);
+    const priorityName = item.collaborationPriority && Object.hasOwn(priorityNames, item.collaborationPriority)
+      ? priorityNames[item.collaborationPriority] : "";
     const samePriority = (other?: QueueItem) => other && waitingPriority(item) === waitingPriority(other);
     const above = waiting[index - 1];
     const below = waiting[index + 1];
@@ -229,6 +238,7 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
           <strong>{index + 1}. {name(item.agentMemberId)}</strong>
           <span>{name(item.requesterMemberId)} 发起</span>
           {priority && <Badge tone="accent">手动插队</Badge>}
+          {collaboration && <Badge tone="accent">跨群协作{priorityName && " · " + priorityName}</Badge>}
           {item.reviewDecision && <Badge tone="accent">管理员决策</Badge>}
           {item.waveStage && <Badge tone="accent">{item.waveStage === "plan" ? "管理员规划" :
             item.waveStage === "check" ? "管理员验收" : item.waveStage === "precheck" ? "版本预验收" : "Wave 任务"}</Badge>}
@@ -242,14 +252,16 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
           )}
         </div>
         <RunVersion runId={runId} />
-        {!item.reviewDecision && <p>{displayReply(item.instruction, () => undefined)}</p>}
-        {!!item.conflictKeywords?.length && <>
-          <p className="queue-error">命中冲突关键词 · {item.conflictKeywords.join("、")}</p>
-          <p>修改后将按当前群规则重新判断。仅群创建者可放行本次任务。</p>
+        {!collaboration && <>
+          {!item.reviewDecision && <p>{displayReply(item.instruction, () => undefined)}</p>}
+          {!!item.conflictKeywords?.length && <>
+            <p className="queue-error">命中冲突关键词 · {item.conflictKeywords.join("、")}</p>
+            <p>修改后将按当前群规则重新判断。仅群创建者可放行本次任务。</p>
+          </>}
+          {!item.reviewDecision && !!item.error && !item.conflictKeywords?.length && <p className="queue-error">{item.error}</p>}
+          {item.resumable && <p>任务已中断。恢复时会保留原记录，新建关联运行并带上原指令和已产生的输出。已写入的文件不会回滚。</p>}
+          {!item.reviewDecision && <AppendedInstructions entries={item.appended} />}
         </>}
-        {!item.reviewDecision && !!item.error && !item.conflictKeywords?.length && <p className="queue-error">{item.error}</p>}
-        {item.resumable && <p>任务已中断。恢复时会保留原记录，新建关联运行并带上原指令和已产生的输出。已写入的文件不会回滚。</p>}
-        {!item.reviewDecision && <AppendedInstructions entries={item.appended} />}
         {controls(item, failed)}
         {manager && !failed && (
           <ButtonGroup align="start">
@@ -266,7 +278,10 @@ export function QueueBoard({ state, git, queue: { pending, waiting, running }, m
     <fieldset disabled={busy} aria-busy={busy} className="queue-board">
       {error && <p className="queue-error" role="alert">{error}</p>}
       {running && <RunControls key={running.runId} state={state} task={running}
-        allowed={canDecide(running, viewerId, manager)} onAction={onAction} />}
+        allowed={canDecide(running, viewerId, manager)} onAction={onAction}>
+        <RunProgress task={running} state={state} />
+      </RunControls>}
+      {state && <CollaborationQueue state={state} viewerId={viewerId} manager={manager} submit={submit} />}
       {git && <GitActionList git={git} name={name} manager={manager} state={state} />}
       {!!pending.length && (
         <section aria-label="待处理">

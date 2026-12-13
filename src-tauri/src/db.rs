@@ -1882,6 +1882,7 @@ pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupSt
         runs,
         handoffs: crate::groups::handoff::cards(connection, group_id)?,
         collaborations: crate::groups::collaboration::cards(connection, group_id)?,
+        isolated_collaboration_run_ids: crate::groups::queue::isolated_ids(connection, group_id)?,
         queue: crate::groups::queue::snapshot(connection, group_id)?,
     })
 }

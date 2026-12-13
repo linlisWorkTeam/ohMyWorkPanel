@@ -8,6 +8,11 @@ pub(super) struct Request {
     pub group: String,
     pub scope: String,
     pub question: String,
+    #[serde(default = "yield_mode")]
+    pub wait: String,
+}
+pub(super) fn yield_mode() -> String {
+    "yield".into()
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -16,6 +21,7 @@ struct Reply {
     decision: String,
     summary: Option<String>,
     reason: Option<String>,
+    priority: Option<String>,
 }
 
 // A single non-code final line. In particular do not trim the indentation
@@ -75,6 +81,7 @@ pub(super) fn request(text: &str) -> Option<Request> {
     let request: Request = serde_json::from_str(body(text, "!collab ")?).ok()?;
     (plain(&request.group, 128)
         && plain(&request.question, 500)
+        && matches!(request.wait.as_str(), "yield" | "hold")
         && matches!(
             request.scope.as_str(),
             "conversation" | "experience" | "memory" | "roadmap" | "version" | "tasks"
@@ -84,6 +91,8 @@ pub(super) fn request(text: &str) -> Option<Request> {
 pub(super) enum Decision {
     Share(String),
     Reject,
+    Busy,
+    Schedule(String),
 }
 pub(super) fn reply_line(text: &str) -> bool {
     body(text, "!collab-result ").is_some()
@@ -93,12 +102,29 @@ pub(super) fn decision(text: &str, id: &str) -> Option<Decision> {
     if reply.request_id != id {
         return None;
     }
-    match (reply.decision.as_str(), reply.summary, reply.reason) {
-        ("accept", Some(summary), None) if plain(&summary, 2000) => Some(Decision::Share(summary)),
-        ("reject", None, Some(reason)) | ("reject", Some(reason), None)
+    match (
+        reply.decision.as_str(),
+        reply.summary,
+        reply.reason,
+        reply.priority,
+    ) {
+        ("accept", Some(summary), None, None) if plain(&summary, 2000) => {
+            Some(Decision::Share(summary))
+        }
+        ("reject", None, Some(reason), None) | ("reject", Some(reason), None, None)
             if !reason.trim().is_empty() && reason.chars().count() <= 500 =>
         {
             Some(Decision::Reject)
+        }
+        ("busy", None, Some(reason), None)
+            if !reason.trim().is_empty() && reason.chars().count() <= 500 =>
+        {
+            Some(Decision::Busy)
+        }
+        ("schedule", None, None, Some(priority))
+            if matches!(priority.as_str(), "high" | "normal" | "low") =>
+        {
+            Some(Decision::Schedule(priority))
         }
         _ => None,
     }
@@ -131,6 +157,16 @@ impl Record {
            "questionId":self.question_id,"targetRunId":self.target_run,
            "from":src.agent,"to":dst.agent,"fromVersion":src.version,"toVersion":dst.version,
         });
+        // Preserve the exact bytes of pre-existing B22 envelopes.
+        if self.request.wait == "hold" {
+            payload["wait"] = serde_json::json!("hold");
+        }
+        if self.timing.attempt > 1 {
+            payload["attempt"] = serde_json::json!(self.timing.attempt);
+        }
+        if let Some(priority) = &self.timing.priority {
+            payload["priority"] = serde_json::json!(priority);
+        }
         if reply {
             payload["decision"] = serde_json::json!(if self.status == "accepted" {
                 "accept"

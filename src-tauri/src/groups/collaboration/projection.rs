@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-fn entries(c: &Connection, group: &str) -> AppResult<Vec<Record>> {
+pub(super) fn entries(c: &Connection, group: &str) -> AppResult<Vec<Record>> {
     let mut stmt=c.prepare("SELECT CASE WHEN e.kind='collab_sent' THEN e.payload
     WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.sessionId') END,r.id FROM task_runs r JOIN run_events e ON r.id=e.run_id
  WHERE r.group_id=?1 AND e.kind IN ('collab_sent','collab_request')
@@ -54,6 +54,13 @@ pub(crate) fn cards(c: &Connection, group: &str) -> AppResult<Vec<Card>> {
                 question: q.question,
                 summary: None,
                 status: "unavailable".into(),
+                wait_mode: q.wait,
+                priority: timing::normal(),
+                attempt: timing::first(),
+                next_retry_at: None,
+                run_id: None,
+                requester_member_id: None,
+                decision_id: None,
             });
         }
     }
@@ -62,6 +69,7 @@ pub(crate) fn cards(c: &Connection, group: &str) -> AppResult<Vec<Card>> {
         if !r.valid(c).unwrap_or(false) {
             r.status = "unavailable".into();
         }
+        let manual = outgoing && r.status == "manual";
         result.push(Card {
             id: r.id,
             message_id: if outgoing { r.output } else { r.question_id },
@@ -78,6 +86,17 @@ pub(crate) fn cards(c: &Connection, group: &str) -> AppResult<Vec<Card>> {
             } else {
                 None
             },
+            wait_mode: r.request.wait,
+            priority: r.timing.priority.unwrap_or_else(timing::normal),
+            attempt: r.timing.attempt,
+            next_retry_at: if r.status == "retrying" {
+                r.timing.next_retry_at
+            } else {
+                None
+            },
+            run_id: manual.then_some(r.grant.run),
+            requester_member_id: if manual { r.grant.source.member } else { None },
+            decision_id: if manual { r.timing.decision_id } else { None },
             status: r.status,
         });
     }
@@ -126,6 +145,10 @@ pub(crate) fn review_text(c: &Connection, id: &str, text: &str) -> AppResult<Opt
             return Ok(Some(match protocol::decision(text, &record.id) {
                 Some(protocol::Decision::Share(body)) => format!("拟向请求群分享以下摘要\n{body}"),
                 Some(protocol::Decision::Reject) => "管理员决定不共享。".into(),
+                Some(protocol::Decision::Busy) => "管理员暂时忙碌，暂不共享。".into(),
+                Some(protocol::Decision::Schedule(p)) => {
+                    format!("管理员申请调整协作顺序，优先级为 {p}。")
+                }
                 None => "管理员未给出合规的协作答复。".into(),
             }));
         }

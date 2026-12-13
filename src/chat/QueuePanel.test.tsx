@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentGitItem, QueueItem } from "../types";
+import type { AgentGitItem, CollaborationCard, QueueItem } from "../types";
 import { QueueBoard } from "./QueuePanel";
 
 const item = (id: string, requesterMemberId: string): QueueItem => ({
@@ -14,6 +14,31 @@ describe("queue controls", () => {
       members={[]} manager={manager} viewerId={viewerId} onAction={async () => {}}
     />,
   );
+
+  it("shows manual collaboration controls to the requester and managers only, outside the message window", () => {
+    const card: CollaborationCard = {
+      status: "manual", direction: "outgoing", messageId: "history", id: "opaque", peerName: "对方",
+      question: "项目进度", scope: "tasks", runId: "source", requesterMemberId: "alice", decisionId: "ticket",
+      summary: "never expose", attempt: 2, waitMode: "hold", priority: "high",
+    };
+    const render = (viewerId: string | null, manager: boolean, cards: CollaborationCard[] = [card]) =>
+      renderToStaticMarkup(<QueueBoard state={{
+        group: { id: "g", groupKind: "chat", name: "local", workspacePath: "", ownerMemberId: "alice", adminMemberId: null, createdAt: 1 },
+        messages: [], members: [], runs: [], collaborations: cards,
+      }}
+        queue={{ pending: [], waiting: [] }} members={[]} manager={manager} viewerId={viewerId} onAction={async () => {}} />);
+    for (const html of [render("alice", false), render("bob", true), render(null, true)]) {
+      expect(html).toContain("再请求一次");
+      expect(html).toContain("结束协作");
+      expect(html).toContain("项目进度");
+      expect(html).not.toMatch(/never expose|ticket|opaque|history|source/);
+    }
+    for (const html of [render("bob", false), render(null, false), render("alice", true, [card, card]),
+      render("alice", true, [{ ...card, direction: "incoming" }]), render("alice", true, [{ ...card, status: "rejected" }]),
+      render("alice", true, [{ ...card, decisionId: "" }])]) {
+      expect(html).not.toMatch(/再请求一次|结束协作|never expose/);
+    }
+  });
 
   it("limits Git controls to authorized failures and omits private outputs", () => {
     const commit: AgentGitItem = {
@@ -178,5 +203,12 @@ describe("Web queue endpoint", () => {
     expect(request).toHaveBeenCalledWith("/api/groups/g%2F1/queue", expect.objectContaining({
       method: "POST", body: JSON.stringify(action),
     }));
+    for (const decision of ["collab_retry", "collab_end"] as const) {
+      const input = { groupId: "g/1", runId: "root", decisionId: "current", action: decision };
+      await api.queueAction(input);
+      expect(request).toHaveBeenLastCalledWith("/api/groups/g%2F1/queue", expect.objectContaining({
+        method: "POST", body: JSON.stringify(input),
+      }));
+    }
   });
 });

@@ -182,8 +182,15 @@ export interface CollaborationCard {
   peerName: string;
   scope: "conversation" | "experience" | "memory" | "roadmap" | "version" | "tasks";
   question: string;
-  status: "pending" | "accepted" | "rejected" | "unavailable";
+  status: "pending" | "accepted" | "rejected" | "unavailable" | "retrying" | "manual" | "ended";
   summary?: string | null;
+  waitMode?: "hold" | "yield";
+  priority?: "high" | "normal" | "low";
+  attempt?: number;
+  nextRetryAt?: number | null;
+  runId?: string;
+  requesterMemberId?: string;
+  decisionId?: string;
 }
 
 export interface HandoffCard {
@@ -228,6 +235,7 @@ export interface QueueItem {
   instruction: string;
   error: string | null;
   priority: boolean;
+  collaborationPriority?: CollaborationCard["priority"] | "resume";
   resumable?: boolean;
   conflictKeywords?: string[];
   reviewDecision?: boolean;
@@ -248,7 +256,9 @@ export interface QueueAction {
   groupId: string;
   action: "retry" | "skip" | "terminate" | "jump" | "edit" | "cancel" | "reorder" | "clear"
     | "allow_conflict" | "cancel_conflict" | "revise_conflict"
+    | "collab_retry" | "collab_end"
     | "pause" | "resume" | "append" | "continue_waiting";
+  decisionId?: string;
   warningId?: string;
   runId?: string;
   instruction?: string;
@@ -310,6 +320,7 @@ export interface GroupState {
   runs: TaskRun[];
   handoffs?: HandoffCard[];
   collaborations?: CollaborationCard[];
+  isolatedCollaborationRunIds?: string[];
   /** Older than hot window (default 100) still in DB */
   messagesHasMore?: boolean;
   messagesTotal?: number;

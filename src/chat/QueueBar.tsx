@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { createPortal } from "react-dom";
 import { Modal, UiButton } from "../components/ui";
-import { canDecide } from "./queueAccess";
+import { activeRequests, canDecide } from "./queueAccess";
 import { useAgentGitActions } from "./useAgentGitActions";
 import { RunControls, runPhase } from "./RunControls";
 import type { QueueProps } from "./QueuePanel";
@@ -17,6 +17,9 @@ export function QueueBar(props: QueueProps) {
   const { pending, waiting, running, gitActivity } = props.queue;
   const git = useAgentGitActions(props.state?.group, gitActivity, props.viewerId, props.manager);
   const actions = git?.view?.items ?? [];
+  const requests = activeRequests(props.state);
+  const manual = requests.filter(item => item.status === "manual").length;
+  const holding = requests.some(item => item.status !== "manual" && item.waitMode === "hold");
   const openPanel = () => {
     if (git && !git.busy) void git.update();
     setOpen(true);
@@ -28,6 +31,8 @@ export function QueueBar(props: QueueProps) {
         {running && <span>{agent?.displayName ?? "Agent"} · {runPhase(running, props.state)} · </span>}
         {pending.length > 0 && <><strong>队列已暂停</strong> · {pending.length} 项待处理 · </>}
         {pending.some(item => item.conflictKeywords?.length) && <strong>规则冲突 · </strong>}
+        {manual > 0 && <strong>跨群协作待处理 · {manual} 项 · </strong>}
+        {requests.length > manual && <span>跨群协作等待中 · {holding ? "保留执行位" : "已让位"} · </span>}
         {(!!waiting.length || !git) && <span>{waiting.length} 项等待执行{git ? " · " : ""}</span>}
         {git && (git.error ? <strong>Git 状态待刷新</strong>
           : actions.some(item => item.status === "awaitingApproval") ? <strong>Git 操作待审批</strong>

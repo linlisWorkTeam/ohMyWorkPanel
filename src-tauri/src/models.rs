@@ -137,6 +137,8 @@ pub struct GroupState {
     pub handoffs: Vec<crate::groups::handoff::Card>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collaborations: Vec<crate::groups::collaboration::Card>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub isolated_collaboration_run_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub reworks: std::collections::HashMap<String, crate::groups::review_cards::Card>,
     #[serde(default)]

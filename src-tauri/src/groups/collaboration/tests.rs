@@ -4,6 +4,7 @@ use crate::{
     groups::{completion, dispatch},
 };
 use rusqlite::params;
+mod timing;
 
 const REQUEST: &str =
     r#"!collab {"group":"CI target","scope":"conversation","question":"ci-share-question"}"#;

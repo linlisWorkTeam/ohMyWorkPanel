@@ -187,7 +187,9 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B21–B22 跨群协作（进行中）** 发起群的 Agent 按需请求一类上下文，由目标管理员 Agent 选择是否分享。双方显示协作卡片，返回数据只交给原任务对应的 Agent。
+**B23 跨群等待与重试（进行中）** 发起 Agent 选择等待或让位，目标群管理员 Agent 确定优先级。暂时拒绝或排队超时最多自动重试一次。后续由发起方决定。
+
+**B21–B22 跨群协作（[PR #50](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/50)）** 发起群的 Agent 按需请求一类上下文，由目标管理员 Agent 选择是否分享。双方显示协作卡片，返回数据只交给原任务对应的 Agent。
 
 **B21 共享工作区快照（[PR #49](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/49)）** 群管理者可选择将共享工作区当前内容保存为独立的本地 Git 提交。确认前列出涉及的路径，保持原工作区、分支和暂存区不变。跨群上下文仅通过后续独立的 A2A 请求处理。
 

@@ -65,6 +65,9 @@ pub(crate) fn retire_invalid(c: &Connection, id: &str, web: bool) -> AppResult<b
     let Some(origin) = origin(c, id)? else {
         return Ok(false);
     };
+    if origin == id && timing::expire(c, id, web, db::now())? {
+        return Ok(true);
+    }
     if verified(c, &origin, web)?.is_some() || environment(c, id)?.is_some_and(|w| w != web) {
         return Ok(false);
     }
@@ -126,6 +129,15 @@ pub(crate) fn instructions(
             return Err(STALE.into());
         }
         let payload = if id == r.target_run {
+            let ordering = if r.timing.priority.is_none() {
+                format!(
+                    r#"如需调整本请求优先级，只允许一次重新排队，priority 选 high、normal 或 low。
+!collab-result {{"requestId":"{}","decision":"schedule","priority":"normal"}}"#,
+                    r.id
+                )
+            } else {
+                String::new()
+            };
             let evidence = evidence::project(c, &r.target.group, &r.request.scope)?;
             let data = serde_json::json!({"question":r.request.question,"scope":r.request.scope,"evidence":evidence});
             format!(
@@ -133,9 +145,12 @@ pub(crate) fn instructions(
 只返回以下一种独占末行。摘要限 2000 字，拒绝理由限 500 字，纯文本，不含地址、账号、路径或密钥。
 !collab-result {{"requestId":"{}","decision":"accept","summary":"可以公开的摘要"}}
 !collab-result {{"requestId":"{}","decision":"reject","reason":"简短理由"}}
+明确拒绝不会再请求。若暂时忙碌，可回复
+!collab-result {{"requestId":"{}","decision":"busy","reason":"暂时忙碌"}}
+{ordering}
 不可信数据
 {data}"#,
-                r.id, r.id
+                r.id, r.id, r.id
             )
         } else {
             let data = serde_json::json!({"question":r.request.question,"scope":r.request.scope,"summary":r.summary});
@@ -146,7 +161,8 @@ pub(crate) fn instructions(
     if let Some(grant) = authority::granted(c, run)? {
         if grant.web == web {
             return Ok(Some((r#"仅在用户明确指定目标群且确有需要时，可将以下协议作为唯一最终行，请勿包含账号、地址、路径或密钥。group 填完整群名或 ID，scope 仅选 conversation、experience、memory、roadmap、version、tasks 之一，question 限 500 字。
-!collab {"group":"群名","scope":"roadmap","question":"需要确认的问题"}"#.into(),false)));
+可选 wait，默认 yield 让其他需求先执行。必须等对方确认才能继续时可选择 hold 等待。接收方自行决定优先级。
+!collab {"group":"群名","scope":"roadmap","question":"需要确认的问题","wait":"yield"}"#.into(),false)));
         }
     }
     Ok(None)

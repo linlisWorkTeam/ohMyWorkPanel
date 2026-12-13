@@ -93,6 +93,30 @@ pub(crate) fn act(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let group = &action.group_id;
     let all = manager(&tx, group, user)?;
+    if matches!(action.action.as_str(), "collab_retry" | "collab_end") {
+        // Chat and guide requests also carry authenticated grants. Their
+        // source need not be a project queue task with a user_dispatch event.
+        let run = action
+            .run_id
+            .as_deref()
+            .ok_or_else(|| Error::Invalid("缺少原始任务。".into()))?;
+        let requester:Option<String>=tx.query_row(
+            "SELECT u.auth_user_id FROM task_runs t
+               JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
+               JOIN members u ON u.id=m.sender_member_id AND u.group_id=t.group_id
+              WHERE t.id=?1 AND t.group_id=?2 AND t.parent_run_id IS NULL AND t.depth=0
+                AND m.parent_run_id IS NULL AND u.kind='user' AND u.is_active=1 AND u.roster_hidden=0
+                AND u.auth_user_id IS NOT NULL
+                AND EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind='collab_sent')",
+            params![run,group],|r|r.get(0)).optional()?;
+        let actor = requester.ok_or_else(|| Error::Missing("找不到本群协作请求。".into()))?;
+        if !all && user != Some(actor.as_str()) {
+            return Err(Error::Forbidden("只能处理自己发起的协作请求。".into()));
+        }
+        super::collaboration::decide(&tx, action, user.is_some()).map_err(Error::Invalid)?;
+        tx.commit()?;
+        return Ok(None);
+    }
     if !all && matches!(action.action.as_str(), "jump" | "reorder" | "clear") {
         return Err(Error::Forbidden(
             "仅群创建者和平台管理员可插队、重排或清空队列。".into(),

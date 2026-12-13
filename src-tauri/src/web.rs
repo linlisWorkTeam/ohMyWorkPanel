@@ -2077,6 +2077,7 @@ async fn delete_experience_web(
 
 /// Start a background task that polls for queued runs periodically
 pub fn start_scheduler_background(state: SchedulerState) {
+    tokio::spawn(scheduler::collaboration_loop(state.clone()));
     tokio::spawn(async move {
         // Give server time to start
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;

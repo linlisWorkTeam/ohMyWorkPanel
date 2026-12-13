@@ -92,6 +92,7 @@ pub fn run() {
                 scheduling_groups: state.scheduling_groups.clone(),
                 live_sessions: state.live_sessions.clone(),
             };
+            tauri::async_runtime::spawn(scheduler::collaboration_loop(sched.clone()));
             let wake = sched.clone();
             tauri::async_runtime::spawn(async move {
                 match db::open_db(&wake.db_path)

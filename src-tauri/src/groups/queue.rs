@@ -28,6 +28,8 @@ pub struct QueueItem {
     pub instruction: String,
     pub error: Option<String>,
     pub priority: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collaboration_priority: Option<String>,
     #[serde(default)]
     pub review_decision: bool,
     #[serde(default)]
@@ -50,9 +52,12 @@ pub struct QueueAction {
     pub agent_member_id: Option<String>,
     pub order: Option<Vec<String>>,
     pub warning_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_id: Option<String>,
 }
 
 impl QueueItem {
+    const NORMAL: u8 = 4;
     // Only an explicit manual jump can run while another item is pending.
     // The automatic tier affects ordering, never that permission.
     fn tier(&self) -> u8 {
@@ -61,7 +66,12 @@ impl QueueItem {
         } else if self.review_rework || self.review_decision {
             1
         } else {
-            2
+            match self.collaboration_priority.as_deref() {
+                Some("resume") => 2,
+                Some("high") => 3,
+                Some("low") => 5,
+                _ => Self::NORMAL,
+            }
         }
     }
 }
@@ -211,7 +221,8 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                      AND p.parent_run_id IS t.parent_run_id AND p.depth=t.depth AND p.rowid<a.pos
                  )
                  SELECT 1 FROM attempts a JOIN marks mark ON mark.run_id=a.id WHERE mark.rework=1
-               ) END,marks.wave_stage
+               ) END,marks.wave_stage,
+               EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind IN ('collab_request','collab_result'))
         FROM requests r JOIN task_runs t ON t.id=r.id
         JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
         LEFT JOIN marks ON marks.run_id=t.id LEFT JOIN run_events e ON marks.edit=e.rowid
@@ -237,6 +248,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
             });
             Ok((
                 queued,
+                r.get::<_, bool>(12)?,
                 QueueItem {
                     priority: queued && ranks.get(id.as_str()).is_some_and(|&i| i < order.jumps),
                     run_id: id,
@@ -244,6 +256,7 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
                     requester_member_id: r.get(2)?,
                     error: r.get(3)?,
                     resumable: r.get(8)?,
+                    collaboration_priority: None,
                     review_decision: r.get(9)?,
                     review_rework: r.get(10)?,
                     wave_stage: r.get(11)?,
@@ -256,7 +269,10 @@ fn load(conn: &Connection, group_id: &str, with_text: bool) -> AppResult<QueueSt
         .map_err(|e| e.to_string())?;
     let mut state = QueueState::default();
     for row in rows {
-        let (queued, mut item) = row.map_err(|e| e.to_string())?;
+        let (queued, direct, mut item) = row.map_err(|e| e.to_string())?;
+        if queued && direct {
+            item.collaboration_priority = super::collaboration::priority(conn, &item.run_id)?;
+        }
         if with_text && super::collaboration::isolated(conn, &item.run_id)? {
             item.instruction = "跨群协作的独立任务，内容请查看协作卡片。".into();
         }
@@ -290,62 +306,8 @@ pub(super) fn paused(c: &Connection, group: &str) -> AppResult<bool> {
     Ok(!load(c, group, false)?.pending.is_empty())
 }
 
-pub(crate) fn next(conn: &Connection, group_id: &str) -> AppResult<Option<(String, String)>> {
-    if super::git_actions::blocked(conn, group_id)? {
-        return Ok(None);
-    }
-    // A paused Wave stays visible and editable. Apply the same predicate
-    // to ordinary FIFO and priority jumps, without blocking the rest of the group.
-    const RUNNABLE: &str = "FROM task_runs t WHERE t.group_id=?1 AND t.status='queued'
-         AND NOT EXISTS (SELECT 1 FROM run_events e JOIN waves w
-           ON w.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.waveId') END
-           WHERE e.run_id=t.id AND e.kind='wave_step' AND w.group_id=t.group_id AND w.play_state='paused')";
-    let fifo: Option<(String, String)> = conn
-        .query_row(
-            &format!(
-                "SELECT t.id,t.agent_member_id {RUNNABLE} ORDER BY t.created_at,t.rowid LIMIT 1"
-            ),
-            [group_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let Some((id, agent)) = fifo else {
-        return Ok(None);
-    };
-    let state = load(conn, group_id, false)?;
-    let mut first = None;
-    for item in &state.waiting {
-        if item.wave_stage.is_some() && item.run_id != id {
-            let active: bool = conn
-                .query_row(
-                    &format!("SELECT EXISTS(SELECT 1 {RUNNABLE} AND t.id=?2)"),
-                    params![group_id, item.run_id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if !active {
-                continue;
-            }
-        }
-        first = Some(item);
-        break;
-    }
-    if !state.pending.is_empty() && !first.is_some_and(|item| item.priority) {
-        return Ok(None);
-    }
-    if let Some(item) = first {
-        // Background FIFO still yields to a jump, decision or automatic rework.
-        if item.priority
-            || item.review_decision
-            || item.review_rework
-            || state.waiting.iter().any(|w| w.run_id == id)
-        {
-            return Ok(Some((item.run_id.clone(), item.agent_member_id.clone())));
-        }
-    }
-    Ok(Some((id, agent)))
-}
+mod readiness;
+pub(crate) use readiness::{isolated_ids, next};
 
 pub(crate) fn write_instruction(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
     if text.trim().is_empty() || text.contains('\0') {
@@ -541,7 +503,7 @@ fn reorder(waiting: &mut [QueueItem], order: &[String]) -> AppResult<()> {
         .windows(2)
         .any(|pair| pair[0].tier() > pair[1].tier())
     {
-        return Err("请依次排列手动插队、管理员决策或自动返工、普通等待项。".into());
+        return Err("只能在相同优先级内调整顺序，跨级请使用插队。".into());
     }
     Ok(())
 }
