@@ -13,6 +13,16 @@ pub(crate) enum SendError {
     Storage(String),
 }
 
+impl SendError {
+    pub(super) fn target(error: String) -> Self {
+        if error == crate::adapters::RETIRED {
+            Self::Invalid(error)
+        } else {
+            Self::Storage(error)
+        }
+    }
+}
+
 impl From<rusqlite::Error> for SendError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Storage(error.to_string())
@@ -176,8 +186,8 @@ pub(super) fn send_in_tx(
     } else if !drain_active {
         // Keep the original mentions. Explicit mentions of only humans (or
         // inactive members) must not fall back to the administrator.
-        let targets =
-            db::resolve_target_agent_ids(tx, group_id, admin, mentions).map_err(Storage)?;
+        let targets = db::resolve_target_agent_ids(tx, group_id, admin, mentions)
+            .map_err(SendError::target)?;
         let planning = targets.len() == 1
             && admin == Some(&targets[0])
             && auth_user.as_deref() == Some(actor)

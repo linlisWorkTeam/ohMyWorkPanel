@@ -674,23 +674,20 @@ async fn add_member_web(
     if invite_mode && input.kind != "user" {
         return Err((StatusCode::BAD_REQUEST, "仅用户成员支持邀请链接".into()));
     }
-    let requested_adapter = input.adapter.as_deref().unwrap_or("mock");
-    let connecter_profile = if input.kind == "agent"
-        && crate::agents::adapters::connecter_remote::is_connecter_remote(requested_adapter)
-    {
-        Some(
-            crate::agents::adapters::connecter_remote::validate_profile_input(
-                input.connecter_base_url.as_deref(),
-                input.connecter_bearer.as_deref(),
-                input.connecter_group_ref.as_deref(),
-                input.connecter_target_subject_id.as_deref(),
-                input.connecter_env.as_deref(),
-            )
-            .map_err(|e| (StatusCode::BAD_REQUEST, e))?,
-        )
-    } else {
-        None
-    };
+    let executable_path = crate::db::validate_member_adapter(
+        &input.kind,
+        input.adapter.as_deref(),
+        [
+            input.connecter_base_url.as_deref(),
+            input.connecter_bearer.as_deref(),
+            input.connecter_group_ref.as_deref(),
+            input.connecter_target_subject_id.as_deref(),
+            input.connecter_env.as_deref(),
+        ],
+        input.executable_path.as_deref(),
+        true,
+    )
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     // Keep the member, linked login, invitation and adapter configuration
     // under one group check. Workspace sync waits until after commit.
@@ -776,10 +773,6 @@ async fn add_member_web(
         };
         if input.kind == "agent" {
             let adapter = input.adapter.unwrap_or_else(|| "mock".into());
-            if !crate::agents::adapters::connecter_remote::is_connecter_remote(&adapter) {
-                crate::adapters::manifest::resolve_adapter(&adapter)
-                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-            }
             let default_ws = if group.workspace_path.trim().is_empty() {
                 None
             } else {
@@ -804,27 +797,13 @@ async fn add_member_web(
                 params![
                     member_id,
                     adapter,
-                    input.executable_path.filter(|p| !p.trim().is_empty()),
+                    executable_path,
                     created_at,
                     default_ws,
                     model
                 ],
             )
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            if let Some(profile) = connecter_profile {
-                crate::db::insert_connecter_provider_profile(
-                    &tx,
-                    &crate::db::ConnecterProviderProfile {
-                        member_id: member_id.clone(),
-                        base_url: profile.base_url,
-                        bearer_token: profile.bearer_token,
-                        group_ref: profile.group_ref,
-                        target_subject_id: profile.target_subject_id,
-                        env: profile.env,
-                    },
-                )
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-            }
         } else if input.kind == "chatbot" {
             let provider = input.chatbot_provider.as_deref().unwrap_or("opencode-go");
             let adapter = crate::adapters::chatbot::normalize_adapter(provider)
@@ -1352,9 +1331,7 @@ async fn cancel_run_web(
     else {
         return Ok(Json(()));
     };
-    let remote_cancel = crate::db::get_connecter_cancel_target(&conn, &run_id)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let live_worker = {
+    {
         let tokens = state
             .sched
             .cancellations
@@ -1362,20 +1339,10 @@ async fn cancel_run_web(
             .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "取消锁不可用".into()))?;
         if let Some(token) = tokens.get(&run_id) {
             token.store(true, std::sync::atomic::Ordering::SeqCst);
-            true
-        } else {
-            false
-        }
-    };
-    logger::warn(&conn, "run", &format!("run {} cancelled", run_id), None);
-    drop(conn);
-    if !live_worker {
-        if let Some((profile, dispatch_id)) = remote_cancel {
-            let _ =
-                crate::agents::adapters::connecter_remote::cancel_dispatch(&profile, &dispatch_id)
-                    .await;
         }
     }
+    logger::warn(&conn, "run", &format!("run {} cancelled", run_id), None);
+    drop(conn);
     web_emit(
         &state.tx,
         &info.group_id,
@@ -3438,6 +3405,9 @@ async fn decide_goal_change_web(
         crate::goals::service::Action::Change(input),
     )
 }
+
+#[cfg(test)]
+pub(crate) mod fixture_server;
 
 #[cfg(test)]
 mod acl_tests {

@@ -1,3 +1,4 @@
+import { memberInput, type AddMemberInput } from "./members/addMember";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
 import { desktopCliLimits } from "./members/cliLimits";
@@ -34,15 +35,8 @@ export const api = {
     groupKind?: "project" | "chat";
   }) =>
     invoke<GroupState>("create_group", { input }),
-  addMember: (input: {
-    groupId: string; kind: "user" | "agent" | "chatbot"; displayName: string; roleDescription: string;
-    avatarColor?: string; adapter?: string; executablePath?: string;
-    chatbotProvider?: "opencode-go" | "deepseek"; apiKey?: string; model?: string;
-    connecterBaseUrl?: string; connecterEnv?: string; connecterGroupRef?: string;
-    connecterTargetSubjectId?: string; connecterBearer?: string;
-    loginUsername?: string; loginPassword?: string; existingAuthUserId?: string;
-    invite?: boolean;
-  }) => invoke<Member>("add_member", { input }),
+  addMember: async (input: AddMemberInput) =>
+    invoke<Member>("add_member", { input: memberInput(input) }),
   listJoinableUsers: (groupId: string) =>
     invoke<{ id: string; username: string }[]>("list_joinable_users", { groupId }),
   getInvitePreview: (_token: string) =>

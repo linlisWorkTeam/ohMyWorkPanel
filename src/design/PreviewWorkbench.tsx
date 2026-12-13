@@ -22,7 +22,7 @@ import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
 import { canRemoveWorker } from "../members/retirement";
-import { availableMember } from "../members/memberForm";
+import { unsupportedWorker, availableMember } from "../members/memberForm";
 import { WorkerRemoval, type RemoveMember } from "../members/WorkerRemoval";
 import { ProjectAdminAction } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
@@ -642,6 +642,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                         <small>{roleLabel(agent)}</small>
                         <div className={`memberStatus${active ? "" : " idle"}`}>
                           {agent.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
+                            unsupportedWorker(agent) ? "接入已停用" :
                             active ? (active.status === "queued" ? "排队中" : "正在执行任务") : "空闲 · 随时待命"}
                         </div>
                       </div>
@@ -794,6 +795,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             <span className="avatar"><ProfileAvatar member={memberView} /></span>
             {memberView.runtimeStatus === "retiring"
               ? <span role="status" className="tag amber">待移除 · 当前任务继续执行</span>
+              : unsupportedWorker(memberView) ? <span className="tag">接入已停用</span>
               : !memberView.isActive ? <span className="tag">已停用</span>
               : <span className="tag green">● {memberView.kind === "agent" ? (memberView.runtimeStatus === "ready" ? "就绪" : "待检测") : "成员"}</span>}
             <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>

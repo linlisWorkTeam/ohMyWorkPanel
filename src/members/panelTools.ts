@@ -1,5 +1,4 @@
 import { permissionSession, type ReadPermission } from "./permissionSession";
-import { CONNECTER_REMOTE_ADAPTER } from "../agents/adaptersCatalog";
 import type { Group, Member } from "../types";
 import { isLocalAgent } from "./memberCli";
 import { availableMember } from "./memberForm";
@@ -16,7 +15,7 @@ const fields = Object.keys(panelToolLabels) as (keyof PanelTools)[];
 
 export function editablePanelTools(group: Group, member: Member) {
   return !group.isSystem && !group.archived && group.id === member.groupId && !member.invitePending &&
-    !member.systemLocked && availableMember(member) && member.adapter !== CONNECTER_REMOTE_ADAPTER.id &&
+    !member.systemLocked && availableMember(member) &&
     (member.kind === "chatbot" || isLocalAgent(member));
 }
 

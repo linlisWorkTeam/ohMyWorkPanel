@@ -1,3 +1,4 @@
+import { isBuiltinAgent } from "../agents/adaptersCatalog";
 import type { Group, Member } from "../types";
 
 /** Project groups: at most one active chatbot. Chat groups: unlimited. */
@@ -29,7 +30,14 @@ export function memberRosterAction(member: Member): "remove" | "delete" | "revok
   return "remove";
 }
 
-// A retiring worker stays active only to finish the current run and stream its output.
-export function availableMember(member: Pick<Member, "isActive" | "runtimeStatus">) {
-  return member.isActive && member.runtimeStatus !== "retiring";
+type WorkerIdentity = { kind?: string; adapter?: string | null };
+
+export function unsupportedWorker(member: WorkerIdentity) {
+  if (member.kind === "chatbot") return member.adapter === "connecter-remote";
+  return member.kind === "agent" && !isBuiltinAgent(member.adapter);
+}
+
+// Historical records stay in the roster even when they can no longer receive work.
+export function availableMember(member: WorkerIdentity & { isActive: boolean; runtimeStatus?: string | null }) {
+  return member.isActive && member.runtimeStatus !== "retiring" && !unsupportedWorker(member);
 }

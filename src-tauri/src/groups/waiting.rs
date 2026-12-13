@@ -166,7 +166,7 @@ fn targets(c: &Connection, g: &Group, mentions: &[String]) -> Result<Vec<String>
         return Err(Invalid("提及的成员已不可用，请重新选择。".into()));
     }
     let ids = db::resolve_target_agent_ids(c, &g.id, g.admin_member_id.as_deref(), mentions)
-        .map_err(Storage)?;
+        .map_err(SendError::target)?;
     if ids.is_empty() {
         return Err(Invalid("没有可执行需求的 Agent。".into()));
     }

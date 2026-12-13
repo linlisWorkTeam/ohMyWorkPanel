@@ -1,59 +1,31 @@
 import { describe, expect, it } from "vitest";
-import {
-  CONNECTER_REMOTE_ADAPTER,
-  FALLBACK_CLI_ADAPTERS,
-  buildAgentAdapterPayload,
-  mergeCliAdapters,
-} from "./adaptersCatalog";
+import { buildAgentAdapterPayload, FALLBACK_CLI_ADAPTERS, mergeCliAdapters } from "./adaptersCatalog";
 
-describe("mergeCliAdapters", () => {
-  it("falls back when remote is empty", () => {
-    expect(mergeCliAdapters([])).toEqual(FALLBACK_CLI_ADAPTERS);
-    expect(mergeCliAdapters(undefined).some((a) => a.id === "mock")).toBe(true);
-    expect(mergeCliAdapters(undefined)).toContainEqual(CONNECTER_REMOTE_ADAPTER);
+const ids = ["mock", "codex", "openclaw", "cursor", "claude-code", "opencode", "dsh"];
+const oldRemote = {
+  adapter: "connecter-remote", executablePath: "codex", model: "test",
+  connecterBaseUrl: "https://example.invalid", connecterEnv: "canary",
+  connecterGroupRef: "test", connecterTargetSubjectId: "old", connecterBearer: "test-only",
+};
+
+describe("built-in member adapters", () => {
+  it("keeps the same local options with an old, empty or malicious server catalog", () => {
+    expect(FALLBACK_CLI_ADAPTERS.map(a => a.id)).toEqual(ids);
+    const injected = ["connecter-remote", "custom", "acme-cli", "codex", "codex", "Mock", "__proto__"]
+      .map(id => ({ id, displayName: "External label", source: "manifest", executable: "external" }));
+    for (const rows of [null, undefined, [], injected]) {
+      const result = mergeCliAdapters(rows);
+      expect(result).toEqual(FALLBACK_CLI_ADAPTERS);
+      expect(result.find(a => a.id === "codex")).toEqual({ id: "codex", displayName: "Codex CLI" });
+    }
   });
 
-  it("merges the built-in remote provider into a dynamic plugin catalog", () => {
-    const rows = [{ id: "acme-cli", displayName: "Acme" }];
-    expect(mergeCliAdapters(rows)).toEqual([...rows, CONNECTER_REMOTE_ADAPTER]);
-  });
-
-  it("does not duplicate the remote provider supplied by the server", () => {
-    const rows = [CONNECTER_REMOTE_ADAPTER, { id: "acme-cli", displayName: "Acme" }];
-    expect(mergeCliAdapters(rows)).toEqual(rows);
-  });
-});
-
-describe("buildAgentAdapterPayload", () => {
-  const draft = {
-    adapter: "connecter-remote",
-    executablePath: "codex",
-    model: "gpt-5",
-    connecterBaseUrl: " http://connecter.test:9080/ ",
-    connecterEnv: " canary ",
-    connecterGroupRef: " wp:ecs-canary:seed-group-ohmyworkpanel ",
-    connecterTargetSubjectId: " codex-windows11 ",
-    connecterBearer: "secret-token",
-  };
-
-  it("submits only provider fields for connecter-remote", () => {
-    expect(buildAgentAdapterPayload(draft)).toEqual({
-      adapter: "connecter-remote",
-      connecterBaseUrl: "http://connecter.test:9080/",
-      connecterEnv: "canary",
-      connecterGroupRef: "wp:ecs-canary:seed-group-ohmyworkpanel",
-      connecterTargetSubjectId: "codex-windows11",
-      connecterBearer: "secret-token",
-    });
-    expect(buildAgentAdapterPayload(draft)).not.toHaveProperty("executablePath");
-    expect(buildAgentAdapterPayload(draft)).not.toHaveProperty("model");
-    expect(buildAgentAdapterPayload(draft)).not.toHaveProperty("apiKey");
-  });
-
-  it("never sends provider fields for a normal CLI adapter", () => {
-    const payload = buildAgentAdapterPayload({ ...draft, adapter: "codex" });
-    expect(payload).toEqual({ adapter: "codex", executablePath: "codex", model: "gpt-5" });
-    expect(payload).not.toHaveProperty("connecterBearer");
-    expect(payload).not.toHaveProperty("connecterBaseUrl");
+  it("refuses unsupported drafts and emits only local fields for known adapters", () => {
+    for (const adapter of [oldRemote.adapter, "custom", "acme-cli", "Codex", "", "__proto__"]) {
+      expect(() => buildAgentAdapterPayload({ ...oldRemote, adapter })).toThrow();
+    }
+    for (const adapter of ids) {
+      expect(buildAgentAdapterPayload({ ...oldRemote, adapter })).toEqual({ adapter, executablePath: "codex", model: "test" });
+    }
   });
 });

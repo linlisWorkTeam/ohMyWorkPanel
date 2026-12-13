@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { scriptedServer } from "./scripted-server.mjs";
 import { checkGoals } from "./goal-lifecycle.mjs";
 import { checkCollaboration } from "./group-collaboration.mjs";
 
@@ -26,7 +27,7 @@ const password = randomBytes(32).toString("hex");
 const passwordFile = join(tmp, "bootstrap");
 const groupId = "seed-group-ohmyworkpanel";
 const group = "/api/groups/" + groupId;
-let server, origin, browser;
+let server, origin, browser, scripted;
 
 async function start(bootstrap) {
   const env = {
@@ -40,7 +41,10 @@ async function start(bootstrap) {
     OHMYWORKPANEL_DATA_DIR: join(tmp, "data"),
   };
   if (bootstrap) env.OHMYWORKPANEL_ADMIN_PASSWORD_FILE = passwordFile;
-  server = spawn(binary, [], { cwd: tmp, env, windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+  const options = { cwd: tmp, env, windowsHide: true, stdio: ["ignore", "pipe", "inherit"] };
+  if (scripted) env.OHMYWORKPANEL_TEST_PROVIDER = String(provider.address().port);
+  server = scripted ? spawn(scripted, ["--exact", "web::fixture_server::loopback", "--nocapture"], options)
+    : spawn(binary, [], options);
   await once(server, "spawn");
   const lines = createInterface({ input: server.stdout });
   const timeout = setTimeout(() => server.kill(), 30000);
@@ -394,13 +398,14 @@ async function checkRework(token, executor) {
   const db = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"));
   try {
     // Replace only the two mock transports in this disposable fixture.
-    const info = db.prepare(`UPDATE agent_profiles SET (adapter,api_url,api_key,model)=(
-      SELECT adapter,api_url,api_key,model FROM agent_profiles WHERE member_id=?
+    const info = db.prepare(`UPDATE agent_profiles SET (api_url,api_key,model)=(
+      SELECT api_url,api_key,model FROM agent_profiles WHERE member_id=?
         AND adapter='chatbot-custom' AND api_url=? AND model='deepseek-v4.1-flash'
       ) WHERE member_id IN (?,?) AND adapter='mock'`)
       .run(executor, "http://127.0.0.1:" + provider.address().port + "/v1", reviewer, manager);
     assert.equal(info.changes, 2);
     db.prepare("UPDATE groups SET admin_member_id=? WHERE id=?").run(manager, groupId);
+    scripted = scriptedServer();
   } finally {
     db.close();
   }
@@ -936,6 +941,7 @@ try {
   const afterRestart = await login();
   await checkDelivery(afterRestart, result);
   const executor = await checkRules(afterRestart);
+  console.log("Packaged Web OK: browser, restart, delivery, run controls and rules");
   const reviewer = await checkRework(afterRestart, executor);
   await checkProjectVersions(executor);
   await checkClarification(executor, reviewer);
@@ -958,7 +964,23 @@ try {
     },
   };
   await checkCollaboration(rig);
-  await checkGoals(rig);
+  const verified = await checkGoals(rig);
+  await stop();
+  scripted = null;
+  const packageToken = await rig.restart();
+  const recovered = await api(verified.path, { token: packageToken });
+  assert.equal(recovered.status, "completed");
+  assert.deepEqual(recovered.acceptance, verified.receipt);
+  const before = requests.length;
+  const { runIds: [mock] } = await api("/api/messages", {
+    token: packageToken, body: { groupId: "ci-goal-project", senderMemberId: "ci-goal-owner",
+      content: "ci-package-transport", mentionMemberIds: [verified.manager] },
+  });
+  const savedPackage = await waitForQueue(packageToken, state =>
+    state.runs.some(r => r.id === mock && r.status === "completed"), "/api/groups/ci-goal-project");
+  assert.ok(savedPackage.messages.some(m => m.parentRunId === mock && m.content.includes("本地模拟 Agent")));
+  assert.equal(requests.length, before);
+  console.log("Package recovery OK: goal acceptance persisted, mock never contacts fixture");
 } finally {
   try {
     provider.close();

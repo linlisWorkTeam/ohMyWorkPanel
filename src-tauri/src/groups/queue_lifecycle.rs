@@ -74,6 +74,57 @@ fn close_private(c: &Connection, run: &TaskRun) -> AppResult<()> {
     Ok(())
 }
 
+// A persisted remote dispatch belongs to its original provider even if a
+// member's current profile now names a supported local tool.
+pub(crate) fn require_executor(c: &Connection, id: &str, member: &str) -> AppResult<()> {
+    if db::get_task_run_provider_dispatch_id(c, id)?.is_some() {
+        return Err(crate::adapters::RETIRED.into());
+    }
+    db::require_supported_executor(c, member)
+}
+
+pub(crate) fn retire_unsupported(c: &Connection, id: &str, member: &str) -> AppResult<bool> {
+    match require_executor(c, id, member) {
+        Ok(()) => Ok(false),
+        Err(error) if error == crate::adapters::RETIRED => {
+            interrupt(c, id, is_ordinary_run(c, id)?, &error)?;
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn interrupt(tx: &Connection, id: &str, ordinary: bool, reason: &str) -> AppResult<()> {
+    let updated = tx.execute(
+            "UPDATE task_runs SET status='interrupted',phase='interrupted',phase_updated_at=?1,completed_at=?1,
+             error_message=?3 WHERE id=?2 AND status IN ('running','queued')",
+            params![now(),id,reason],
+        ).map_err(|e|e.to_string())?;
+    if updated != 1 {
+        return Err("任务状态已变化，无法中断。".into());
+    }
+    super::review_context::discard(tx, id)?;
+    insert_run_event(tx, id, "interrupted", "{}")?;
+    if super::collaboration::isolated(tx, id)? {
+        let run = super::completion::run_by_id(tx, id)?;
+        close_private(tx, &run)?;
+    } else if ordinary
+        && !crate::goals::scheduler_adapter::fail(
+            tx,
+            id,
+            if reason == crate::adapters::RETIRED {
+                reason
+            } else {
+                "上次目标任务意外中断，请确认后继续。"
+            },
+        )?
+        && !super::rework::fallback(tx, id, "管理员决策因重启中断。")?
+    {
+        insert_run_event(tx, id, "queue_pending", "{}")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     super::git_actions::recover(&tx)?;
@@ -87,18 +138,27 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
     let interrupted = {
         let mut stmt = tx
             .prepare(
-                "SELECT id,agent_member_id FROM task_runs WHERE status='running'
+                "SELECT id,agent_member_id,status='running' FROM task_runs WHERE status IN ('running','queued')
                    AND group_id IN (SELECT id FROM groups WHERE archived=0)",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            })
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?
     };
     let ts = now();
-    for (id, member) in interrupted {
+    for (id, member, running) in interrupted {
+        if retire_unsupported(&tx, &id, &member)? || !running {
+            continue;
+        }
         let ordinary = is_ordinary_run(&tx, &id)?;
         // A retiring chat worker has no user_dispatch event. Interrupt its
         // last run here so legacy recovery cannot erase or replay its output.
@@ -110,26 +170,7 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
         } else {
             "上次执行意外中断，执行成员已移除。"
         };
-        tx.execute(
-            "UPDATE task_runs SET status='interrupted',phase='interrupted',phase_updated_at=?1,completed_at=?1,
-             error_message=?3 WHERE id=?2",
-            params![ts,id,reason],
-        ).map_err(|e|e.to_string())?;
-        super::review_context::discard(&tx, &id)?;
-        insert_run_event(&tx, &id, "interrupted", "{}")?;
-        if super::collaboration::isolated(&tx, &id)? {
-            let run = super::completion::run_by_id(&tx, &id)?;
-            close_private(&tx, &run)?;
-        } else if ordinary
-            && !crate::goals::scheduler_adapter::fail(
-                &tx,
-                &id,
-                "上次目标任务意外中断，请确认后继续。",
-            )?
-            && !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")?
-        {
-            insert_run_event(&tx, &id, "queue_pending", "{}")?;
-        }
+        interrupt(&tx, &id, ordinary, reason)?;
     }
     // Keep the existing restart contract for background workflows and legacy runs.
     // An unstarted ordinary task must retain its initial queue position and phase.

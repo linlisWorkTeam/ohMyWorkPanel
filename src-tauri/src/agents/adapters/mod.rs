@@ -1,7 +1,8 @@
 pub mod chatbot;
 mod claude;
 pub(crate) mod codex;
-pub mod connecter_remote;
+pub(crate) const RETIRED: &str =
+    "远程和自定义执行器已停用，请移除旧成员后重新添加本地 CLI 或 ChatBot。";
 mod cursor;
 mod dsh;
 pub(crate) mod evidence;

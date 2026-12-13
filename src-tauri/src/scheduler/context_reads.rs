@@ -149,12 +149,8 @@ pub(super) async fn execute(
 ) -> AppResult<()> {
     let web = web_sender(state).is_some();
     let run = &ctx.run;
-    let allowed = ctx.ordinary
-        && !ctx.continued
-        && !crate::adapters::connecter_remote::is_connecter_remote(
-            ctx.agent.adapter.as_deref().unwrap_or(""),
-        )
-        && lookup::eligible(&open_db(&state.db_path)?, run, web)?;
+    let allowed =
+        ctx.ordinary && !ctx.continued && lookup::eligible(&open_db(&state.db_path)?, run, web)?;
     let mut window = Window::default();
     while !token.load(Ordering::SeqCst) {
         if !window.distinct.is_empty() && !lookup::eligible(&open_db(&state.db_path)?, run, web)? {

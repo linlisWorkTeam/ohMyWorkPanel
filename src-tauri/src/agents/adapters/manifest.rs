@@ -1,5 +1,5 @@
-//! Declarative CLI adapter manifests (`*.adapter.json`).
-//! P0: scan dirs, argv templates, jsonl/plain/cursor-stream-json. Builtins remain fallback.
+//! Built-in CLI catalog. The internal manifest schema remains available
+//! to deterministic adapter fixtures; no user or host directory is loaded.
 
 use super::{
     find_executable_path,
@@ -7,11 +7,8 @@ use super::{
     session, AdapterKind,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::RwLock,
-};
+#[cfg(test)]
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -46,7 +43,7 @@ pub struct AdapterManifest {
 pub struct AdapterCatalogItem {
     pub id: String,
     pub display_name: String,
-    pub source: String, // "builtin" | "manifest"
+    pub source: String,
 }
 
 #[derive(Debug, Clone)]
@@ -55,8 +52,7 @@ pub enum SpawnSpec {
     Manifest(AdapterManifest),
 }
 
-static MANIFESTS: RwLock<Option<HashMap<String, AdapterManifest>>> = RwLock::new(None);
-
+#[cfg(test)]
 fn id_ok(id: &str) -> bool {
     let b = id.as_bytes();
     if b.is_empty() {
@@ -82,6 +78,7 @@ fn id_ok(id: &str) -> bool {
     !start && id.is_ascii()
 }
 
+#[cfg(test)]
 fn looks_like_shell(arg: &str) -> bool {
     let lower = arg.to_ascii_lowercase();
     matches!(
@@ -102,6 +99,7 @@ fn implicit_resume(arg: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 fn session_flag(arg: &str) -> bool {
     matches!(
         arg.trim().split('=').next(),
@@ -109,6 +107,7 @@ fn session_flag(arg: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 pub fn validate_manifest(m: &AdapterManifest) -> Result<(), String> {
     let resume = m
         .resume_flag
@@ -165,6 +164,7 @@ pub fn validate_manifest(m: &AdapterManifest) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn parse_manifest_bytes(raw: &[u8]) -> Result<AdapterManifest, String> {
     let mut m: AdapterManifest =
         serde_json::from_slice(raw).map_err(|e| format!("解析 adapter.json：{e}"))?;
@@ -235,117 +235,20 @@ pub fn expand_args(
     out
 }
 
-pub fn load_dir(dir: &Path) -> Result<Vec<AdapterManifest>, String> {
-    let mut out = Vec::new();
-    let rd = match std::fs::read_dir(dir) {
-        Ok(rd) => rd,
-        Err(_) => return Ok(out),
-    };
-    for ent in rd {
-        let ent = ent.map_err(|e| e.to_string())?;
-        let path = ent.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if !name.ends_with(".adapter.json") {
-            continue;
-        }
-        let raw = std::fs::read(&path).map_err(|e| format!("{}：{e}", path.display()))?;
-        out.push(parse_manifest_bytes(&raw)?);
-    }
-    Ok(out)
-}
-
-fn scan_roots() -> HashMap<String, AdapterManifest> {
-    let mut map = HashMap::new();
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(raw) = std::env::var("OHMYWORKPANEL_ADAPTER_ROOTS") {
-        for part in raw.split([':', ';']) {
-            let p = part.trim();
-            if !p.is_empty() {
-                roots.push(PathBuf::from(p));
-            }
-        }
-    }
-    if let Ok(root) = std::env::var("OHMYWORKPANEL_ROOT") {
-        roots.push(PathBuf::from(root).join("adapters"));
-    }
-    for root in roots {
-        if let Ok(list) = load_dir(&root) {
-            for m in list {
-                map.insert(m.id.clone(), m);
-            }
-        }
-    }
-    map
-}
-
-pub fn reload_manifests() {
-    let table = scan_roots();
-    if let Ok(mut g) = MANIFESTS.write() {
-        *g = Some(table);
-    }
-}
-
-fn manifest_table() -> HashMap<String, AdapterManifest> {
-    {
-        let g = MANIFESTS.read().ok();
-        if let Some(g) = g {
-            if let Some(t) = g.as_ref() {
-                return t.clone();
-            }
-        }
-    }
-    reload_manifests();
-    MANIFESTS
-        .read()
-        .ok()
-        .and_then(|g| g.clone())
-        .unwrap_or_default()
-}
+/// Kept for callers of reload_cli_adapter_manifests. The built-in catalog
+/// is immutable and reload must never consult environment variables or files.
+pub fn reload_manifests() {}
 
 pub fn resolve_adapter(name: &str) -> Result<SpawnSpec, String> {
-    resolve_adapter_with(&manifest_table(), name)
+    AdapterKind::parse(name.trim()).map(SpawnSpec::Builtin)
 }
 
-/// 某适配器的候选可执行文件名（清单优先，其次内置）。
 pub fn candidates(name: &str) -> Result<Vec<String>, String> {
     Ok(resolve_adapter(name)?.candidates())
 }
 
-pub fn resolve_adapter_with(
-    table: &HashMap<String, AdapterManifest>,
-    name: &str,
-) -> Result<SpawnSpec, String> {
-    let name = name.trim();
-    if let Some(m) = table.get(name) {
-        return Ok(SpawnSpec::Manifest(m.clone()));
-    }
-    AdapterKind::parse(name).map(SpawnSpec::Builtin)
-}
-
 pub fn catalog() -> Vec<AdapterCatalogItem> {
-    catalog_with(&manifest_table())
-}
-
-pub fn catalog_with(table: &HashMap<String, AdapterManifest>) -> Vec<AdapterCatalogItem> {
-    let mut items: Vec<AdapterCatalogItem> = builtin_catalog();
-    for item in items.iter_mut() {
-        if let Some(m) = table.get(&item.id) {
-            item.display_name = m.display_name.clone();
-            item.source = "manifest".into();
-        }
-    }
-    let mut extra: Vec<AdapterCatalogItem> = table
-        .values()
-        .filter(|m| items.iter().all(|i| i.id != m.id))
-        .map(|m| AdapterCatalogItem {
-            id: m.id.clone(),
-            display_name: m.display_name.clone(),
-            source: "manifest".into(),
-        })
-        .collect();
-    extra.sort_by(|a, b| a.id.cmp(&b.id));
-    items.extend(extra);
-    items
+    builtin_catalog()
 }
 
 pub fn builtin_catalog() -> Vec<AdapterCatalogItem> {
@@ -368,8 +271,7 @@ pub fn builtin_catalog() -> Vec<AdapterCatalogItem> {
 }
 
 impl SpawnSpec {
-    /// Resolve the executable from the same snapshot as the checked flags.
-    /// A manifest reload must not replace it between validation and launch.
+    /// Resolve the executable from the same specification as the checked flags.
     pub(crate) fn candidates(&self) -> Vec<String> {
         match self {
             Self::Builtin(kind) => kind
@@ -493,7 +395,6 @@ pub fn resolve_from_candidates(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::TempDir;
 
     fn sample_json() -> String {
         r#"{
@@ -545,37 +446,26 @@ mod tests {
 
     #[test]
     fn unknown_id_still_errors() {
-        let table = HashMap::new();
-        let err = resolve_adapter_with(&table, "unknown").unwrap_err();
+        let err = resolve_adapter("unknown").unwrap_err();
         assert!(err.contains("不支持"), "{err}");
     }
 
     #[test]
     fn builtin_cursor_still_resolves() {
-        let table = HashMap::new();
-        match resolve_adapter_with(&table, "cursor").unwrap() {
+        match resolve_adapter("cursor").unwrap() {
             SpawnSpec::Builtin(AdapterKind::Cursor) => {}
             other => panic!("expected builtin cursor, got {}", other.id()),
         }
     }
 
     #[test]
-    fn load_dir_and_override_catalog() {
-        let dir = TempDir::new().unwrap();
-        std::fs::write(dir.path().join("acme.adapter.json"), sample_json()).unwrap();
-        let list = load_dir(dir.path()).unwrap();
-        assert_eq!(list.len(), 1);
-        let mut table = HashMap::new();
-        table.insert(list[0].id.clone(), list[0].clone());
-        let spec = resolve_adapter_with(&table, "acme-cli").unwrap();
+    fn an_internal_manifest_does_not_register_a_provider() {
+        let m = parse_manifest_bytes(sample_json().as_bytes()).unwrap();
+        let spec = SpawnSpec::Manifest(m);
         assert_eq!(spec.id(), "acme-cli");
-        let cat = catalog_with(&table);
-        assert!(cat
-            .iter()
-            .any(|i| i.id == "acme-cli" && i.source == "manifest"));
-        assert!(cat
-            .iter()
-            .any(|i| i.id == "cursor" && i.source == "builtin"));
+        assert_eq!(spec.candidates(), ["acme", "acme-cli"]);
+        assert!(resolve_adapter("acme-cli").is_err());
+        assert!(catalog().iter().all(|i| i.source == "builtin"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import type { Member, TaskRun } from "../types";
-import { CONNECTER_REMOTE_ADAPTER } from "./adaptersCatalog";
+import { isBuiltinAgent } from "./adaptersCatalog";
 import "./cliSession.css";
 
 const labels = {
@@ -25,8 +25,7 @@ export function CliSessionStatus({ state, detail }: { state: TaskRun["cliSession
 
 export function CliSessionHint({ member }: { member: Pick<Member, "kind" | "adapter"> }) {
   const { adapter, kind } = member;
-  if (kind !== "agent" || !adapter || adapter === "mock" || adapter === CONNECTER_REMOTE_ADAPTER.id ||
-      adapter.startsWith("chatbot-")) return null;
+  if (kind !== "agent" || adapter === "mock" || !isBuiltinAgent(adapter)) return null;
   return (
     <div className="cli-session-hint">
       支持复用的 CLI 在本群按成员和版本保存普通会话。仅修改模型或角色会保留会话。
