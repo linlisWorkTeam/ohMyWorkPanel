@@ -108,6 +108,33 @@ pub(crate) fn inspect(tx: &Transaction<'_>, group: &str) -> AppResult<Work> {
     Ok(work)
 }
 
+/// Keep all queued tasks and historical records. Neither pending Git
+/// approvals nor preview tokens may silently follow a different directory.
+pub(crate) fn before_workspace_switch(c: &rusqlite::Connection, group: &str) -> AppResult<()> {
+    let running: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_runs WHERE group_id=?1 AND status='running')",
+            [group],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if running {
+        return Err("有任务正在执行，请等待完成后再切换工作目录。".into());
+    }
+    let mut work = Work::default();
+    git_actions::archive::inspect(c, group, &mut work)?;
+    if work.blocked_reason.is_some() || !work.waiting.is_empty() {
+        return Err("请先处理未完成的 Git 操作，再切换工作目录。".into());
+    }
+    for id in related::versions(c, group)? {
+        if !workflow::git_release::archive_safe(c, group, &id)? {
+            return Err("Git 发布尚未完成，请先核对原发布记录。".into());
+        }
+        workflow::git_release::expire_previews(c, &id)?;
+    }
+    Ok(())
+}
+
 fn close_task(tx: &Transaction<'_>, group: &str, task: &Task, now: i64) -> AppResult<()> {
     let id = &task.id;
     if matches!(

@@ -51,7 +51,28 @@ fn remove(c: &Connection, prefix: &str) -> AppResult<()> {
 }
 
 pub(crate) fn forget_group(c: &Connection, group: &str) -> AppResult<()> {
-    remove(c, &prefix(group))
+    let current = prefix(group);
+    remove(c, &current)?;
+    // v2 could also cache rules next to the handle. Use the serialized
+    // group boundary and compare literally, even for ids containing glob syntax.
+    let legacy = legacy_prefix(group);
+    c.execute("DELETE FROM app_settings WHERE instr(key,?1)=1", [&legacy])
+        .map_err(|e| e.to_string())?;
+    let left: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_settings WHERE instr(key,?1)=1 OR instr(key,?2)=1)",
+            params![current, legacy],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if left {
+        return Err("未能清除旧工作区的 CLI 会话。".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn legacy_prefix(group: &str) -> String {
+    format!("conversation.users.v2.session.[{},", json!(group))
 }
 
 pub(crate) fn forget_member(c: &Connection, group: &str, member: &str) -> AppResult<()> {

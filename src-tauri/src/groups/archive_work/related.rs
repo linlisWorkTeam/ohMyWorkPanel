@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::Connection;
 
-fn versions(c: &Connection, group: &str) -> AppResult<Vec<String>> {
+pub(super) fn versions(c: &Connection, group: &str) -> AppResult<Vec<String>> {
     let mut stmt = c
         .prepare("SELECT id FROM project_versions WHERE group_id=?1 ORDER BY id")
         .map_err(|e| e.to_string())?;

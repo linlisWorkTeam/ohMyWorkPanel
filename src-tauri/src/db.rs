@@ -67,6 +67,17 @@ pub fn encrypt_secret(plain: &str) -> AppResult<String> {
 // database key could not be persisted. Read the key from this database's
 // directory, never from an unrelated temporary or previously opened store.
 pub(crate) fn encrypt_retained_knowledge(conn: &Connection, plain: &str) -> AppResult<String> {
+    encrypt_with_key(plain, &retained_key(conn, true)?)
+}
+
+pub(crate) fn decrypt_retained_knowledge(conn: &Connection, encoded: &str) -> AppResult<String> {
+    if !encoded.starts_with("v1:") {
+        return Err("无法识别本地记忆密文。".into());
+    }
+    decrypt_with_key(encoded, &retained_key(conn, false)?)
+}
+
+fn retained_key(conn: &Connection, create: bool) -> AppResult<[u8; 32]> {
     let file = conn
         .path()
         .filter(|p| !p.is_empty())
@@ -76,7 +87,7 @@ pub(crate) fn encrypt_retained_knowledge(conn: &Connection, plain: &str) -> AppR
     let invalid = "无法验证项目知识的本地密钥。";
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if meta.is_file() && meta.len() == 32 => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
             if primary {
                 let _ = machine_key();
             } else {
@@ -105,7 +116,7 @@ pub(crate) fn encrypt_retained_knowledge(conn: &Connection, plain: &str) -> AppR
     if primary && key != machine_key() {
         return Err(invalid.into());
     }
-    encrypt_with_key(plain, &key)
+    Ok(key)
 }
 
 fn encrypt_with_key(plain: &str, key: &[u8; 32]) -> AppResult<String> {
@@ -1533,23 +1544,46 @@ pub fn update_group_workspace(
     group_id: &str,
     workspace_path: &str,
 ) -> AppResult<Group> {
+    switch_workspace(connection, group_id, workspace_path, true)
+}
+
+pub(crate) fn switch_workspace(
+    connection: &Connection,
+    group_id: &str,
+    workspace_path: &str,
+    desktop: bool,
+) -> AppResult<Group> {
+    use crate::groups::{
+        archive_work, conversation::session, guide_access, workspace, workspace_memory,
+    };
     edit_group_config(connection, || {
-        crate::groups::guide_access::require_mutable(connection, group_id)?;
+        guide_access::require_mutable(connection, group_id)?;
         let former = get_group(connection, group_id)?;
         require_config_writable(connection, group_id)?;
+        let target = crate::fs_browse::resolve_server_dir(workspace_path)?;
+        let real = target.canonicalize().map_err(|e| e.to_string())?;
+        let old = Path::new(&former.workspace_path);
+        if old.is_absolute() && old.canonicalize().is_ok_and(|p| p == real) {
+            return Ok(former);
+        }
+        archive_work::before_workspace_switch(connection, group_id)?;
+        workspace::prepare(connection, &former, &target)?;
+        if desktop {
+            workspace_memory::retain(connection, &former)?;
+        }
+        session::forget_group(connection, group_id)?;
+        let saved = target.to_str().ok_or("工作目录无法保存。")?;
         let n = connection
             .execute(
                 "UPDATE groups SET workspace_path=?1 WHERE id=?2",
-                params![workspace_path, group_id],
+                params![saved, group_id],
             )
             .map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Err("找不到群聊。".into());
+        let updated = get_group(connection, group_id)?;
+        if n != 1 || updated.workspace_path != saved {
+            return Err("未能更新群工作目录。".into());
         }
-        if former.workspace_path != workspace_path {
-            crate::groups::conversation::session::forget_group(connection, group_id)?;
-        }
-        get_group(connection, group_id)
+        Ok(updated)
     })
 }
 

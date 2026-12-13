@@ -1001,7 +1001,7 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
             let workspace = Path::new(&group.workspace_path);
             (
                 crate::context_seams::epitaph_handoff_block(workspace, 1200),
-                memory::read_agent_memory_excerpt(workspace, &agent.id, 800),
+                crate::groups::workspace_memory::excerpt(&conn, &group, &agent.id, 800),
             )
         };
     let live_block = crate::live_prompt::live_prompt_suffix(

@@ -18,7 +18,7 @@ use crate::auth::Claims;
 use crate::db::{
     get_group as db_get_group, get_groups_for_user, get_members, get_messages_before, get_runs,
     get_settings_from, group_state, id, is_admin_user, mark_group_read, member_from_row, now,
-    open_db, require_admin, require_group_access, update_group_workspace,
+    open_db, require_admin, require_group_access,
 };
 use crate::fs_browse::{self, DirListing};
 use crate::groups::{
@@ -2118,7 +2118,7 @@ struct WorkspaceBody {
 
 async fn put_workspace_web(
     State(state): State<Arc<AppState>>,
-    ClaimsExtractor(claims): ClaimsExtractor,
+    axum::Extension(session): axum::Extension<Arc<crate::auth::WebSession>>,
     Path(group_id): Path<String>,
     Json(body): Json<WorkspaceBody>,
 ) -> Result<Json<Group>, (StatusCode, String)> {
@@ -2126,23 +2126,42 @@ async fn put_workspace_web(
     let conn = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
-    if !rules::creator(&conn, &group_id, Some(&claims.sub))
+    session
+        .check(&conn)
+        .map_err(|err| (session::session_error(err), "当前会话已失效。".into()))?;
+    let g = apply_workspace(&conn, &session.claims.sub, &group_id, &body)?;
+    conn.commit()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    web_emit(
+        &state.tx,
+        &group_id,
+        "group_updated",
+        None,
+        None,
+        None,
+        None,
+    );
+    Ok(Json(g))
+}
+
+fn apply_workspace(
+    conn: &rusqlite::Connection,
+    user: &str,
+    group_id: &str,
+    body: &WorkspaceBody,
+) -> Result<Group, (StatusCode, String)> {
+    require_group_access(conn, user, group_id).map_err(map_acl_err)?;
+    if !rules::creator(conn, group_id, Some(user))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     {
-        require_admin(&conn, &claims.sub).map_err(map_acl_err)?;
+        require_admin(conn, user).map_err(map_acl_err)?;
     }
-    let actual = db_get_group(&conn, &group_id).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let actual = db_get_group(conn, group_id).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     if actual.archived {
         return Err((StatusCode::FORBIDDEN, crate::db::ARCHIVED_CONFIG.into()));
     }
-    let workspace = fs_browse::resolve_server_dir(&body.workspace_path)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let g = update_group_workspace(&conn, &group_id, workspace.to_string_lossy().as_ref())
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    conn.commit()
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    Ok(Json(g))
+    crate::db::switch_workspace(conn, group_id, &body.workspace_path, false)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 async fn list_group_extensions_web(
@@ -4643,15 +4662,14 @@ mod acl_tests {
             Err((StatusCode::FORBIDDEN, _))
         ));
         for actor in [owner(), admin()] {
-            let result = put_workspace_web(
-                State(state.clone()),
-                actor,
-                g(),
-                Json(WorkspaceBody {
+            let result = apply_workspace(
+                &conn,
+                &actor.0.sub,
+                "g",
+                &WorkspaceBody {
                     workspace_path: "not-absolute".into(),
-                }),
-            )
-            .await;
+                },
+            );
             assert!(matches!(result, Err((StatusCode::FORBIDDEN, _))));
         }
         let model = |id: &str| {
@@ -4723,18 +4741,17 @@ mod acl_tests {
 
     #[tokio::test]
     async fn rules_workspace_cannot_be_redirected_by_an_unrelated_user() {
-        let (_file, state, conn) = queue_fixture().await;
+        let (_file, _state, conn) = queue_fixture().await;
         let path = tempfile::tempdir().unwrap();
         for user in ["u-scoped", "u-alone"] {
-            let response = put_workspace_web(
-                State(state.clone()),
-                claims(user, "user"),
-                Path("g".into()),
-                Json(WorkspaceBody {
+            let response = apply_workspace(
+                &conn,
+                user,
+                "g",
+                &WorkspaceBody {
                     workspace_path: path.path().to_string_lossy().into_owned(),
-                }),
-            )
-            .await;
+                },
+            );
             assert!(matches!(response, Err((StatusCode::FORBIDDEN, _))));
         }
         assert_eq!(db_get_group(&conn, "g").unwrap().workspace_path, ".");
