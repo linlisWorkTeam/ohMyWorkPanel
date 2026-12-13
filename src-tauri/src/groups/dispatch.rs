@@ -178,6 +178,10 @@ pub(super) fn send_in_tx(
                 }
                 let run = db::create_task_run(tx, group_id, &message.id, &agent_id, None, 0)
                     .map_err(Storage)?;
+                if let Some(user) = web_user {
+                    super::personal_runs::record(tx, user, &message, &run, &agent_id)
+                        .map_err(Storage)?;
+                }
                 if let Some(version_id) = &version {
                     super::version_binding::bind(tx, &run, version_id).map_err(Storage)?;
                 }

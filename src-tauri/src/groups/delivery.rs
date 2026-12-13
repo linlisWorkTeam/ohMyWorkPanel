@@ -1,5 +1,6 @@
 //! Delivery evidence belongs to one attempt and its exact output message.
 pub(crate) mod reads;
+mod usage;
 use crate::{
     adapters::evidence::Evidence,
     db::{self, AppResult},
@@ -7,6 +8,7 @@ use crate::{
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+pub(crate) use usage::measured_tokens;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +141,56 @@ pub(super) fn report(conn: &Connection, run: &TaskRun, output: &str) -> AppResul
     store(conn, run, "delivery_reported", evidence)
 }
 
+// Each verified context read starts a new invocation. Both individual
+// delivery cards and personal history fold snapshots in event order.
+#[derive(Default)]
+struct InvocationFold {
+    reads: usize,
+    previous_tokens: u64,
+    adapter: Evidence,
+    reported: Evidence,
+}
+
+impl InvocationFold {
+    fn observe(&mut self, group: &str, agent: &str, output: &str, kind: &str, payload: &str) {
+        if kind == "context_read" {
+            if self.reads < reads::MAX_READS && reads::receipt(payload, output).is_some() {
+                self.reads += 1;
+                self.previous_tokens = self
+                    .previous_tokens
+                    .saturating_add(self.adapter.tokens.unwrap_or(0));
+                self.adapter = Evidence::default();
+                self.reported = Evidence::default();
+            }
+            return;
+        }
+        if payload.len() > MAX_EVENT_BYTES {
+            return;
+        }
+        let Ok(stored) = serde_json::from_str::<Stored>(payload) else {
+            return;
+        };
+        if stored.group_id != group
+            || stored.agent_member_id != agent
+            || stored.output_message_id != output
+        {
+            return;
+        }
+        if kind == "delivery_adapter" {
+            merge(&mut self.adapter, &stored.evidence);
+        } else if kind == "delivery_reported" && stored.evidence.tokens.is_none() {
+            merge(&mut self.reported, &stored.evidence);
+        }
+    }
+
+    fn tokens(&self) -> Option<u64> {
+        let total = self
+            .previous_tokens
+            .saturating_add(self.adapter.tokens.unwrap_or(0));
+        (total > 0).then_some(total)
+    }
+}
+
 pub(crate) fn get(conn: &Connection, id: &str) -> AppResult<Delivery> {
     let run = conn
         .query_row(
@@ -183,45 +235,18 @@ pub(crate) fn get(conn: &Connection, id: &str) -> AppResult<Delivery> {
     let mut rows = statement
         .query(params![id, output, run.group_id, run.agent_member_id])
         .map_err(|e| e.to_string())?;
-    let mut reads = 0;
-    let mut previous_tokens = 0u64;
+    let mut fold = InvocationFold::default();
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
         let Ok(payload) = row.get::<_, String>(1) else {
             continue;
         };
         let kind: String = row.get(0).map_err(|e| e.to_string())?;
-        if kind == "context_read" {
-            if reads < reads::MAX_READS && reads::receipt(&payload, output).is_some() {
-                reads += 1;
-                previous_tokens =
-                    previous_tokens.saturating_add(result.adapter.tokens.unwrap_or(0));
-                result.adapter = Evidence::default();
-                result.reported = Evidence::default();
-            }
-            continue;
-        }
-        if payload.len() > MAX_EVENT_BYTES {
-            continue;
-        }
-        let Ok(stored) = serde_json::from_str::<Stored>(&payload) else {
-            continue;
-        };
-        if stored.group_id != run.group_id
-            || stored.agent_member_id != run.agent_member_id
-            || stored.output_message_id != *output
-        {
-            continue;
-        }
-        if kind == "delivery_adapter" {
-            merge(&mut result.adapter, &stored.evidence);
-        } else if stored.evidence.tokens.is_none() {
-            merge(&mut result.reported, &stored.evidence);
-        }
+        fold.observe(&run.group_id, &run.agent_member_id, output, &kind, &payload);
     }
-    if previous_tokens > 0 {
-        result.adapter.tokens =
-            Some(previous_tokens.saturating_add(result.adapter.tokens.unwrap_or(0)));
-    }
+    let reads = fold.reads;
+    fold.adapter.tokens = fold.tokens();
+    result.adapter = fold.adapter;
+    result.reported = fold.reported;
     // Do not publish intermediate tool evidence from an unanswered query.
     let (content, completed): (String, bool) = conn
         .query_row(

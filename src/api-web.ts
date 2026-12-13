@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
 
+import { RUN_PAGE_SIZE, type RunHistory } from "./accounts/runHistory";
 import { checkedProfile, type MemberProfile, type Profile } from "./accounts/profile";
 import { AccountRequestError, type AccountClient, type AccountSummary } from "./accounts/accountActions";
 import { checkStoredSession, expireSession, getAuthToken, onTokenChange } from "./accounts/webSession";
@@ -82,6 +83,9 @@ async function accountPost(path: string, body: Record<string, string | boolean>)
 const profileOptions = { cache: "no-store", redirect: "error" } as const;
 
 export const webAccounts: AccountClient = {
+  runs: (offset, signal) => apiFetch<RunHistory>(`/api/account/runs?offset=${offset}&limit=${RUN_PAGE_SIZE}`, {
+    cache: "no-store", redirect: "error", signal,
+  }),
   profile: async () => checkedProfile(await apiFetch<Profile>("/api/account/profile", profileOptions)),
   saveProfile: async profile => checkedProfile(await apiFetch<Profile>("/api/account/profile", {
     ...profileOptions, method: "PUT", body: JSON.stringify(checkedProfile(profile)),

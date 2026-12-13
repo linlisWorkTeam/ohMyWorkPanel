@@ -1,5 +1,6 @@
 mod account_management;
 mod leave;
+mod personal_runs;
 mod profile;
 
 use super::*;
