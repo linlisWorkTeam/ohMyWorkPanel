@@ -2137,10 +2137,32 @@ pub struct CancelRunInfo {
     pub output_message_id: Option<String>,
 }
 
+pub(crate) const ARCHIVED_WORK: &str = "群已归档，请先恢复后再操作。";
+
+// Missing runs retain their existing not-found result. Check the actual
+// parent group for interactive mutations, even for legacy rows still queued.
+pub(crate) fn run_archived(conn: &Connection, run_id: &str) -> AppResult<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_runs t JOIN groups g ON g.id=t.group_id
+         WHERE t.id=?1 AND g.archived<>0)",
+        [run_id],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn require_run_writable(conn: &Connection, run_id: &str) -> AppResult<()> {
+    if run_archived(conn, run_id)? {
+        return Err(ARCHIVED_WORK.into());
+    }
+    Ok(())
+}
+
 /// 取消任务（仅 queued/running 生效）：标 cancelled + 流式输出消息标 cancelled。
 /// 返回 None 表示任务不存在或不在可取消状态；Some 供 transport 发事件。
 pub fn cancel_run(conn: &Connection, run_id: &str) -> AppResult<Option<CancelRunInfo>> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    require_run_writable(&tx, run_id)?;
     let info = cancel_run_in_tx(&tx, run_id)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(info)
@@ -2224,6 +2246,7 @@ pub(crate) fn cancel_run_in_tx(
 /// 重试任务：以原 root/agent 建新 run。返回 (new_id, group_id)；None 表示原任务不存在。
 pub fn retry_run(conn: &Connection, run_id: &str) -> AppResult<Option<(String, String)>> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    require_run_writable(&tx, run_id)?;
     let result = retry_run_in_tx(&tx, run_id)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(result)
@@ -2738,11 +2761,17 @@ pub fn set_run_review(
     review: &str,
     status: &str,
 ) -> AppResult<bool> {
-    let changed = conn.execute(
-        "UPDATE task_runs SET review_status=?1, status=?2 WHERE id=?3 AND review_status='pending'",
-        params![review, status, run_id],
-    ).map_err(|e| e.to_string())?;
-    Ok(changed > 0)
+    edit_group_config(conn, || {
+        require_run_writable(conn, run_id)?;
+        let changed = conn
+            .execute(
+                "UPDATE task_runs SET review_status=?1, status=?2
+                 WHERE id=?3 AND review_status='pending'",
+                params![review, status, run_id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(changed > 0)
+    })
 }
 
 fn feedback_counts(
@@ -2782,23 +2811,37 @@ pub fn vote_message(
     member_id: &str,
     vote: Option<&str>,
 ) -> AppResult<(i64, i64, Option<String>)> {
-    match vote {
-        Some(v) if v == "up" || v == "down" => {
-            conn.execute(
-                "INSERT INTO message_feedback(message_id,member_id,vote,created_at) VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(message_id,member_id) DO UPDATE SET vote=?3, created_at=?4",
-                params![message_id, member_id, v, now()],
-            ).map_err(|e| e.to_string())?;
-        }
-        _ => {
-            conn.execute(
-                "DELETE FROM message_feedback WHERE message_id=?1 AND member_id=?2",
+    edit_group_config(conn, || {
+        let archived: bool = conn
+            .query_row(
+                "SELECT COALESCE(g.archived,0) FROM messages msg
+                 JOIN members m ON m.group_id=msg.group_id
+                 JOIN groups g ON g.id=msg.group_id WHERE msg.id=?1 AND m.id=?2",
                 params![message_id, member_id],
+                |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
+        if archived {
+            return Err(ARCHIVED_WORK.into());
         }
-    }
-    feedback_counts(conn, message_id, member_id)
+        match vote {
+            Some(v) if v == "up" || v == "down" => {
+                conn.execute(
+                    "INSERT INTO message_feedback(message_id,member_id,vote,created_at) VALUES(?1,?2,?3,?4)
+                     ON CONFLICT(message_id,member_id) DO UPDATE SET vote=?3, created_at=?4",
+                    params![message_id, member_id, v, now()],
+                ).map_err(|e| e.to_string())?;
+            }
+            _ => {
+                conn.execute(
+                    "DELETE FROM message_feedback WHERE message_id=?1 AND member_id=?2",
+                    params![message_id, member_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        feedback_counts(conn, message_id, member_id)
+    })
 }
 
 /// 读取反馈聚合（不写）。

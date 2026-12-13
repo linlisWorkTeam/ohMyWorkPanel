@@ -64,7 +64,10 @@ impl Inbox {
              JOIN groups g ON g.id=m.group_id
              LEFT JOIN app_settings s ON s.key=?3||m.id
              WHERE m.group_id=?1 AND m.auth_user_id=?2 AND m.kind='user'
-                AND m.is_active=1 AND m.roster_hidden=0 ORDER BY m.rowid LIMIT 1",
+                AND m.is_active=1 AND m.roster_hidden=0
+                AND NOT EXISTS(SELECT 1 FROM app_settings
+                   WHERE key='web_account_status:'||u.id AND value IN ('disabled','deleted'))
+             ORDER BY m.rowid LIMIT 1",
                 params![group, actor, PREFIX],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -105,7 +108,10 @@ pub(super) fn forget(c: &Connection, member: &str) -> db::AppResult<()> {
 
 fn project(c: &Connection, group: &str) -> Result<Group, SendError> {
     let g = db::get_group(c, group).map_err(Missing)?;
-    if g.group_kind != "project" || g.is_system || g.archived {
+    if g.archived {
+        return Err(Invalid(db::ARCHIVED_WORK.into()));
+    }
+    if g.group_kind != "project" || g.is_system {
         return Err(Invalid("只有未归档的项目群可以暂存或发送需求。".into()));
     }
     Ok(g)
@@ -256,6 +262,9 @@ pub(crate) fn remove(
 ) -> Result<(), SendError> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut inbox = Inbox::open(&tx, group, user.unwrap_or("seed-user-root"))?;
+    if db::group_archived(&tx, group).map_err(Storage)? {
+        return Err(Denied(db::ARCHIVED_WORK.into()));
+    }
     inbox.take(id)?;
     inbox.persist(&tx)?;
     tx.commit()?;

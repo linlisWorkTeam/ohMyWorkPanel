@@ -43,27 +43,36 @@ impl From<Error> for String {
 // active human owner, not the Agent selected to administer the group.
 fn manager(conn: &Connection, group: &str, user: Option<&str>) -> Result<bool, Error> {
     guide_access::require_visible(conn, group).map_err(Error::Forbidden)?;
-    if !conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM groups WHERE id=?1)",
-        [group],
-        |r| r.get::<_, bool>(0),
-    )? {
-        return Err(Error::Missing("找不到群组。".into()));
+    let archived: bool = conn
+        .query_row(
+            "SELECT COALESCE(archived,0) FROM groups WHERE id=?1",
+            [group],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| Error::Missing("找不到群组。".into()))?;
+    let all = match user {
+        None => true,
+        Some(user) if crate::auth::account_blocked(conn, user)? => {
+            return Err(Error::Forbidden("无权访问该群组。".into()));
+        }
+        Some(user) if db::is_admin_user(conn, user)? => true,
+        Some(user) => conn
+            .query_row(
+                "SELECT m.id=g.owner_member_id FROM members m JOIN groups g ON g.id=m.group_id
+             WHERE m.group_id=?1 AND m.auth_user_id=?2 AND m.kind='user'
+               AND m.is_active=1 AND m.roster_hidden=0
+             ORDER BY m.id=g.owner_member_id DESC LIMIT 1",
+                params![group, user],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::Forbidden("无权访问该群组。".into()))?,
+    };
+    if archived {
+        return Err(Error::Forbidden(db::ARCHIVED_WORK.into()));
     }
-    let Some(user) = user else { return Ok(true) };
-    if db::is_admin_user(conn, user)? {
-        return Ok(true);
-    }
-    conn.query_row(
-        "SELECT m.id=g.owner_member_id FROM members m JOIN groups g ON g.id=m.group_id
-         WHERE m.group_id=?1 AND m.auth_user_id=?2 AND m.kind='user'
-           AND m.is_active=1 AND m.roster_hidden=0
-         ORDER BY m.id=g.owner_member_id DESC LIMIT 1",
-        params![group, user],
-        |r| r.get(0),
-    )
-    .optional()?
-    .ok_or_else(|| Error::Forbidden("无权访问该群组。".into()))
+    Ok(all)
 }
 
 fn require_requester(

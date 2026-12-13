@@ -537,6 +537,9 @@ fn reorder(waiting: &mut [QueueItem], order: &[String]) -> AppResult<()> {
 /// Validate state again here, before allowing a stale request to change a run.
 pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option<String>> {
     let group = &action.group_id;
+    if db::group_archived(conn, group)? {
+        return Err(db::ARCHIVED_WORK.into());
+    }
     let mut state = load(
         conn,
         group,

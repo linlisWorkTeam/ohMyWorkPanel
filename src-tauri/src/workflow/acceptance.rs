@@ -151,7 +151,13 @@ pub(super) fn board(c: &Connection, versions: &[ProjectVersion]) -> AppResult<Ve
     let mut result = Vec::new();
     for v in versions {
         let Some(mut s) = load(c, v)? else { continue };
-        if v.status != "released" && v.released_at.is_none() && !fresh(c, v, &s)? {
+        // The archive displays the recorded decision and reason. A viewer
+        // cannot act on it. After restore the normal checks apply again.
+        if v.status != "released"
+            && v.released_at.is_none()
+            && !db::group_archived(c, &v.group_id)?
+            && !fresh(c, v, &s)?
+        {
             s.result.status = "stale".into();
             s.result.reason = STALE.into();
         }

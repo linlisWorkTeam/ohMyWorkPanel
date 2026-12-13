@@ -409,6 +409,7 @@ struct SendMessageInput {
 
 fn dispatch_error(err: SendError) -> (StatusCode, String) {
     match err {
+        SendError::Invalid(e) if e == crate::db::ARCHIVED_WORK => (StatusCode::FORBIDDEN, e),
         SendError::Invalid(e) => (StatusCode::BAD_REQUEST, e),
         SendError::Denied(e) => (StatusCode::FORBIDDEN, e),
         SendError::Missing(e) => (StatusCode::NOT_FOUND, e),
@@ -1293,8 +1294,11 @@ async fn list_runs_web(
     Path(group_id): Path<String>,
 ) -> Result<Json<Vec<TaskRun>>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
-    get_runs(&conn, &group_id)
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_group_access(&tx, &claims.sub, &group_id).map_err(map_acl_err)?;
+    get_runs(&tx, &group_id)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
@@ -1417,6 +1421,11 @@ async fn set_run_review_web(
         )
         .map_err(|e| (StatusCode::NOT_FOUND, format!("run not found: {e}")))?;
     require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
+    if crate::db::group_archived(&conn, &group_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    {
+        return Err((StatusCode::FORBIDDEN, crate::db::ARCHIVED_WORK.into()));
+    }
     if current_status != "awaiting_review" {
         return Err((
             StatusCode::CONFLICT,
@@ -1516,8 +1525,14 @@ async fn vote_message_web(
             return Err((StatusCode::BAD_REQUEST, "vote 仅支持 up / down / 空".into()));
         }
     }
-    let res = crate::db::vote_message(&tx, &message_id, &body.member_id, vote)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let res = crate::db::vote_message(&tx, &message_id, &body.member_id, vote).map_err(|e| {
+        let status = if e == crate::db::ARCHIVED_WORK {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        (status, e)
+    })?;
     tx.commit()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(to_feedback(res)))
@@ -1563,8 +1578,11 @@ async fn get_run_phases_web(
     Path(run_id): Path<String>,
 ) -> Result<Json<Vec<crate::models::RunPhaseEntry>>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_run_access(&conn, &claims.sub, &run_id)?;
-    crate::db::list_run_phases(&conn, &run_id)
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_run_access(&tx, &claims.sub, &run_id)?;
+    crate::db::list_run_phases(&tx, &run_id)
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
@@ -1751,8 +1769,11 @@ async fn list_active_runs_web(
     Path(group_id): Path<String>,
 ) -> Result<Json<Vec<TaskRun>>, (StatusCode, String)> {
     let conn = open_db(&state.db_path).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    require_group_access(&conn, &claims.sub, &group_id).map_err(map_acl_err)?;
-    let runs = get_runs(&conn, &group_id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    require_group_access(&tx, &claims.sub, &group_id).map_err(map_acl_err)?;
+    let runs = get_runs(&tx, &group_id).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(
         runs.into_iter()
             .filter(|r| r.status == "queued" || r.status == "running")
@@ -2154,6 +2175,9 @@ async fn put_extension_web(
     crate::extensions::set_group_extension_enabled(&conn, &group_id, &ext_id, body.enabled)
         .map(Json)
         .map_err(|e| {
+            if e == crate::db::ARCHIVED_CONFIG {
+                return (StatusCode::FORBIDDEN, e);
+            }
             if e.starts_with("CONFLICT:") {
                 (
                     StatusCode::CONFLICT,
@@ -2340,6 +2364,14 @@ async fn dispatch_a2a_web(
     require_group_access(&conn, &claims.sub, &envelope.group_id).map_err(map_acl_err)?;
     if envelope.group_id.trim().is_empty() {
         return Err((StatusCode::BAD_REQUEST, "groupId 必填".into()));
+    }
+    // A previously started session may still require cleanup after archival.
+    if !matches!(
+        envelope.skill.as_str(),
+        "live.session.stop" | "live.session.cancel"
+    ) {
+        crate::db::require_config_writable(&conn, &envelope.group_id)
+            .map_err(member_change_error)?;
     }
     // Skills must be declared by a discovered extension; that extension must be enabled for the group.
     let discovered = crate::plugins::require_extension_host_service()
@@ -3470,6 +3502,8 @@ async fn decide_goal_change_web(
 
 #[cfg(test)]
 mod acl_tests {
+    mod archive_controls;
+    mod archive_history;
     mod archive_members;
     mod feedback;
     mod legacy_pm;

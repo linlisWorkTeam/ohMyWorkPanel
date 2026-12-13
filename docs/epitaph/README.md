@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [归档群的操作与历史](./2026-12-13-archived-actions.md)
+
 - 2026-12-13 · [归档群的管理限制](./2026-12-13-archived-settings.md)
 
 - 2026-12-13 · [归档确认与任务终止](./2026-12-13-group-archive.md)

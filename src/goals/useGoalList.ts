@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { Goal } from "../types";
 
-type Scope = { groupId?: string; account?: string };
+type Scope = { groupId?: string; account?: string; archived: boolean };
 type Snapshot = { scope: Scope; items: Goal[]; error?: string };
 
 export type GoalList = { items: Goal[]; error?: string; loaded: boolean; refresh: () => Promise<void> };
 
-export function useGoalList(groupId?: string, account?: string): GoalList {
-  const scope = useMemo(() => ({ groupId, account }), [groupId, account]);
+export function useGoalList(groupId?: string, account?: string, archived = false): GoalList {
+  const scope = useMemo(() => ({ groupId, account, archived }), [groupId, account, archived]);
   const current = useRef(scope);
   const generation = useRef<symbol | null>(null);
   const [data, setData] = useState<Snapshot>();
@@ -35,7 +35,7 @@ export function useGoalList(groupId?: string, account?: string): GoalList {
 
   // The backend owns every dispatch. This timer only reads the latest state.
   useEffect(() => {
-    if (!visible?.items.some(goal => goal.status === "active" || goal.inFlightRunId)) return;
+    if (visible?.scope.archived || !visible?.items.some(goal => goal.status === "active" || goal.inFlightRunId)) return;
     const timer = window.setTimeout(() => void refresh(), 4000);
     return () => window.clearTimeout(timer);
   }, [visible, refresh]);

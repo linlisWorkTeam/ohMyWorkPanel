@@ -179,8 +179,76 @@ fn original_activation_is_invalid_after_restart_pause_resume_or_abort() {
 }
 
 #[test]
+fn archived_history_interruption_can_retire_a_legacy_round_without_advancing_or_replaying_it() {
+    let file = db_with_agents(Some("m-agent"));
+    let path = file.path();
+    let c = open_db(path).unwrap();
+    let id = create_from_input(path, input()).unwrap().id;
+    let goal = start_goal(path, &id).unwrap();
+    c.execute("UPDATE groups SET archived=1 WHERE id='grp-1'", [])
+        .unwrap();
+    assert!(pause_goal(path, &id).is_err());
+    assert!(abort_goal(path, &id).is_err());
+    assert!(store::write(path, |c| finish_round(
+        c,
+        &goal,
+        RoundVerdict::Progress,
+        "late",
+        1,
+        vec![],
+        None
+    ))
+    .is_err());
+    store::write(path, |c| pause_invalid(c, &goal, "interrupted")).unwrap();
+    recover_on_startup(path).unwrap();
+    let stopped = get_goal(path, &id).unwrap().unwrap();
+    assert_eq!(stopped.status, GoalStatus::Paused);
+    assert!(stopped.rounds.is_empty());
+    assert_eq!(stopped.pause_reason.as_deref(), Some("interrupted"));
+    assert!(start_goal(path, &id).is_err());
+}
+
+#[test]
+fn archived_history_preserves_goals_and_allows_decisions_only_after_restore() {
+    let file = db_with_agents(Some("m-agent"));
+    let path = file.path();
+    let c = open_db(path).unwrap();
+    let id = create_from_input(path, input()).unwrap().id;
+    let live = start_goal(path, &id).unwrap();
+    let decision = proposal(path, &live);
+    let saved = get_goal(path, &id).unwrap().unwrap();
+    c.execute("UPDATE groups SET archived=1 WHERE id='grp-1'", [])
+        .unwrap();
+    assert!(!can_manage(path, "seed-user-root", "grp-1").unwrap());
+    for action in [
+        Action::Abort,
+        Action::Pause,
+        Action::Start,
+        Action::Approve,
+        Action::Auto(false),
+        Action::Decide(decision.clone()),
+        Action::Decide(AcceptanceInput {
+            decision: "return".into(),
+            ..decision.clone()
+        }),
+    ] {
+        assert!(apply(path, &id, None, action).is_err());
+    }
+    assert!(create_from_input(path, input()).is_err());
+    recover_on_startup(path).unwrap();
+    assert_eq!(get_goal(path, &id).unwrap(), Some(saved.clone()));
+    assert_eq!(list_goals(path, "grp-1").unwrap(), [saved]);
+    c.execute("UPDATE groups SET archived=0 WHERE id='grp-1'", [])
+        .unwrap();
+    assert_eq!(
+        decide_acceptance(path, &decision).unwrap().status,
+        GoalStatus::Completed
+    );
+}
+
+#[test]
 fn active_project_only_and_legacy_histories_may_be_read_or_terminated() {
-    for mutation in ["group_kind='chat'", "is_system=1", "archived=1"] {
+    for mutation in ["group_kind='chat'", "is_system=1"] {
         let file = db();
         let path = file.path();
         let g = create_from_input(path, input()).unwrap();

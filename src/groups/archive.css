@@ -31,3 +31,24 @@
   .archive-dialog button.ui-button, .group-item-row .group-archive-btn,
   .pv-root .group-entry .group-archive-btn, button.archived-toggle { min-height: 44px; }
 }
+
+.archived-runs {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.archived-runs .ui-button {
+  display: grid;
+  height: auto;
+  min-height: 44px;
+  padding: 10px;
+  justify-content: stretch;
+  grid-template-columns: minmax(0, 1fr);
+  white-space: normal;
+  text-align: start;
+}
+.archived-runs small, .archived-runs code {
+  color: var(--lp-text-secondary);
+  font-size: 12px;
+}

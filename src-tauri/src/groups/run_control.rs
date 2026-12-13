@@ -58,9 +58,10 @@ pub(crate) fn warning_id(conn: &Connection, id: &str) -> AppResult<Option<String
 
 pub(crate) fn check_silence(conn: &mut Connection, id: &str, now_ms: i64) -> AppResult<bool> {
     let due = |db: &Connection| -> AppResult<bool> {
-        Ok(activity(db, id)?.is_some_and(|a| {
+        let silent = activity(db, id)?.is_some_and(|a| {
             a.warning_id.is_none() && now_ms.saturating_sub(a.since) >= SILENCE_MS
-        }))
+        });
+        Ok(silent && !db::run_archived(db, id)?)
     };
     // Poll without taking the writer lock. Recheck under that lock so concurrent
     // workers, a new delta or a late stop cannot create a stale warning.
@@ -119,6 +120,9 @@ pub(crate) fn running(conn: &Connection, group: &str) -> AppResult<Option<Runnin
 // transaction. The worker's cancellation token is signalled after commit.
 pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> AppResult<()> {
     let id = input.run_id.as_deref().ok_or("缺少运行任务。")?;
+    if db::run_archived(conn, id)? {
+        return Err(db::ARCHIVED_WORK.into());
+    }
     let active = activity(conn, id)?.ok_or("任务已不在运行中，请刷新。")?;
     if input.action != "continue_waiting" && super::knowledge::marked(conn, id)? {
         return Err("项目知识请求不能暂停或追加指令，请停止后重新发送。".into());

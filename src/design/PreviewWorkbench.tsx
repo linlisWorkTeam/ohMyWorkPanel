@@ -9,6 +9,7 @@ import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { createPortal } from "react-dom";
 import { Modal } from "../components/ui";
 import { versionSendError } from "../workflow/versionOwnership";
+import { ArchivedRuns } from "../groups/ArchivedRuns";
 import { GroupRulesView } from "../groups/GroupRulesView";
 import { ArchiveControl, ArchivedNotice } from "../groups/ArchiveControl";
 import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
@@ -145,8 +146,6 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     onSend,
     onMember,
     onReview,
-    queuePanel,
-    canChangeRun,
     onCancelRun,
     onOpenSettings,
     onRefresh,
@@ -200,6 +199,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     setMentionOpen(false);
     setCommandsOpen(false);
   }, [group?.id, group?.archived]);
+  const canChangeRun = (run: TaskRun) => !group?.archived && props.canChangeRun(run);
+  const queuePanel = !group?.archived && props.queuePanel;
   const members = current?.members ?? [];
   // Keep historical identities for messages, but never offer inactive members in the roster.
   const activeMembers = members.filter(member => member.isActive);
@@ -594,7 +595,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <aside className={`inspector${memberOpen ? " open" : ""}`}>
           <div className="rightTabs">
             <button type="button" className={rightTab === "members" ? "active" : ""} onClick={() => setRightTab("members")}>成员 <small>{activeMembers.length}</small></button>
-            <button type="button" className={rightTab === "queue" ? "active" : ""} onClick={() => setRightTab("queue")}>队列 <small>{activeRuns.length}</small></button>
+            <button type="button" className={rightTab === "queue" ? "active" : ""} onClick={() => setRightTab("queue")}>{group?.archived ? "历史" : "队列"} <small>{group?.archived ? runs.length : activeRuns.length}</small></button>
             <button type="button" className={rightTab === "details" ? "active" : ""} onClick={() => setRightTab("details")}>详情</button>
           </div>
           <div id="rightContent">
@@ -636,7 +637,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 {!props.pendingGoalChange && props.goalStrip}
               </>
             )}
-            {rightTab === "queue" && (
+            {rightTab === "queue" && (current?.group.archived ? (
+              <ArchivedRuns state={current} onOpen={setRunView} />
+            ) : (
               <>
                 <div className="eyebrow">CURRENT RUNS <span>当前群</span></div>
                 {activeRuns.length === 0 && <div className="empty">当前没有排队或运行中的任务</div>}
@@ -654,7 +657,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                   );
                 })}
               </>
-            )}
+            ))}
             {rightTab === "details" && (
               <>
                 <div className="eyebrow">CONTEXT / DETAILS</div>

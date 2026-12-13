@@ -61,6 +61,9 @@ pub fn tick(db_path: &Path, goal_id: &str, driver: &GoalDriver<'_>) -> AppResult
     let guard = try_begin(goal_id)?;
     let mut goal =
         store::load_goal(db_path, goal_id)?.ok_or_else(|| format!("goal 不存在：{goal_id}"))?;
+    // A legacy injected runner can have side effects before the normal
+    // persistence check. Never start it for an already archived project.
+    super::service::require_project(&crate::db::open_db(db_path)?, &goal)?;
     let step = driver.step(&mut goal, now()).map_err(String::from)?;
     store::persist_goal(db_path, &goal)?;
     drop(guard);
@@ -124,6 +127,29 @@ mod tests {
         )
         .unwrap();
         service::start_goal(file.path(), &goal.id).unwrap()
+    }
+
+    #[test]
+    fn archived_history_legacy_driver_rejects_before_invoking_a_runner() {
+        let file = db_with_group();
+        let goal = started_goal(&file);
+        open_db(file.path())
+            .unwrap()
+            .execute("UPDATE groups SET archived=1 WHERE id='grp-1'", [])
+            .unwrap();
+        let fail_if_invoked = FixedRunner {
+            tokens: 1,
+            fail: true,
+        };
+        let judge = FixedJudge(RoundVerdict::GoalMet);
+        let driver = GoalDriver::new(&fail_if_invoked, &judge, 5);
+        assert!(tick(file.path(), &goal.id, &driver)
+            .unwrap_err()
+            .contains("归档"));
+        assert_eq!(
+            service::get_goal(file.path(), &goal.id).unwrap(),
+            Some(goal)
+        );
     }
 
     #[test]
