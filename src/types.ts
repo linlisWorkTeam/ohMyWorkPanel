@@ -175,6 +175,17 @@ export interface RunPhaseEntry {
   createdAt: number;
 }
 
+export interface CollaborationCard {
+  id: string;
+  messageId: string;
+  direction: "incoming" | "outgoing";
+  peerName: string;
+  scope: "conversation" | "experience" | "memory" | "roadmap" | "version" | "tasks";
+  question: string;
+  status: "pending" | "accepted" | "rejected" | "unavailable";
+  summary?: string | null;
+}
+
 export interface HandoffCard {
   sourceMessageId: string;
   sourceMemberId: string;
@@ -298,6 +309,7 @@ export interface GroupState {
   messages: Message[];
   runs: TaskRun[];
   handoffs?: HandoffCard[];
+  collaborations?: CollaborationCard[];
   /** Older than hot window (default 100) still in DB */
   messagesHasMore?: boolean;
   messagesTotal?: number;

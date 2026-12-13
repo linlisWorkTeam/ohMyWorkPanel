@@ -101,6 +101,8 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<String> {
                  ON s.id=m.sender_member_id AND s.group_id=m.group_id
                  WHERE m.group_id=?1 AND m.id=?2 AND m.status='completed'
                    AND s.kind IN ('agent','chatbot') AND s.roster_hidden=0
+                   AND NOT EXISTS(SELECT 1 FROM run_events e WHERE e.run_id=m.parent_run_id
+                     AND e.kind IN ('collab_sent','collab_result','collab_request'))
                    AND m.rowid < (SELECT rowid FROM messages WHERE group_id=?1 AND id=?3)",
                     params![run.group_id, quoted, run.root_message_id],
                     |r| r.get(0),
@@ -156,10 +158,15 @@ pub(crate) fn user_history(
     after: Option<&str>,
     limit: i64,
 ) -> AppResult<Vec<Message>> {
+    if super::collaboration::isolated(conn, &run.id)? {
+        return Ok(vec![]);
+    }
     let mut stmt=conn.prepare(
         "SELECT m.id,m.group_id,m.sender_member_id,m.parent_run_id,m.content,m.status,m.created_at
          FROM messages m JOIN members s ON s.id=m.sender_member_id AND s.group_id=m.group_id
          WHERE m.group_id=?1 AND s.kind='user' AND m.status='completed' AND m.parent_run_id IS NULL
+           AND NOT EXISTS(SELECT 1 FROM task_runs t JOIN run_events e ON e.run_id=t.id
+              WHERE t.root_message_id=m.id AND t.group_id=m.group_id AND e.kind='collab_request')
            AND m.rowid <= (SELECT rowid FROM messages WHERE group_id=?1 AND id=?2)
            AND m.rowid > COALESCE((SELECT rowid FROM messages WHERE group_id=?1 AND id=?3),0)
            AND NOT EXISTS (SELECT 1 FROM task_runs t JOIN run_events e
@@ -210,6 +217,9 @@ pub(crate) fn chatbot_window(
     run: &TaskRun,
     limit: i64,
 ) -> AppResult<(String, Vec<Message>)> {
+    if super::collaboration::isolated(conn, &run.id)? {
+        return Ok((String::new(), vec![]));
+    }
     let scope = version(conn, &run.group_id, &run.id)?;
     let summary = db::get_chat_context_summary(conn, &run.group_id)?
         .and_then(|row| serde_json::from_str::<UserSummary>(&row.summary_text).ok())
@@ -281,6 +291,9 @@ fn session_key(conn: &Connection, run: &TaskRun) -> AppResult<String> {
 }
 
 pub(crate) fn session(conn: &Connection, run: &TaskRun) -> AppResult<Option<String>> {
+    if super::collaboration::isolated(conn, &run.id)? {
+        return Ok(None);
+    }
     let key = session_key(conn, run)?;
     let trusted = db::get_setting_str(conn, &key)?;
     // The CLI retains its previous system instructions on resume.
@@ -293,6 +306,9 @@ pub(crate) fn session(conn: &Connection, run: &TaskRun) -> AppResult<Option<Stri
 }
 
 pub(crate) fn save_session(conn: &Connection, run: &TaskRun, id: Option<&str>) -> AppResult<()> {
+    if super::collaboration::isolated(conn, &run.id)? {
+        return Ok(());
+    }
     let key = session_key(conn, run)?;
     let rules = super::rules::prompt(conn, run)?;
     db::set_cli_session_id(conn, &run.agent_member_id, id)?;

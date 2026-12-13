@@ -98,6 +98,9 @@ pub(super) fn workflow_review(text: &str) -> Option<String> {
 }
 
 pub(crate) fn visible_text(text: &str) -> String {
+    if let Some(summary) = super::collaboration::context_summary(text) {
+        return summary.into();
+    }
     if let Some(summary) = super::git_actions::summary(text) {
         return summary;
     }

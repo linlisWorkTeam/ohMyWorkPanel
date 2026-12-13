@@ -54,6 +54,7 @@ import { Avatar, Status, TypingIndicator, RunQueuePane, EmptyHome } from "./comp
 import { RightDockHost } from "./components/RightDockHost";
 import { Shell } from "./shell/Shell";
 import { QueueBar } from "./chat/QueueBar";
+import { CollaborationHelp } from "./chat/MessageCards";
 import type { QueueCommand } from "./chat/QueuePanel";
 import { canDecide, mayManageQueue, runRoute } from "./chat/queueAccess";
 import { ChatTranscript } from "./shell/ChatTranscript";
@@ -1646,7 +1647,7 @@ export function App() {
             <ChatTranscript
               reworks={current.reworks}
               appendHistory={current.queue?.appendHistory}
-              handoffs={current.handoffs}
+              cardScope={current}
               messages={visibleMessages}
               members={members}
               runs={current.runs}
@@ -1719,6 +1720,7 @@ export function App() {
             onClearQuote={() => setQuote(null)}
             tools={<>
               <button type="button" className="tool-btn" title="提及成员（输入 @ 亦可）" onClick={insertAt}>@</button>
+              <CollaborationHelp />
               <button type="button" className="tool-btn" disabled={ocrRunning || ocrPasting} title={ocrPasting ? "正在识别粘贴的图片…" : "从图片识别文字"} onClick={() => void handleOcr()}>{ocrPasting ? "…" : "🖼"}</button>
               {liveReady && (
                 <button

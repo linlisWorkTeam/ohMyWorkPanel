@@ -23,6 +23,12 @@ pub(crate) fn fail(
         return Ok(None);
     }
     let ordinary = is_ordinary_run(&tx, run_id)?;
+    let isolated = super::collaboration::isolated(&tx, run_id)?;
+    let error = if isolated {
+        "跨群协作未完成。"
+    } else {
+        error
+    };
     tx.execute(
         "UPDATE task_runs SET status='failed',phase='failed',error_message=?1,completed_at=?2,phase_updated_at=?2
          WHERE id=?3 AND status='running'",
@@ -37,11 +43,20 @@ pub(crate) fn fail(
     }
     super::review_context::discard(&tx, run_id)?;
     insert_run_event(&tx, run_id, "failed", error)?;
-    if ordinary && !super::rework::fallback(&tx, run_id, "管理员决策执行失败。")? {
+    if isolated {
+        close_private(&tx, &run)?;
+    } else if ordinary && !super::rework::fallback(&tx, run_id, "管理员决策执行失败。")? {
         insert_run_event(&tx, run_id, "queue_pending", "{}")?;
     }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(Some((run, ordinary)))
+}
+
+fn close_private(c: &Connection, run: &TaskRun) -> AppResult<()> {
+    super::collaboration::unavailable(c, &run.id)?;
+    c.execute("UPDATE messages SET content='跨群协作未完成。' WHERE parent_run_id=?1 AND group_id=?2 AND id=?3",
+        params![run.id,run.group_id,run.output_message_id]).map_err(|e|e.to_string())?;
+    Ok(())
 }
 
 pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
@@ -74,7 +89,10 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
         ).map_err(|e|e.to_string())?;
         super::review_context::discard(&tx, &id)?;
         insert_run_event(&tx, &id, "interrupted", "{}")?;
-        if !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")? {
+        if super::collaboration::isolated(&tx, &id)? {
+            let run = super::completion::run_by_id(&tx, &id)?;
+            close_private(&tx, &run)?;
+        } else if !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")? {
             insert_run_event(&tx, &id, "queue_pending", "{}")?;
         }
     }
@@ -113,7 +131,9 @@ pub(crate) fn desktop_wakeups(conn: &Connection) -> AppResult<Vec<String>> {
             continue;
         }
         if let Some((id, _)) = super::queue::next(conn, &group)? {
-            if is_ordinary_run(conn, &id)? {
+            if is_ordinary_run(conn, &id)?
+                && super::collaboration::environment(conn, &id)? != Some(true)
+            {
                 groups.push(group);
             }
         }

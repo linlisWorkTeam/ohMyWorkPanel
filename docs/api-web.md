@@ -26,8 +26,9 @@
 |---|---|
 | GET/POST | `/api/groups`（GET 含 `unreadCount`；未读群优先排序） |
 | PUT | `/api/groups/{id}/read`（进群清未读） |
-| GET | `/api/presence`（`onlineUserIds`） |
-| GET | `/api/groups/{id}`（`reworks` 按运行 ID 返回轮次、公开意见、原任务及发起人） |
+| GET | `/api/presence` 的 `onlineUserIds` 仅返回本人及同群在线账号。平台管理员保留全局范围 |
+| POST | `/api/presence/heartbeat` 延长在线状态，有效账号的可见范围同上 |
+| GET | `/api/groups/{id}` 的 `reworks` 按运行 ID 返回轮次、公开意见、原任务及发起人。`collaborations` 按本群消息关联[跨群协作卡片](reference/group-collaboration.md)，无记录时可省略 |
 | GET/PUT | `/api/groups/{id}/announcement`（群成员可读，仅创建者可写） |
 | GET/POST | `/api/groups/{group_id}/rules`（[项目群规则与冲突处理](reference/project-rules.md)） |
 | PUT | `/api/groups/{id}/workspace` |
@@ -172,7 +173,7 @@
 
 | 路径 | 说明 |
 |---|---|
-| `GET /ws` | WebSocket；需鉴权 |
+| `GET /ws` | 使用登录凭据建立 WebSocket。逐条检查当前群权限，移除成员后已连接的客户端也不再收到后续群事件。在线状态沿用 HTTP 的可见范围 |
 
 ## 相关
 

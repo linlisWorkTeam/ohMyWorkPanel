@@ -1,4 +1,5 @@
 pub(crate) mod admin;
+pub(crate) mod collaboration;
 pub(crate) mod completion;
 pub(crate) mod continuation;
 pub(crate) mod conversation;

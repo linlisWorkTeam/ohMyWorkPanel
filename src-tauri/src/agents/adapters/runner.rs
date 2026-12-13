@@ -287,9 +287,23 @@ impl RunnerWorkspace {
         self.launch(Path::new("/usr/bin/git"), Access::GitRead)
     }
 
+    // Only a newly created empty directory is passed to the CLI. The
+    // underlying grant was checked by open, including the original UID/GID.
+    pub(crate) fn for_collaboration(mut self) -> AppResult<(Self, tempfile::TempDir)> {
+        let temp = tempfile::tempdir().map_err(|_| "无法创建协作临时目录。")?;
+        fs::create_dir(temp.path().join("data")).map_err(|_| "无法创建协作临时目录。")?;
+        self.directory = self.private_directory(&temp)?;
+        Ok((self, temp))
+    }
+
     // Only a panel-created scratch directory may be writable to the offline
     // scanner. The workspace itself keeps its usual read-only FD mount.
     pub(crate) fn prepare_snapshot(&self, view: &tempfile::TempDir) -> AppResult<PathBuf> {
+        self.private_directory(view)?;
+        Ok(fd_path(&self.directory))
+    }
+
+    fn private_directory(&self, view: &tempfile::TempDir) -> AppResult<File> {
         use std::os::unix::fs::PermissionsExt;
         let data = OpenOptions::new()
             .read(true)
@@ -304,7 +318,7 @@ impl RunnerWorkspace {
         {
             return Err("无法将临时快照目录交给 Runner。".into());
         }
-        Ok(fd_path(&self.directory))
+        Ok(data)
     }
 
     pub(crate) fn git_snapshot_command(&self, view: &tempfile::TempDir) -> AppResult<Command> {
@@ -509,6 +523,9 @@ impl RunnerWorkspace {
         Err("Web Git 推送需要 Linux Runner。".into())
     }
 
+    pub(crate) fn for_collaboration(self) -> AppResult<(Self, tempfile::TempDir)> {
+        Err("Web 协作需要 Linux Runner。".into())
+    }
     pub(crate) fn prepare_snapshot(&self, _: &tempfile::TempDir) -> AppResult<std::path::PathBuf> {
         Err("Web 工作区快照需要 Linux Runner。".into())
     }
@@ -740,6 +757,15 @@ Path('/workspace/owned').touch()
         assert!(status.success());
         assert!(selected.join("ready").is_file());
         assert!(!workspace.join("ready").exists());
+        let private =
+            RunnerWorkspace::open_grant(config(selected.clone()), "g", &selected, None, &data)
+                .unwrap();
+        let (private, _private_dir) = private.for_collaboration().unwrap();
+        let status=private.command(Path::new("/usr/bin/python3")).unwrap()
+            .args(["-I","-S","-c","import os; assert os.getcwd() == '/workspace' and not os.listdir('/workspace'); open('only-here','w').close()"])
+            .status().await.unwrap();
+        assert!(status.success());
+        assert!(!selected.join("only-here").exists());
         // Initialize with the normal adapter grant. Inspection of the same
         // pinned directory must still be offline and read-only.
         for args in [

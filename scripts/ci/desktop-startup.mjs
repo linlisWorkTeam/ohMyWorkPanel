@@ -1014,6 +1014,7 @@ try {
     await page.reload();
     await bubbles.filter({ hasText: "!handoff" }).waitFor();
     const cards = page.getByRole("group", { name: "交接卡片", exact: true });
+    await cards.first().waitFor();
     assert.equal(await cards.count(), 4, "Render only handoffs bound to the source message and sender");
     const delivered = cards.filter({ hasText: "已交接" });
     assert.match(await delivered.innerText(), /Codex\s*→\s*Claude Code/);
@@ -2406,6 +2407,93 @@ try {
     versionBoard = undefined;
     delete reopenedProject.versionBindings;
     reopenedProject.runs = [];
+    // B21b/B22. Cards come from the current group's projection, never the text or group name.
+    const previousSource = reopenedProject.messages;
+    const previousTarget = destination.messages;
+    const question = "下个版本先做什么？";
+    const disclosed = "改进离线体验 " + "验收".repeat(52) + " <img>摘要";
+    const hidden = "private-denial-reason";
+    const collabMessage = (id, group, senderMemberId, content) => ({
+      id, groupId: group.id, senderMemberId, content, createdAt: 1, status: "completed",
+    });
+    const copied = '!collab {"group":"同名群","scope":"roadmap","question":"示例"}';
+    reopenedProject.messages = [
+      collabMessage("local-shared", reopenedProject.group, "Codex", "源群请求事项"),
+      collabMessage("example", reopenedProject.group, "owner", copied),
+    ];
+    const outgoing = { id: "opaque-request", messageId: "local-shared", direction: "outgoing", peerName: "同名群",
+      scope: "roadmap", question, status: "pending", summary: hidden };
+    reopenedProject.collaborations = [outgoing, { ...outgoing, id: "not-here", messageId: "other-group", status: "accepted" }];
+    await page.reload();
+    await bubbles.filter({ hasText: "源群请求事项" }).waitFor();
+    const guideEntry = button("跨群协作");
+    assert.equal(await guideEntry.count(), 1, "Both composers must offer a way to discover cross-group requests");
+    const crossCards = page.getByRole("group", { name: "跨群协作卡片", exact: true });
+    await crossCards.filter({ hasText: "等待授权" }).waitFor();
+    assert.equal(await crossCards.count(), 1);
+    assert.match(await crossCards.innerText(), /发往\s*同名群/);
+    assert.match(await crossCards.innerText(), /路线图/);
+    assert.ok((await crossCards.innerText()).includes(question));
+    assert.doesNotMatch(await crossCards.innerText(), /private-denial-reason|opaque-request|授权摘要/);
+    assert.ok(await bubbles.filter({ hasText: "!collab" }).isVisible());
+    const beforeGuide = projectRequests.length;
+    await composer.fill("尚未发送的内容");
+    await guideEntry.click();
+    const guideDialog = page.getByRole("dialog", { name: "跨群协作指南" });
+    await guideDialog.getByText(/完整群名/).waitFor();
+    const guideText = await guideDialog.innerText();
+    for (const text of ["完整群名", "会话", "经验", "记忆", "路线图", "版本", "任务", "Agent", "摘要"]) {
+      assert.ok(guideText.includes(text), text);
+    }
+    if (!legacy) {
+      assert.ok(await guideDialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+      const touchable = el => el.offsetWidth >= 44 && el.offsetHeight >= 44;
+      assert.ok(await guideEntry.evaluate(touchable));
+      assert.ok(await guideDialog.getByRole("button", { name: "关闭弹窗" }).evaluate(touchable));
+    }
+    await guideDialog.getByRole("button", { name: "关闭弹窗" }).click();
+    assert.equal(await composer.inputValue(), "尚未发送的内容");
+    assert.equal(projectRequests.length, beforeGuide);
+    await composer.fill("");
+    Object.assign(outgoing, { status: "accepted", summary: disclosed });
+    await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
+    await crossCards.getByText(disclosed, { exact: true }).waitFor();
+    assert.match(await crossCards.innerText(), /已授权/);
+    assert.equal(await crossCards.locator("a,img,em,script").count(), 0);
+    assert.ok(await crossCards.evaluate(el => el.scrollWidth <= el.clientWidth));
+
+    // The receiving group owns its own message IDs. Even reusing a local id in this fixture must not join results.
+    destination.messages = [
+      collabMessage("local-target", destination.group, "owner", "目标群收到请求"),
+      collabMessage("local-shared", destination.group, "owner", "另一条申请"),
+    ];
+    destination.collaborations = [
+      { ...outgoing, messageId: "local-target", direction: "incoming" },
+      { ...outgoing, id: "another", direction: "incoming", scope: "memory", question: "记忆请求",
+        status: "rejected", summary: hidden },
+    ];
+    if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
+    await groupButton(destination.group.name).click();
+    await bubbles.filter({ hasText: "目标群收到请求" }).waitFor();
+    if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
+    const received = crossCards.filter({ hasText: "授权摘要" });
+    await received.waitFor();
+    assert.match(await received.innerText(), /来自\s*同名群/);
+    assert.ok((await received.innerText()).includes(disclosed));
+    const denied = crossCards.filter({ hasText: "已拒绝" });
+    assert.equal(await crossCards.count(), 2);
+    assert.match(await denied.innerText(), /记忆请求/);
+    assert.doesNotMatch(await denied.innerText(), /private-denial-reason|改进离线体验|授权摘要/);
+    assert.ok(await received.evaluate(el => el.scrollWidth <= el.clientWidth));
+    destination.collaborations[0].status = "unavailable";
+    await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), destination.group.id);
+    await crossCards.filter({ hasText: "不可用" }).waitFor();
+    assert.equal(await received.count(), 0);
+    assert.doesNotMatch(await page.locator("body").innerText(), /private-denial-reason|改进离线体验|opaque-request/);
+    reopenedProject.messages = previousSource;
+    destination.messages = previousTarget;
+    delete reopenedProject.collaborations;
+    delete destination.collaborations;
   }
   // Chat-only groups keep their announcement without project-only controls.
   reopenedProject = createdStates.get("group-3");
@@ -2428,7 +2516,7 @@ try {
   await page.goto("http://desktop.test/");
   await page.locator(".pv-root").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval in both layouts");
+  console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval and cross-group cards in both layouts");
 } finally {
   await browser.close();
 }

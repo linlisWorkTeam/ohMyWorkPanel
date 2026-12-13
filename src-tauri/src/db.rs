@@ -745,6 +745,15 @@ pub fn project_messages_for_client(
     messages
         .into_iter()
         .map(|mut message| {
+            if let Some(id) = message.parent_run_id.as_deref() {
+                let text = crate::message_content::extract_channel_text(&message.content, "final");
+                if let Some(visible) = crate::groups::collaboration::public(conn, id, &text)? {
+                    message.content = visible;
+                    message.has_artifact = false;
+                    message.has_thinking = false;
+                    return Ok(message);
+                }
+            }
             if let Some(id) = message
                 .parent_run_id
                 .as_deref()
@@ -804,6 +813,18 @@ pub fn get_message_channel_text(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|_| "消息不存在。".to_string())?;
+    if let Some(id) = parent.as_deref() {
+        let text = crate::message_content::extract_channel_text(&content, "final");
+        if let Some(visible) = crate::groups::collaboration::public(connection, id, &text)? {
+            return Ok(
+                if crate::message_content::normalize_channel(channel) == "final" {
+                    visible
+                } else {
+                    String::new()
+                },
+            );
+        }
+    }
     if let Some(id) = parent.as_deref().filter(|_| !completed) {
         if holds_workflow_output(connection, id)? {
             return Ok(String::new());
@@ -1860,6 +1881,7 @@ pub fn group_state(connection: &Connection, group_id: &str) -> AppResult<GroupSt
         version_bindings: crate::groups::version_binding::bindings(connection, group_id, &runs)?,
         runs,
         handoffs: crate::groups::handoff::cards(connection, group_id)?,
+        collaborations: crate::groups::collaboration::cards(connection, group_id)?,
         queue: crate::groups::queue::snapshot(connection, group_id)?,
     })
 }
@@ -2083,6 +2105,10 @@ pub(crate) fn cancel_run_in_tx(
             crate::groups::review_context::release(conn, run_id)?;
         }
         insert_run_event(conn, run_id, "cancelled", "{}")?;
+        if crate::groups::collaboration::isolated(conn, run_id)? {
+            crate::groups::collaboration::unavailable(conn, run_id)?;
+            return Ok(info);
+        }
         let manual = crate::groups::rework::fallback(conn, run_id, "管理员决策已取消。")?;
         if !manual && running && is_ordinary_run(conn, run_id)? {
             insert_run_event(conn, run_id, "queue_pending", "{}")?;
@@ -2105,6 +2131,9 @@ pub(crate) fn retry_run_in_tx(
 ) -> AppResult<Option<(String, String)>> {
     // An administrator verdict is tied to one pending parent. Replaying it
     // as an ordinary agent message would bypass the review state machine.
+    if crate::groups::collaboration::isolated(conn, run_id)? {
+        return Err("跨群协作任务不能重试或更换执行者。".into());
+    }
     if is_review_decision(conn, run_id)? {
         return Err("管理员决策不能重试或更换执行者。".into());
     }

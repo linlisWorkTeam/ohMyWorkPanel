@@ -62,8 +62,12 @@ pub(crate) fn set(conn: &Connection, group_id: &str, member_id: Option<&str>) ->
     } else if project {
         return Err("项目群必须指定管理员 Agent。".into());
     }
-    if project && group.admin_member_id.as_deref() != member_id {
-        crate::workflow::ask::manager_changed(&tx, group_id)?;
+    if group.admin_member_id.as_deref() != member_id {
+        if project {
+            crate::workflow::ask::manager_changed(&tx, group_id)?;
+        }
+        // Chat admins decide A2A disclosures. Reassignment must not
+        // resurrect an authorization from the same person's earlier term.
         crate::workflow::approval::manager_changed(&tx, group_id)?;
     }
     tx.execute(

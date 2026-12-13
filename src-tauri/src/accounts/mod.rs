@@ -2,4 +2,5 @@
 
 pub mod auth;
 pub mod desktop;
+pub(crate) mod events;
 pub mod presence;

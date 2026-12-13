@@ -111,6 +111,15 @@ pub(crate) fn act(
         if !here || !db::is_ordinary_run(&tx, run)? {
             return Err(Error::Missing("找不到本群队列任务。".into()));
         }
+        if !matches!(
+            action.action.as_str(),
+            "jump" | "cancel" | "continue_waiting"
+        ) && super::collaboration::isolated(&tx, run)?
+        {
+            return Err(Error::Invalid(
+                "跨群协作不允许修改指令、暂停、转派或重试。".into(),
+            ));
+        }
         if !all {
             require_requester(&tx, group, user, run)?;
         }
