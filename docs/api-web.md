@@ -61,6 +61,8 @@
 
 ## 群组 / 成员
 
+归档前，群创建者或平台管理员按群编号请求预览。返回目标方向 `archived`、数量 `running`、`queued`、`waiting` 和 `goals`，以及 `confirmation`、`blockedReason`。若有阻止原因，应先按提示处理。若有确认值，向用户展示将终止的工作，确认后用原会话按原方向提交。确认值只在当前服务进程内有效，有效期 5 分钟。工作变化或确认失效时返回 409，重新预览并让用户再次决定。恢复后不会重启已取消的任务。资料中的 `canManage` 用于判断管理资格，已归档群即使可恢复也不能编辑群资料。
+
 | 方法 | 路径 |
 |---|---|
 | GET/POST | `/api/groups`（GET 含 `unreadCount`；未读群优先排序） |
@@ -70,7 +72,9 @@
 | GET | `/api/groups/{id}` 的 `isolatedCollaborationRunIds` 列出本群隔离运行。`collaborations` 的 `depth` 为 1 至 3，旧记录按 1 处理。`forwarded` 表示接收群正在转询。`holding` 表示当前是否实际保留执行位。卡片可包含 `waitMode`、`priority`、`attempt`、`nextRetryAt`（毫秒）。发起群的待人工卡片带本群 `runId`、`requesterMemberId`、一次性 `decisionId` |
 | POST | `/api/groups/{group_id}/queue` 的 `collab_retry` 和 `collab_end` 需提交 `action`、`groupId`、原 `runId`、本轮 `decisionId`，由原发起人、群创建者或平台管理员处理 |
 | GET | `/api/groups/{id}` 的 `reworks` 按运行 ID 返回轮次、公开意见、原任务及发起人。`collaborations` 按本群消息关联[跨群协作卡片](reference/group-collaboration.md)，无记录时可省略 |
-| GET | `/api/group-profiles`（返回可见群的 `{groupId, name, avatar, canEdit}` 数组，含只读群） |
+| GET | `/api/groups/{id}/archive-preview?archived=true`（归档预览。恢复时用 `false`） |
+| PUT | `/api/groups/{id}/archive`（提交 `{archived, confirmation}` 并返回更新的群。无活动时可省略确认值） |
+| GET | `/api/group-profiles`（返回可见群的 `{groupId, name, avatar, canEdit, canManage}` 数组，含只读群） |
 | PUT | `/api/groups/{id}/profile`（群创建者或平台管理员提交完整 `{name, avatar}`，返回更新后的单条群资料。系统群与归档群不可更新。名称去掉两端空白后为 1～64 个字符，拒绝控制字符。头像同个人资料格式，null 清除） |
 | GET/PUT | `/api/groups/{id}/announcement`（群成员可读，仅创建者可写） |
 | GET/POST | `/api/groups/{group_id}/rules`（[项目群规则与冲突处理](reference/project-rules.md)） |

@@ -66,6 +66,34 @@ fn store(c: &Connection, snapshot: &Snapshot) -> AppResult<()> {
     db::set_setting_str(c, &archive(&r.report_id), &data)?;
     db::set_setting_str(c, &key(&r.version_id), &r.report_id)
 }
+/// Restoring a legacy archive cannot use the normal live-project approval
+/// path. Only retire a cancelled precheck attached to this exact report.
+pub(crate) fn retire_for_archive(
+    c: &Connection,
+    group: &str,
+    version: &str,
+    reason: &str,
+) -> AppResult<()> {
+    if db::get_setting_str(c, &key(version))?.is_none() {
+        return Ok(());
+    }
+    let v = super::get_version(c, version)?;
+    if v.group_id != group || v.released_at.is_some() || v.status != "awaiting_acceptance" {
+        return Ok(());
+    }
+    let Some(mut entry) = load(c, &v)? else {
+        return Ok(());
+    };
+    if entry.result.status=="checking" && c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND group_id=?2 AND status='cancelled')",
+        params![entry.result.run_id,group],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())? {
+        entry.result.status="blocked".into();
+        entry.result.reason=reason.into();
+        store(c,&entry)?;
+    }
+    Ok(())
+}
+
 fn finished(c: &Connection, v: &ProjectVersion) -> AppResult<()> {
     if !matches!(
         v.status.as_str(),

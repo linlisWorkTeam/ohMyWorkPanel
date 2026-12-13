@@ -322,6 +322,10 @@ pub(crate) enum SessionError {
     Unavailable,
 }
 impl WebSession {
+    pub(crate) fn session_binding(&self) -> &str {
+        &self.digest
+    }
+
     pub(crate) fn authenticate(conn: &Connection, token: &str) -> Result<Self, SessionError> {
         let session = Self {
             claims: validate_jwt(token).map_err(|_| SessionError::Invalid)?,

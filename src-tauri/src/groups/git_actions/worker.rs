@@ -82,9 +82,10 @@ pub(crate) fn recover(c: &Connection) -> AppResult<()> {
 pub(crate) fn wakeups(c: &Connection, web: bool) -> AppResult<Vec<String>> {
     let mut ids = vec![];
     for group in groups(c, "queued")? {
-        if actions(c, &group, true)?
-            .first()
-            .is_some_and(|o| o.status == "queued" && o.grant.user.is_some() == web)
+        if !db::group_archived(c, &group)?
+            && actions(c, &group, true)?
+                .first()
+                .is_some_and(|o| o.status == "queued" && o.grant.user.is_some() == web)
         {
             ids.push(group)
         }
@@ -96,6 +97,9 @@ pub(crate) fn claim(c: &mut Connection, group: &str, web: bool) -> AppResult<Opt
     let tx = c
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
+    if db::group_archived(&tx, group)? {
+        return Ok(None);
+    }
     let Some(mut action) = actions(&tx, group, true)?.into_iter().next() else {
         return Ok(None);
     };

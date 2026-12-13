@@ -1,4 +1,5 @@
 pub(crate) mod admin;
+pub(crate) mod archive_work;
 pub(crate) mod collaboration;
 pub(crate) mod completion;
 pub(crate) mod continuation;
@@ -11,6 +12,7 @@ pub(crate) mod guide;
 pub(crate) mod guide_access;
 pub(crate) mod handoff;
 pub(crate) mod knowledge;
+pub(crate) mod lifecycle;
 pub(crate) mod personal_runs;
 pub(crate) mod profile;
 pub(crate) mod project;

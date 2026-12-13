@@ -14,6 +14,30 @@ pub use controls::{apply, decide_acceptance, recover_on_startup, Action};
 
 pub const MAX_OBJECTIVE_CHARS: usize = 2000;
 
+/// Archive has already closed every live run in this group. Never follow an
+/// obsolete in-flight handle into another group. Paused goals stay paused.
+pub(crate) fn archive(c: &Connection, group: &str, active: &[String]) -> AppResult<()> {
+    for goal_id in active {
+        let mut g = snapshot(c, goal_id)?;
+        if g.group_id != group
+            || !matches!(
+                g.status,
+                GoalStatus::Active | GoalStatus::AwaitingApproval | GoalStatus::AwaitingAcceptance
+            )
+        {
+            return Err("活动目标发生变化，请刷新后重新确认。".into());
+        }
+        g.abort_by_human()?;
+        g.auto_advance = false;
+        g.generation = id();
+        super::work::cancel(&mut g);
+        changes::invalidate(c, goal_id)?;
+        store::save_goal_conn(c, &g)?;
+    }
+    c.execute("DELETE FROM app_settings WHERE key IN (SELECT 'goal.inflight.'||id FROM goals WHERE group_id=?1)",[group]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
 pub(crate) fn can_manage_conn(c: &Connection, user: &str, group: &str) -> AppResult<bool> {
     if user.trim().is_empty() {
         return Ok(false);

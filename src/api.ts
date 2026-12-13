@@ -1,3 +1,4 @@
+import type { ArchivePreview } from "./groups/groupArchive";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
@@ -64,6 +65,10 @@ export const api = {
   acceptInvite: (_token: string) =>
     Promise.reject(new Error("Invite links are web-only")) as Promise<Member>,
   verify: async () => ({ sub: "desktop", username: "desktop", isAdmin: true }),
+  previewGroupArchive: (groupId: string, archived: boolean) =>
+    invoke<ArchivePreview>("preview_group_archive_cmd", { groupId, archived }),
+  applyGroupArchive: (groupId: string, archived: boolean, confirmation: string | null) =>
+    invoke<Group>("apply_group_archive_cmd", { groupId, archived, confirmation }),
   setGroupArchived: (groupId: string, archived: boolean) =>
     invoke<Group>("set_group_archived_cmd", { groupId, archived }),
   updateMemberModel: (memberId: string, model: string | null) =>

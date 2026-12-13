@@ -53,8 +53,8 @@ async fn group_profiles_preserve_history_and_avatar_scope_across_reopen() {
     assert_eq!(
         list(&state, &member).await,
         vec![
-            json!({"groupId":"chat","name":"new","avatar":null,"canEdit":true}),
-            json!({"groupId":"g","name":"g","avatar":null,"canEdit":false}),
+            json!({"groupId":"chat","name":"new","avatar":null,"canEdit":true,"canManage":true}),
+            json!({"groupId":"g","name":"g","avatar":null,"canEdit":false,"canManage":false}),
         ]
     );
     put(&state, &member, "g", change("wrong"), 403).await;
@@ -72,7 +72,7 @@ async fn group_profiles_preserve_history_and_avatar_scope_across_reopen() {
     .await;
     assert_eq!(
         saved,
-        json!({"groupId":"chat","name":name,"avatar":image(&png_bytes(64,false)),"canEdit":true})
+        json!({"groupId":"chat","name":name,"avatar":image(&png_bytes(64,false)),"canEdit":true,"canManage":true})
     );
     let event: Value = serde_json::from_str(&events.try_recv().unwrap()).unwrap();
     assert_eq!(event["kind"], "group_updated");
@@ -81,7 +81,7 @@ async fn group_profiles_preserve_history_and_avatar_scope_across_reopen() {
     put(&state, &admin, "g", change(&name), 200).await;
     assert_eq!(
         put(&state, &admin, "chat", change(&name), 200).await,
-        json!({"groupId":"chat","name":name,"avatar":null,"canEdit":true})
+        json!({"groupId":"chat","name":name,"avatar":null,"canEdit":true,"canManage":true})
     );
     assert!(db::get_setting_str(&conn, "group_avatar:chat")
         .unwrap()
@@ -144,13 +144,14 @@ async fn group_profiles_require_live_access_and_protect_archived_and_guide_group
     )
     .unwrap();
     assert_eq!(list(&state, &member).await[0]["canEdit"], false);
+    assert_eq!(list(&state, &member).await[0]["canManage"], true);
     put(&state, &member, "g", change("archived"), 403).await;
     put(&state, &admin, "g", change("archived"), 403).await;
     let id = crate::groups::guide::GROUP;
     assert!(list(&state, &admin)
         .await
         .iter()
-        .any(|p| p["groupId"] == id && p["canEdit"] == false));
+        .any(|p| p["groupId"] == id && p["canEdit"] == false && p["canManage"] == false));
     put(&state, &admin, id, change("system"), 403).await;
     db::set_setting_str(&conn, "desktop_setup_step", "environment").unwrap();
     assert!(list(&state, &admin)

@@ -116,6 +116,18 @@ impl Record {
             return Ok(self.route.depth == 1 && self.valid_route(c)? && self.valid_hop(c, None)?);
         }
         let chain = self.chain(c)?;
+        // A downstream queued request must never regain authorization after
+        // an ancestor was retired and its group later restored. Retain terminal
+        // cards, including the original rejection, as historical records.
+        if matches!(
+            self.status.as_str(),
+            "pending" | "retrying" | "forwarded" | "manual"
+        ) && chain
+            .iter()
+            .any(|r| matches!(r.status.as_str(), "unavailable" | "ended"))
+        {
+            return Ok(false);
+        }
         if !chain[0].valid_route(c)? {
             return Ok(false);
         }

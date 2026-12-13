@@ -1,0 +1,33 @@
+.archive-dialog {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.archive-dialog p, .archive-dialog dd, .archive-dialog dl { margin: 0; }
+.archive-dialog dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+.archive-dialog [role="alert"] { color: var(--lp-error); }
+.archived-notice {
+  margin: 0;
+  padding: 12px;
+  text-align: center;
+  color: var(--lp-text-secondary);
+}
+.pv-root .group-entry { display: flex; align-items: center; }
+.pv-root .group-entry .group { flex: 1; min-width: 0; }
+.pv-root .archived-toggle { text-align: left; color: inherit; padding: 10px; }
+.group-item-row .group-archive-btn, .pv-root .group-entry .group-archive-btn {
+  flex: none;
+  min-width: 44px;
+  height: auto;
+  font-size: 12px;
+  padding: 8px 0;
+  color: inherit;
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .archive-dialog button.ui-button, .group-item-row .group-archive-btn,
+  .pv-root .group-entry .group-archive-btn, button.archived-toggle { min-height: 44px; }
+}

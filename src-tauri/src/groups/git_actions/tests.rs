@@ -80,6 +80,80 @@ impl Fixture {
 }
 const STATUS: &str = r#"!git {"action":"status"}"#;
 #[test]
+fn archive_work_waits_for_git_writes_and_retires_only_confirmed_queued_requests() {
+    use crate::groups::archive_work;
+    let mut f = Fixture::new();
+    let run = f.send("b");
+    f.finish(&run, STATUS);
+    let tx = f.c.transaction().unwrap();
+    let before = archive_work::inspect(&tx, "g").unwrap();
+    assert_eq!(before.waiting.len(), 1);
+    let mut op = actions(&tx, "g", true).unwrap().remove(0);
+    op.status = "running".into();
+    op.save(&tx, None).unwrap();
+    let busy = archive_work::inspect(&tx, "g").unwrap();
+    assert!(busy.blocked_reason.is_some());
+    assert!(archive_work::terminate(&tx, "g", &busy).is_err());
+    assert!(archive_work::inspect(&tx, "h")
+        .unwrap()
+        .blocked_reason
+        .is_none());
+    op.status = "queued".into();
+    op.ticket = db::id();
+    op.save(&tx, None).unwrap();
+    assert!(archive_work::terminate(&tx, "g", &before).is_err());
+    let next = archive_work::inspect(&tx, "g").unwrap();
+    archive_work::terminate(&tx, "g", &next).unwrap();
+    assert!(!blocked(&tx, "g").unwrap());
+    assert_eq!(load(&tx, &op.id).unwrap().status, "skipped");
+    assert!(!wakeups(&tx, false).unwrap().contains(&"g".to_owned()));
+}
+
+#[test]
+fn archive_work_never_claims_uncertain_writes_were_undone_or_retries_them() {
+    use crate::groups::archive_work;
+    for checking in [true, false] {
+        let mut f = Fixture::new();
+        let run = f.send("b");
+        f.finish(&run, STATUS);
+        let tx = f.c.transaction().unwrap();
+        let mut op = actions(&tx, "g", true).unwrap().remove(0);
+        if checking {
+            op.checking = true;
+            op.save(&tx, None).unwrap();
+            assert!(archive_work::inspect(&tx, "g")
+                .unwrap()
+                .blocked_reason
+                .is_some());
+            tx.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+                .unwrap();
+            op.status = "running".into();
+            op.save(&tx, None).unwrap();
+            assert!(archive_work::inspect(&tx, "g")
+                .unwrap()
+                .blocked_reason
+                .is_some());
+            op.status = "queued".into();
+        } else {
+            op.fail(false, super::approval::UNKNOWN);
+        }
+        op.save(&tx, None).unwrap();
+        let next = archive_work::inspect(&tx, "g").unwrap();
+        assert!(next.blocked_reason.is_none());
+        assert_eq!(next.waiting.len(), 1);
+        archive_work::terminate(&tx, "g", &next).unwrap();
+        tx.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+            .unwrap();
+        let after = load(&tx, &op.id).unwrap();
+        assert_eq!(after.status, "skipped");
+        assert!(after.reason.contains("核对"));
+        assert!(!after.checking && !after.retry);
+        assert!(actions(&tx, "g", true).unwrap().is_empty());
+        assert!(wakeups(&tx, false).unwrap().is_empty());
+    }
+}
+
+#[test]
 fn only_authenticated_owner_to_active_local_cli_admits_a_single_final_command() {
     let mut f = Fixture::new();
     for text in [

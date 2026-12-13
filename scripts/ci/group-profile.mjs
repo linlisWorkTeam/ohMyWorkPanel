@@ -31,7 +31,7 @@ export async function verifyGroupProfile() {
     await update(member, original, 403);
     await update(member, original, 403, other.id);
     assert.equal(await read(member, other.id), undefined);
-    assert.deepEqual(await read(member), { groupId: shared.id, ...original, canEdit: false });
+    assert.deepEqual(await read(member), { groupId: shared.id, ...original, canEdit: false, canManage: false });
     const marker = "History must survive a rename";
     const before = await api("/api/messages", {
       token: owner.token, body: { groupId: shared.id, senderMemberId: shared.ownerMemberId, content: marker, mentionMemberIds: [member.id] },
@@ -102,6 +102,7 @@ export async function verifyGroupProfile() {
     await api(base + "/archive", { token: owner.token, method: "PUT", body: { archived: true } });
     await update(owner, original, 403);
     assert.equal((await read(owner)).canEdit, false);
+    assert.equal((await read(owner)).canManage, true);
     console.log("Group profiles OK: roles, two layouts, same name, avatar, history, restart and archive");
   });
 }

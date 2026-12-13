@@ -63,6 +63,16 @@ fn enqueue(
     let web = matches!(&state.event_sender, EventSender::Web(_));
     let queued = store::write(&state.db_path, |c| {
         let goal = service::snapshot(c, id)?;
+        // A pre-archive autopilot read may outlive the transaction that
+        // selected this goal. Leave residual work on legacy archives for
+        // explicit confirmation in the restore transaction.
+        if db::group_archived(c, &goal.group_id)? {
+            return if automatic {
+                Ok(None)
+            } else {
+                Err("归档群不能推进目标。".into())
+            };
+        }
         if automatic {
             if !goal.auto_advance
                 || goal.status != GoalStatus::Active

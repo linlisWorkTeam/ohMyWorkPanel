@@ -36,6 +36,27 @@ fn act(
 }
 
 #[test]
+fn archive_work_closes_pending_precheck_even_during_legacy_restore() {
+    use crate::groups::archive_work;
+    let (_file, mut c, g) = fixture();
+    let current = act(&c, &g, "recheck", None, None).unwrap();
+    c.execute("UPDATE groups SET archived=1 WHERE id='g'", [])
+        .unwrap();
+    let tx = c.transaction().unwrap();
+    let work = archive_work::inspect(&tx, "g").unwrap();
+    assert_eq!(work.queued, [current.run_id.unwrap()]);
+    archive_work::terminate(&tx, "g", &work).unwrap();
+    tx.execute("UPDATE groups SET archived=0 WHERE id='g'", [])
+        .unwrap();
+    tx.commit().unwrap();
+    let after = status(&c, &g);
+    assert_eq!(after.status, "blocked");
+    assert_eq!(after.report_id, current.report_id);
+    assert!(act(&c, &g, "approve", Some(&after.report_id), None).is_err());
+    assert!(act(&c, &g, "recheck", Some(&after.report_id), None).is_ok());
+}
+
+#[test]
 fn release_needs_real_precheck_and_user_approval_not_only_a_status() {
     let (_file, c, g) = fixture();
     assert!(wf::mark_released(&c, "v", None).is_err());

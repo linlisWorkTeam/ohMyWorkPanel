@@ -65,6 +65,22 @@ fn launch(f: &mut Fixture) -> Card {
     card
 }
 #[test]
+fn archive_work_prevents_late_claim_of_another_groups_nested_request_after_restore() {
+    use crate::groups::archive_work;
+    let mut f = start();
+    let root = launch(&mut f);
+    forward(&mut f, "h", &root.id);
+    let child = queued(&f, "i");
+    let tx = f.c.transaction().unwrap();
+    let work = archive_work::inspect(&tx, "g").unwrap();
+    archive_work::terminate(&tx, "g", &work).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(queued(&f, "i"), child);
+    assert!(retire_invalid(&f.c, &child, true).unwrap());
+    assert!(!holds(&f.c, "g").unwrap());
+}
+
+#[test]
 fn each_approval_returns_exactly_one_hop_without_routing_or_history_disclosure() {
     let mut f = start();
     let root = launch(&mut f);

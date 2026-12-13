@@ -196,6 +196,34 @@ fn rejection_keeps_completed_evidence_and_only_replans_missing_tasks() {
 }
 
 #[test]
+fn archive_work_locks_a_wave_to_its_own_group_and_prevents_replay() {
+    use crate::groups::archive_work;
+    for group in ["g", "h"] {
+        let (_file, mut c, g, _) = init(&[]);
+        play(&c, &g);
+        let r = queued(&c);
+        let wave = current(&c, &r.id).unwrap().unwrap().0;
+        let before = db::get_setting_str(&c, &key(&wave.id)).unwrap();
+        c.execute(
+            "UPDATE task_runs SET group_id=?1 WHERE id=?2",
+            params![group, r.id],
+        )
+        .unwrap();
+        let tx = c.transaction().unwrap();
+        let work = archive_work::inspect(&tx, group).unwrap();
+        archive_work::terminate(&tx, group, &work).unwrap();
+        let after = db::get_setting_str(&tx, &key(&wave.id)).unwrap();
+        if group == "h" {
+            assert_eq!(before, after);
+        } else {
+            assert_ne!(before, after);
+            assert!(current(&tx, &r.id).unwrap().is_none());
+            assert_eq!(get_wave(&tx, &wave.id).unwrap().status, "paused");
+        }
+    }
+}
+
+#[test]
 fn abort_uses_a_new_user_root_and_does_not_expose_terminated_results() {
     let (_f, c, g, _) = init(&[]);
     play(&c, &g);

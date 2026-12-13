@@ -105,6 +105,9 @@ pub(super) fn send_in_tx(
         }
     }
     let group = db::get_group(tx, group_id).map_err(Missing)?;
+    if group.archived {
+        return Err(Denied("本群已归档，仅可查看历史。".into()));
+    }
     let actor = web_user.unwrap_or("seed-user-root");
     // Existing Web administrators may relay a member's ordinary message.
     // Only the authenticated speaker can open or advance a clarification.

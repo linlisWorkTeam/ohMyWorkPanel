@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { Modal } from "../components/ui";
 import { versionSendError } from "../workflow/versionOwnership";
 import { GroupRulesView } from "../groups/GroupRulesView";
+import { ArchiveControl, ArchivedNotice } from "../groups/ArchiveControl";
 import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
 import { AgentsPage, ContentPage, DeliveryPage, ExtensionsPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
@@ -49,6 +50,7 @@ export type PreviewWorkbenchProps = {
   emptyHome?: React.ReactNode;
   groups: Group[];
   archived: Group[];
+  onArchive?: (updated: Group) => void;
   current: GroupState | null;
   onlineUserIds: ReadonlySet<string> | null;
   connected: boolean;
@@ -172,6 +174,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const [mentionOpen, setMentionOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(!!current?.group.archived);
+  useEffect(() => {
+    if (current?.group.archived) setShowArchived(true);
+  }, [current?.group.id, current?.group.archived]);
   const [toast, setToast] = useState<{ text: string; show: boolean }>({ text: "", show: false });
   const toastTimer = useRef<number | null>(null);
   const showToast = (text: string) => {
@@ -237,11 +243,28 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const filteredGroups = groups.filter((g) => g.name.toLowerCase().includes(search.toLowerCase()));
+  const matches = (g: Group) => g.name.toLowerCase().includes(search.toLowerCase());
+  const archivedGroups = props.archived.filter(matches);
+  const groupRow = (g: Group) => {
+    const active = g.id === group?.id;
+    return <div className="group-entry" key={g.id}>
+      <button type="button" data-group-id={g.id} className={`group${active ? " active" : ""}`}
+        onClick={() => { onSelectGroup(g); setSidebarOpen(false); }}>
+        <span className="groupIcon"><GroupAvatar group={g} fallback={g.groupKind === "chat" ? "☕" : "◈"} /></span>
+        <span>{g.name}<small>{g.groupKind === "chat" ? "人与 Agent 的轻松交流" : "多 Agent 协作工作台"}</small></span>
+        {active && <b />}
+        {(g.unreadCount ?? 0) > 0 && <em>{g.unreadCount}</em>}
+      </button>
+      <ArchiveControl group={g} onArchive={props.onArchive && (updated => {
+        if (updated.archived) setShowArchived(true);
+        props.onArchive?.(updated);
+      })} />
+    </div>;
+  };
 
   const send = async () => {
     const text = draft;
-    if (!group || !text.trim() || sending) return;
+    if (!group || group.archived || !text.trim() || sending) return;
     setSending(true);
     try {
       await onSend(text);
@@ -309,17 +332,12 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             <kbd>⌘ K</kbd>
           </label>
           <div className="groupList">
-            {filteredGroups.map((g) => {
-              const active = g.id === group?.id;
-              return (
-                <button type="button" key={g.id} data-group-id={g.id} className={`group${active ? " active" : ""}`} onClick={() => { onSelectGroup(g); setSidebarOpen(false); }}>
-                  <span className="groupIcon"><GroupAvatar group={g} fallback={g.groupKind === "chat" ? "☕" : "◈"} /></span>
-                  <span>{g.name}<small>{g.groupKind === "chat" ? "人与 Agent 的轻松交流" : "多 Agent 协作工作台"}</small></span>
-                  {active && <b />}
-                  {(g.unreadCount ?? 0) > 0 && <em>{g.unreadCount}</em>}
-                </button>
-              );
-            })}
+            {groups.filter(g => !g.archived && matches(g)).map(groupRow)}
+            {archivedGroups.length > 0 && <>
+              <button type="button" className="archived-toggle" aria-label="已归档" aria-expanded={showArchived}
+                onClick={() => setShowArchived(value => !value)}>{showArchived ? "▾" : "▸"} 已归档（{archivedGroups.length}）</button>
+              {showArchived && archivedGroups.map(groupRow)}
+            </>}
           </div>
           <div className="sideHeading sub">工作台</div>
           {isAdmin && <button type="button" className="sideLink" onClick={() => onView("agent-config")}>♧ Agent 环境 <em>{agents.length}</em></button>}
@@ -356,7 +374,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </header>
 
           <div className="tabs" id="tabs">
-            {!props.emptyHome && TABS.filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
+            {!props.emptyHome && TABS.filter(([id]) => !group?.archived || !["marketing", "extensions"].includes(id)).filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
               <button type="button" key={id} aria-label={id === "knowledge" ? label : undefined} className={view === id ? "active" : ""} onClick={() => onView(id)}>
                 <span>{icon}</span>{id === "goals" ? props.goalLabel : label}
               </button>
@@ -388,7 +406,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     const streaming = message.status === "streaming" || run?.status === "running" || run?.status === "queued";
                     const avatarTone = own ? "you" : AVATAR_TONES[(members.findIndex((m) => m.id === message.senderMemberId) % 3) + 1] || "a";
                     const decision = current?.reworks?.[run?.id ?? message.parentRunId ?? ""]?.decision;
-                    const reply = !decision && !streaming ? quoteForMessage(message, sender) : null;
+                    const reply = !group?.archived && !decision && !streaming ? quoteForMessage(message, sender) : null;
                     const projected = projectContentForList(message.content);
                     const displayText = partsToPlainText(projected.content);
                     return (
@@ -474,14 +492,14 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       </article>
                     );
                   })}
-                  {messages.length === 0 && (
+                  {!group?.archived && messages.length === 0 && (
                     <div className="empty">
                       <h3>{isChatGroup ? "今天有什么新想法？" : "发布第一个任务"}</h3>
                       <p>{isChatGroup ? "在这里和你的 Agent 同事轻松聊聊。" : "在下方 @ 一位 Agent，开始协作。"}</p>
                     </div>
                   )}
                 </div>
-                <div className="composerWrap">
+                {group?.archived ? <ArchivedNotice /> : <div className="composerWrap">
                   {props.versionNotice(draft, () => setDraft(value => value === draft ? "" : value))}
                   {quote && (
                     <div className="chat-reply-preview">
@@ -518,7 +536,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     <span>Enter 发送 · Shift + Enter 换行</span>
                     <span>⌁ 草稿仅保存在本次会话</span>
                   </div>
-                </div>
+                </div>}
               </>
             ) : (() => {
               const pageProps = {
