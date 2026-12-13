@@ -23,10 +23,10 @@ impl Fixture {
    INSERT INTO users(id,username,password_hash,created_at,is_admin) VALUES('member','member','',1,0),('admin','admin','',1,1);
    INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
        VALUES ('u','g','user','Member','','',1,'member'),('a','g','chatbot','A','','',1,NULL),
-       ('v','h','user','Member','','',1,'member'),('b','h','chatbot','B','','',1,NULL),
+       ('v','h','user','Member','','',1,'member'),('b','h','agent','B','','',1,NULL),
        ('r','h','agent','Reviewer','','',1,NULL);
    INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
-       VALUES('a','chatbot','ready',1),('b','chatbot','ready',1),('r','mock','ready',1);
+       VALUES('a','chatbot','ready',1),('b','codex','ready',1),('r','mock','ready',1);
    INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
        VALUES('old','h','v','private question','completed',1);").unwrap();
         Self { file, c }
@@ -85,6 +85,86 @@ impl Fixture {
         (incoming[0].id.clone(), run)
     }
 }
+#[test]
+fn chatbot_default_responder_cannot_authorize_disclosure() {
+    let mut f = Fixture::new();
+    f.c.execute_batch(
+        "UPDATE members SET kind='chatbot' WHERE id='b';
+     UPDATE agent_profiles SET adapter='chatbot' WHERE member_id='b';",
+    )
+    .unwrap();
+    let source = f.send(Some("member"));
+    f.finish(&source, REQUEST);
+    assert_eq!(cards(&f.c, "g").unwrap()[0].status, "unavailable");
+    assert!(cards(&f.c, "h").unwrap().is_empty());
+    assert_eq!(
+        f.c.query_row(
+            "SELECT count(*) FROM messages WHERE group_id='h'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        f.c.query_row(
+            "SELECT count(*) FROM task_runs WHERE group_id='h'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn legacy_chatbot_approval_is_unusable_after_restart() {
+    let mut f = Fixture::new();
+    f.c.execute_batch(
+        "UPDATE members SET kind='chatbot' WHERE id='b';
+     UPDATE agent_profiles SET adapter='chatbot' WHERE member_id='b';",
+    )
+    .unwrap();
+    let source = f.send(Some("member"));
+    f.finish(&source, REQUEST);
+    // Recreate the persisted envelope written before default responders
+    // were distinguished from managers, with the original profile intact.
+    f.c.execute(
+        "DELETE FROM run_events WHERE run_id=?1 AND kind IN ('collab_sent','collab_blocked')",
+        [&source],
+    )
+    .unwrap();
+    let run = completion::run_by_id(&f.c, &source).unwrap();
+    let grant = authority::granted(&f.c, &run).unwrap().unwrap();
+    let target = authority::endpoint(&f.c, "h", "b", "member", true, false)
+        .unwrap()
+        .unwrap();
+    let id = Record::start(
+        &f.c,
+        &run,
+        grant,
+        target,
+        protocol::request(REQUEST).unwrap(),
+        Default::default(),
+    )
+    .unwrap();
+    f.c = db::open_db(f.file.path()).unwrap();
+    let old = f.task("collab_request");
+    assert!(instructions(&f.c, &old, true).is_err());
+    f.finish(&old.id, &accepted(&id));
+    assert_eq!(cards(&f.c, "g").unwrap()[0].status, "unavailable");
+    assert!(wakeups(&f.c, "h", true).unwrap().is_empty());
+    assert_eq!(
+        f.c.query_row(
+            "SELECT count(*) FROM run_events WHERE kind='collab_result'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
 #[test]
 fn archive_work_retires_a_request_at_either_end_without_cancelling_remote_work() {
     use crate::groups::archive_work;

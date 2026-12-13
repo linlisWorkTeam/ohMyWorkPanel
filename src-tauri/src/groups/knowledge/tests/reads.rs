@@ -449,3 +449,17 @@ fn panel_context_permission_is_bound_to_one_member_and_one_grant() {
     let fresh = target(&mut c, "fresh", &["r"]);
     assert!(lookup::fetch(&c, &fresh, true, KNOWLEDGE).is_ok());
 }
+
+#[test]
+fn manager_identity_does_not_restrict_a_chatbots_explicit_project_lookup() {
+    let (_dir, mut c) = setup();
+    let post = send(&mut c, ADD);
+    apply(&mut c, &post, "create");
+    chatbot(&c, "a");
+    let t = target(&mut c, "请查阅已发布的 CI 项目知识", &["a"]);
+    assert_eq!(
+        read(&c, &t, KNOWLEDGE)["items"][0]["content"],
+        "本组测试方法 create"
+    );
+    assert!(!marked(&c, &t.id).unwrap());
+}

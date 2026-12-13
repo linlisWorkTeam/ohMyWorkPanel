@@ -236,7 +236,7 @@ fn verify_assignment(c: &Connection, s: &State, r: &TaskRun) -> AppResult<Group>
     require_first(c, &w)?;
     let g = db::get_group(c, &s.group)?;
     access::require_step_owner(c, &g, &s.owner)?;
-    if g.admin_member_id.as_ref() != Some(&s.admin)
+    if !crate::groups::admin::manager_identity(c, &g.id, &s.admin)?
         || s.generation != approval::generation(c, &s.group)?
         || !eligible(c, &g.id, &s.admin, r)?
         || !bound(c, s, r, &s.progress.stage)?

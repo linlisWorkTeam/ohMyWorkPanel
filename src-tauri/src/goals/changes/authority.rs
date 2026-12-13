@@ -1,7 +1,7 @@
 //! Bind the user-authored dispatch, current version and target snapshots.
 //! The grant stores hashes, never the user's message or execution output.
 use super::*;
-use crate::groups::{conversation, rules};
+use crate::groups::conversation;
 use crate::workflow::{approval, versions};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -38,7 +38,7 @@ fn source(c: &Connection, run: &TaskRun, user: Option<&str>) -> AppResult<Option
     if run.parent_run_id.is_some()
         || run.depth != 0
         || !service::can_manage_conn(c, actor, &run.group_id)?
-        || !rules::available(c, &run.group_id, &run.agent_member_id)?
+        || !crate::groups::admin::manager_identity(c, &run.group_id, &run.agent_member_id)?
     {
         return Ok(None);
     }

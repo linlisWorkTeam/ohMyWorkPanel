@@ -350,6 +350,17 @@ pub(crate) enum Kickoff<'a> {
     Play(&'a str),
 }
 
+pub(super) fn administrator<'a>(conn: &Connection, group: &'a Group) -> AppResult<&'a str> {
+    let member = group
+        .admin_member_id
+        .as_deref()
+        .ok_or("未设置管理员 Agent")?;
+    if !crate::groups::admin::manager_identity(conn, &group.id, member)? {
+        return Err("项目管理员身份无效，请重新指定本群的管理员 Agent。".into());
+    }
+    Ok(member)
+}
+
 fn enqueue(
     conn: &Connection,
     group: &Group,
@@ -357,10 +368,7 @@ fn enqueue(
     version: &str,
     prompt: &str,
 ) -> AppResult<(String, ChatEvent)> {
-    let admin = group
-        .admin_member_id
-        .as_deref()
-        .ok_or("未设置管理员 Agent")?;
+    let admin = administrator(conn, group)?;
     if !rules::assignable(conn, &group.id, admin)? {
         return Err("本群管理员 Agent 已不可用。".into());
     }

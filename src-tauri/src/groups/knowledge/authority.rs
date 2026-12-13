@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::{
-    groups::{completion, conversation, rules},
+    groups::{admin, completion, conversation},
     workflow::{approval, versions},
 };
 use rusqlite::OptionalExtension;
@@ -45,7 +45,7 @@ fn current(c: &Connection, group: &str, id: &str, revision: i64) -> AppResult<Op
 fn source(c: &Connection, t: &TaskRun, user: Option<&str>) -> AppResult<Option<Context>> {
     if t.parent_run_id.is_some()
         || t.depth != 0
-        || !rules::available(c, &t.group_id, &t.agent_member_id)?
+        || !admin::manager_identity(c, &t.group_id, &t.agent_member_id)?
     {
         return Ok(None);
     }

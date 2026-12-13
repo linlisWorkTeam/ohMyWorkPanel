@@ -10,7 +10,7 @@ export async function checkCollaboration({
   api, login, stop, restart, tmp, providerUrl, requests, replies, hold, waiting, takeReply, waitForQueue,
 }) {
   let token = await login();
-  const make = async (name) => {
+  const make = async (name, manager = false) => {
     const { group: g } = await api("/api/groups", {
       token, body: { name, ownerName: "Owner", groupKind: "chat", workspacePath: "" },
     });
@@ -22,14 +22,53 @@ export async function checkCollaboration({
         apiKey: randomBytes(24).toString("hex"), model: "deepseek-v4.1-flash",
       },
     });
-    await api(path + "/admin", { token, method: "PUT", body: { memberId: bot.id } });
+    let responder = bot.id;
+    if (manager) {
+      const agent = await api(path + "/members", {
+        token, body: { groupId: g.id, kind: "agent", adapter: "mock", displayName: "CI manager", roleDescription: "CI" },
+      });
+      // Only the test binary maps this mock to the disposable loopback provider.
+      const db = new DatabaseSync(join(tmp, "data", "ohmyworkpanel.sqlite3"), { timeout: 5000 });
+      try {
+        const result = db.prepare(`UPDATE agent_profiles SET (api_url,api_key,model)=(
+          SELECT api_url,api_key,model FROM agent_profiles WHERE member_id=?
+            AND adapter='chatbot-custom' AND api_url=? AND model='deepseek-v4.1-flash'
+          ) WHERE member_id=? AND adapter='mock'`).run(bot.id, providerUrl, agent.id);
+        assert.equal(result.changes, 1);
+      } finally {
+        db.close();
+      }
+      responder = agent.id;
+    }
+    await api(path + "/admin", { token, method: "PUT", body: { memberId: responder } });
     return { ...g, path, bot: bot.id };
   };
   const send = (g, content) => api("/api/messages", { token, body: {
     groupId: g.id, senderMemberId: g.ownerMemberId, content, mentionMemberIds: [g.bot],
   } });
+  // The same default responder may answer normal chat and originate a
+  // request, but cannot approve another group's access to this conversation.
   const source = await make("CI source");
-  const target = await make("CI target");
+  const probe = await make("CI probe");
+  const countBefore = requests.length;
+  const question = "ci-default-responder-boundary";
+  replies.push("!collab " + JSON.stringify({ group: source.name, scope: "conversation", question }));
+  await send(probe, "Ask CI source about " + question);
+  const refused = await waitForQueue(token, s => s.collaborations?.some(c => c.question === question), probe.path);
+  const blocked = refused.collaborations.find(c => c.question === question);
+  assert.equal(blocked.status, "unavailable");
+  assert.notEqual(blocked.peerName, source.name);
+  const clean = await api(source.path, { token });
+  assert.ok(!JSON.stringify(clean).includes(question));
+  assert.equal(clean.runs.length, 0);
+  assert.equal(requests.length, countBefore + 1);
+  replies.push("ci-local-reply");
+  const localReply = await api("/api/messages", { token, body: {
+    groupId: source.id, senderMemberId: source.ownerMemberId, content: "ci-ordinary", mentionMemberIds: [],
+  } });
+  await waitForQueue(token, s => s.runs.some(r => r.id === localReply.runIds[0]
+    && r.agentMemberId === source.bot && r.status === "completed"), source.path);
+  const target = await make("CI target", true);
   const privateNote = "ci-target-only-evidence";
   replies.push("ci-ack");
   const { runIds: [seed] } = await send(target, privateNote);
@@ -249,8 +288,8 @@ export async function checkCollaboration({
   async function checkDepth() {
     // Three edges. Every intermediate manager must explicitly authorize its own
     // summary. Reuse the same four groups to detect accidental cross-request reuse.
-    const third = await make("CI third");
-    const fourth = await make("CI fourth");
+    const third = await make("CI third", true);
+    const fourth = await make("CI fourth", true);
     const peers = [source, target, third, fourth];
     const note = "ci-depth-fourth-original";
     replies.push("ci-ack-depth");
@@ -356,7 +395,7 @@ export async function checkCollaboration({
     // Use a fresh source to keep this fixture below the ordinary chat
     // compaction threshold. The script here models deliveries, not summaries.
     const outsider = await make("CI origin");
-    const fifth = await make("CI fifth");
+    const fifth = await make("CI fifth", true);
     const invalid = [
       ["ci-cycle", [third.name, target.id], "CI target, CI third and " + target.id],
       ["ci-too-many", [...via, fifth.name], "CI target, CI third, CI fourth and CI fifth"],

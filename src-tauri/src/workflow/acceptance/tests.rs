@@ -81,6 +81,58 @@ fn legacy_release_with_pending_wave_cannot_start_precheck() {
 }
 
 #[test]
+fn legacy_manager_chatbot_cannot_start_a_precheck_or_supersede_the_report() {
+    let (_file, c, g) = fixture();
+    c.execute_batch(
+        "UPDATE members SET kind='chatbot' WHERE id='a';
+                     UPDATE agent_profiles SET adapter='mock' WHERE member_id='a';",
+    )
+    .unwrap();
+    assert!(act(&c, &g, "recheck", None, None).is_err());
+    assert!(db::get_runs(&c, "g").unwrap().is_empty());
+    assert!(load(&c, &wf::get_version(&c, "v").unwrap())
+        .unwrap()
+        .is_none());
+    admin::set(&c, "g", Some("b")).unwrap();
+    let replacement = act(&c, &g, "recheck", None, None).unwrap();
+    assert_eq!(replacement.admin_member_id, "b");
+    assert_eq!(replacement.status, "checking");
+}
+
+#[test]
+fn legacy_manager_precheck_is_revalidated_before_claim_delivery_approval_and_release() {
+    for stage in ["claim", "delivery", "approval", "release"] {
+        let (_file, mut c, g) = fixture();
+        let current = act(&c, &g, "recheck", None, None).unwrap();
+        let run = current.run_id.as_deref().unwrap();
+        if matches!(stage, "approval" | "release") {
+            respond(&mut c, run, PASS);
+        }
+        if stage == "release" {
+            act(&c, &g, "approve", Some(&current.report_id), None).unwrap();
+        }
+        c.execute_batch(
+            "UPDATE members SET kind='chatbot' WHERE id='a';
+                         UPDATE agent_profiles SET adapter='mock' WHERE member_id='a';",
+        )
+        .unwrap();
+        match stage {
+            "claim" => assert!(!precheck::ready(&c, run).unwrap()),
+            "delivery" => {
+                respond(&mut c, run, PASS);
+                let v = wf::get_version(&c, "v").unwrap();
+                assert_ne!(load(&c, &v).unwrap().unwrap().result.status, "pending");
+            }
+            "approval" => assert!(act(&c, &g, "approve", Some(&current.report_id), None).is_err()),
+            "release" => assert!(wf::mark_released(&c, "v", None).is_err()),
+            _ => unreachable!(),
+        }
+        assert_eq!(status(&c, &g).status, "stale");
+        assert!(wf::get_version(&c, "v").unwrap().released_at.is_none());
+    }
+}
+
+#[test]
 fn manager_replacement_and_return_cannot_reactivate_a_previous_report() {
     let (_file, c, g) = fixture();
     let current = act(&c, &g, "recheck", None, None).unwrap();

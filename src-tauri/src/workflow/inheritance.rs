@@ -210,7 +210,10 @@ pub(crate) fn context(c: &Connection, run: &TaskRun) -> AppResult<Option<String>
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
-    if !eligible || super::versions::current(c, &run.group_id)?.as_deref() != Some(&version) {
+    if !eligible
+        || !crate::groups::admin::manager_identity(c, &run.group_id, &run.agent_member_id)?
+        || super::versions::current(c, &run.group_id)?.as_deref() != Some(&version)
+    {
         return Ok(None);
     }
     let plan: bool = c
@@ -560,6 +563,17 @@ mod tests {
         assert!(
             prompt.contains("open-item") && prompt.contains("risk") && !prompt.contains("foreign")
         );
+        c.execute(
+            "UPDATE agent_profiles SET adapter='chatbot-custom' WHERE member_id='a'",
+            [],
+        )
+        .unwrap();
+        assert!(context(&c, &task).unwrap().is_none());
+        c.execute(
+            "UPDATE agent_profiles SET adapter='codex' WHERE member_id='a'",
+            [],
+        )
+        .unwrap();
         c.execute("UPDATE groups SET admin_member_id='c' WHERE id='g'", [])
             .unwrap();
         assert!(context(&c, &task).unwrap().is_none());

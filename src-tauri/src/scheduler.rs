@@ -7,6 +7,7 @@ use crate::event_sender::EventSender;
 use crate::goals::scheduler_adapter as goal_round;
 use crate::groups::conversation::session;
 use crate::groups::{collaboration as exchange, conversation, knowledge};
+mod ambient;
 mod collaboration;
 mod context_reads;
 mod worker_prompt;
@@ -754,6 +755,76 @@ mod conversation_context_tests {
     }
 
     #[test]
+    fn chatbot_prompt_omits_host_directory_without_losing_rules_or_task() {
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        conn.execute(
+            "UPDATE groups SET workspace_path='ci-private-directory',
+             announcement='ci-visible-rule' WHERE id='g'",
+            [],
+        )
+        .unwrap();
+        let context = get_execution_context(&state, "bot").unwrap();
+        assert!(!context.prompt.contains("ci-private-directory"));
+        assert!(context.prompt.contains("ci-visible-rule"));
+        assert!(context.root_task.contains("second request"));
+        let system = super::worker_prompt::chatbot_system(&context, false, false, "");
+        assert!(system.contains("ci-visible-rule"));
+        assert!(!system.contains("ci-private-directory"));
+    }
+
+    #[test]
+    fn only_eligible_turns_load_external_material() {
+        use super::ambient::external;
+        let (_file, state) = fixture();
+        let conn = open_db(&state.db_path).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let index = temp.path().join("docs/epitaph");
+        std::fs::create_dir_all(&index).unwrap();
+        std::fs::write(
+            index.join("README.md"),
+            "## Active\n| 2026-12-13 | [private-epitaph](latest.md) |\n",
+        )
+        .unwrap();
+        let directory = crate::memory::default_agent_workspace(temp.path(), "c");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("memory.md"), "private-member-note").unwrap();
+        conn.execute(
+            "UPDATE groups SET workspace_path=?1 WHERE id='g'",
+            [temp.path().to_str().unwrap()],
+        )
+        .unwrap();
+        let bot = get_execution_context(&state, "bot").unwrap();
+        let mut actor = bot.agent;
+        for (kind, adapter) in [
+            ("chatbot", "mock"),
+            ("agent", "chatbot-custom"),
+            ("chatbot", "chatbot-custom"),
+        ] {
+            actor.kind = kind.into();
+            actor.adapter = Some(adapter.into());
+            for web in [true, false] {
+                let data = external(&conn, &bot.group, &actor, web, false, || {
+                    panic!("ChatBot cannot launch wiki retrieval")
+                });
+                assert!(data.epitaph.is_empty() && data.memory.is_empty() && data.wiki.is_empty());
+            }
+        }
+        actor.kind = "agent".into();
+        actor.adapter = Some("codex".into());
+        let cli = external(&conn, &bot.group, &actor, false, false, || "wiki".into());
+        assert!(cli.epitaph.contains("private-epitaph"));
+        assert!(cli.memory.contains("private-member-note"));
+        assert_eq!(cli.wiki, "wiki");
+        let web = external(&conn, &bot.group, &actor, true, false, || "wiki".into());
+        assert!(web.epitaph.is_empty() && web.memory.is_empty());
+        let private = external(&conn, &bot.group, &actor, false, true, || {
+            panic!("isolated turn")
+        });
+        assert!(private.epitaph.is_empty() && private.memory.is_empty());
+    }
+
+    #[test]
     fn independent_task_can_read_its_own_experience_and_group_rules() {
         let (_file, state) = fixture();
         let conn = open_db(&state.db_path).unwrap();
@@ -1008,31 +1079,21 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         None
     };
 
+    let bot = ambient::is_chatbot(&agent);
     let mut collaboration_instructions = match review_block.as_deref() {
-        Some(review)
-            if agent.kind == "chatbot"
-                || agent
-                    .adapter
-                    .as_deref()
-                    .is_some_and(chatbot::is_chatbot_adapter) =>
-        {
-            review.to_string()
-        }
+        Some(review) if bot => review.to_string(),
         _ => collaboration_instructions,
     };
     let announcement_block = format_announcement_block(&group.announcement);
-    // An empty path must never resolve repository files relative to the desktop process.
     let unbound = group.workspace_path.is_empty();
-    let (epitaph_block, mem_excerpt) =
-        if omit_ambient || unbound || matches!(&state.event_sender, EventSender::Web(_)) {
-            (String::new(), String::new())
-        } else {
-            let workspace = Path::new(&group.workspace_path);
-            (
-                crate::context_seams::epitaph_handoff_block(workspace, 1200),
-                crate::groups::workspace_memory::excerpt(&conn, &group, &agent.id, 800),
-            )
-        };
+    let web = matches!(&state.event_sender, EventSender::Web(_));
+    let ambient::External {
+        epitaph: epitaph_block,
+        memory: mem_excerpt,
+        wiki: wiki_block,
+    } = ambient::external(&conn, &group, &agent, web, omit_ambient, || {
+        crate::wiki_context::wiki_context_block(&group.name, &root, &group.announcement)
+    });
     let live_block = crate::live_prompt::live_prompt_suffix(
         !workflow_step && state.is_live_active(&group.id),
         &agent.kind,
@@ -1043,12 +1104,6 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
         String::new()
     } else {
         format!("\n{mem_excerpt}\n")
-    };
-    // Shared Wiki pack — same for Cursor/Codex/OpenClaw (fail-open).
-    let wiki_block = if unbound || omit_ambient {
-        String::new()
-    } else {
-        crate::wiki_context::wiki_context_block(&group.name, &root, &group.announcement)
     };
     let sections: Vec<_> = [
         crate::context_seams::section("announcement", "group.announcement", &announcement_block),
@@ -1079,10 +1134,6 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     } else {
         format!("\n{context_ledger}")
     };
-    let adapter_name = agent.adapter.as_deref().unwrap_or("mock");
-    let local_cli = adapter_name != "mock"
-        && agent.kind != "chatbot"
-        && !chatbot::is_chatbot_adapter(adapter_name);
     // Use the same instruction boundary for fresh and resumed CLI turns
     // and the ChatBot system role. Private protocols bypass it entirely.
     if !omit_ambient
@@ -1094,7 +1145,9 @@ fn get_execution_context(state: &SchedulerState, run_id: &str) -> AppResult<Exec
     }
     let workspace_label = if unbound {
         "未绑定项目目录，仅进行对话，不要读取或修改本地文件。"
-    } else if local_cli && matches!(&state.event_sender, EventSender::Web(_)) {
+    } else if bot {
+        "仅使用已提供的上下文，不读写本地文件，不执行命令或 Git 操作。"
+    } else if web && agent.adapter.as_deref().unwrap_or("mock") != "mock" {
         adapters::runner::SANDBOX_WORKSPACE
     } else {
         &group.workspace_path
@@ -1276,7 +1329,7 @@ async fn run_agent(
     }
 
     // Fast path: HTTP chatbot (no CLI / no tools)
-    if context.agent.kind == "chatbot" || chatbot::is_chatbot_adapter(adapter_name) {
+    if ambient::is_chatbot(&context.agent) {
         emit_phase(
             state,
             &context.group.id,

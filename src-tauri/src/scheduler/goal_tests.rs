@@ -345,3 +345,39 @@ fn damaged_goal_records_never_block_other_tasks_or_replay_after_restart() {
         );
     }
 }
+
+#[test]
+fn chatbot_manager_cannot_claim_or_publish_legacy_goal_work() {
+    for running in [false, true] {
+        let (file, state, goal) = fixture();
+        let mut c = open_db(file.path()).unwrap();
+        let id = advance(&state, &goal.id, Some("u-goal"))
+            .unwrap()
+            .in_flight_run_id
+            .unwrap();
+        if running {
+            assert_eq!(claim(&mut c), id);
+        }
+        c.execute("UPDATE members SET kind='chatbot' WHERE id='admin'", [])
+            .unwrap();
+        if running {
+            c.execute(
+                "UPDATE messages SET content=?2 WHERE parent_run_id=?1",
+                params![id, "[EVIDENCE] invalid manager\n[GOAL:MET]"],
+            )
+            .unwrap();
+            assert!(completion::finish(&mut c, &id).unwrap().is_none());
+        } else {
+            assert!(try_claim_next(&mut c, "g", &mut false, Some(true))
+                .unwrap()
+                .is_none());
+        }
+        let saved = service::get_goal(file.path(), &goal.id).unwrap().unwrap();
+        assert_eq!(saved.status, GoalStatus::Paused);
+        assert!(
+            saved.rounds.is_empty()
+                && saved.acceptance.is_none()
+                && saved.in_flight_run_id.is_none()
+        );
+    }
+}

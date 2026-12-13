@@ -7,6 +7,24 @@ use crate::adapters::AdapterKind;
 use crate::db::{self, AppResult};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+/// A legacy default responder may point at a ChatBot. That reference
+/// authorizes ordinary conversation only. Keep runtime availability separate
+/// so an already claimed task can finish after a failed installation check.
+pub(crate) fn manager_identity(c: &Connection, group: &str, member: &str) -> AppResult<bool> {
+    let current:bool=c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM groups g JOIN members m ON m.group_id=g.id AND m.id=g.admin_member_id
+         WHERE g.id=?1 AND m.id=?2 AND m.kind='agent' AND g.archived=0 AND g.is_system=0)",
+        params![group,member],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if !current || !super::rules::available(c, group, member)? {
+        return Ok(false);
+    }
+    match db::require_supported_executor(c, member) {
+        Ok(()) => Ok(true),
+        Err(e) if e == crate::adapters::RETIRED => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn writable_member_kind(
     conn: &Connection,
     group: &str,
@@ -84,6 +102,8 @@ pub(crate) fn assign(
         if project {
             if let (Some(from), Some(to)) = (group.admin_member_id.as_deref(), member_id) {
                 transfer::record(tx, group_id, from, to)?;
+            } else {
+                transfer::clear_current(tx, group_id)?;
             }
             crate::workflow::ask::manager_changed(tx, group_id)?;
         }

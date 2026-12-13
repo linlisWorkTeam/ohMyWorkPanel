@@ -24,10 +24,10 @@ impl Fixture {
      INSERT INTO users(id,username,password_hash,created_at,is_admin) VALUES('actor','user','',1,0);
      INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id) VALUES
         ('u','g','user','User','','',1,'actor'),('a','g','chatbot','A','','private-role',1,NULL),
-        ('v','h','user','User','','',1,'actor'),('b','h','chatbot','B','','private-role',1,NULL),
+        ('v','h','user','User','','',1,'actor'),('b','h','agent','B','','private-role',1,NULL),
         ('r','h','agent','Review','','',1,NULL);
      INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
-        VALUES('a','chatbot','ready',1),('b','chatbot','ready',1),('r','mock','ready',1);
+        VALUES('a','chatbot','ready',1),('b','mock','ready',1),('r','mock','ready',1);
      INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
         VALUES('m1','g','u','unrelated-source','completed',1),('m2','h','v','target-only-evidence','completed',1);
      INSERT INTO experiences(id,group_id,source_member_id,title,content,created_at,updated_at)

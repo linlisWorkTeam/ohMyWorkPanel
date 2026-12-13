@@ -22,7 +22,7 @@ pub struct Acceptance {
 use super::{access, approval, precheck, report, versions};
 use crate::{
     db,
-    groups::{rules, version_binding},
+    groups::{admin::manager_identity, version_binding},
 };
 use rusqlite::{params, OptionalExtension};
 
@@ -118,9 +118,8 @@ fn fresh(c: &Connection, v: &ProjectVersion, s: &Snapshot) -> AppResult<bool> {
     {
         return Ok(false);
     }
-    Ok(g.admin_member_id.as_ref() == Some(&a.admin_member_id)
+    Ok(manager_identity(c, &g.id, &a.admin_member_id)?
         && s.generation == approval::generation(c, &g.id)?
-        && rules::available(c, &g.id, &a.admin_member_id)?
         && access::require_step_owner(c, &g, &s.sender).is_ok()
         && report::build(c, v)?.fingerprint == a.report.fingerprint)
 }
@@ -171,6 +170,7 @@ pub(super) fn board(c: &Connection, versions: &[ProjectVersion]) -> AppResult<Ve
 fn begin(c: &Connection, g: &Group, v: &ProjectVersion, sender: &str) -> AppResult<Acceptance> {
     finished(c, v)?;
     access::require_step_owner(c, g, sender)?;
+    let admin = access::administrator(c, g)?;
     c.execute(
         "UPDATE project_versions SET status='awaiting_acceptance',updated_at=?1 WHERE id=?2",
         params![db::now(), v.id],
@@ -180,7 +180,7 @@ fn begin(c: &Connection, g: &Group, v: &ProjectVersion, sender: &str) -> AppResu
         version_id: v.id.clone(),
         report_id: db::id(),
         status: "checking".into(),
-        admin_member_id: g.admin_member_id.clone().ok_or(STALE)?,
+        admin_member_id: admin.to_owned(),
         run_id: None,
         reason: String::new(),
         issues: vec![],

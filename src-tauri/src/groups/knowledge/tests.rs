@@ -462,3 +462,104 @@ fn an_independent_review_may_approve_but_never_seize_the_administrators_authorit
 }
 
 mod reads;
+
+fn chatbot(c: &Connection, id: &str) {
+    c.execute("UPDATE members SET kind='chatbot' WHERE id=?1", [id])
+        .unwrap();
+    c.execute(
+        "UPDATE agent_profiles SET adapter='chatbot-deepseek',api_key='fixture' WHERE member_id=?1",
+        [id],
+    )
+    .unwrap();
+}
+
+#[test]
+fn manager_identity_rejects_legacy_bot_knowledge_maintenance_before_dispatch() {
+    let (_dir, mut c) = setup();
+    chatbot(&c, "a");
+    for ids in [vec![], vec!["a".to_owned()]] {
+        let result = dispatch::send_with_fixture_cli(&mut c, "g", "guest", ADD.into(), &ids, USER);
+        assert!(matches!(result, Err(dispatch::SendError::Invalid(_))));
+    }
+    let count: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM messages WHERE group_id='g'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn manager_identity_rechecked_on_prompt_and_on_approved_knowledge_write() {
+    for pending_review in [false, true] {
+        let (_dir, mut c) = setup();
+        let task = send(&mut c, ADD);
+        let live = start(&c, &task, &reply(&task, "create"));
+        assert!(prompt(&c, &live, true).unwrap().is_some());
+        if pending_review {
+            rules::capture(
+                &c,
+                &live,
+                &rules::RuleConfig {
+                    group_id: "g".into(),
+                    review_rules: vec![rules::ReviewRule {
+                        mode: "all".into(),
+                        reviewer_member_id: "a".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                ADD,
+            )
+            .unwrap();
+            assert!(completion::finish(&mut c, &task.id).unwrap().unwrap().1);
+        }
+        chatbot(&c, "a");
+        if pending_review {
+            assert!(completion::human_review(&c, &task.id, "approved").unwrap());
+        } else {
+            assert!(prompt(&c, &live, true).is_err());
+            finish(&mut c, &live);
+        }
+        assert!(db::query_experiences(&c, "g", "", 10).unwrap().is_empty());
+        let result = completion::final_output(&c, &live).unwrap();
+        assert_eq!(result, STALE);
+    }
+}
+
+#[test]
+fn manager_identity_does_not_exclude_an_independent_chatbot_reviewer() {
+    let (_dir, mut c) = setup();
+    chatbot(&c, "r");
+    let task = send(&mut c, ADD);
+    let live = start(&c, &task, &reply(&task, "create"));
+    rules::capture(
+        &c,
+        &live,
+        &rules::RuleConfig {
+            group_id: "g".into(),
+            review_rules: vec![rules::ReviewRule {
+                mode: "all".into(),
+                reviewer_member_id: "r".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ADD,
+    )
+    .unwrap();
+    assert!(completion::finish(&mut c, &task.id).unwrap().unwrap().1);
+    let id: String = c
+        .query_row(
+            "SELECT id FROM task_runs WHERE parent_run_id=?1",
+            [&task.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let review = start(&c, &completion::run_by_id(&c, &id).unwrap(), "APPROVED");
+    assert_eq!(review.agent_member_id, "r");
+    finish(&mut c, &review);
+    assert_eq!(db::query_experiences(&c, "g", "", 10).unwrap().len(), 1);
+}

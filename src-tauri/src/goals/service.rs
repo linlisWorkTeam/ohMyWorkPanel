@@ -98,7 +98,7 @@ fn actor(c: &Connection, group: &str, user: Option<&str>) -> AppResult<GoalActor
     let driver = g
         .admin_member_id
         .ok_or("请先设置群管理员 Agent，才能驱动目标。")?;
-    if !rules::available(c, group, &driver)? {
+    if !crate::groups::admin::manager_identity(c, group, &driver)? {
         return Err("群管理员不是可用的 Agent，请重新设置。".into());
     }
     // A platform administrator may manage a group without being a member.
