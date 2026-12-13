@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { verifyWebAccounts } from "./web-accounts.mjs";
 import { verifySessionRotation } from "./session-rotation.mjs";
 import { withWebServer } from "./web-fixture.mjs";
 
@@ -181,4 +182,5 @@ await withWebServer(async ({ start, dir, api, login }) => {
   });
 });
 await verifySessionRotation();
+await verifyWebAccounts();
 console.log("Cloud startup OK: configuration, setup code rotation, browser admin login, race, restart and session");

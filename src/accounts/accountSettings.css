@@ -1,0 +1,51 @@
+.account-settings {
+  container-type: inline-size;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  color: var(--lp-text-primary);
+  overflow-wrap: anywhere;
+}
+.account-settings .ui-page-section { margin: 0; }
+.pv-root .account-settings { margin-bottom: 16px; }
+.account-list {
+  max-block-size: min(48dvh, 26rem);
+  overflow-y: auto;
+}
+.account-line,
+.account-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.account-line {
+  justify-content: space-between;
+  padding-block: 10px;
+}
+article.account-line { border-top: 1px solid var(--lp-border-l1); }
+.account-line > span { color: var(--lp-text-secondary); }
+.account-settings .ui-button.is-secondary {
+  background: var(--lp-bg-panel);
+  color: var(--lp-text-primary);
+  border: 1px solid var(--lp-border-l1);
+}
+.account-dialog {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.account-dialog .ui-form-field { grid-template-columns: minmax(0, 1fr); }
+.account-dialog input { min-width: 0; padding: 10px; }
+.account-settings [role="alert"],
+.account-dialog [role="alert"] { color: var(--lp-error); }
+.account-settings [role="status"] { margin: 0; }
+@container (max-width: 420px) {
+  .account-line .ui-button-group { width: 100%; }
+  .account-line .ui-button { flex: 1 1 auto; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .account-settings button.ui-button, .account-dialog :is(input, button) { min-height: 44px; }
+}

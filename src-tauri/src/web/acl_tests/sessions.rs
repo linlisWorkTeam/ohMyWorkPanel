@@ -1,3 +1,5 @@
+mod account_management;
+
 use super::*;
 use crate::auth;
 use sha2::{Digest, Sha256};

@@ -58,10 +58,14 @@ pub(super) fn request_session(
 ) -> Result<WebSession, StatusCode> {
     let token = request_token(req).ok_or(StatusCode::UNAUTHORIZED)?;
     let conn = open_db(&state.db_path).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    WebSession::authenticate(&conn, token).map_err(|error| match error {
+    WebSession::authenticate(&conn, token).map_err(session_error)
+}
+
+pub(super) fn session_error(error: SessionError) -> StatusCode {
+    match error {
         SessionError::Invalid => StatusCode::UNAUTHORIZED,
         SessionError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
-    })
+    }
 }
 
 pub(super) async fn auth_middleware(
@@ -185,14 +189,17 @@ pub(super) async fn handle_socket<S>(
         let _ = socket.send(disconnect(SessionError::Unavailable)).await;
         return;
     };
-    if let Err(error) = session.check(&conn) {
-        let _ = socket.send(disconnect(error)).await;
-        return;
-    }
     let uid = &session.claims.sub;
     let mut rx = state.tx.subscribe();
-    if state.presence.connect(uid) {
-        emit_presence(&state.tx, uid, true);
+    if let Err(error) =
+        state
+            .presence
+            .record(&conn, &session, crate::presence::Activity::Socket, || {
+                emit_presence(&state.tx, uid, true)
+            })
+    {
+        let _ = socket.send(disconnect(error)).await;
+        return;
     }
     let snap = json!({
         "kind":"presence_snapshot",
@@ -238,7 +245,7 @@ pub(super) async fn handle_socket<S>(
             },
         };
     }
-    if state.presence.disconnect(uid) {
-        emit_presence(&state.tx, uid, false);
-    }
+    state
+        .presence
+        .close_socket(&session, || emit_presence(&state.tx, uid, false));
 }

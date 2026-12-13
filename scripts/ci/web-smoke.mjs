@@ -959,7 +959,6 @@ try {
   };
   await checkCollaboration(rig);
   await checkGoals(rig);
-  console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");
 } finally {
   try {
     provider.close();
@@ -967,6 +966,8 @@ try {
     await browser?.close();
   } finally {
     await stop();
-    await rm(tmp, { recursive: true, force: true });
+    // Windows may briefly retain the last directory handle after child exit.
+    await rm(tmp, { recursive: true, force: true, maxRetries: 3 });
   }
 }
+console.log("Web smoke OK: auth, ordered mock runs, persisted replies, browser login and chat");

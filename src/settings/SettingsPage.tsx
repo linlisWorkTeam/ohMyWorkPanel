@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api";
+import { AccountSettings } from "../accounts/AccountSettings";
 import { PageHeader, PageSection, PageShell } from "../components/ui";
 import { sendKeyHint, type SendKeyMode } from "../chat/sendKey";
 import { THEMES, useTheme } from "../theme";
@@ -29,6 +30,8 @@ export function SettingsPage({ isAdmin, sendKeyMode, onSendKeyModeChange, onErro
   return (
     <PageShell className="settings-page">
       <PageHeader title="设置" description={isAdmin ? "管理外观、输入行为、运行时与桌面更新。" : "选择个人主题和发送方式。"} />
+
+      <AccountSettings isAdmin={isAdmin} />
 
       <PageSection title="外观" description="七套主题共用同一套语义 token。">
         <AppearanceSection />

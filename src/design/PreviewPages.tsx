@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../api";
+import { AccountSettings } from "../accounts/AccountSettings";
 import { VersionView } from "../workflow/VersionView";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type {
@@ -386,6 +387,7 @@ export function SettingsPage(props: PreviewPageProps) {
   return (
     <div className="pageScroll">
       <Heading over="PREFERENCES" title="让工作台适合你" sub="外观与输入偏好，不打断正在进行的协作。" />
+      <AccountSettings isAdmin={props.isAdmin} />
       {error && <PageError message={error} />}
       <div className="panel">
         <div className="panelHead"><h3>外观主题</h3><span className="tag">设计 1105</span></div>

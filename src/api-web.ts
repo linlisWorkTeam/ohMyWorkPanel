@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import type { CampaignExport, ContentCampaign, CreateCampaignInput } from "./marketing/types";
 
+import type { AccountClient, AccountSummary } from "./accounts/accountActions";
 import { checkStoredSession, expireSession, getAuthToken, onTokenChange } from "./accounts/webSession";
 export { getAuthToken, setAuthToken, onUnauthorized } from "./accounts/webSession";
 
@@ -65,6 +66,19 @@ async function apiFetch<T>(
   if (authenticated && token !== getAuthToken()) throw new Error("会话已变更。");
   return value;
 }
+
+function accountPost(path: string, body: Record<string, string>) {
+  return apiFetch<null>(path, {
+    method: "POST", cache: "no-store", redirect: "error", body: JSON.stringify(body),
+  });
+}
+
+export const webAccounts: AccountClient = {
+  list: () => apiFetch<AccountSummary[]>("/api/admin/accounts", { cache: "no-store", redirect: "error" }),
+  change: (currentPassword, newPassword) => accountPost("/api/account/password", { currentPassword, newPassword }),
+  reset: (id, newPassword) => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/password`, { newPassword }),
+  logout: id => accountPost(`/api/admin/accounts/${encodeURIComponent(id)}/logout`, {}),
+};
 
 export const api = {
   // Auth
