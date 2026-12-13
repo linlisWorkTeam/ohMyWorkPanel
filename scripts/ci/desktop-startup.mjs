@@ -30,6 +30,7 @@ try {
   let availableRoles = roles;
   const createdGroups = [];
   const createdStates = new Map();
+  const workerPrompts = new Map();
   let reopenedProject;
   const projectRequests = [];
   const queueActions = [];
@@ -254,6 +255,23 @@ try {
         selected.archived = args.archived;
         return selected;
       }
+      case "list_worker_profiles":
+        return (createdStates.get(args.groupId)?.members ?? [])
+          .filter(m => m.kind === "agent" && m.isActive)
+          .map(m => ({ memberId: m.id, avatar: null }));
+      case "get_worker_profile":
+      case "update_worker_profile": {
+        const selected = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
+        assert.equal(selected.kind, "agent");
+        if (args.input) {
+          assert.equal(args.input.displayName, selected.displayName);
+          assert.equal(args.input.avatar, null);
+          selected.roleDescription = args.input.roleDescription;
+          workerPrompts.set(selected, args.input.systemPrompt);
+        }
+        return { displayName: selected.displayName, roleDescription: selected.roleDescription ?? "",
+          systemPrompt: workerPrompts.get(selected) ?? "", avatar: null };
+      }
       case "list_group_profiles_cmd":
         return [...createdStates.values()].map(({ group }) => ({
           groupId: group.id, name: group.name, avatar: null, canEdit: !group.archived, canManage: true,
@@ -277,8 +295,8 @@ try {
         const id = "group-" + createdGroups.length;
         const result = {
           group: { id, name, groupKind, workspacePath, ownerMemberId: "owner", adminMemberId: presetRoles[0] ?? null },
-          members: [{ id: "owner", kind: "user", isActive: true, displayName: "alice" },
-            ...presetRoles.map(name => ({ id: name, kind: "agent", displayName: name, isActive: true }))],
+          members: [{ id: "owner", groupId: id, kind: "user", isActive: true, displayName: "alice" },
+            ...presetRoles.map(name => ({ id: name, groupId: id, kind: "agent", displayName: name, isActive: true }))],
           messages: [], runs: [],
         };
         createdStates.set(id, result);
@@ -1473,6 +1491,21 @@ try {
     await memberInfo.waitFor();
     assert.match(await memberInfo.innerText(), /模型或角色.*保留会话/);
     assert.match(await memberInfo.innerText(), /工作区或 CLI.*所有版本.*失效/);
+    // BR-279: the desktop editor reads private settings only on request.
+    const previousRole = sessionWorker.roleDescription;
+    const edits = calls.filter(c => c === "update_worker_profile").length;
+    await memberInfo.getByRole("button", { name: "编辑成员资料" }).click();
+    const workerForm = memberInfo.getByRole("form", { name: "执行成员资料" });
+    await workerForm.getByLabel("角色说明").fill("验收编辑");
+    await workerForm.getByLabel("专属系统提示").fill("只在本成员使用");
+    await workerForm.getByRole("button", { name: "保存成员资料" }).click();
+    await memberInfo.getByText("成员资料已保存。", { exact: true }).waitFor();
+    assert.equal(calls.filter(c => c === "update_worker_profile").length, edits + 1);
+    assert.equal(sessionWorker.roleDescription, "验收编辑");
+    assert.equal(workerPrompts.get(sessionWorker), "只在本成员使用");
+    assert.ok(!JSON.stringify(reopenedProject).includes("只在本成员使用"));
+    workerPrompts.delete(sessionWorker);
+    sessionWorker.roleDescription = previousRole;
     sessionWorker.adapter = "mock";
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
     await memberInfo.getByText(/模型或角色.*保留会话/).waitFor({ state: "hidden" });

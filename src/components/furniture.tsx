@@ -6,6 +6,7 @@ import { markdownToHtml } from "../chat/markdownLite";
 import { modelsForAdapter } from "../agents/agentModels";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
+import { ProfileAvatar } from "../accounts/MemberProfile";
 import { availableMember, memberRosterAction } from "../members/memberForm";
 import { PHASE_LABEL, time, readError } from "./uiShared";
 import { applySelfDetailsToggle } from "../chat/detailsToggle";
@@ -534,7 +535,7 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
 export function Avatar({ member, responding, online }: { member?: Member; responding?: boolean; online?: boolean }) {
   return (
     <span className={`avatar ${responding ? "responding" : ""} ${online ? "is-online" : ""}`} style={{ background: member?.avatarColor ?? "var(--lp-text-tertiary)" }}>
-      {member?.displayName.slice(0, 1) ?? "?"}
+      <ProfileAvatar member={member} />
     </span>
   );
 }

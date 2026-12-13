@@ -67,6 +67,21 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 执行成员资料
+
+群成员可通过 `GET /api/groups/{group_id}/worker-profiles` 查看活跃执行成员的头像。返回列表每项包含 `memberId` 和 `avatar`，没有头像时为 `null`。姓名与角色仍由群状态提供。
+
+网页平台管理员可通过 `GET /api/groups/{group_id}/members/{member_id}/profile` 查看成员的完整资料，向同一路径发送 `PUT` 可整体更新以下四个字段。
+
+| 字段 | 内容 |
+| --- | --- |
+| `displayName` | 成员名称，1 至 64 个字符，改名时避开本群已有成员 |
+| `roleDescription` | 公开角色，最多 4,000 个字符 |
+| `systemPrompt` | 专属系统提示，最多 8,000 个字符。会随任务发送给模型，切勿填写密钥 |
+| `avatar` | 64 × 64 静态 PNG 数据 URL，传 `null` 可清除 |
+
+成员正在运行时请等待结束再保存。群已归档、成员已停用或待移除时不可更新。角色、名称和头像的修改保留原有会话。
+
 ### 移除执行成员
 
 平台管理员可用 `DELETE /api/groups/{group_id}/members/{member_id}` 停用成员，路径后加 `/purge` 可从名册移除。项目管理员必须先完成改派。操作保留已有消息、运行和审查记录。

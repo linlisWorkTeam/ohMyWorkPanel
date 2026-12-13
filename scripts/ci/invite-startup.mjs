@@ -15,6 +15,7 @@ import { verifyArchive } from "./group-archive.mjs";
 import { verifyGroupProfile } from "./group-profile.mjs";
 import { verifyGroupDeparture } from "./leave-group.mjs";
 import { observeEvents } from "./invite-events.mjs";
+import { verifyWorkerProfiles } from "./worker-profiles.mjs";
 import { verifyRemovalQueue } from "./removal-queue.mjs";
 import { verifyLegacyProjects } from "./legacy-projects.mjs";
 import { withWebServer } from "./web-fixture.mjs";
@@ -422,6 +423,7 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
 });
 
 await verifyLegacyProjects();
+await verifyWorkerProfiles();
 await verifyRemovalQueue();
 await verifyRemovalQueue({ leave: true });
 await verifyRemovalQueue({ removeAgent: true });

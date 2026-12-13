@@ -3,6 +3,7 @@ import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { modelsForAdapter } from "../agents/agentModels";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
+import { roleSummary } from "../members/workerProfile";
 import { availableMember, memberRosterAction } from "../members/memberForm";
 import { canRemoveWorker } from "../members/retirement";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
@@ -243,6 +244,7 @@ function RosterRow({
           ) : (
             statusText
           )}
+          {member.kind !== "user" && member.roleDescription ? ` · ${roleSummary(member.roleDescription)}` : ""}
           {member.tags ? ` · ${member.tags}` : ""}
         </div>
         {queueOpen && activeRuns.length > 0 && (

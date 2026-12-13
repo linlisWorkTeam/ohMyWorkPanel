@@ -5,6 +5,7 @@ mod leave;
 mod lifecycle;
 mod personal_runs;
 mod profile;
+mod worker_profiles;
 
 use super::*;
 use crate::auth;

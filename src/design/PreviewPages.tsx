@@ -2,6 +2,7 @@
 //!
 //! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
 
+import { ProfileAvatar } from "../accounts/MemberProfile";
 import { availableMember } from "../members/memberForm";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -219,7 +220,7 @@ export function AgentsPage(props: PreviewPageProps) {
         {agents.map((agent, index) => (
           <div className="panel" key={agent.id}>
             <div className="panelHead">
-              <div className={`avatar ${["a", "b", "c", ""][index % 4]}`}>{agent.displayName.slice(0, 1)}</div>
+              <div className={`avatar ${["a", "b", "c", ""][index % 4]}`}><ProfileAvatar member={agent} /></div>
               <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : agent.runtimeStatus === "unavailable" ? "不可用" : "待检测"}</span>
             </div>
             <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{ADAPTER_LABEL[agent.adapter ?? ""] ?? agent.adapter ?? "未配置"}</span></h3>

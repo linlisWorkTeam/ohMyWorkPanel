@@ -1,0 +1,43 @@
+.worker-profile {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+}
+.worker-profile :is(input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.worker-profile textarea {
+  border: 1px solid var(--lp-border-l1);
+  border-radius: var(--lp-radius-md);
+  color: var(--lp-text-primary);
+  background: var(--lp-bg-panel);
+  resize: vertical;
+  padding: 10px;
+}
+.worker-profile [role="alert"] { color: var(--lp-error); }
+.worker-profile [role="status"] { color: var(--lp-text-secondary); }
+.worker-role { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 720px), (pointer: coarse) {
+  .worker-profile :is(button, input, textarea) { min-height: 44px; }
+}
+
+.member-detail-id h3,
+.pv-root .modalTop h2,
+.pv-root .memberInfo,
+.pv-root .messageMeta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pv-root .messageMeta { flex-wrap: wrap; }
+.pv-root .memberInfo small,
+.pv-root .messageMeta small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}

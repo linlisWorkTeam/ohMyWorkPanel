@@ -5,6 +5,8 @@ use crate::models::TaskRun;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
+mod worker_prompts;
+
 fn fixture() -> (TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("test.sqlite3");

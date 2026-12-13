@@ -1846,7 +1846,8 @@ pub(crate) fn purge_in_tx(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let changed = if msg_refs == 0 && run_refs == 0 {
+    let physical = msg_refs == 0 && run_refs == 0;
+    let changed = if physical {
         connection
             .execute(
                 "DELETE FROM mentions WHERE member_id=?1",
@@ -1869,6 +1870,9 @@ pub(crate) fn purge_in_tx(
     };
     if changed != 1 {
         return Err("未能清除群成员。".into());
+    }
+    if physical {
+        crate::agents::worker_profile::clear(tx, member_id)?;
     }
     Ok(())
 }

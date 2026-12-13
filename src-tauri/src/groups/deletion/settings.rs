@@ -16,6 +16,8 @@ WITH versions AS (
     VALUES('group_avatar:'||?1),('project_rules:'||?1),('rule_files.notice.'||?1),
           ('queue.order.'||?1),('group.git.activity.'||?1),('version.manager.'||?1)
     UNION ALL SELECT 'member.retiring.'||id FROM members WHERE group_id=?1
+    UNION ALL SELECT 'worker.prompt.'||id FROM members WHERE group_id=?1
+    UNION ALL SELECT 'worker.avatar.'||id FROM members WHERE group_id=?1
     UNION ALL SELECT 'waiting.requests.'||id FROM members WHERE group_id=?1
     UNION ALL SELECT 'review.context.v1.'||id FROM task_runs WHERE group_id=?1
     UNION ALL SELECT 'group.git.result.'||id FROM task_runs WHERE group_id=?1

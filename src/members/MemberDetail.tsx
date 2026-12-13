@@ -4,6 +4,8 @@
 
 import { useState } from "react";
 
+import { ProfileAvatar } from "../accounts/MemberProfile";
+import { WorkerProfileEditor } from "./WorkerProfileEditor";
 import { CliSessionHint } from "../agents/CliSession";
 import { availableMember } from "./memberForm";
 import { WorkerRemoval, type RemoveMember } from "./WorkerRemoval";
@@ -43,6 +45,7 @@ interface MemberDetailProps {
   onClose: () => void;
   onDetect: (member: Member) => void;
   adminBusy?: boolean;
+  onRefresh?: () => Promise<void>;
   onAdmin: (memberId: string | null) => void;
   canInvite?: boolean;
   isAdmin: boolean;
@@ -61,6 +64,7 @@ export function MemberDetail({
   onClose,
   onDetect,
   adminBusy,
+  onRefresh,
   onAdmin,
   canInvite,
   isAdmin,
@@ -100,7 +104,7 @@ export function MemberDetail({
       <header className="member-detail-head">
         <div className="member-detail-id">
           <span className="member-detail-avatar" style={{ background: member.avatarColor ?? "var(--lp-text-dim)" }}>
-            {member.displayName.slice(0, 1)}
+            <ProfileAvatar member={member} />
           </span>
           <div>
             <h3>{member.displayName}</h3>
@@ -127,7 +131,7 @@ export function MemberDetail({
       </div>
 
       <dl className="member-detail-grid">
-        <div><dt>角色</dt><dd>{member.roleDescription === "owner" ? "群主" : member.roleDescription || "—"}</dd></div>
+        <div><dt>角色</dt><dd className="worker-role">{member.kind === "user" && member.roleDescription === "owner" ? "群主" : member.roleDescription || "—"}</dd></div>
         {member.kind === "user" && (
           <>
             <div><dt>登录账号</dt><dd className="mono">{member.authUserId || "—"}</dd></div>
@@ -154,6 +158,7 @@ export function MemberDetail({
       </dl>
 
       <CliSessionHint member={member} />
+      <WorkerProfileEditor member={member} group={group} runs={runs} isAdmin={isAdmin} onRefresh={onRefresh} />
       {writable && member.kind === "agent" && (
         <div className="member-detail-actions">
           <button type="button" className="pm-btn sm" disabled={detecting} onClick={() => onDetect(member)}>
