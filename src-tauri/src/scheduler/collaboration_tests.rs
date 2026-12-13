@@ -5,6 +5,7 @@ use crate::{
     groups::{collaboration, completion, dispatch, queue, queue_lifecycle},
 };
 
+mod nested;
 mod waiting;
 
 struct Fixture {

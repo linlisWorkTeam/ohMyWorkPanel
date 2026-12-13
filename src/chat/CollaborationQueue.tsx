@@ -24,8 +24,10 @@ export function CollaborationQueue({ state, manager, viewerId, submit }: Props) 
   const present = (value?: string): value is string => typeof value === "string" && !!value.trim();
   const controls = (card: CollaborationCard) => {
     const { runId, decisionId, requesterMemberId } = card;
-    if (!present(runId) || !present(decisionId) || !present(requesterMemberId) ||
-        !canDecide({ requesterMemberId }, viewerId, manager) ||
+    // A platform admin may initiate a chain without a linked member in an intermediate group.
+    const allowed = present(requesterMemberId) ? canDecide({ requesterMemberId }, viewerId, manager)
+      : manager && requesterMemberId == null && (card.depth ?? 1) > 1;
+    if (!allowed || !present(runId) || !present(decisionId) ||
         manual.some(other => other !== card && (other.runId === runId || other.decisionId === decisionId))) return null;
     return (
       <ButtonGroup align="start">

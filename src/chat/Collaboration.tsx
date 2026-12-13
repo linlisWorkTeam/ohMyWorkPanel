@@ -1,3 +1,4 @@
+import { holdsSlot, validDepth } from "./queueAccess";
 import { MessageHandoffs } from "./MessageHandoffs";
 import type { CollaborationCard, GroupState, Member, Message } from "../types";
 
@@ -6,7 +7,7 @@ const scopes = {
 };
 const statuses = {
   pending: "等待授权", accepted: "已授权", rejected: "已拒绝", unavailable: "不可用",
-  retrying: "等待重试", manual: "待人工处理", ended: "已结束",
+  forwarded: "转询中", retrying: "等待重试", manual: "待人工处理", ended: "已结束",
 };
 export const priorityNames = { high: "高优先级", normal: "普通优先级", low: "低优先级", resume: "协作恢复" };
 
@@ -33,7 +34,7 @@ export function findRequest(cards: CollaborationCard[] | undefined, groupId: str
       !validText(card.scope, 20) || !Object.hasOwn(scopes, card.scope) ||
       !validText(card.status, 20) || !Object.hasOwn(statuses, card.status) ||
       !validText(card.peerName, 128) || !validText(card.question, 500) ||
-      (card.status === "accepted" && !validText(card.summary, 2000))) return null;
+      !validDepth(card) || (card.status === "accepted" && !validText(card.summary, 2000))) return null;
   return card;
 }
 
@@ -45,11 +46,9 @@ export function Collaboration({ cards, groupId, message, user }: Props) {
 
 export function RequestCard({ card, inQueue = false }: { card: CollaborationCard; inQueue?: boolean }) {
   const outgoing = card.direction === "outgoing";
-  const waiting = card.status === "pending" || card.status === "retrying";
   const retry = card.nextRetryAt;
-  const mode = card.waitMode === "hold"
-    ? waiting ? "等待答复，保留执行位" : "已释放执行位"
-    : "已让位";
+  const mode = holdsSlot(card) ? "等待答复，保留执行位"
+    : card.waitMode === "yield" ? "已让位" : "已释放执行位";
   const priority = card.priority === "high" || card.priority === "low" ? card.priority : "normal";
   return (
     <div className="chat-handoff chat-collaboration" role="group" aria-label="跨群协作卡片">
@@ -58,9 +57,13 @@ export function RequestCard({ card, inQueue = false }: { card: CollaborationCard
         <strong data-status={card.status}>{statuses[card.status]}</strong>
       </div>
       <dl>
+        <dt>协作层级</dt><dd>第 {card.depth ?? 1} 层</dd>
+        {card.status === "forwarded" && <>
+          <dt>转询进度</dt><dd>接收群正在转询。收到答复后，仍需该群管理员决定是否分享。</dd>
+        </>}
         <dt>请求范围</dt><dd>{scopes[card.scope]}</dd>
         <dt>问题</dt><dd>{card.question}</dd>
-        {(card.waitMode != null || card.priority != null || card.attempt != null) && (
+        {(card.waitMode != null || card.holding != null || card.priority != null || card.attempt != null) && (
           <>
             <dt>发起群安排</dt><dd>{mode}</dd>
             <dt>接收群安排</dt><dd>{priorityNames[priority]}</dd>
@@ -97,9 +100,10 @@ export function MessageContext({ state, members, message }: CardProps) {
 export function CollaborationGuide() {
   return (
     <div className="collaboration-guide">
-      <p>在需求中写出你能访问的目标群的完整群名、所需范围和具体问题。同名群请用群 ID 区分。</p>
+      <p>在需求中按顺序写出每个参与群的完整群名、所需范围和具体问题。同名群请用群 ID 区分。你需要能访问这些群。</p>
       <p>每次请求一个范围，可选{Object.values(scopes).join("、")}。</p>
-      <blockquote>请向「设计讨论组」了解路线图，下个版本优先改进什么？</blockquote>
+      <blockquote>请向「设计讨论组」了解路线图，必要时再询问「研发组」。下个版本优先改进什么？</blockquote>
+      <p>每进入一个群算一层，最多三层，不能绕回已访问的群。转询沿用原问题和范围，每一层分别决定是否向上一群分享摘要。</p>
       <p>发起 Agent 决定是否请求及是否让位。目标群管理员 Agent 决定优先级和是否分享，双方可在消息下查看协作卡片和授权摘要。</p>
       <p>明确拒绝后请求结束。暂时忙碌或排队超时会自动重试一次，仍无答复时请在「管理队列」处理。</p>
     </div>

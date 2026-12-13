@@ -4,6 +4,7 @@ use crate::{
     groups::{completion, dispatch},
 };
 use rusqlite::params;
+mod depth;
 mod timing;
 
 const REQUEST: &str =

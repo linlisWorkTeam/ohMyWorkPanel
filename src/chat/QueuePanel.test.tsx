@@ -33,7 +33,10 @@ describe("queue controls", () => {
       expect(html).toContain("项目进度");
       expect(html).not.toMatch(/never expose|ticket|opaque|history|source/);
     }
+    const forwardedByAdmin = { ...card, depth: 2, requesterMemberId: undefined };
+    expect(render(null, true, [forwardedByAdmin])).toContain("再请求一次");
     for (const html of [render("bob", false), render(null, false), render("alice", true, [card, card]),
+      render("alice", false, [forwardedByAdmin]), render("alice", true, [{ ...card, depth: 4 }]),
       render("alice", true, [{ ...card, direction: "incoming" }]), render("alice", true, [{ ...card, status: "rejected" }]),
       render("alice", true, [{ ...card, decisionId: "" }])]) {
       expect(html).not.toMatch(/再请求一次|结束协作|never expose/);

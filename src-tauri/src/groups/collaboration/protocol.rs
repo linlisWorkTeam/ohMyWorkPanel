@@ -10,6 +10,8 @@ pub(super) struct Request {
     pub question: String,
     #[serde(default = "yield_mode")]
     pub wait: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<String>,
 }
 pub(super) fn yield_mode() -> String {
     "yield".into()
@@ -80,6 +82,8 @@ pub(super) fn plain(text: &str, max: usize) -> bool {
 pub(super) fn request(text: &str) -> Option<Request> {
     let request: Request = serde_json::from_str(body(text, "!collab ")?).ok()?;
     (plain(&request.group, 128)
+        && request.via.len() <= 2
+        && request.via.iter().all(|name| plain(name, 128))
         && plain(&request.question, 500)
         && matches!(request.wait.as_str(), "yield" | "hold")
         && matches!(
@@ -89,6 +93,7 @@ pub(super) fn request(text: &str) -> Option<Request> {
     .then_some(request)
 }
 pub(super) enum Decision {
+    Forward,
     Share(String),
     Reject,
     Busy,
@@ -111,6 +116,7 @@ pub(super) fn decision(text: &str, id: &str) -> Option<Decision> {
         ("accept", Some(summary), None, None) if plain(&summary, 2000) => {
             Some(Decision::Share(summary))
         }
+        ("forward", None, None, None) => Some(Decision::Forward),
         ("reject", None, Some(reason), None) | ("reject", Some(reason), None, None)
             if !reason.trim().is_empty() && reason.chars().count() <= 500 =>
         {
@@ -158,6 +164,9 @@ impl Record {
            "from":src.agent,"to":dst.agent,"fromVersion":src.version,"toVersion":dst.version,
         });
         // Preserve the exact bytes of pre-existing B22 envelopes.
+        if self.route.depth > 1 {
+            payload["depth"] = serde_json::json!(self.route.depth);
+        }
         if self.request.wait == "hold" {
             payload["wait"] = serde_json::json!("hold");
         }

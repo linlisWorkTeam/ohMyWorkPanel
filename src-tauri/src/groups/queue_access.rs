@@ -100,17 +100,26 @@ pub(crate) fn act(
             .run_id
             .as_deref()
             .ok_or_else(|| Error::Invalid("缺少原始任务。".into()))?;
-        let requester:Option<String>=tx.query_row(
-            "SELECT u.auth_user_id FROM task_runs t
+        // An administrator without a local human membership is represented
+        // by the recipient Agent on forwarded questions. That synthetic sender
+        // confers no personal permission on another group member.
+        let requester: Option<Option<String>> = tx
+            .query_row(
+                "SELECT CASE WHEN u.kind='user' THEN u.auth_user_id END FROM task_runs t
                JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
                JOIN members u ON u.id=m.sender_member_id AND u.group_id=t.group_id
               WHERE t.id=?1 AND t.group_id=?2 AND t.parent_run_id IS NULL AND t.depth=0
-                AND m.parent_run_id IS NULL AND u.kind='user' AND u.is_active=1 AND u.roster_hidden=0
-                AND u.auth_user_id IS NOT NULL
+                AND m.parent_run_id IS NULL AND u.is_active=1 AND u.roster_hidden=0
+                AND ((u.kind='user' AND u.auth_user_id IS NOT NULL) OR
+                    (u.kind IN ('agent','chatbot') AND u.id=t.agent_member_id AND EXISTS(
+                      SELECT 1 FROM run_events WHERE run_id=t.id AND kind='collab_request')))
                 AND EXISTS(SELECT 1 FROM run_events WHERE run_id=t.id AND kind='collab_sent')",
-            params![run,group],|r|r.get(0)).optional()?;
+                params![run, group],
+                |r| r.get(0),
+            )
+            .optional()?;
         let actor = requester.ok_or_else(|| Error::Missing("找不到本群协作请求。".into()))?;
-        if !all && user != Some(actor.as_str()) {
+        if !all && (actor.is_none() || user != actor.as_deref()) {
             return Err(Error::Forbidden("只能处理自己发起的协作请求。".into()));
         }
         super::collaboration::decide(&tx, action, user.is_some()).map_err(Error::Invalid)?;

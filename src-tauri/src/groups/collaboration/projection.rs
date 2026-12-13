@@ -55,8 +55,10 @@ pub(crate) fn cards(c: &Connection, group: &str) -> AppResult<Vec<Card>> {
                 summary: None,
                 status: "unavailable".into(),
                 wait_mode: q.wait,
+                holding: false,
                 priority: timing::normal(),
                 attempt: timing::first(),
+                depth: 1,
                 next_retry_at: None,
                 run_id: None,
                 requester_member_id: None,
@@ -71,6 +73,7 @@ pub(crate) fn cards(c: &Connection, group: &str) -> AppResult<Vec<Card>> {
         }
         let manual = outgoing && r.status == "manual";
         result.push(Card {
+            holding: r.holds_slot(c)?,
             id: r.id,
             message_id: if outgoing { r.output } else { r.question_id },
             direction: if outgoing { "outgoing" } else { "incoming" }.into(),
@@ -89,6 +92,7 @@ pub(crate) fn cards(c: &Connection, group: &str) -> AppResult<Vec<Card>> {
             wait_mode: r.request.wait,
             priority: r.timing.priority.unwrap_or_else(timing::normal),
             attempt: r.timing.attempt,
+            depth: r.route.depth,
             next_retry_at: if r.status == "retrying" {
                 r.timing.next_retry_at
             } else {
@@ -109,7 +113,14 @@ pub(crate) fn wakeups(c: &Connection, group: &str, web: bool) -> AppResult<Vec<S
         if r.grant.web != web {
             continue;
         }
-        let (peer, id) = if r.grant.source.group == group {
+        let parent = if r.target.group == group && r.status == "accepted" {
+            r.parent_record(c)?
+        } else {
+            None
+        };
+        let (peer, id) = if let Some(p) = &parent {
+            (&p.target.group, Some(&p.target_run))
+        } else if r.grant.source.group == group {
             (&r.target.group, Some(&r.target_run))
         } else {
             (&r.grant.source.group, r.followup.as_ref())
@@ -145,6 +156,10 @@ pub(crate) fn review_text(c: &Connection, id: &str, text: &str) -> AppResult<Opt
             return Ok(Some(match protocol::decision(text, &record.id) {
                 Some(protocol::Decision::Share(body)) => format!("拟向请求群分享以下摘要\n{body}"),
                 Some(protocol::Decision::Reject) => "管理员决定不共享。".into(),
+                Some(protocol::Decision::Forward) if record.can_forward() => {
+                    "拟向已获准的下一群转询相同问题。".into()
+                }
+                Some(protocol::Decision::Forward) => "不允许继续转询。".into(),
                 Some(protocol::Decision::Busy) => "管理员暂时忙碌，暂不共享。".into(),
                 Some(protocol::Decision::Schedule(p)) => {
                     format!("管理员申请调整协作顺序，优先级为 {p}。")

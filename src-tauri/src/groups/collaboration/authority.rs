@@ -26,18 +26,21 @@ pub(super) struct Grant {
     pub run: String,
     pub root: String,
     content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destinations: Option<Vec<String>>,
 }
 
 fn hash(input: &str) -> String {
     format!("{:x}", Sha256::digest(input))
 }
 
-fn endpoint(
+pub(super) fn endpoint(
     c: &Connection,
     group: &str,
     agent: &str,
     user: &str,
     web: bool,
+    at_dispatch: bool,
 ) -> AppResult<Option<Endpoint>> {
     let g = db::get_group(c, group)?;
     if g.archived
@@ -61,10 +64,22 @@ fn endpoint(
         return Ok(None);
     };
     let version = if g.group_kind == "project" && !g.is_system {
-        let Ok(Some(v)) = workflow::versions::current(c, group) else {
-            return Ok(None);
-        };
-        Some(v)
+        match workflow::versions::current(c, group) {
+            Ok(Some(v)) => Some(v),
+            Ok(None)
+                if at_dispatch
+                    && !c
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM project_versions WHERE group_id=?1)",
+                            [group],
+                            |r| r.get::<_, bool>(0),
+                        )
+                        .map_err(|e| e.to_string())? =>
+            {
+                None
+            }
+            _ => return Ok(None),
+        }
     } else {
         None
     };
@@ -95,7 +110,7 @@ fn source(c: &Connection, r: &TaskRun, user: &str, web: bool) -> AppResult<Optio
     let Some((member, content)) = row else {
         return Ok(None);
     };
-    let Some(endpoint) = endpoint(c, &r.group_id, &r.agent_member_id, user, web)? else {
+    let Some(endpoint) = endpoint(c, &r.group_id, &r.agent_member_id, user, web, false)? else {
         return Ok(None);
     };
     if endpoint.member.as_deref() != Some(&member)
@@ -110,12 +125,27 @@ fn source(c: &Connection, r: &TaskRun, user: &str, web: bool) -> AppResult<Optio
         run: r.id.clone(),
         root: r.root_message_id.clone(),
         content: hash(&content),
+        destinations: None,
     }))
 }
 
 pub(crate) fn grant(c: &Connection, id: &str, user: Option<&str>) -> AppResult<()> {
     let r = completion::run_by_id(c, id)?;
-    if let Some(grant) = source(c, &r, user.unwrap_or("seed-user-root"), user.is_some())? {
+    if let Some(mut grant) = source(c, &r, user.unwrap_or("seed-user-root"), user.is_some())? {
+        // Freeze only the explicitly addressed destinations. Granting access
+        // or changing the recipient during approval cannot widen the request.
+        let mut bound = Vec::new();
+        for group in addressed(c, &grant)? {
+            if group == grant.source.group {
+                continue;
+            }
+            if let Some(agent) = db::get_group(c, &group)?.admin_member_id {
+                if let Some(digest) = destination(c, &grant, &group, &agent)? {
+                    bound.push(digest);
+                }
+            }
+        }
+        grant.destinations = Some(bound);
         db::insert_run_event(
             c,
             id,
@@ -132,7 +162,11 @@ pub(super) fn granted(c: &Connection, r: &TaskRun) -> AppResult<Option<Grant>> {
     else {
         return Ok(None);
     };
-    if source(c, r, &grant.user, grant.web)?.as_ref() != Some(&grant) {
+    let Some(mut fresh) = source(c, r, &grant.user, grant.web)? else {
+        return Ok(None);
+    };
+    fresh.destinations.clone_from(&grant.destinations);
+    if fresh != grant {
         return Ok(None);
     }
     Ok(Some(grant))
@@ -155,7 +189,7 @@ fn named(content: &str, name: &str) -> bool {
         })
 }
 
-fn addressed(c: &Connection, grant: &Grant, group: &str) -> AppResult<bool> {
+fn addressed(c: &Connection, grant: &Grant) -> AppResult<Vec<String>> {
     let content: String = c
         .query_row(
             "SELECT content FROM messages WHERE id=?1 AND group_id=?2",
@@ -189,12 +223,37 @@ fn addressed(c: &Connection, grant: &Grant, group: &str) -> AppResult<bool> {
     }
     // Do not let a model disambiguate duplicate names by picking an ID,
     // or select a shorter name contained in the one the user wrote.
-    Ok(aliases.iter().any(|(id, label)| {
-        id == group
-            && !aliases
+    Ok(aliases
+        .iter()
+        .filter(|(id, label)| {
+            !aliases
                 .iter()
                 .any(|(other, name)| id != other && name.contains(label))
-    }))
+        })
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+fn destination(c: &Connection, g: &Grant, id: &str, agent: &str) -> AppResult<Option<String>> {
+    let Some(mut site) = endpoint(c, id, agent, &g.user, g.web, true)? else {
+        return Ok(None);
+    };
+    let digest = hash(&serde_json::json!(site).to_string());
+    // A legacy project may have received its first ordinary message
+    // between dispatch and approval, materializing the initial draft.
+    // Only an originally unversioned grant can match the fallback.
+    if let Some(snapshot) = &g.destinations {
+        if !snapshot.contains(&digest) && site.version.is_some() && c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_versions v JOIN groups g ON g.id=v.group_id
+             WHERE v.id=?1 AND v.group_id=?2 AND v.name='v0.1.0' AND v.status='planning' AND v.kind='draft'
+             AND v.requester_member_id=g.owner_member_id AND NOT EXISTS
+             (SELECT 1 FROM project_versions p WHERE p.group_id=v.group_id AND p.id<>v.id))",
+            params![site.version,id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?{
+           site.version=None;
+           return Ok(Some(hash(&serde_json::json!(site).to_string())));
+        }
+    }
+    Ok(Some(digest))
 }
 
 pub(super) fn target(c: &Connection, grant: &Grant, name: &str) -> AppResult<Option<Endpoint>> {
@@ -225,29 +284,33 @@ pub(super) fn target(c: &Connection, grant: &Grant, name: &str) -> AppResult<Opt
     if group == grant.source.group || !rules::available(c, &group, &agent)? {
         return Ok(None);
     }
-    if !addressed(c, grant, &group)? {
+    if !addressed(c, grant)?.contains(&group) {
         return Ok(None);
     }
+    if let Some(available) = &grant.destinations {
+        if !destination(c, grant, &group, &agent)?.is_some_and(|site| available.contains(&site)) {
+            return Ok(None);
+        }
+    }
     workflow::versions::ensure_initial(c, &group)?;
-    endpoint(c, &group, &agent, &grant.user, grant.web)
+    endpoint(c, &group, &agent, &grant.user, grant.web, false)
 }
 
 impl Record {
-    pub(super) fn valid(&self, c: &Connection) -> AppResult<bool> {
+    pub(super) fn valid_hop(&self, c: &Connection, parent: Option<&Record>) -> AppResult<bool> {
         let source = completion::run_by_id(c, &self.grant.run)?;
         if !approved(c, &source)?
             || source.output_message_id.as_ref() != Some(&self.output)
             || self.target.group == self.grant.source.group
-            || granted(c, &source)?.as_ref() != Some(&self.grant)
             || event(c, &source.id, "collab_sent")?.as_deref() != Some(&self.id)
-            || protocol::request(&completion::final_output(c, &source)?).as_ref()
-                != Some(&self.request)
+            || !self.valid_origin(c, parent, &source)?
             || endpoint(
                 c,
                 &self.target.group,
                 &self.target.agent,
                 &self.grant.user,
                 self.grant.web,
+                false,
             )?
             .as_ref()
                 != Some(&self.target)
@@ -266,11 +329,13 @@ impl Record {
             return Ok(false);
         }
         if self.status == "accepted" {
-            let Some(id) = &self.followup else {
-                return Ok(false);
+            let receiver = match (&self.route.parent, &self.followup) {
+                (None, Some(id)) => self.matches(c, &completion::run_by_id(c, id)?, true)?,
+                (Some(_), None) => true,
+                _ => false,
             };
             if !approved(c, &request)?
-                || !self.matches(c, &completion::run_by_id(c, id)?, true)?
+                || !receiver
                 || event(c, &request.id, "collab_answer")?.as_ref() != Some(&self.envelope(true)?)
             {
                 return Ok(false);
@@ -294,6 +359,21 @@ impl Record {
        &&event(c,&r.id,"user_dispatch")?.is_some()
        && !c.query_row("SELECT EXISTS(SELECT 1 FROM run_events WHERE run_id=?1 AND kind IN
           ('retry_of','queue_terminated','queue_instruction','delegated','review_rework','collab_grant'))", [&r.id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?)
+    }
+}
+
+impl Grant {
+    pub(super) fn forwarded(c: &Connection, parent: &Record, source: &TaskRun) -> AppResult<Self> {
+        let receipt = event(c, &source.id, "collab_request")?.ok_or("缺少上级协作授权。")?;
+        Ok(Self {
+            source: parent.target.clone(),
+            user: parent.grant.user.clone(),
+            web: parent.grant.web,
+            run: source.id.clone(),
+            root: parent.question_id.clone(),
+            content: hash(&receipt),
+            destinations: None,
+        })
     }
 }
 

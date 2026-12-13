@@ -265,7 +265,7 @@ pub(crate) async fn collaboration_loop(state: SchedulerState) {
         };
         for group in groups {
             emit(&state, ChatEvent::bare("refresh", &group));
-            schedule_local(state.clone(), group);
+            schedule_group(state.clone(), group);
         }
     }
 }
@@ -279,7 +279,9 @@ pub fn schedule_group(state: SchedulerState, group_id: String) {
     }
 }
 
-fn schedule_local(state: SchedulerState, group_id: String) {
+// True when the claim retired or blocked a task and may itself have
+// released a waiting group, without starting a worker to notify it.
+fn schedule_local(state: SchedulerState, group_id: String) -> bool {
     use crate::groups::git_actions;
     enum Work {
         Git(Box<git_actions::Job>),
@@ -315,6 +317,7 @@ fn schedule_local(state: SchedulerState, group_id: String) {
         }
         Ok(next)
     })();
+    let changed = blocked && claim.is_ok();
     match claim {
         Ok(None) if blocked => emit(&state, ChatEvent::bare("refresh", &group_id)),
         Ok(None) => {}
@@ -392,6 +395,7 @@ fn schedule_local(state: SchedulerState, group_id: String) {
             },
         ),
     }
+    changed
 }
 
 #[cfg(test)]

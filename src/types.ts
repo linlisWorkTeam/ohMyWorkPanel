@@ -182,9 +182,11 @@ export interface CollaborationCard {
   peerName: string;
   scope: "conversation" | "experience" | "memory" | "roadmap" | "version" | "tasks";
   question: string;
-  status: "pending" | "accepted" | "rejected" | "unavailable" | "retrying" | "manual" | "ended";
+  status: "pending" | "accepted" | "rejected" | "unavailable" | "retrying" | "manual" | "ended" | "forwarded";
+  depth?: number;
   summary?: string | null;
   waitMode?: "hold" | "yield";
+  holding?: boolean;
   priority?: "high" | "normal" | "low";
   attempt?: number;
   nextRetryAt?: number | null;
