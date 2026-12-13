@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libsqlite3-dev pkg-config ripgrep bubblewrap util-linux meson ninja-build libcap-dev \
+            libsqlite3-dev pkg-config ripgrep bubblewrap util-linux meson ninja-build libcap-dev xvfb xauth dbus-x11 \
             libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -68,6 +68,8 @@ jobs:
         run: bash scripts/ci/run-isolation.sh
       - name: Check Rust with all features
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml --all-features
+      - name: Verify native Linux first run, restart and single instance
+        run: xvfb-run -a dbus-run-session -- node scripts/ci/native-entry.mjs
       - name: Check version and documentation consistency
         run: bash scripts/check-ssot.sh
 

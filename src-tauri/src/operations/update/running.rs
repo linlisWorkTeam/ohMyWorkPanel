@@ -1,4 +1,4 @@
-//! Desktop update barrier. Confirm a specific set of active attempts, then
+//! Shared barrier for desktop exit and updates. Confirm a specific set of active attempts, then
 //! atomically close admission and cancel those attempts before signalling.
 use crate::{
     db::{self, AppResult},
@@ -28,10 +28,10 @@ fn active(c: &Connection) -> AppResult<Vec<Attempt>> {
         .map_err(|e| e.to_string())
 }
 
-const CHANGED: &str = "执行状态已变化，更新已停止。请重新检查。";
+const CHANGED: &str = "执行状态已变化，已取消操作。请重新检查。";
 const BUSY: &str = "正在处理其他退出或更新操作。";
 
-pub(crate) fn stop_for_update(
+pub(crate) fn stop_before_exit(
     c: &mut Connection,
     workers: &Workers,
     confirm: impl FnOnce(usize) -> bool,
@@ -79,7 +79,7 @@ pub(crate) fn stop_for_update(
         let start = Instant::now();
         while !workers.lock().map_err(|_| CHANGED)?.is_empty() {
             if start.elapsed() >= limit {
-                return Err("执行器尚未退出，未启动安装。".to_string());
+                return Err("执行器尚未退出，已取消操作。".to_string());
             }
             wait();
         }

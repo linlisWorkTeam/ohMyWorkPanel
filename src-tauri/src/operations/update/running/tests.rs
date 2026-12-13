@@ -35,7 +35,7 @@ fn unchanged(c: &Connection, w: &Workers) {
 #[test]
 fn refusing_or_changing_the_snapshot_cannot_stop_a_worker() {
     let (file, mut c, w) = fixture();
-    let result = stop_for_update(
+    let result = stop_before_exit(
         &mut c,
         &w,
         |n| {
@@ -49,7 +49,7 @@ fn refusing_or_changing_the_snapshot_cannot_stop_a_worker() {
     assert_eq!(result, Ok(false));
     unchanged(&c, &w);
     let other = open_db(file.path()).unwrap();
-    let result = stop_for_update(
+    let result = stop_before_exit(
         &mut c,
         &w,
         |_| {
@@ -76,7 +76,7 @@ fn approval_keeps_waiting_tasks_and_waits_for_worker_exit() {
     let token = w.lock().unwrap()["run"].clone();
     let resumed = Cell::new(false);
     let waited = Cell::new(false);
-    let result = stop_for_update(
+    let result = stop_before_exit(
         &mut c,
         &w,
         |_| true,
@@ -110,7 +110,7 @@ fn rollback_or_existing_drain_never_signals_the_worker() {
     let (_file, mut c, w) = fixture();
     c.execute_batch("CREATE TRIGGER refuse_update_cancel BEFORE UPDATE OF status ON messages WHEN NEW.status='cancelled' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
     let attempt = |c: &mut Connection| {
-        stop_for_update(c, &w, |_| true, || panic!(), || panic!(), Duration::ZERO)
+        stop_before_exit(c, &w, |_| true, || panic!(), || panic!(), Duration::ZERO)
     };
     assert!(attempt(&mut c).is_err());
     unchanged(&c, &w);
@@ -125,7 +125,7 @@ fn rollback_or_existing_drain_never_signals_the_worker() {
 #[test]
 fn lingering_process_blocks_install_and_no_running_tasks_need_no_approval() {
     let (_file, mut c, w) = fixture();
-    let timeout = stop_for_update(
+    let timeout = stop_before_exit(
         &mut c,
         &w,
         |_| true,
@@ -138,7 +138,7 @@ fn lingering_process_blocks_install_and_no_running_tasks_need_no_approval() {
     assert!(w.lock().unwrap()["run"].load(Ordering::SeqCst));
     w.lock().unwrap().clear();
     assert_eq!(
-        stop_for_update(
+        stop_before_exit(
             &mut c,
             &w,
             |_| panic!(),
@@ -149,4 +149,35 @@ fn lingering_process_blocks_install_and_no_running_tasks_need_no_approval() {
         Ok(true)
     );
     assert!(drain::is_enabled(&c).unwrap());
+}
+
+#[test]
+fn normal_exit_waits_for_workers_then_restart_keeps_only_waiting_work() {
+    let (file, mut c, w) = fixture();
+    let token = w.lock().unwrap()["run"].clone();
+    let stopped = stop_before_exit(
+        &mut c,
+        &w,
+        |count| count == 1,
+        || {
+            assert!(token.load(Ordering::SeqCst));
+            w.lock().unwrap().clear();
+        },
+        || Ok(()),
+        Duration::from_secs(1),
+    );
+    assert_eq!(stopped, Ok(true));
+    assert!(drain::is_enabled(&c).unwrap());
+    drop(c);
+    init_db(file.path()).unwrap();
+    let c = open_db(file.path()).unwrap();
+    let status = drain::status(&c).unwrap();
+    assert!(!status.enabled);
+    assert_eq!((status.running, status.queued), (0, 1));
+    let run: String = c
+        .query_row("SELECT status FROM task_runs WHERE id='run'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(run, "cancelled");
 }

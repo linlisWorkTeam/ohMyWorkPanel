@@ -70,7 +70,17 @@ pub fn run() {
         return;
     }
     tauri::Builder::default()
+        .plugin(operations::desktop::instance::plugin())
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    use operations::desktop::tray;
+                    tray::request(window.app_handle(), tray::Request::Close);
+                }
+            }
+        })
         .setup(|app| {
             let dir = app
                 .path()
@@ -125,6 +135,10 @@ pub fn run() {
             ));
             app.manage(agents::desktop_setup::Pending::default());
             app.manage(state);
+            if let Err(error) = operations::desktop::tray::install(app) {
+                eprintln!("系统托盘不可用：{error}");
+            }
+            operations::desktop::instance::listen(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
