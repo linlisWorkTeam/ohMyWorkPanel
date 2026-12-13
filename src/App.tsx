@@ -1697,6 +1697,7 @@ export function App() {
           />
         ) : !isChatGroup && mainView === "versions" ? (
           <DeliveryPage key={"versions-" + current.group.id}
+            isAdmin={isAdmin}
             group={current.group}
             members={members}
             senderMemberId={versionMemberId}

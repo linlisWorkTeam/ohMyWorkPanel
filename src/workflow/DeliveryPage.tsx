@@ -6,11 +6,13 @@ import { useState } from "react";
 
 import type { Group, Member } from "../types";
 import { PmPanel } from "./PmPanel";
+import { canManageRoadmap } from "./roadmapUi";
 import { VersionView } from "./VersionView";
 
 type DeliveryTab = "roadmap" | "versions";
 
 interface DeliveryPageProps {
+  isAdmin: boolean;
   group: Group;
   members: Member[];
   senderMemberId: string | null;
@@ -18,7 +20,10 @@ interface DeliveryPageProps {
   onGotoChat?: () => void;
 }
 
-export function DeliveryPage({ group, members, senderMemberId, onError, onGotoChat }: DeliveryPageProps) {
+export function DeliveryPage({ group, members, senderMemberId, isAdmin, onError, onGotoChat }: DeliveryPageProps) {
+  const isCreator = senderMemberId === group.ownerMemberId && members.some(member =>
+    member.groupId === group.id && member.id === senderMemberId && member.kind === "user" && member.isActive,
+  );
   const [tab, setTab] = useState<DeliveryTab>("versions");
 
   return (
@@ -51,6 +56,8 @@ export function DeliveryPage({ group, members, senderMemberId, onError, onGotoCh
       <div className="delivery-body">
         {tab === "roadmap" ? (
           <PmPanel
+            key={group.id}
+            canManage={canManageRoadmap(group, isAdmin, isCreator)}
             groupId={group.id}
             members={members}
             adminMemberId={group.adminMemberId}
