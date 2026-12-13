@@ -470,7 +470,10 @@ try {
           displayName: chatbot ? "DeepSeek ChatBot" : codexKeySet ? "Codex" : "Claude",
         };
         return {
-          group, runs: [], members: [{ id: "owner", kind: "user", displayName: "alice", isActive: true }, responder],
+          group, runs: [], members: [
+            { id: "owner", kind: "user", displayName: "alice", isActive: true }, responder,
+            ...(!chatbot && codexKeySet ? [{ id: "helper", kind: "agent", isActive: true, displayName: "Claude Code" }] : []),
+          ],
           messages: [{ id: "m1", senderMemberId: "responder", content: "欢迎来到引导群", createdAt: 1, status: "completed" }],
         };
       }
@@ -1067,6 +1070,31 @@ try {
   await welcome.waitFor();
   assert.ok(calls.indexOf("bootstrap") > calls.indexOf("finish_desktop_setup"));
   await page.getByText("引导群 · 未绑定工作目录").waitFor();
+  const tutorial = page.getByRole("dialog", { name: "认识协作与委派" });
+  async function demonstrate(input, first, reviewer) {
+    const count = calls.filter(c => c === "send_message").length;
+    assert.equal(await button("协作演示").count(), 1, "BR-020: the guide needs a delegation demo");
+    await input.fill("保留用户草稿");
+    await button("协作演示").click();
+    await tutorial.waitFor();
+    assert.match(await tutorial.innerText(), /按提及顺序/);
+    assert.ok((await tutorial.innerText()).includes(reviewer));
+    await button("管理员委派").click();
+    assert.match(await tutorial.innerText(), /自主决定/);
+    assert.match(await tutorial.innerText(), /汇总/);
+    assert.ok(await button("填入问候草稿").isDisabled());
+    await page.keyboard.press("Escape");
+    await tutorial.waitFor({ state: "hidden" });
+    assert.equal(await input.inputValue(), "保留用户草稿");
+    await input.fill("");
+    await button("协作演示").click();
+    await button("填入问候草稿").click();
+    await tutorial.waitFor({ state: "hidden" });
+    assert.equal(await input.inputValue(), "@" + first + " 介绍一下你能做什么。");
+    assert.equal(calls.filter(c => c === "send_message").length, count);
+    await input.fill("");
+  }
+  await demonstrate(page.getByLabel("消息内容"), "Claude", "示例审查员");
   assert.equal(await page.locator(".addMember").count(), 0);
   assert.equal(await page.getByTitle("群设置").count(), 0);
   assert.equal(await page.getByText(/Claude/).count() > 0, true);
@@ -1115,6 +1143,7 @@ try {
   await submitProject.click();
   await dialog.waitFor({ state: "hidden" });
   await page.getByRole("heading", { name: /手选团队/ }).waitFor();
+  assert.equal(await button("协作演示").count(), 0);
   assert.deepEqual(createdGroups, [{
     name: "手选团队", groupKind: "project", workspacePath: "/workspace", ownerName: "alice",
     presetRoles: ["Claude Code", "Codex"],
@@ -1157,6 +1186,7 @@ try {
   await page.getByText("已保存到本地面板").waitFor();
   await button("完成初始化").click();
   await welcome.waitFor();
+  await demonstrate(page.getByLabel("消息内容"), "DeepSeek ChatBot", "示例审查员");
   assert.equal(countProbes(), beforeSave + 1, "Manual save must trigger a fresh probe");
   assert.equal(await button("创建项目群").count(), 0);
   await page.getByTitle("创建群").click();
@@ -1185,6 +1215,7 @@ try {
   await button("完成初始化").click();
   await welcome.waitFor();
   await button("创建项目群").waitFor();
+  await demonstrate(page.getByLabel("消息内容"), "Codex", "Claude Code");
   assert.equal(calls.filter(c => c === "desktop_resume_setup").length, 2);
   assert.ok(!calls.includes("create_group"));
 
@@ -1193,6 +1224,7 @@ try {
   await page.setViewportSize({ width: 1800, height: 980 });
   await page.goto("http://desktop.test/?design=legacy");
   await page.getByText("引导群成员", { exact: true }).waitFor();
+  await demonstrate(page.locator(".wp-composer textarea"), "Claude", "示例审查员");
   assert.equal(await page.getByTitle("归档群组").count(), 0);
   assert.equal(await page.locator(".add-member-button").count(), 0);
 

@@ -23,7 +23,7 @@ import {
 } from "./chat/chatUi";
 import "./chat/replies.css";
 import { DesktopGuide, DesktopUsername } from "./accounts/desktopSetup";
-import { GuideNextStep } from "./accounts/AgentSetup";
+import { GuideNextStep } from "./accounts/GuideNextStep";
 import { bootSession } from "./shell/bootSession";
 import { NotificationCenter } from "./notifications/NotificationCenter";
 import { PreviewWorkbench } from "./design/PreviewWorkbench";
@@ -1582,7 +1582,9 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         </>
       ) : null}
       wave={isGuideGroup && mainView === "chat" ? (
-        <GuideNextStep onCreate={() => setShowCreate(true)} />
+        <GuideNextStep members={activeMembers} adminId={current?.group.adminMemberId}
+          allowDraft={!composer && !quote && !sending} fill={value => setComposer(prev => prev || value)}
+          onCreate={() => setShowCreate(true)} />
       ) : !isChatGroup && current && mainView === "chat" ? (
         <>
         {pendingGoalChange && goalStrip}

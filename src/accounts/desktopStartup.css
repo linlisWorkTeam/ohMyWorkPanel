@@ -72,3 +72,19 @@
 @media (max-width: 720px) {
   .desktop-guide-next { padding: 6px 12px; gap: 4px 10px; }
 }
+
+.guide-demo {
+  display: grid;
+  gap: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--lp-text-primary);
+}
+.guide-demo p { margin: 0; }
+.guide-demo ol { margin: 8px 0 0; padding-inline-start: 22px; }
+.guide-demo li + li { margin-top: 6px; }
+.guide-demo .ui-button { min-height: 44px; }
+.guide-demo [aria-pressed="true"] {
+  border-color: var(--lp-accent);
+  font-weight: 700;
+}
