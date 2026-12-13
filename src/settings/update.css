@@ -1,0 +1,12 @@
+.update-offer {
+  color: var(--lp-text-primary);
+  max-height: 70dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.update-offer p { white-space: pre-wrap; }
+.update-offer button, .update-offer summary { min-height: 44px; }
+.update-offer summary { cursor: pointer; padding-block: 10px; }
+@media (max-width: 720px) {
+  .update-offer button { width: 100%; }
+}

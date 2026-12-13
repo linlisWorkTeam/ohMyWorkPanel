@@ -65,6 +65,10 @@ pub struct AppState {
 
 #[cfg(feature = "gui")]
 pub fn run() {
+    #[cfg(windows)]
+    if operations::update::supervisor::run_companion() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -74,6 +78,8 @@ pub fn run() {
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
             fs::create_dir_all(&dir)?;
             let db_path = dir.join("ohmyworkpanel.sqlite3");
+            #[cfg(windows)]
+            operations::update::supervisor::cleanup(&dir);
             init_desktop_db(&db_path).map_err(std::io::Error::other)?;
             goals::service::recover_on_startup(&db_path).map_err(std::io::Error::other)?;
             if let Ok(groups) = groups::rule_access::groups(&db_path) {

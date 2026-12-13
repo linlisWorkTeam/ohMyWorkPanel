@@ -6,7 +6,9 @@ import { useEffect, useState } from "react";
 
 import { api } from "../api";
 import { AccountSettings } from "../accounts/AccountSettings";
-import { PageHeader, PageSection, PageShell } from "../components/ui";
+import { UpdateDialog } from "./UpdateDialog";
+import { availableUpdate } from "./updateDiscovery";
+import { PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
 import { sendKeyHint, type SendKeyMode } from "../chat/sendKey";
 import { THEMES, useTheme } from "../theme";
 import type { RuntimeSettings, UpdateCheckResult } from "../types";
@@ -193,30 +195,18 @@ function RuntimeSection({ onError }: { onError: (message: string) => void }) {
 
 function UpdateSection({ onError }: { onError: (message: string) => void }) {
   const [check, setCheck] = useState<UpdateCheckResult | null>(null);
-  const [busy, setBusy] = useState<"check" | "install" | null>(null);
-  const [installer, setInstaller] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
 
   const runCheck = async () => {
-    setBusy("check");
+    setBusy(true);
+    setCheck(null);
     try {
-      setCheck(await api.checkForUpdate());
+      setCheck(await api.checkForUpdate(localStorage.getItem("updateManifestUrl")?.trim() || undefined));
     } catch (error) {
       onError(readError(error));
     } finally {
-      setBusy(null);
-    }
-  };
-
-  const install = async () => {
-    if (!check?.downloadUrl) return;
-    setBusy("install");
-    try {
-      const path = await api.downloadUpdate(check.downloadUrl, check.sha256 ?? null);
-      setInstaller(path);
-    } catch (error) {
-      onError(readError(error));
-    } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -233,19 +223,12 @@ function UpdateSection({ onError }: { onError: (message: string) => void }) {
       </p>
       {check?.notes && <pre className="settings-notes">{check.notes}</pre>}
       <div className="settings-actions">
-        <button type="button" className="pm-btn sm" disabled={busy !== null} onClick={() => void runCheck()}>
-          {busy === "check" ? "检查中…" : "检查更新"}
-        </button>
-        {check?.hasUpdate && !installer && (
-          <button type="button" className="pm-btn primary sm" disabled={busy !== null} onClick={() => void install()}>
-            {busy === "install" ? "下载中…" : "下载并安装"}
-          </button>
-        )}
-        {installer && (
-          <button type="button" className="pm-btn primary sm" onClick={() => void api.exitAndInstall(installer)}>
-            退出并安装
-          </button>
-        )}
+        <UiButton disabled={busy} onClick={() => void runCheck()}>
+          {busy ? "检查中…" : "检查更新"}
+        </UiButton>
+        {check && availableUpdate(check) && <UiButton variant="primary" disabled={busy}
+          onClick={() => setConfirm(true)}>查看并更新</UiButton>}
+        {check && confirm && <UpdateDialog offer={check} close={() => setConfirm(false)} />}
       </div>
     </div>
   );

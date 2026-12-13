@@ -92,16 +92,15 @@ Start-Process $setup -ArgumentList "/S", "/D=C:\Users\<用户名>\AppData\Local\
 
 ## 发布更新清单（桌面端「检查更新」）
 
-桌面端设置 →更新可检查新版本。清单为 JSON（发布方托管在任意 URL）：
+进入工作台后，应用默认从 [GitHub 最新正式版](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/latest) 检查更新，不自动访问旧版的灰度服务。发布 Windows x64 安装包时，文件名使用 `ohMyWorkPanel_版本号_x64-setup.exe`。Linux x64 仅识别同一命名方式下的 `ohMyWorkPanel_版本号_x64.AppImage`。没有相应资产时不会选择其他平台的安装包。发布方需确保 GitHub 资产包含 SHA-256 摘要。
+
+若要测试自定义清单，在经典布局的设置中填写可信 HTTPS 清单地址。显式指定本机文件或回环 HTTP 清单仅用于本机测试。清单上限为 1 MiB。清单提供的下载链接须指向当前平台的安装包，并提供实际的 64 位十六进制 SHA-256 摘要。清单与下载地址均不得包含用户凭据。
 
 ```json
-{ "version": "2.1.3", "notes": "修复 xxx", "url": "https://…/ohMyWorkPanel_2.1.3_x64-setup.exe", "sha256": "<hex>" }
+{"version":"2.1.3","notes":"修复启动问题","url":"https://example.org/ohMyWorkPanel_2.1.3_x64-setup.exe","sha256":"<填入实际摘要>"}
 ```
 
-- 出包时自动生成：`scripts/build-desktop.ps1 -ManifestBaseUrl https://…/ohmyworkpanel` 会在 `.local-panel\release\update.json` 生成清单（version/notes/url/sha256 已填好，托管时改 notes 可手动补一句）。
-- 桌面端「检查更新」逻辑：curl 拉清单 → 与当前版本数值比较（忽略 -beta/+build 后缀）→ 有新版提示 + 显示/复制下载链接；未配置清单 URL 时静默跳过。
-- 本地自测：清单 URL 填 `file:///D:/AI/LinlisWorkPanel/.local-panel/release/update.json` 即可验证。
-- 安装新包建议用显式 `/D=`（见上节已知问题），后续自更新安装同样处理。
+运行 `scripts/build-desktop.ps1 -ManifestBaseUrl https://example.org/ohmyworkpanel` 可在 `.local-panel/release/update.json` 生成 Windows 清单。将域名换成实际的服务地址。检查本地清单时可以使用 `file:///D:/AI/LinlisWorkPanel/.local-panel/release/update.json`。这一步只检查版本及元数据，安装包须另行验收。
 
 ## 发布记录约定
 

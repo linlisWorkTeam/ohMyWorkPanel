@@ -9,3 +9,6 @@ pub mod notifications;
 pub mod ops;
 pub mod release_drain;
 pub mod runtime;
+
+#[cfg(any(feature = "gui", test))]
+pub(crate) mod update;
