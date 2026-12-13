@@ -361,7 +361,7 @@ fn enqueue(
         .admin_member_id
         .as_deref()
         .ok_or("未设置管理员 Agent")?;
-    if !rules::available(conn, &group.id, admin)? {
+    if !rules::assignable(conn, &group.id, admin)? {
         return Err("本群管理员 Agent 已不可用。".into());
     }
     let name: String = conn
@@ -430,7 +430,7 @@ pub(super) fn enqueue_step(
     if current.group_id != group.id || !flow::approval::approved(conn, version)? {
         return Err("当前路线图未经授权。".into());
     }
-    if !rules::available(conn, &group.id, member)? {
+    if !rules::assignable(conn, &group.id, member)? {
         return Err("本轮执行者已不可用。".into());
     }
     let run = if let Some(root) = root {

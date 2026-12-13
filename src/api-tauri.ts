@@ -47,7 +47,7 @@ export const api = {
   updateMemberModel: (memberId: string, model: string | null) =>
     invoke<Member>("update_member_model_cmd", { memberId, model }),
   removeMember: (groupId: string, memberId: string) => invoke<void>("remove_member", { groupId, memberId }),
-  purgeMember: (groupId: string, memberId: string) => invoke<void>("remove_member", { groupId, memberId }),
+  purgeMember: (groupId: string, memberId: string) => invoke<void>("purge_member", { groupId, memberId }),
   setAdmin: (groupId: string, memberId: string | null) => invoke<GroupState>("set_admin", { groupId, memberId }),
   listWaitingRequests: (groupId: string) => invoke<Waiting[]>("list_waiting_requests", { groupId }),
   saveWaitingRequest: (groupId: string, input: WaitingInput) => invoke<Waiting>("save_waiting_request", { groupId, input }),

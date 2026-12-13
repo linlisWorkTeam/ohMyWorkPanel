@@ -3,7 +3,8 @@ import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { modelsForAdapter } from "../agents/agentModels";
 import { ContextActionMenu, useLongPress, type ActionItem } from "../components/ContextActionMenu";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
-import { memberRosterAction } from "../members/memberForm";
+import { availableMember, memberRosterAction } from "../members/memberForm";
+import { canRemoveWorker } from "../members/retirement";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import type { Group, Member, TaskRun } from "../types";
 
@@ -18,7 +19,7 @@ export type RosterProps = {
   onAdmin: (id: string | null) => void;
   canInvite?: boolean;
   canManageMembers: boolean;
-  onRemove: (member: Member) => void;
+  onRemove: (member: Member, purge?: boolean) => void;
   onDetect: (member: Member) => void;
   onModel: (member: Member, model: string) => void;
   canChangeRun: (run: TaskRun) => boolean;
@@ -89,11 +90,12 @@ function RosterRow({
         : member.roleDescription || "本地成员";
   const stateLabel = member.kind === "user"
     ? (online ? "在线" : member.invitePending ? "等待" : "离线")
-    : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
+    : member.runtimeStatus === "retiring" ? "待移除" : !member.isActive ? "已停用" : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
   const stateKind = detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
+  const editable = canManageMembers && availableMember(member);
   const rosterAction = memberRosterAction(member);
   const items: ActionItem[] = [];
-  if (canManageMembers && member.kind === "agent") {
+  if (editable && member.kind === "agent") {
     items.push({
       id: "detect",
       label: detecting ? "检测中" : "检测",
@@ -108,7 +110,7 @@ function RosterRow({
       onSelect: () => onAdmin(assignment.id),
     });
   }
-  if (canManageMembers && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (editable && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
     items.push({
       id: "edit-api-key",
       label: "编辑 API Key…",
@@ -121,7 +123,7 @@ function RosterRow({
       },
     });
   }
-  if (canManageMembers && member.kind === "chatbot" && !member.systemLocked) {
+  if (editable && member.kind === "chatbot" && !member.systemLocked) {
     items.push({
       id: "edit-api-url",
       label: "编辑 API 地址…",
@@ -134,7 +136,7 @@ function RosterRow({
       },
     });
   }
-  if (canManageMembers && modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (editable && modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
     const children: ActionItem[] = modelOptions.map((model) => ({
       id: `model:${model}`,
       label: member.model === model ? `${model} ✓` : model,
@@ -155,7 +157,7 @@ function RosterRow({
       children,
     });
   }
-  if (canManageMembers && member.kind === "agent" && member.adapter === "dsh") {
+  if (editable && member.kind === "agent" && member.adapter === "dsh") {
     items.push({ id: "dsh", label: "跳转 DSH Web", onSelect: () => onOpenDsh?.(member) });
   }
   if (canManageMembers && member.invitePending && canInvite) {
@@ -165,7 +167,10 @@ function RosterRow({
       danger: true,
       onSelect: () => onRemove(member),
     });
-  } else if (canManageMembers && !member.invitePending && !member.systemLocked &&
+  } else if (canManageMembers && canRemoveWorker(group, member)) {
+    if (member.isActive) items.push({ id: "remove", label: "移出群", danger: true, onSelect: () => onRemove(member, false) });
+    items.push({ id: "purge", label: "从名册清除", danger: true, onSelect: () => onRemove(member, true) });
+  } else if (canManageMembers && member.kind === "user" && !member.invitePending && !member.systemLocked &&
       member.id !== group.ownerMemberId && !protectedAdmin(group, member)) {
     items.push({
       id: "remove",

@@ -21,6 +21,9 @@ import { GuideNextStep } from "../accounts/AgentSetup";
 import { LazyChannelPart } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
+import { canRemoveWorker } from "../members/retirement";
+import { availableMember } from "../members/memberForm";
+import { WorkerRemoval, type RemoveMember } from "../members/WorkerRemoval";
 import { ProjectAdminAction } from "../members/projectAdmin";
 import { CliSessionHint } from "../agents/CliSession";
 import { RunResult } from "../chat/RunResult";
@@ -73,6 +76,7 @@ export type PreviewWorkbenchProps = {
   onQuote: (quote: ReplyQuote | null) => void;
   onSend: (text: string) => Promise<void> | void;
   onAdmin?: (id: string | null) => Promise<string | undefined>;
+  onRemove?: RemoveMember;
   adminBusy?: boolean;
   onMember: (member: Member) => void;
   onReview: (run: TaskRun, decision: "approved" | "rejected") => void;
@@ -207,7 +211,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const members = current?.members ?? [];
   // Keep historical identities for messages, but never offer inactive members in the roster.
   const activeMembers = members.filter(member => member.isActive);
-  const memberView = activeMembers.find(member => member.id === memberViewId);
+  const inactiveWorkers = isAdmin && group && props.onRemove
+    ? members.filter(member => !member.isActive && canRemoveWorker(group, member)) : [];
+  const memberView = [...activeMembers, ...inactiveWorkers].find(member => member.id === memberViewId);
   const messages = current?.messages ?? [];
   const runs = current?.runs ?? [];
   const isChatGroup = group?.groupKind === "chat";
@@ -542,7 +548,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       <CollaborationHelp />
                       {isAdmin && <button type="button" title="OCR" onClick={() => showToast("OCR 入口示意：提取图片文字后填入草稿")}>▧</button>}
                       <span style={{ height: 12, width: 1, background: "var(--border)" }} />
-                      <small>默认响应：{agents.find((a) => a.id === group?.adminMemberId)?.displayName ?? "未设置"}</small>
+                      <small>默认响应：{members.find((a) => a.id === group?.adminMemberId && availableMember(a))?.displayName ?? "未设置"}</small>
                       <button type="button" className="send" disabled={!group || sending} onClick={() => void send()}>发送 ↑</button>
                     </div>
                   </div>
@@ -564,7 +570,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 light,
                 onToggleLight: () => setLight((v) => !v),
                 onView,
-                onMember,
+                onMember: (member: Member) => { setMemberView(member); onMember(member); },
                 onRefresh,
               };
               switch (view) {
@@ -620,7 +626,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                         {agent.id === group?.adminMemberId && <span className="tag">管理员</span>}
                         <small>{roleLabel(agent)}</small>
                         <div className={`memberStatus${active ? "" : " idle"}`}>
-                          {active ? (active.status === "queued" ? "排队中" : "正在执行任务") : "空闲 · 随时待命"}
+                          {agent.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
+                            active ? (active.status === "queued" ? "排队中" : "正在执行任务") : "空闲 · 随时待命"}
                         </div>
                       </div>
                     </button>
@@ -636,11 +643,20 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       <div className={`avatar ${index === 0 ? "you" : ""}`}><ProfileAvatar member={person} /></div>
                       <div className="memberInfo">
                         <ProfileName member={person} />
-                        <small>{person.invitePending ? "邀请未接受" : roleLabel(person) + (online ? " · 在线" : " · 离线")}</small>
+                        <small>{person.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
+                          person.invitePending ? "邀请未接受" : roleLabel(person) + (online ? " · 在线" : " · 离线")}</small>
                       </div>
                     </button>
                   );
                 })}
+                {inactiveWorkers.length > 0 && <details>
+                  <summary>已停用成员（{inactiveWorkers.length}）</summary>
+                  {inactiveWorkers.map(worker => (
+                    <button type="button" className="memberRow" key={worker.id} onClick={() => setMemberView(worker)}>
+                      {worker.displayName}
+                    </button>
+                  ))}
+                </details>}
                 {!props.pendingGoalChange && props.goalStrip}
               </>
             )}
@@ -712,7 +728,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <div className="modalTop"><h2>提及成员</h2><button type="button" onClick={() => setMentionOpen(false)}>×</button></div>
           <p>选择一位 Agent 加入当前任务。</p>
           <div className="buttonRow">
-            {agents.map((agent) => (
+            {agents.filter(availableMember).map((agent) => (
               <button type="button" key={agent.id} className="secondary" onClick={() => { setDraft((prev) => `${prev}${/\S$/.test(prev) ? " " : ""}@${agent.displayName} `); setMentionOpen(false); }}>@{agent.displayName}</button>
             ))}
           </div>
@@ -760,7 +776,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         <PreviewDialog onClose={() => setMemberView(null)}>
           <div className="modalTop"><h2>{memberView.displayName} · 成员详情</h2><button type="button" onClick={() => setMemberView(null)}>×</button></div>
           <div className="buttonRow">
-            <span className="tag green">● {memberView.kind === "agent" ? (memberView.runtimeStatus === "ready" ? "就绪" : "待检测") : "成员"}</span>
+            {memberView.runtimeStatus === "retiring"
+              ? <span role="status" className="tag amber">待移除 · 当前任务继续执行</span>
+              : !memberView.isActive ? <span className="tag">已停用</span>
+              : <span className="tag green">● {memberView.kind === "agent" ? (memberView.runtimeStatus === "ready" ? "就绪" : "待检测") : "成员"}</span>}
             <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>
           </div>
           <p>角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
@@ -769,6 +788,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <CliSessionHint member={memberView} />
           {isAdmin && group && props.onAdmin && (
             <ProjectAdminAction key={memberView.id} member={memberView} group={group} onAdmin={props.onAdmin} busy={props.adminBusy} />
+          )}
+          {isAdmin && group && props.onRemove && (
+            <WorkerRemoval key={"remove-" + memberView.id} member={memberView} group={group} onRemove={props.onRemove} />
           )}
           <button type="button" className="primary" onClick={() => setMemberView(null)}>关闭</button>
         </PreviewDialog>

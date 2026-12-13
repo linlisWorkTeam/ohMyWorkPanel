@@ -28,3 +28,8 @@ export function memberRosterAction(member: Member): "remove" | "delete" | "revok
   if (!member.isActive) return "delete";
   return "remove";
 }
+
+// A retiring worker stays active only to finish the current run and stream its output.
+export function availableMember(member: Pick<Member, "isActive" | "runtimeStatus">) {
+  return member.isActive && member.runtimeStatus !== "retiring";
+}

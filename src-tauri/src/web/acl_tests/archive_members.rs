@@ -77,7 +77,6 @@ async fn archive_members_reject_new_accounts_invites_agents_and_bots_and_allow_a
 #[tokio::test]
 async fn archive_members_stop_reassignment_agent_removal_and_purge_but_keep_user_revocation() {
     let (_file, state, conn) = archived().await;
-    let actor = || claims("u-admin", "admin_u");
     let member = |id: &str| Path(("g".to_string(), id.to_string()));
     let session = admin_session(&state);
     let reassign = || {
@@ -91,7 +90,7 @@ async fn archive_members_stop_reassignment_agent_removal_and_purge_but_keep_user
     assert!(matches!(reassign().await, Err((StatusCode::FORBIDDEN, _))));
     for id in ["next", "bot", "slot"] {
         assert!(matches!(
-            remove_member_web(State(state.clone()), actor(), member(id)).await,
+            remove_member_web(State(state.clone()), session.clone(), member(id)).await,
             Err((StatusCode::FORBIDDEN, _))
         ));
         assert!(db::get_member(&conn, id).unwrap().is_active);
@@ -103,13 +102,13 @@ async fn archive_members_stop_reassignment_agent_removal_and_purge_but_keep_user
             .as_deref(),
         Some("lead")
     );
-    let _ = remove_member_web(State(state.clone()), actor(), member("sm"))
+    let _ = remove_member_web(State(state.clone()), session.clone(), member("sm"))
         .await
         .unwrap();
     assert!(!db::user_can_access_group(&conn, "u-scoped", "g").unwrap());
     for id in ["next", "sm"] {
         assert!(matches!(
-            purge_member_web(State(state.clone()), actor(), member(id)).await,
+            purge_member_web(State(state.clone()), session.clone(), member(id)).await,
             Err((StatusCode::FORBIDDEN, _))
         ));
         assert!(db::get_member(&conn, id).is_ok());

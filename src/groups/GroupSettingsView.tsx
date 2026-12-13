@@ -1,3 +1,4 @@
+import { availableMember } from "../members/memberForm";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { GroupRulesView } from "./GroupRulesView";
@@ -40,10 +41,10 @@ function GroupSettings({
     setEditingAgent(null);
   }, [group.id, group.workspacePath]);
 
-  const agents = members.filter(m => m.groupId === group.id && m.kind === "agent" && m.isActive);
+  const agents = members.filter(m => m.groupId === group.id && m.kind === "agent" && availableMember(m));
 
   const saveAgentWorkspace = async (memberId: string) => {
-    if (!isAdmin || !switchableProject(group)) return;
+    if (!isAdmin || !switchableProject(group) || !agents.some(m => m.id === memberId)) return;
     try {
       const m = await api.updateMemberWorkspace(memberId, agentWs);
       onMemberPatch(m);

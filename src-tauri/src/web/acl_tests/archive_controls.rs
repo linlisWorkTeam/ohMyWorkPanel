@@ -156,7 +156,7 @@ async fn archived_controls_preserve_personal_drafts_until_restore_or_membership_
     .unwrap();
     let _ = remove_member_web(
         State(state.clone()),
-        claims("u-admin", "admin"),
+        admin_session(&state),
         Path(("g".into(), "sm".into())),
     )
     .await

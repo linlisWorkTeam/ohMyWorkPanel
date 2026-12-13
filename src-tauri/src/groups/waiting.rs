@@ -157,7 +157,8 @@ fn targets(c: &Connection, g: &Group, mentions: &[String]) -> Result<Vec<String>
     let active: bool = c.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM json_each(?2) ids
            WHERE NOT EXISTS(SELECT 1 FROM members m WHERE m.id=ids.value AND m.group_id=?1
-             AND m.is_active=1 AND m.roster_hidden=0))",
+             AND m.is_active=1 AND m.roster_hidden=0
+             AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key='member.retiring.'||m.id)))",
         params![g.id, serde_json::json!(mentions).to_string()],
         |r| r.get(0),
     )?;

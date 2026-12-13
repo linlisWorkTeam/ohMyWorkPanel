@@ -194,37 +194,24 @@ pub async fn remove_member(
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    let kind = crate::groups::admin::deactivate(&tx, &group_id, &member_id)?;
-    let mut run_ids = Vec::new();
-    if kind == "agent" {
-        let mut stmt = tx
-            .prepare("SELECT id FROM task_runs WHERE group_id=?1 AND agent_member_id=?2 AND status='running'")
-            .map_err(|e| e.to_string())?;
-        run_ids = stmt
-            .query_map(params![group_id, member_id], |row| row.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        tx.execute(
-            "UPDATE task_runs SET status='cancelled',completed_at=?1 WHERE group_id=?2 AND agent_member_id=?3 AND status IN ('queued','running')",
-            params![now(), group_id, member_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    crate::groups::admin::deactivate(&tx, &group_id, &member_id)?;
     tx.commit().map_err(|e| e.to_string())?;
-    for run_id in run_ids {
-        if let Some(token) = state
-            .cancellations
-            .lock()
-            .map_err(|_| "取消锁不可用".to_string())?
-            .get(&run_id)
-        {
-            token.store(true, Ordering::SeqCst);
-        }
-    }
-    if kind == "user" {
-        schedule_group(to_scheduler(&state, &app), group_id.clone());
-    }
+    notify_removal(&state, &app, group_id)
+}
+
+#[tauri::command]
+pub fn purge_member(
+    group_id: String,
+    member_id: String,
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> AppResult<()> {
+    crate::db::hard_delete_member(&open_db(&state.db_path)?, &group_id, &member_id)?;
+    notify_removal(&state, &app, group_id)
+}
+
+fn notify_removal(state: &AppState, app: &AppHandle, group_id: String) -> AppResult<()> {
+    schedule_group(to_scheduler(state, app), group_id.clone());
     let _ = app.emit(
         "chat-event",
         ChatEvent {

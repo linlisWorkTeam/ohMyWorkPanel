@@ -1,3 +1,4 @@
+import { availableMember } from "../members/memberForm";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
@@ -157,7 +158,7 @@ function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatc
   }, [orchestrations, activeRuns.length, refreshRoadmap]);
 
   const saveAgentWorkspace = async (memberId: string) => {
-    if (!isAdmin || !switchableProject(group)) return;
+    if (!isAdmin || !switchableProject(group) || !agents.some(m => m.id === memberId && availableMember(m))) return;
     try {
       const m = await api.updateMemberWorkspace(memberId, agentWs);
       onMemberPatch(m);
@@ -348,9 +349,10 @@ function ProjectWorkflow({ group, members, runs, canManage, isAdmin, onGroupPatc
                 <div className="lane-head">
                   <span className="lane-dot" style={{ background: agent.avatarColor }} />
                   <strong>{agent.displayName}</strong>
+                  {agent.runtimeStatus === "retiring" && <small>待移除</small>}
                   <small>{agent.kind === "chatbot" ? "chatbot" : agent.adapter ?? "—"}{agent.keepAlive ? " · 保活" : ""}{agent.warmStatus ? ` · ${agent.warmStatus}` : ""}</small>
                 </div>
-                {isAdmin && switchableProject(group) && agent.kind === "agent" && (
+                {isAdmin && switchableProject(group) && availableMember(agent) && agent.kind === "agent" && (
                   <div className="lane-ws">
                     <code title={agent.workspacePath ?? ""}>{agent.workspacePath ?? "（默认沙箱）"}</code>
                     {editingAgent === agent.id ? (

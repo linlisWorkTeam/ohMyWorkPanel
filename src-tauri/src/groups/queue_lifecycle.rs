@@ -23,6 +23,7 @@ pub(crate) fn fail(
         return Ok(None);
     }
     if crate::marketing::retirement::intercept(&tx, &run.group_id, run_id)? {
+        super::retirement::settle(&tx, &run.group_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         return Ok(None);
     }
@@ -61,6 +62,7 @@ pub(crate) fn fail(
     {
         insert_run_event(&tx, run_id, "queue_pending", "{}")?;
     }
+    super::retirement::settle(&tx, &run.group_id)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(Some((run, ordinary)))
 }
@@ -85,36 +87,46 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
     let interrupted = {
         let mut stmt = tx
             .prepare(
-                "SELECT id FROM task_runs WHERE status='running'
+                "SELECT id,agent_member_id FROM task_runs WHERE status='running'
                    AND group_id IN (SELECT id FROM groups WHERE archived=0)",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?
     };
     let ts = now();
-    for id in interrupted {
-        if !is_ordinary_run(&tx, &id)? {
+    for (id, member) in interrupted {
+        let ordinary = is_ordinary_run(&tx, &id)?;
+        // A retiring chat worker has no user_dispatch event. Interrupt its
+        // last run here so legacy recovery cannot erase or replay its output.
+        if !ordinary && !super::retirement::pending(&tx, &member)? {
             continue;
         }
+        let reason = if ordinary {
+            "上次执行意外中断，请确认是否重试。"
+        } else {
+            "上次执行意外中断，执行成员已移除。"
+        };
         tx.execute(
             "UPDATE task_runs SET status='interrupted',phase='interrupted',phase_updated_at=?1,completed_at=?1,
-             error_message='上次执行意外中断，请确认是否重试。' WHERE id=?2",
-            params![ts,id],
+             error_message=?3 WHERE id=?2",
+            params![ts,id,reason],
         ).map_err(|e|e.to_string())?;
         super::review_context::discard(&tx, &id)?;
         insert_run_event(&tx, &id, "interrupted", "{}")?;
         if super::collaboration::isolated(&tx, &id)? {
             let run = super::completion::run_by_id(&tx, &id)?;
             close_private(&tx, &run)?;
-        } else if !crate::goals::scheduler_adapter::fail(
-            &tx,
-            &id,
-            "上次目标任务意外中断，请确认后继续。",
-        )? && !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")?
+        } else if ordinary
+            && !crate::goals::scheduler_adapter::fail(
+                &tx,
+                &id,
+                "上次目标任务意外中断，请确认后继续。",
+            )?
+            && !super::rework::fallback(&tx, &id, "管理员决策因重启中断。")?
         {
             insert_run_event(&tx, &id, "queue_pending", "{}")?;
         }
@@ -135,6 +147,7 @@ pub(crate) fn recover(conn: &Connection) -> AppResult<()> {
     // A chat that was running when a member left can become queued again
     // through legacy recovery. Do not replay it on the member's behalf.
     super::queue::withdrawal::recover(&tx)?;
+    super::retirement::recover(&tx)?;
     tx.commit().map_err(|e| e.to_string())
 }
 

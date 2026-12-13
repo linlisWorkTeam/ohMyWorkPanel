@@ -424,6 +424,7 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
 await verifyLegacyProjects();
 await verifyRemovalQueue();
 await verifyRemovalQueue({ leave: true });
+await verifyRemovalQueue({ removeAgent: true });
 await verifyGroupDeparture();
 await verifyGroupProfile();
 await verifyArchive();
@@ -432,3 +433,4 @@ await verifyProjectDeletion();
 await verifyWorkspaceSwitch();
 await verifyManagerTransfer();
 await verifyRetiredMarketing();
+await verifyRemovalQueue({ removeAgent: true, purge: true });

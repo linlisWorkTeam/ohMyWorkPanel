@@ -6,7 +6,7 @@ import { markdownToHtml } from "../chat/markdownLite";
 import { modelsForAdapter } from "../agents/agentModels";
 import { agentBusyLabel, queueCounts, runsForAgentActive } from "../members/queueCounts";
 import { adminAction, protectedAdmin } from "../members/projectAdmin";
-import { memberRosterAction } from "../members/memberForm";
+import { availableMember, memberRosterAction } from "../members/memberForm";
 import { PHASE_LABEL, time, readError } from "./uiShared";
 import { applySelfDetailsToggle } from "../chat/detailsToggle";
 import type { Group, GroupState, Member, RunPhaseEntry, TaskRun } from "../types";
@@ -425,11 +425,11 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
         : member.roleDescription || "本地成员";
   const stateLabel = member.kind === "user"
     ? (online ? "在线" : member.invitePending ? "等待" : "离线")
-    : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
+    : member.runtimeStatus === "retiring" ? "待移除" : !member.isActive ? "已停用" : detecting ? "检测中" : busy ? "执行中" : idleRuntime;
   const stateKind = detecting ? "" : busy ? "busy" : member.runtimeStatus === "unavailable" ? "bad" : online || member.runtimeStatus === "ready" ? "ok" : "";
   const rosterAction = memberRosterAction(member);
   const items: ActionItem[] = [];
-  if (member.kind === "agent") {
+  if (availableMember(member) && member.kind === "agent") {
     items.push({
       id: "detect",
       label: detecting ? "检测中" : "检测",
@@ -441,7 +441,7 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
   if (assignment) {
     items.push({ id: "admin", label: assignment.label, onSelect: () => onAdmin(assignment.id) });
   }
-  if (modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
+  if (availableMember(member) && modelOptions.length > 0 && (member.kind === "agent" || member.kind === "chatbot") && !member.systemLocked) {
     for (const model of modelOptions) {
       items.push({
         id: `model:${model}`,
@@ -450,7 +450,7 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
       });
     }
   }
-  if (member.kind === "agent" && member.adapter === "dsh") {
+  if (availableMember(member) && member.kind === "agent" && member.adapter === "dsh") {
     items.push({ id: "dsh", label: "跳转 DSH Web", onSelect: () => onOpenDsh?.(member) });
   }
   if (member.invitePending) {
@@ -460,7 +460,7 @@ export function MemberRow({ member, group, runs, detecting, online, askMode, onA
       danger: true,
       onSelect: () => onRemove(member),
     });
-  } else if (!member.systemLocked && member.id !== group.ownerMemberId && !protectedAdmin(group, member)) {
+  } else if (member.runtimeStatus !== "retiring" && !member.systemLocked && member.id !== group.ownerMemberId && !protectedAdmin(group, member)) {
     items.push({
       id: "remove",
       label: rosterAction === "delete" ? "删除" : "移除",

@@ -101,6 +101,11 @@ pub(crate) fn summary(text: &str) -> String {
 }
 
 pub(crate) fn can_assign(c: &Connection, g: &Goal, member: &str) -> AppResult<bool> {
+    Ok(!crate::groups::retirement::pending(c, member)? && available_worker(c, g, member)?)
+}
+
+/// A worker being removed can still finish an already claimed assignment.
+pub(super) fn available_worker(c: &Connection, g: &Goal, member: &str) -> AppResult<bool> {
     if !crate::groups::rules::available(c, &g.group_id, member)? {
         return Ok(false);
     }

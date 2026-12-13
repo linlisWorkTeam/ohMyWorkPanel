@@ -1,3 +1,4 @@
+import { availableMember } from "../members/memberForm";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { projectRoadmap, boundWorkForItem, pickDefaultAssigneeId, seedChecklistTitles } from "./roadmapUi";
@@ -66,7 +67,7 @@ export function PmPanel({ canManage, groupId, members, adminMemberId, onError }:
   useEffect(() => { void load(); }, [load]);
 
   const refreshSoft = () => void load(true);
-  const active = members.filter(member => member.groupId === groupId && member.isActive && !member.invitePending);
+  const active = members.filter(member => member.groupId === groupId && availableMember(member) && !member.invitePending);
 
   if (loading) return <div className="pm-loading">加载中…</div>;
   if (state?.groupId !== groupId) return <div className="pm-loading">无法加载项目管理数据</div>;
@@ -441,7 +442,7 @@ function FeatureForm({ groupId, members, roadmapItems, initial, onSubmit, onCanc
   const [area, setArea] = useState(initial?.area ?? "");
   const [assigneeId, setAssigneeId] = useState(members.find(m => m.id === initial?.assigneeMemberId)?.id ?? "");
   const [roadmapItemId, setRoadmapItemId] = useState(roadmapItems.find(r => r.id === initial?.targetRoadmapItemId)?.id ?? "");
-  const agents = members.filter((m) => m.isActive && (m.kind === "agent" || m.kind === "chatbot"));
+  const agents = members.filter((m) => availableMember(m) && (m.kind === "agent" || m.kind === "chatbot"));
   return (
     <div className="pm-inline-form">
       <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="功能标题" required className="pm-input" />
@@ -465,7 +466,7 @@ function FeatureForm({ groupId, members, roadmapItems, initial, onSubmit, onCanc
       </div>
       <div className="pm-inline-actions">
         <button className="pm-btn quiet sm" onClick={onCancel}>取消</button>
-        <button className="pm-btn primary sm" disabled={!title.trim()} onClick={() => onSubmit({ groupId, title: title.trim(), description: desc || undefined, status, priority, area: area || undefined, assigneeMemberId: assigneeId || undefined, targetRoadmapItemId: roadmapItemId || undefined })}>
+        <button className="pm-btn primary sm" disabled={!title.trim() || (!!assigneeId && !agents.some(agent => agent.id === assigneeId))} onClick={() => onSubmit({ groupId, title: title.trim(), description: desc || undefined, status, priority, area: area || undefined, assigneeMemberId: assigneeId || undefined, targetRoadmapItemId: roadmapItemId || undefined })}>
           {initial ? "保存" : "创建"}
         </button>
       </div>

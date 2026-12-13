@@ -281,7 +281,7 @@ pub(super) fn target(c: &Connection, grant: &Grant, name: &str) -> AppResult<Opt
     let Some((group, Some(agent))) = found else {
         return Ok(None);
     };
-    if group == grant.source.group || !rules::available(c, &group, &agent)? {
+    if group == grant.source.group || !rules::assignable(c, &group, &agent)? {
         return Ok(None);
     }
     if !addressed(c, grant)?.contains(&group) {

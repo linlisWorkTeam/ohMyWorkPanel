@@ -173,11 +173,18 @@ pub(crate) fn deactivate(
     member_id: &str,
 ) -> AppResult<String> {
     let kind = prepare_removal(tx, group_id, member_id)?;
-    tx.execute(
-        "UPDATE members SET is_active=0 WHERE id=?1 AND group_id=?2",
-        params![member_id, group_id],
-    )
-    .map_err(|e| e.to_string())?;
+    if kind != "user" && super::retirement::defer(tx, group_id, member_id, false)? {
+        return Ok(kind);
+    }
+    let updated = tx
+        .execute(
+            "UPDATE members SET is_active=0 WHERE id=?1 AND group_id=?2",
+            params![member_id, group_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if updated != 1 || db::get_member(tx, member_id)?.is_active {
+        return Err("未能移出成员。".into());
+    }
     Ok(kind)
 }
 

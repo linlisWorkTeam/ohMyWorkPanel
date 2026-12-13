@@ -1,3 +1,4 @@
+import { availableMember } from "../members/memberForm";
 import type { CollaborationCard, GroupState, QueueItem, TaskRun } from "../types";
 
 export function mayManageQueue(ownerId: string, viewerId: string | null, isAdmin: boolean) {
@@ -46,6 +47,8 @@ export function moveWaiting(waiting: QueueItem[], sourceId: string, targetId: st
 
 /** The details pane may still refer to a run that has finished or changed groups. */
 export function runRoute(state: GroupState, run: TaskRun, viewerId: string | null, manager: boolean) {
+  if (run.agentMemberId && ["failed", "cancelled", "interrupted", "changes_requested"].includes(run.status) &&
+      !state.members.some(m => m.id === run.agentMemberId && availableMember(m))) return null;
   if (state.group.archived || state.group.id !== run.groupId || !state.runs.some(r => r.id === run.id && r.status === run.status)) return null;
   // A paused conflict has its own decisions. Even queued or failed projections cannot bypass them.
   if (run.phase === "rule_conflict" || state.queue?.pending.some(q => q.runId === run.id && q.conflictKeywords?.length)) return null;

@@ -1,3 +1,4 @@
+import { availableMember } from "../members/memberForm";
 import type { Group, Member, Message } from "../types";
 import { partsToPlainText } from "../chat/messageContent";
 
@@ -43,10 +44,10 @@ export function projectLiveChatLines(
 /** Prefer admin responder, else first active chatbot. */
 export function resolveLiveResponder(group: Group, members: Member[]): Member | null {
   if (group.adminMemberId) {
-    const admin = members.find((m) => m.id === group.adminMemberId && m.isActive);
+    const admin = members.find((m) => m.id === group.adminMemberId && availableMember(m));
     if (admin && (admin.kind === "agent" || admin.kind === "chatbot")) return admin;
   }
-  return members.find((m) => m.isActive && m.kind === "chatbot") ?? null;
+  return members.find((m) => availableMember(m) && m.kind === "chatbot") ?? null;
 }
 
 export function buildLiveMentionMessage(text: string, responder: Member | null): {

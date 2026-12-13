@@ -146,6 +146,89 @@ fn enqueue_rolls_back_visible_message_and_run_if_its_ticket_cannot_be_saved() {
     }
 }
 
+fn retire_active_worker() -> (NamedTempFile, rusqlite::Connection, Goal, String) {
+    use crate::groups::{admin, completion};
+    let (file, state, goal) = fixture();
+    let mut c = open_db(file.path()).unwrap();
+    let admin_run = advance(&state, &goal.id, Some("u-goal"))
+        .unwrap()
+        .in_flight_run_id
+        .unwrap();
+    let answer = |c: &rusqlite::Connection, member: &str, run: &str, output: &str| {
+        let out = crate::db::id();
+        c.execute(
+            "INSERT INTO messages(id,group_id,sender_member_id,parent_run_id,content,status,created_at)
+             VALUES(?1,'g',?2,?3,?4,'streaming',1)",
+            rusqlite::params![out,member,run,output],
+        ).unwrap();
+        assert_eq!(
+            c.execute(
+                "UPDATE task_runs SET status='running',output_message_id=?2
+             WHERE id=?1 AND agent_member_id=?3 AND status='queued'",
+                rusqlite::params![run, out, member]
+            )
+            .unwrap(),
+            1
+        );
+    };
+    let plan = serde_json::json!({
+        "plan":"check",
+        "priority":"normal",
+        "action":"assign",
+        "memberId":"reviewer",
+        "instruction":"verify"
+    });
+    answer(
+        &c,
+        "admin",
+        &admin_run,
+        &format!("!goal-plan {plan}\n[GOAL:DELEGATE]"),
+    );
+    completion::finish(&mut c, &admin_run).unwrap().unwrap();
+    let fresh = service::snapshot(&c, &goal.id).unwrap();
+    let worker = fresh.in_flight_run_id.clone().unwrap();
+    answer(&c, "reviewer", &worker, "verified");
+    let tx = c.transaction().unwrap();
+    admin::deactivate(&tx, "g", "reviewer").unwrap();
+    tx.commit().unwrap();
+    assert!(crate::groups::retirement::pending(&c, "reviewer").unwrap());
+    (file, c, fresh, worker)
+}
+
+#[test]
+fn goal_pause_retires_the_departing_worker_immediately() {
+    let (file, c, goal, worker) = retire_active_worker();
+    service::apply(
+        file.path(),
+        &goal.id,
+        Some("u-goal"),
+        service::Action::Pause,
+    )
+    .unwrap();
+    assert!(!crate::db::get_member(&c, "reviewer").unwrap().is_active);
+    assert!(!crate::groups::retirement::pending(&c, "reviewer").unwrap());
+    let status: String = c
+        .query_row("SELECT status FROM task_runs WHERE id=?1", [worker], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(status, "cancelled");
+}
+
+#[test]
+fn goal_retiring_worker_finishes_current_assignment_but_cannot_receive_another() {
+    let (_file, mut c, goal, worker) = retire_active_worker();
+    assert!(!super::work::can_assign(&c, &goal, "reviewer").unwrap());
+    crate::groups::completion::finish(&mut c, &worker)
+        .unwrap()
+        .unwrap();
+    let fresh = service::snapshot(&c, &goal.id).unwrap();
+    let step = super::work::current(&fresh).unwrap();
+    assert_eq!(step.status, "completed");
+    assert_eq!(step.summary.as_deref(), Some("verified"));
+    assert!(!crate::db::get_member(&c, "reviewer").unwrap().is_active);
+}
+
 #[test]
 fn independent_goals_stay_unbound_while_bound_rounds_cannot_outlive_a_release() {
     use crate::goals::{CreateGoalInput, GoalStatus};

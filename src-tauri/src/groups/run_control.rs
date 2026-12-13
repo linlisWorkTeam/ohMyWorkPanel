@@ -17,6 +17,7 @@ pub struct Running {
 }
 
 struct Activity {
+    agent_member_id: String,
     since: i64,
     warning_id: Option<String>,
 }
@@ -27,7 +28,7 @@ fn activity(conn: &Connection, id: &str) -> AppResult<Option<Activity>> {
     let row = conn
         .query_row(
             "SELECT COALESCE(e.created_at,t.started_at,t.created_at),
-                CASE WHEN e.kind='silence_warning' THEN e.id END
+                CASE WHEN e.kind='silence_warning' THEN e.id END, t.agent_member_id
          FROM task_runs t LEFT JOIN run_events e ON e.rowid=(
             SELECT rowid FROM run_events WHERE run_id=t.id
               AND kind IN ('delta','continue_waiting','silence_warning')
@@ -41,6 +42,7 @@ fn activity(conn: &Connection, id: &str) -> AppResult<Option<Activity>> {
                 Ok(Activity {
                     since: r.get(0)?,
                     warning_id: r.get(1)?,
+                    agent_member_id: r.get(2)?,
                 })
             },
         )
@@ -132,6 +134,7 @@ pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> App
     }
     match input.action.as_str() {
         "append" => {
+            super::retirement::writable(conn, &active.agent_member_id)?;
             let text = input.instruction.as_deref().unwrap_or_default();
             if text.trim().is_empty() || text.contains('\0') || text.chars().count() > 2000 {
                 return Err("追加指令需为 1 至 2000 个字符，不能仅含空白或包含空字符。".into());
@@ -172,7 +175,8 @@ pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> App
             ).map_err(|e| e.to_string())?;
             super::review_context::discard(conn, id)?;
             db::insert_run_event(conn, id, "interrupted", r#"{"reason":"pause"}"#)?;
-            db::insert_run_event(conn, id, "queue_pending", r#"{"action":"pause"}"#)
+            db::insert_run_event(conn, id, "queue_pending", r#"{"action":"pause"}"#)?;
+            super::retirement::settle(conn, &input.group_id)
         }
         _ => Err("未知的运行操作。".into()),
     }
@@ -182,6 +186,8 @@ pub(super) fn apply(conn: &Connection, input: &super::queue::QueueAction) -> App
 mod tests {
     use super::*;
     use crate::groups::{queue::QueueAction, queue_access};
+
+    mod retirement_tests;
 
     fn fixture() -> (tempfile::NamedTempFile, Connection) {
         let file = tempfile::NamedTempFile::new().unwrap();

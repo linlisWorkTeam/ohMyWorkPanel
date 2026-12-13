@@ -411,6 +411,7 @@ fn retry(conn: &Connection, action: &QueueAction, item: &QueueItem) -> AppResult
     if !valid {
         return Err("请选择本群可用的 Agent。".into());
     }
+    super::retirement::writable(conn, agent)?;
     let role: String = conn
         .query_row(
             "SELECT kind FROM run_events WHERE run_id=?1 AND kind IN
@@ -447,14 +448,8 @@ fn retry(conn: &Connection, action: &QueueAction, item: &QueueItem) -> AppResult
             return Err("审查已结束或不能由原执行者自行审查。".into());
         }
     }
-    let (new_id, _) = db::retry_run_in_tx(conn, &item.run_id)?.ok_or("原任务不存在。")?;
-    if agent != item.agent_member_id {
-        conn.execute(
-            "UPDATE task_runs SET agent_member_id=?1 WHERE id=?2 AND group_id=?3",
-            params![agent, new_id, action.group_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    let (new_id, _) =
+        db::retry_run_as_in_tx(conn, &item.run_id, Some(agent))?.ok_or("原任务不存在。")?;
     if let Some(extra) = action
         .instruction
         .as_deref()
@@ -492,11 +487,6 @@ pub(super) fn place_followup(
     old: &str,
     new: String,
 ) -> AppResult<()> {
-    if old != new {
-        if let Some(text) = instruction(conn, old)? {
-            write_instruction(conn, &new, &text)?;
-        }
-    }
     let mut state = load(conn, group, false)?;
     let index = state
         .waiting
@@ -504,6 +494,12 @@ pub(super) fn place_followup(
         .position(|item| item.run_id == new)
         .ok_or("找不到接续任务。")?;
     let item = state.waiting.remove(index);
+    super::retirement::writable(conn, &item.agent_member_id)?;
+    if old != new {
+        if let Some(text) = instruction(conn, old)? {
+            write_instruction(conn, &new, &text)?;
+        }
+    }
     let pos = state.waiting.iter().take_while(|i| i.priority).count();
     state.waiting.insert(pos, item);
     save_order(conn, group, &state.waiting)
@@ -600,10 +596,21 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
                 }
             }
         }
-        "reorder" => reorder(
-            &mut state.waiting,
-            action.order.as_deref().ok_or("缺少完整顺序。")?,
-        )?,
+        "reorder" => {
+            let order = action.order.as_deref().ok_or("缺少完整顺序。")?;
+            reorder(&mut state.waiting, order)?;
+            let retiring: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM json_each(?1) j JOIN task_runs t ON t.id=j.value
+                     JOIN app_settings s ON s.key='member.retiring.'||t.agent_member_id)",
+                    [serde_json::to_string(order).map_err(|e| e.to_string())?],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if retiring {
+                return Err(super::retirement::RETIRING.into());
+            }
+        }
         "clear" => {
             for item in &state.waiting {
                 cancel_waiting(conn, &item.run_id)?;
@@ -616,6 +623,9 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
                 .iter()
                 .position(|item| item.run_id == id)
                 .ok_or("该任务不在本群等待队列中。")?;
+            if action.action != "cancel" {
+                super::retirement::writable(conn, &state.waiting[index].agent_member_id)?;
+            }
             match action.action.as_str() {
                 "jump" => {
                     let mut item = state.waiting.remove(index);
@@ -643,6 +653,8 @@ pub(crate) fn apply(conn: &Connection, action: &QueueAction) -> AppResult<Option
 
 #[cfg(test)]
 mod tests {
+    mod retirement;
+
     use super::*;
     use crate::db;
 

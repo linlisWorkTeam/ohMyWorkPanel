@@ -20,6 +20,7 @@ pub(crate) mod project;
 pub(crate) mod queue;
 pub(crate) mod queue_access;
 pub(crate) mod queue_lifecycle;
+pub(crate) mod retirement;
 pub(crate) mod review_cards;
 pub(crate) mod review_context;
 pub(crate) mod rework;

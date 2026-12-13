@@ -747,12 +747,14 @@ pub fn member_from_row(row: &Row<'_>) -> rusqlite::Result<Member> {
 pub const MEMBER_SELECT: &str = "SELECT m.id,m.group_id,m.kind,
          CASE WHEN tombstone.key IS NULL THEN m.display_name ELSE m.display_name||'（已删除）' END,
          m.avatar_color,m.role_description,
-         CASE WHEN tombstone.key IS NULL THEN m.is_active ELSE 0 END,p.adapter,p.executable_path,p.runtime_status,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id,COALESCE(p.system_locked,0),p.api_url,
+         CASE WHEN tombstone.key IS NULL THEN m.is_active ELSE 0 END,p.adapter,p.executable_path,
+         CASE WHEN retiring.key IS NOT NULL THEN 'retiring' ELSE p.runtime_status END,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id,COALESCE(p.system_locked,0),p.api_url,
          CASE WHEN m.kind='user' AND m.auth_user_id IS NULL AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0
               THEN EXISTS(SELECT 1 FROM group_invites i WHERE i.member_id=m.id AND i.group_id=m.group_id
                           AND i.consumed_at IS NULL AND (i.expires_at=0 OR i.expires_at>unixepoch('subsec')*1000))
               ELSE 0 END
          FROM members m LEFT JOIN agent_profiles p ON p.member_id=m.id
+         LEFT JOIN app_settings retiring ON m.kind IN ('agent','chatbot') AND retiring.key='member.retiring.'||m.id
          LEFT JOIN app_settings tombstone ON m.kind='user'
            AND tombstone.key='web_account_status:'||m.auth_user_id AND tombstone.value='deleted'";
 
@@ -1342,6 +1344,7 @@ pub(crate) fn require_config_writable(c: &Connection, group: &str) -> AppResult<
 // Always resolve the owning group from the profile in this transaction.
 // Internal first-run setup may configure the system group, unlike interactive commands.
 fn require_profile_open(c: &Connection, member: &str) -> AppResult<()> {
+    crate::groups::retirement::writable(c, member)?;
     let group: String = c
         .query_row(
             "SELECT m.group_id FROM members m
@@ -1762,7 +1765,7 @@ pub use crate::accounts::invites::{
 
 /// Permanently remove a member from the group roster.
 /// Real DELETE when no message/run refs; otherwise `roster_hidden=1` to preserve history FKs.
-#[cfg(test)]
+#[cfg(any(feature = "gui", test))]
 pub fn hard_delete_member(
     connection: &Connection,
     group_id: &str,
@@ -1771,6 +1774,7 @@ pub fn hard_delete_member(
     hard_delete_member_inner(connection, group_id, member_id, None)
 }
 
+#[cfg(test)]
 pub(crate) fn hard_delete_member_as(
     connection: &Connection,
     group_id: &str,
@@ -1780,6 +1784,7 @@ pub(crate) fn hard_delete_member_as(
     hard_delete_member_inner(connection, group_id, member_id, Some(actor))
 }
 
+#[cfg(any(feature = "gui", test))]
 fn hard_delete_member_inner(
     connection: &Connection,
     group_id: &str,
@@ -1792,7 +1797,16 @@ fn hard_delete_member_inner(
     if let Some(actor) = actor {
         require_admin(&tx, actor)?;
     }
-    if group_archived(&tx, group_id)? {
+    purge_in_tx(&tx, group_id, member_id)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub(crate) fn purge_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    group_id: &str,
+    member_id: &str,
+) -> AppResult<()> {
+    if group_archived(tx, group_id)? {
         return Err("群已归档，不能永久清除成员。".into());
     }
     let retained: bool = tx
@@ -1807,12 +1821,17 @@ fn hard_delete_member_inner(
     if retained {
         return Err("已删除账号的成员记录仅用于保留历史。".into());
     }
-    crate::groups::admin::prepare_removal(&tx, group_id, member_id)?;
-    let connection = &tx;
-    let _ = connection.execute(
-        "DELETE FROM group_invites WHERE member_id=?1",
-        params![member_id],
-    );
+    let kind = crate::groups::admin::prepare_removal(tx, group_id, member_id)?;
+    if kind != "user" && crate::groups::retirement::defer(tx, group_id, member_id, true)? {
+        return Ok(());
+    }
+    let connection = tx;
+    connection
+        .execute(
+            "DELETE FROM group_invites WHERE member_id=?1",
+            params![member_id],
+        )
+        .map_err(|e| e.to_string())?;
     let msg_refs: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM messages WHERE sender_member_id=?1",
@@ -1827,26 +1846,31 @@ fn hard_delete_member_inner(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let _ = connection.execute(
-        "DELETE FROM mentions WHERE member_id=?1",
-        params![member_id],
-    );
-    if msg_refs == 0 && run_refs == 0 {
+    let changed = if msg_refs == 0 && run_refs == 0 {
+        connection
+            .execute(
+                "DELETE FROM mentions WHERE member_id=?1",
+                params![member_id],
+            )
+            .map_err(|e| e.to_string())?;
         connection
             .execute(
                 "DELETE FROM members WHERE id=?1 AND group_id=?2",
                 params![member_id, group_id],
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
     } else {
         connection
             .execute(
                 "UPDATE members SET is_active=0, roster_hidden=1, auth_user_id=NULL WHERE id=?1 AND group_id=?2",
                 params![member_id, group_id],
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+    };
+    if changed != 1 {
+        return Err("未能清除群成员。".into());
     }
-    tx.commit().map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// Default hot window for group_state (older rows stay in DB, loaded via before-cursor).
@@ -2193,6 +2217,9 @@ pub fn create_task_run(
     if group_archived(conn, group_id)? {
         return Err("群已归档，无法创建任务。".into());
     }
+    if crate::groups::retirement::unavailable(conn, group_id, agent_member_id)? {
+        return Err("执行成员已移除或正在等待移除，请更换成员。".into());
+    }
     let run_id = id();
     let ts = now();
     conn.execute(
@@ -2307,8 +2334,9 @@ pub(crate) fn cancel_run_in_tx(
         )
         .map_err(|e| e.to_string())?;
     }
-    if info.is_some() {
+    if let Some(cancelled) = &info {
         if running {
+            crate::groups::retirement::settle(conn, &cancelled.group_id)?;
             crate::groups::review_context::discard(conn, run_id)?;
         } else {
             crate::groups::review_context::release(conn, run_id)?;
@@ -2342,6 +2370,14 @@ pub fn retry_run(conn: &Connection, run_id: &str) -> AppResult<Option<(String, S
 pub(crate) fn retry_run_in_tx(
     conn: &Connection,
     run_id: &str,
+) -> AppResult<Option<(String, String)>> {
+    retry_run_as_in_tx(conn, run_id, None)
+}
+
+pub(crate) fn retry_run_as_in_tx(
+    conn: &Connection,
+    run_id: &str,
+    agent: Option<&str>,
 ) -> AppResult<Option<(String, String)>> {
     if crate::groups::knowledge::marked(conn, run_id)? {
         return Err("请刷新项目知识并重新发送维护请求。".into());
@@ -2386,7 +2422,7 @@ pub(crate) fn retry_run_in_tx(
         conn,
         &run.group_id,
         &run.root_message_id,
-        &run.agent_member_id,
+        agent.unwrap_or(&run.agent_member_id),
         run.parent_run_id.as_deref(),
         run.depth,
     )?;
@@ -2461,7 +2497,8 @@ pub fn member_is_default_responder_candidate(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    Ok(matches!(kind.as_deref(), Some("agent") | Some("chatbot")))
+    Ok(matches!(kind.as_deref(), Some("agent") | Some("chatbot"))
+        && !crate::groups::retirement::pending(conn, member_id)?)
 }
 
 /// Who should run for a new message.

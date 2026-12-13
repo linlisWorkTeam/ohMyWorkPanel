@@ -40,6 +40,7 @@ fn owner(conn: &Connection, query: &str, id: &str) -> AppResult<Option<String>> 
 }
 
 pub(crate) fn require_member_mutable(conn: &Connection, member_id: &str) -> AppResult<()> {
+    super::retirement::writable(conn, member_id)?;
     if let Some(group) = owner(conn, "SELECT group_id FROM members WHERE id=?1", member_id)? {
         require_mutable(conn, &group)?;
     }

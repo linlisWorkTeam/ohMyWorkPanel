@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [移除执行成员](./2026-12-13-agent-retirement.md)
+
 - 2026-12-13 · [项目管理员交接](./2026-12-13-manager-transfer.md)
 
 - 2026-12-13 · [切换项目工作目录](./2026-12-13-workspace-switch.md)
