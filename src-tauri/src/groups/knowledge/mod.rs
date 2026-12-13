@@ -1,6 +1,7 @@
 //! The administrator can publish only the knowledge change requested by
 //! the original project member. No shared workspace files are involved.
 mod authority;
+pub(crate) mod lookup;
 mod protocol;
 #[cfg(test)]
 mod tests;
@@ -35,16 +36,17 @@ fn apply(
     t: &TaskRun,
     request: protocol::Request,
     reply: protocol::Reply,
-) -> AppResult<&'static str> {
+) -> AppResult<(&'static str, Option<String>)> {
     if reply.request_id != t.id || reply.action != request.action {
-        return Ok(FAILED);
+        return Ok((FAILED, None));
     }
     let group = &t.group_id;
     let author = &t.agent_member_id;
     match (request.target, reply.entry) {
         (None, Some(data)) => {
-            db::insert_experience(c, group, author, &data.title, &data.content, &data.tags)?;
-            Ok("项目知识已新增。")
+            let id =
+                db::insert_experience(c, group, author, &data.title, &data.content, &data.tags)?;
+            Ok(("项目知识已新增。", Some(id)))
         }
         (Some((id, revision)), Some(data)) => {
             let ts = revision.checked_add(1).ok_or(STALE)?.max(db::now());
@@ -52,9 +54,9 @@ fn apply(
                 WHERE id=?6 AND group_id=?7 AND updated_at=?8",
                 params![author,data.title,data.content,data.tags,ts,id,group,revision]).map_err(|e|e.to_string())?;
             Ok(if affected == 1 {
-                "项目知识已修改。"
+                ("项目知识已修改。", Some(id))
             } else {
-                STALE
+                (STALE, None)
             })
         }
         (Some((id, revision)), None) => {
@@ -64,26 +66,30 @@ fn apply(
                     params![id, group, revision],
                 )
                 .map_err(|e| e.to_string())?;
-            Ok(if affected == 1 {
-                "项目知识已删除。"
-            } else {
-                STALE
-            })
+            Ok((
+                if affected == 1 {
+                    "项目知识已删除。"
+                } else {
+                    STALE
+                },
+                None,
+            ))
         }
-        _ => Ok(FAILED),
+        _ => Ok((FAILED, None)),
     }
 }
 
-fn record(c: &Connection, t: &TaskRun, message: &str) -> AppResult<()> {
+fn record(c: &Connection, t: &TaskRun, message: &str, entry: Option<&str>) -> AppResult<()> {
     if c.execute("UPDATE messages SET content=?1 WHERE id=?2 AND parent_run_id=?3 AND sender_member_id=?4 AND group_id=?5 AND status='completed'",
       params![message,t.output_message_id,t.id,t.agent_member_id,t.group_id]).map_err(|e|e.to_string())?!=1{
         return Err(STALE.into());
     }
-    db::insert_run_event(c, &t.id, "knowledge_result", "{}")
+    let receipt = lookup::receipt(c, &t.id, entry)?;
+    db::insert_run_event(c, &t.id, "knowledge_result", &receipt)
 }
 
 pub(super) fn rejected(c: &Connection, t: &TaskRun) -> AppResult<()> {
-    record(c, t, "项目知识未变更。审核未通过，请核对后重新发送。")
+    record(c, t, "项目知识未变更。审核未通过，请核对后重新发送。", None)
 }
 
 // Called only by the completion transaction after all reviews have passed.
@@ -120,19 +126,19 @@ pub(super) fn publish(c: &Connection, t: &TaskRun, text: &str) -> AppResult<bool
         return Ok(true);
     }
     let t = &stored;
-    let public = if !active {
-        FAILED
+    let (public, entry) = if !active {
+        (FAILED, None)
     } else if let Some(ctx) = authority::check(c, t)? {
         if let Some(reply) = protocol::reply(text) {
             apply(c, t, ctx.request, reply)?
         } else if protocol::plain_reply(text, &t.id) && text != "已完成。" {
-            text
+            (text, None)
         } else {
-            FAILED
+            (FAILED, None)
         }
     } else {
-        STALE
+        (STALE, None)
     };
-    record(c, t, public)?;
+    record(c, t, public, entry.as_deref())?;
     Ok(true)
 }

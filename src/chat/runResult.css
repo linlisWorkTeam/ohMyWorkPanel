@@ -49,3 +49,21 @@
     min-height: 44px;
   }
 }
+
+.run-context-reads {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+  margin-block: 6px;
+  padding: 6px 10px;
+  border-inline-start: 2px solid var(--lp-accent);
+  border-radius: var(--lp-radius-md);
+  background: var(--lp-bg-panel);
+  color: var(--lp-text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

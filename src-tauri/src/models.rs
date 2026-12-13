@@ -102,6 +102,12 @@ pub struct Message {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContextRead {
+    pub kind: String,
+    pub count: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRun {
     pub id: String,
@@ -125,6 +131,9 @@ pub struct TaskRun {
     /// Public outcome only. Never include the underlying CLI handle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_session: Option<String>,
+    /// Only successful, bounded reads associated with this output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_reads: Vec<ContextRead>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -610,6 +619,7 @@ mod contract_tests {
             phase: Some("starting".into()),
             phase_updated_at: Some(9),
             cli_session: None,
+            context_reads: Vec::new(),
         };
         let rv = to_json(&run);
         for key in [

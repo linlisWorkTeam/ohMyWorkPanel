@@ -74,6 +74,8 @@
 | GET | `/api/health`（无鉴权；发布/重连探活） |
 | GET | `/api/metrics/latest`（主进程 RSS/CPU；设置页 5s 拉） |
 
+群状态和运行列表中的 `TaskRun.contextReads` 是可选的有序数组。每项仅包含检索类型 `kind`（`knowledge` 或 `history`）与返回条数 `count`，没有检索的运行省略此字段。查询指令和所选资料不会作为中间答复公开。见[Agent 主动检索](reference/project-knowledge.md#agent-主动检索)。
+
 群状态和运行列表中的 `TaskRun.cliSession` 是可选的会话状态。取值为 `new`（新建）、`resumed`（复用）、`rebuilt`（失效后重建）、`unavailable`（无法复用）或 `isolated`（独立执行）。Web Runner 使用隔离主目录。成员、运行列表与群状态均不返回底层会话标识。详见[会话范围](reference/cli.md#普通对话的会话)。
 
 ## Self-Marketing

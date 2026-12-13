@@ -184,7 +184,7 @@ export async function checkGoals(rig) {
   await post("start", 400, {}, other.id);
   await checkAssignments(rig, token, seed.workers);
   await checkChanges(rig, token, { groupId, group, manager: seed.manager });
-  await checkKnowledge(rig, { groupId, group, manager: seed.manager });
+  await checkKnowledge(rig, { groupId, group, manager: seed.manager, worker: seed.workers[0] });
   console.log("Goals OK: manager, single flight, evidence, user acceptance, replay and cold restart");
 }
 

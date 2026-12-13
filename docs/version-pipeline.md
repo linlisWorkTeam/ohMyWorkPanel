@@ -187,7 +187,9 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B27–B28 项目知识与读写边界（进行中）** 按群保存和检索项目知识，成员可读，维护通过本群管理员 Agent 办理。
+**B27–B28 Agent 主动检索（进行中）** 在普通项目任务中由 Agent 自主选择项目知识或同版本用户原文，检索与答复共用执行位置，结果按权限隔离。
+
+**B27–B28 项目知识与读写边界（[PR #57](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/57)）** 按群保存和检索项目知识，成员可读，维护通过本群管理员 Agent 办理。
 
 **B27 CLI 会话复用（[PR #56](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/56)）** 同群同一成员的普通会话按版本恢复。模型和角色调整保留会话，工作区或 CLI 切换后重新建立。
 

@@ -106,7 +106,12 @@ pub(crate) fn installation(
 }
 
 pub(crate) fn report(c: &Connection, r: &TaskRun, state: &str) -> AppResult<()> {
-    db::insert_run_event(c, &r.id, "cli_session", &json!({"state":state}).to_string())
+    db::insert_run_event(
+        c,
+        &r.id,
+        "cli_session",
+        &json!({"state":state,"outputMessageId":r.output_message_id}).to_string(),
+    )
 }
 
 #[derive(PartialEq)]

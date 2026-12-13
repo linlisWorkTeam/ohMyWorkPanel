@@ -8,6 +8,7 @@ use crate::goals::scheduler_adapter as goal_round;
 use crate::groups::conversation::session;
 use crate::groups::{collaboration as exchange, conversation, knowledge};
 mod collaboration;
+mod context_reads;
 use crate::logger;
 use crate::memory;
 use crate::message_content::{apply_channel_delta, parts_to_plain_text};
@@ -1162,7 +1163,7 @@ async fn execute_run(state: SchedulerState, run_id: String, token: Arc<AtomicBoo
         }
     };
     let outcome = {
-        let work = run_agent(&state, &context, &token);
+        let work = context_reads::execute(&state, &context, &token);
         tokio::pin!(work);
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1337,8 +1338,9 @@ async fn run_agent(
         let model = context.agent.model.as_deref();
         let api_url = crate::db::get_agent_api_url(&conn, &context.agent.id)?;
         let keep = context.settings.chat_context_message_limit.clamp(5, 40) as usize;
+        let reading = !context.run.context_reads.is_empty();
         let asking = crate::workflow::ask::followup(&conn, &context.run.id)?;
-        let window = if workflow_step {
+        let window = if workflow_step || reading {
             String::new()
         } else if asking {
             context.recent_chat.clone()
@@ -1359,7 +1361,7 @@ async fn run_agent(
             .await
             .unwrap_or_else(|_| context.recent_chat.clone())
         };
-        if !isolated {
+        if !isolated && !reading {
             crate::groups::review_context::capture_window(&conn, &context.run, &window)?;
         }
         if token.load(Ordering::SeqCst) {
@@ -1392,7 +1394,8 @@ async fn run_agent(
         )
         .await
         .map_err(|e| {
-            if isolated {
+            if isolated || reading || e.contains("!context-read") || e.contains("[CONTEXT_RESULT]")
+            {
                 return "独立任务未能完成此次请求。".into();
             }
             if goal || goal_round::intervention::granted(&conn, &context.run.id).unwrap_or(true) {
@@ -1638,6 +1641,11 @@ async fn run_agent(
     let captured = result?;
     if !token.load(Ordering::SeqCst) {
         let c = open_db(&state.db_path)?;
+        // A lookup isn't an answer. It must not become the durable
+        // checkpoint for this run, or replace the prior committed handle.
+        if context_reads::requesting(&c, &context.run)? {
+            return Ok(());
+        }
         if let Some(attempt) = session {
             attempt.save(&c, &context.run, captured.as_deref())?;
         } else {
@@ -1903,16 +1911,16 @@ fn append_delta(
         params![next, output_id],
     )
     .map_err(|e| e.to_string())?;
+    let visible = crate::message_content::extract_channel_text(&next, channel);
     if isolated
-        || crate::message_content::extract_channel_text(&next, channel)
-            .lines()
-            .any(|s| {
-                let s = s.trim_start();
-                s.starts_with("!knowledge") || (s.starts_with('!') && "!knowledge".starts_with(s))
-            })
-        || goal_round::intervention::fragment(&crate::message_content::extract_channel_text(
-            &next, channel,
-        ))
+        || !run.context_reads.is_empty()
+        || knowledge::lookup::fragment(&visible)
+        || visible.contains("[CONTEXT_RESULT]")
+        || visible.lines().any(|s| {
+            let s = s.trim_start();
+            s.starts_with("!knowledge") || (s.starts_with('!') && "!knowledge".starts_with(s))
+        })
+        || goal_round::intervention::fragment(&visible)
         || crate::db::is_review_decision(&conn, &run.id)?
         || crate::db::holds_workflow_output(&conn, &run.id)?
     {
@@ -2075,7 +2083,9 @@ async fn finish_completed(state: &SchedulerState, context: &ExecutionContext) {
         }
         if open_db(&state.db_path)
             .and_then(|c| {
-                if knowledge::marked(&c, &context.run.id)? {
+                if knowledge::marked(&c, &context.run.id)?
+                    || context_reads::read_before(&c, &context.run)?
+                {
                     return Ok(true);
                 }
                 goal_round::intervention::granted(
