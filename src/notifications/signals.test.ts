@@ -1,0 +1,30 @@
+import { expect, it, vi } from "vitest";
+import { createSignals } from "./signals";
+
+it("baselines independently and coalesces new unread items across both sources", () => {
+  const play = vi.fn();
+  let at = 0;
+  const watch = createSignals(play, () => at);
+  const item = (id: string, read = false) => ({ id, read });
+  watch.tasks([item("old")]);
+  watch.tasks([item("old", true), item("seen", true)]);
+  watch.tasks([]);
+  watch.tasks([item("old")]);
+  expect(play).not.toHaveBeenCalled();
+  watch.tasks([item("1"), item("2")]);
+  const alarm = { metric: "cpu" as const, visible: true, read: false };
+  watch.resources([alarm]);
+  watch.resources([alarm, { ...alarm, metric: "sent" }]);
+  expect(play).toHaveBeenCalledTimes(1);
+  at += 1000;
+  watch.tasks([item("1", true), item("2")]);
+  watch.resources([{ ...alarm, visible: false }]);
+  watch.resources([alarm]);
+  expect(play).toHaveBeenCalledTimes(1);
+  watch.resources([]);
+  watch.resources([alarm]);
+  expect(play).toHaveBeenCalledTimes(2);
+  at += 1000;
+  watch.tasks([item("new")]);
+  expect(play).toHaveBeenCalledTimes(3);
+});

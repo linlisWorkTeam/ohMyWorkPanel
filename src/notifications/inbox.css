@@ -43,3 +43,9 @@
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
+
+.personal-inbox summary {
+  min-height: 44px;
+  padding-block: 12px;
+  cursor: pointer;
+}

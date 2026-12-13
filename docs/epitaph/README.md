@@ -8,6 +8,10 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [系统桌面通知](./2026-12-14-notice-system.md)
+- 2026-12-14 · [新通知声音提醒](./2026-12-14-notice-sound.md)
+- 2026-12-14 · [CLI 登录过期通知](./2026-12-14-notice-login.md)
+- 2026-12-14 · [资源告警通知](./2026-12-14-notice-resources.md)
 - 2026-12-14 · [Agent 提问通知](./2026-12-14-notice-question.md)
 - 2026-12-14 · [版本终验通知](./2026-12-14-notice-version.md)
 - 2026-12-14 · [目标验收通知](./2026-12-14-notice-goal.md)

@@ -8,6 +8,7 @@ export const titles = {
   mention: "有人提到了你",
   completed: "任务已完成",
   failed: "任务执行失败",
+  login_expired: "任务失败，CLI 登录已过期",
   silence: "任务已连续 5 分钟没有输出",
 };
 
@@ -29,6 +30,7 @@ export function unread(items: InboxItem[]) {
 
 export function destination(item: InboxItem) {
   switch (item.kind) {
+    case "login_expired": return ["查看登录提示", "运行 " + item.runId];
     case "mention": return ["查看消息", "消息 " + item.messageId];
     case "review": return ["查看审批", "运行 " + item.runId];
     case "question": return ["查看问题", "版本 " + item.objectId];

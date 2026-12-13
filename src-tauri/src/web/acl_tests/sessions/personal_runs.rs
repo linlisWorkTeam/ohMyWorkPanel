@@ -992,3 +992,33 @@ async fn notification_manual_review_follows_permission_and_accepts_only_one_deci
     );
     assert_eq!(page(&state, &member, path).await[0]["kind"], "completed");
 }
+
+#[tokio::test]
+async fn login_expired_is_bound_to_a_single_failed_attempt() {
+    let (_file, state, c) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    let path = "/api/notifications";
+    insert(&c, "expired", 100, false);
+    let payload =
+        json!({"groupId":"g","agentMemberId":"a","outputMessageId":"out-expired","evidence":{}});
+    db::insert_run_event(&c, "expired", "cli_login_expired", &payload.to_string()).unwrap();
+    assert_eq!(page(&state, &member, path).await[0]["kind"], "completed");
+    c.execute("UPDATE task_runs SET status='failed',error_message='private session_expired' WHERE id='expired'",[]).unwrap();
+    let notices = page(&state, &member, path).await;
+    assert_eq!(notices.as_array().unwrap().len(), 1);
+    assert_eq!(notices[0]["kind"], "login_expired");
+    assert!(!notices.to_string().contains("private"));
+    let detail = format!("{path}/{}/target", notices[0]["id"].as_str().unwrap());
+    assert!(!page(&state, &member, &detail)
+        .await
+        .to_string()
+        .contains("private"));
+    assert_eq!(page(&state, &admin, path).await, json!([]));
+    c.execute(
+        "UPDATE task_runs SET output_message_id=NULL WHERE id='expired'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(page(&state, &member, path).await[0]["kind"], "failed");
+    request(&state, &member, &detail, Value::Null, 404).await;
+}
