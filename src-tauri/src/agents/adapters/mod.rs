@@ -5,6 +5,8 @@ pub mod connecter_remote;
 mod cursor;
 mod dsh;
 pub(crate) mod evidence;
+mod invocation;
+pub(crate) use invocation::{validate_effort, Invocation};
 pub mod manifest;
 mod mock;
 pub mod models;
@@ -16,6 +18,8 @@ mod session;
 #[cfg(test)]
 mod session_tests;
 pub(crate) use session::{valid_session_id, INVALID_SESSION};
+#[cfg(test)]
+pub(crate) use session_tests::fixture_cli;
 #[cfg(test)]
 mod process_tests;
 pub(crate) mod runner;
@@ -295,22 +299,11 @@ where
 }
 
 /// Run adapter process. `on_delta(channel, text, replace)`. Returns captured CLI session id if any.
-/// `auth` supplies the Codex mode for this member without changing process-wide settings.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "adapter process boundary inputs remain explicit"
-)]
-pub async fn run_streaming<F, Fut>(
-    spec: SpawnSpec,
-    executable: &Path,
-    workspace: &Path,
-    runner: Option<&runner::RunnerWorkspace>,
+pub(crate) async fn run_streaming<F, Fut>(
+    launch: &Invocation<'_>,
     prompt: &str,
     session_id: Option<&str>,
-    model: Option<&str>,
-    timeout_secs: Option<u64>,
     token: &Arc<AtomicBool>,
-    auth: &codex::Auth,
     mut on_delta: F,
     mut on_evidence: impl FnMut(evidence::Evidence) -> AppResult<()>,
 ) -> AppResult<Option<String>>
@@ -318,6 +311,15 @@ where
     F: FnMut(String, String, bool) -> Fut,
     Fut: std::future::Future<Output = AppResult<()>>,
 {
+    let Invocation {
+        spec,
+        executable,
+        workspace,
+        runner,
+        timeout_secs,
+        auth,
+        ..
+    } = *launch;
     let adapter = spec.id().to_string();
     let kind = spec.builtin_kind();
     if session_id.is_some_and(|id| !spec.persists_session() || !valid_session_id(spec.id(), id)) {
@@ -335,6 +337,7 @@ where
             workspace.display()
         ));
     }
+    let args = launch.args(prompt, requested)?;
     let mut command = if let Some(runner) = runner {
         runner.command(executable)?
     } else {
@@ -347,11 +350,7 @@ where
     };
     command
         .env_remove("OHMYWORKPANEL_GIT_TARGETS_FILE")
-        .args(
-            auth.args(prompt, model)
-                .map(|args| codex::resume(args, requested))
-                .unwrap_or_else(|| spec.build_args(prompt, requested, model)),
-        )
+        .args(args)
         .stdin(Stdio::null());
     match auth {
         codex::Auth::Native => {
@@ -438,7 +437,7 @@ where
                     event
                 } else if let Some(line) = line {
                     parse_stream_event(
-                        &spec,
+                        spec,
                         &line,
                         reported_root,
                         &mut collector,
@@ -736,7 +735,7 @@ mod tests {
                 .skip_while(|a| a != "-m")
                 .take(2)
                 .collect::<Vec<_>>(),
-            vec!["-m", "deepseek-v4-flash"]
+            vec!["-m", "o3"]
         );
         assert_eq!(
             AdapterKind::ClaudeCode.build_args("do work", None, None),

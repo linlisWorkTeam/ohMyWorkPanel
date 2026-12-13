@@ -31,6 +31,7 @@ try {
   const createdGroups = [];
   const createdStates = new Map();
   const workerPrompts = new Map();
+  const efforts = new Map();
   let reopenedProject;
   const projectRequests = [];
   const queueActions = [];
@@ -255,10 +256,20 @@ try {
         selected.archived = args.archived;
         return selected;
       }
+      case "get_member_effort":
+      case "set_member_effort": {
+        const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
+        if (args.input) {
+          assert.equal(args.input.expectedAdapter, member.adapter);
+          efforts.set(member, args.input.effort);
+        }
+        return { memberId: member.id, adapter: member.adapter, effort: efforts.get(member) ?? null };
+      }
       case "switch_member_cli": {
         const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
         assert.equal(member.adapter, args.input.expectedAdapter);
         assert.equal(args.input.adapter, "claude-code");
+        efforts.delete(member);
         member.adapter = args.input.adapter;
         return member;
       }
@@ -1513,6 +1524,15 @@ try {
     assert.ok(!JSON.stringify(reopenedProject).includes("只在本成员使用"));
     workerPrompts.delete(sessionWorker);
     sessionWorker.roleDescription = previousRole;
+    // BR-280: the choice belongs to this member and is loaded only on demand.
+    const chooseEffort = memberInfo.getByRole("button", { name: "配置推理强度", exact: true });
+    const level = memberInfo.getByRole("combobox", { name: "推理强度", exact: true });
+    await chooseEffort.click();
+    assert.equal(await level.inputValue(), "");
+    await level.selectOption("low");
+    await memberInfo.getByRole("button", { name: "保存推理强度", exact: true }).click();
+    await memberInfo.getByText("推理强度已保存。", { exact: true }).waitFor();
+    assert.equal(efforts.get(sessionWorker), "low");
     // BR-283: the old session is retired only after the user confirms the switch.
     const targetCli = memberInfo.getByRole("combobox", { name: "目标 CLI" });
     await targetCli.selectOption("claude-code");
@@ -1531,6 +1551,7 @@ try {
     });
     assert.equal(calls.filter(c => c === "switch_member_cli").length, previousChanges + 1);
     assert.equal(sessionWorker.adapter, "claude-code");
+    assert.ok(!efforts.has(sessionWorker));
     sessionWorker.adapter = "mock";
     await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), groupId);
     await memberInfo.getByText(/模型或角色.*保留会话/).waitFor({ state: "hidden" });

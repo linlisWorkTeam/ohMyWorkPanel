@@ -217,6 +217,8 @@ pub fn run() {
             commands::group_profiles::update_group_profile_cmd,
             commands::cli_switch::switch_member_cli,
             commands::cli_switch::set_member_cli_setting,
+            commands::cli_switch::get_member_effort,
+            commands::cli_switch::set_member_effort,
             commands::worker_profiles::list_worker_profiles,
             commands::worker_profiles::get_worker_profile,
             commands::worker_profiles::update_worker_profile,

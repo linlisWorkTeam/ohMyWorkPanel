@@ -1873,6 +1873,7 @@ pub(crate) fn purge_in_tx(
     }
     if physical {
         crate::agents::worker_profile::clear(tx, member_id)?;
+        crate::agents::effort::clear(tx, member_id)?;
     }
     Ok(())
 }

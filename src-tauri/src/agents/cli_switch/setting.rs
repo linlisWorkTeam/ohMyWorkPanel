@@ -40,6 +40,14 @@ pub(crate) fn update(
             if value.is_some_and(|s| s.starts_with('-') || s.len() > 512) {
                 return Err(Error::Invalid);
             }
+            if input.expected_adapter == "opencode"
+                && !value.is_some_and(crate::agents::effort::opencode_model)
+                && crate::agents::effort::load(tx, member, "opencode")
+                    .map_err(|_| Error::ClearEffort)?
+                    .is_some()
+            {
+                return Err(Error::ClearEffort);
+            }
             db::set_member_model(tx, member, value).map_err(|_| Error::Storage)?;
         }
         Field::ApiKey if desktop && input.expected_adapter == "codex" => {

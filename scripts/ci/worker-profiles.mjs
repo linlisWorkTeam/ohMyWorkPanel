@@ -32,10 +32,13 @@ export async function verifyWorkerProfiles() {
     });
     await send(marker, []);
     const captured = [];
+    const models = [];
     const provider = createServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
-      captured.push(JSON.parse(body).messages);
+      const request = JSON.parse(body);
+      captured.push(request.messages);
+      models.push(request.model);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ choices: [{ message: { content: "local reply" } }] }));
     });
@@ -142,6 +145,7 @@ export async function verifyWorkerProfiles() {
         }
       }
       assert.equal(captured.length, 2);
+      assert.deepEqual(models, ["deepseek-v4.1-flash", "deepseek-v4.1-flash"]);
       assert.ok(captured[0].some(m => m.role === "system" && m.content.includes(prompt) && m.content.includes("Reviewer")));
       assert.ok(!JSON.stringify(captured[0].filter(m => m.role !== "system")).includes(prompt));
       assert.ok(!JSON.stringify(captured[1]).includes(prompt));

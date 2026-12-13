@@ -1239,7 +1239,7 @@ async fn run_agent(
     token: &Arc<AtomicBool>,
 ) -> AppResult<()> {
     let adapter_name = context.agent.adapter.as_deref().unwrap_or("mock");
-    let (isolated, goal) = {
+    let (isolated, goal, effort) = {
         let c = open_db(&state.db_path)?;
         (
             exchange::isolated(&c, &context.run.id)?
@@ -1249,6 +1249,7 @@ async fn run_agent(
                     None => false,
                 },
             goal_round::before_execution(&c, &context.run.id)?,
+            crate::agents::effort::load(&c, &context.agent.id, adapter_name)?,
         )
     };
     if isolated && adapters::connecter_remote::is_connecter_remote(adapter_name) {
@@ -1442,6 +1443,8 @@ async fn run_agent(
 
     // 只走内核服务：插件内核未装载时执行失败并给出明确错误，不静默换实现。
     let spec = crate::plugins::require_adapter_catalog_service()?.resolve(adapter_name)?;
+    let model = context.agent.model.as_deref();
+    adapters::validate_effort(&spec, model, effort.as_deref())?;
     let is_web = matches!(&state.event_sender, EventSender::Web(_));
     let runner = if is_web && spec.builtin_kind() != Some(AdapterKind::Mock) {
         Some(RunnerWorkspace::open(
@@ -1556,14 +1559,6 @@ async fn run_agent(
     } else {
         None
     };
-    let previous = session.as_ref().and_then(|s| s.id.as_deref());
-    let prompt = if previous.is_some() {
-        short_resume_prompt(context)
-    } else {
-        context.prompt.clone()
-    };
-
-    let model = context.agent.model.as_deref();
     let auth = if spec.builtin_kind() == Some(AdapterKind::Codex) {
         let conn = open_db(&state.db_path)?;
         adapters::codex::Auth::for_member(&conn, &context.agent.id, is_web)?
@@ -1594,55 +1589,29 @@ async fn run_agent(
         };
         crate::groups::delivery::record(&open_db(&state.db_path)?, &context.run, &evidence)
     };
-    let result = adapters::run_streaming(
-        spec.clone(),
-        &executable,
-        directory.path(),
-        runner.as_ref(),
-        &prompt,
-        previous,
+    let launch = adapters::Invocation {
+        spec: &spec,
+        executable: &executable,
+        workspace: directory.path(),
+        runner: runner.as_ref(),
         model,
-        timeout,
+        effort: effort.as_deref(),
+        timeout_secs: timeout,
+        auth: &auth,
+    };
+    let result = CliTurn {
+        launch,
         token,
-        &auth,
+        delta_count: &delta_count,
+        evidence_seen: &evidence_seen,
+    }
+    .run(
+        &state.db_path,
+        context,
+        session.as_mut(),
         make_on_delta(),
         on_evidence,
     )
-    .await;
-
-    let retriable = result
-        .as_ref()
-        .is_err_and(|error| may_rebuild(error, previous, token, &delta_count, &evidence_seen));
-    let result = async {
-        match result {
-            Err(error) if retriable => {
-                let Some(attempt) = session.as_mut() else {
-                    return Err(error);
-                };
-                if !attempt.invalidate(&open_db(&state.db_path)?, &context.run)?
-                    || token.load(Ordering::SeqCst)
-                {
-                    return Err(error);
-                }
-                adapters::run_streaming(
-                    spec.clone(),
-                    &executable,
-                    directory.path(),
-                    runner.as_ref(),
-                    &context.prompt,
-                    None,
-                    model,
-                    timeout,
-                    token,
-                    &auth,
-                    make_on_delta(),
-                    on_evidence,
-                )
-                .await
-            }
-            other => other,
-        }
-    }
     .await;
     hb_stop.store(true, Ordering::Relaxed);
     // Stderr can contain the original CLI invocation. Keep retry detection
@@ -1869,6 +1838,72 @@ fn truncate_chars_end(input: &str, max_chars: usize) -> String {
         return input.to_string();
     }
     input.chars().skip(count - max_chars).collect()
+}
+
+// A missing session can change the prompt and session handle once. It must
+// never trigger another provider, model, or reasoning level.
+struct CliTurn<'a> {
+    launch: adapters::Invocation<'a>,
+    token: &'a Arc<AtomicBool>,
+    delta_count: &'a AtomicU64,
+    evidence_seen: &'a AtomicBool,
+}
+
+impl CliTurn<'_> {
+    async fn run<F, Fut>(
+        &self,
+        db_path: &Path,
+        context: &ExecutionContext,
+        session: Option<&mut session::Session>,
+        mut on_delta: F,
+        mut on_evidence: impl FnMut(adapters::evidence::Evidence) -> AppResult<()>,
+    ) -> AppResult<Option<String>>
+    where
+        F: FnMut(String, String, bool) -> Fut,
+        Fut: std::future::Future<Output = AppResult<()>>,
+    {
+        let previous = session.as_deref().and_then(|s| s.id.as_deref());
+        let short = previous.map(|_| short_resume_prompt(context));
+        let result = adapters::run_streaming(
+            &self.launch,
+            short.as_deref().unwrap_or(&context.prompt),
+            previous,
+            self.token,
+            &mut on_delta,
+            &mut on_evidence,
+        )
+        .await;
+        match result {
+            Err(error)
+                if may_rebuild(
+                    &error,
+                    previous,
+                    self.token,
+                    self.delta_count,
+                    self.evidence_seen,
+                ) =>
+            {
+                let Some(attempt) = session else {
+                    return Err(error);
+                };
+                if !attempt.invalidate(&open_db(db_path)?, &context.run)?
+                    || self.token.load(Ordering::SeqCst)
+                {
+                    return Err(error);
+                }
+                adapters::run_streaming(
+                    &self.launch,
+                    &context.prompt,
+                    None,
+                    self.token,
+                    on_delta,
+                    on_evidence,
+                )
+                .await
+            }
+            other => other,
+        }
+    }
 }
 
 fn may_rebuild(

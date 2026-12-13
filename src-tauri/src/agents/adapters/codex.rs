@@ -190,11 +190,7 @@ fn build_args_with_mode(prompt: &str, model: Option<&str>, native_auth: bool) ->
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "default")
         .unwrap_or(DEFAULT_MODEL);
-    // Map legacy OpenAI catalog picks to DeepSeek defaults.
-    let model = match model {
-        "gpt-5" | "o3" | "o4-mini" | "gpt-4.1" | "deepseek-chat" => DEFAULT_MODEL,
-        other => other,
-    };
+    // Keep explicit choices even if the provider rejects the requested model.
     args.push("-m".into());
     args.push(model.to_string());
     // Explicit argv prompt; keep stdin null at spawn so Codex does not block on stdin.
@@ -238,11 +234,15 @@ mod tests {
     }
 
     #[test]
-    fn remaps_legacy_openai_model_ids() {
-        let args = build_args("x", Some("gpt-5"));
-        assert!(args
-            .windows(2)
-            .any(|w| w[0] == "-m" && w[1] == "deepseek-v4-flash"));
+    fn legacy_auth_preserves_explicit_model_ids() {
+        for name in ["gpt-5", "o3", "o4-mini", "gpt-4.1", "deepseek-chat"] {
+            let args = build_args_with_mode("x", Some(name), false);
+            assert!(args.windows(2).any(|pair| pair == ["-m", name]), "{name}");
+        }
+        for default in [None, Some(""), Some("default")] {
+            let args = build_args_with_mode("x", default, false);
+            assert!(args.windows(2).any(|pair| pair == ["-m", DEFAULT_MODEL]));
+        }
     }
 
     #[test]
