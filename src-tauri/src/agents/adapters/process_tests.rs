@@ -98,16 +98,19 @@ async fn exercise(
     });
     let mut lines = vec![];
     run_streaming(
-        spec,
-        &std::env::current_exe().unwrap(),
-        dir,
-        None,
+        &super::Invocation {
+            spec: &spec,
+            executable: &std::env::current_exe().unwrap(),
+            workspace: dir,
+            runner: None,
+            model: None,
+            effort: None,
+            timeout_secs: limit,
+            auth: &codex::Auth::Legacy(None),
+        },
         "",
         None,
-        None,
-        limit,
         &token,
-        &codex::Auth::Legacy(None),
         |_, text, _| {
             if text.contains(READY) {
                 token.store(true, Ordering::SeqCst);

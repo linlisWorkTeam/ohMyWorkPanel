@@ -26,6 +26,8 @@ import { availableMember } from "../members/memberForm";
 import { WorkerRemoval, type RemoveMember } from "../members/WorkerRemoval";
 import { ProjectAdminAction } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
+import { MemberEffort } from "../members/MemberEffort";
+import type { SetEffort } from "../members/effort";
 import { CliSwitch } from "../members/CliSwitch";
 import type { SwitchCli } from "../members/memberCli";
 import { WorkerProfileEditor } from "../members/WorkerProfileEditor";
@@ -82,6 +84,7 @@ export type PreviewWorkbenchProps = {
   onAdmin?: (id: string | null) => Promise<string | undefined>;
   onRemove?: RemoveMember;
   configuring?: ReadonlySet<string>;
+  onSetEffort?: SetEffort;
   onSwitchCli?: SwitchCli;
   adminBusy?: boolean;
   onMember: (member: Member) => void;
@@ -793,6 +796,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           {isAdmin && <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>}
           <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${memberView.model || "项目默认模型"}`} readOnly /></label>
           <CliSessionHint member={memberView} />
+          {group && <MemberEffort group={group} member={memberView} runs={runs} isAdmin={isAdmin}
+            busy={props.configuring?.has(memberView.id)} onSetEffort={props.onSetEffort} />}
           {group && <CliSwitch group={group} member={memberView} runs={runs} isAdmin={isAdmin}
             busy={props.configuring?.has(memberView.id)} onSwitchCli={props.onSwitchCli} />}
           {group && <WorkerProfileEditor group={group} member={memberView} isAdmin={isAdmin} runs={runs} onRefresh={onRefresh} />}

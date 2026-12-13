@@ -2903,6 +2903,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             put(cli_switch::setting),
         )
         .route(
+            "/api/groups/{id}/members/{member_id}/effort",
+            get(cli_switch::get_effort).put(cli_switch::set_effort),
+        )
+        .route(
             "/api/groups/{id}/worker-profiles",
             get(worker_profiles::list),
         )

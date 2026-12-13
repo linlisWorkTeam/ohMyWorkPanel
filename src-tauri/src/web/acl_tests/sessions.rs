@@ -1,6 +1,7 @@
 mod account_management;
 mod cli_switch;
 mod deletion;
+mod effort;
 mod group_profiles;
 mod leave;
 mod lifecycle;

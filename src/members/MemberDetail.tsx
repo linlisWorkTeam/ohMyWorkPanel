@@ -5,6 +5,8 @@
 import { useState } from "react";
 
 import { ProfileAvatar } from "../accounts/MemberProfile";
+import { MemberEffort } from "./MemberEffort";
+import type { SetEffort } from "./effort";
 import { CliSwitch } from "./CliSwitch";
 import { acceptsMemberKey, isLocalAgent, type SwitchCli } from "./memberCli";
 import { WorkerProfileEditor } from "./WorkerProfileEditor";
@@ -46,6 +48,7 @@ interface MemberDetailProps {
   onlineUserIds?: ReadonlySet<string>;
   onClose: () => void;
   onDetect: (member: Member) => void;
+  onSetEffort?: SetEffort;
   onSwitchCli?: SwitchCli;
   configBusy?: boolean;
   canEditSecrets?: boolean;
@@ -68,6 +71,7 @@ export function MemberDetail({
   onlineUserIds,
   onClose,
   onDetect,
+  onSetEffort,
   onSwitchCli,
   configBusy,
   canEditSecrets = true,
@@ -168,6 +172,8 @@ export function MemberDetail({
       </dl>
 
       <CliSessionHint member={member} />
+      <MemberEffort group={group} member={member} runs={runs} isAdmin={isAdmin}
+        busy={configBusy || keyBusy || detecting} onSetEffort={onSetEffort} />
       <CliSwitch group={group} member={member} runs={runs} isAdmin={isAdmin}
         busy={configBusy || keyBusy || detecting} onSwitchCli={onSwitchCli} />
       <WorkerProfileEditor member={member} group={group} runs={runs} isAdmin={isAdmin} onRefresh={onRefresh} />

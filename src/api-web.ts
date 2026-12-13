@@ -1,5 +1,6 @@
 import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
+import { effortClient } from "./members/effort";
 import { cliChangeInput, cliSettingInput, type CliChange, type CliSetting } from "./members/memberCli";
 import { workerProfiles } from "./members/workerProfile";
 import { checkedGroupInput, type GroupIdentity, type GroupProfile } from "./groups/groupProfiles";
@@ -144,6 +145,14 @@ export const api = {
   },
 
   // Groups
+  ...effortClient({
+    get: (groupId, memberId) =>
+      apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/effort`, profileOptions),
+    set: (groupId, memberId, input) =>
+      apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/effort`, {
+        ...profileOptions, method: "PUT", body: JSON.stringify(input),
+      }),
+  }),
   switchMemberCli: async (groupId: string, memberId: string, input: CliChange) =>
     apiFetch<Member>(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/cli`, {
       ...profileOptions, method: "PUT", body: JSON.stringify(cliChangeInput(input)),

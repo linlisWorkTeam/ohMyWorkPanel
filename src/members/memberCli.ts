@@ -36,7 +36,7 @@ export async function confirmCliChange(group: Group, member: Member, adapter: st
   if (!editableCli(group, member) || !member.adapter || !localCli.has(adapter) || member.adapter === adapter) return;
   const question = [
     `将「${group.name}」中「${member.displayName}」的 CLI 从 ${member.adapter} 切换为 ${adapter}？`,
-    "将清除该成员所有版本的旧会话、成员级密钥、接口地址、模型和启动路径。切回原工具也无法恢复。",
+    "将清除该成员所有版本的旧会话、成员级密钥、接口地址、模型、推理强度和启动路径。切回原工具也无法恢复。",
     "保留角色、工作区和历史，不修改本机共享登录文件。切换后需要重新检测。",
   ].join("\n");
   if (confirm(question)) await submit(member, { expectedAdapter: member.adapter, adapter });
@@ -44,21 +44,29 @@ export async function confirmCliChange(group: Group, member: Member, adapter: st
 
 export function createMemberWriter(setBusy: (ids: ReadonlySet<string>) => void) {
   const pending = new Set<string>();
-  return async (member: Member, target: Member["adapter"], save: () => Promise<Member>) => {
+  async function exclusive<T>(member: Member, save: () => Promise<T>): Promise<T> {
     if (pending.has(member.id)) throw new Error("成员配置正在更新，请稍后再试。");
     pending.add(member.id);
     setBusy(new Set(pending));
     try {
+      return await save();
+    } finally {
+      pending.delete(member.id);
+      setBusy(new Set(pending));
+    }
+  }
+
+  function write(member: Member, target: Member["adapter"], save: () => Promise<Member>) {
+    return exclusive(member, async () => {
       const changed = await save();
       if (changed.groupId !== member.groupId || changed.id !== member.id || changed.adapter !== target) {
         throw new Error("成员或适配器已变化，请刷新后重试。");
       }
       return changed;
-    } finally {
-      pending.delete(member.id);
-      setBusy(new Set(pending));
-    }
-  };
+    });
+  }
+
+  return Object.assign(write, { exclusive });
 }
 
 export function applyMemberConfig(current: Member, source: Member, updated: Member) {

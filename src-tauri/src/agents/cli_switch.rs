@@ -23,6 +23,7 @@ pub struct Input {
 pub(crate) enum Error {
     Denied,
     Invalid,
+    ClearEffort,
     Busy,
     Stale,
     Storage,
@@ -39,6 +40,7 @@ impl Error {
         match self {
             Self::Denied => "无权修改此成员的 CLI 配置。",
             Self::Invalid => "请检查 CLI 配置和所选工具。",
+            Self::ClearEffort => "请先清除推理强度，再选择该模型。",
             Self::Busy => "该成员有正在运行或排队的任务，请等待任务结束。",
             Self::Stale => "成员的 CLI 已变更，请刷新后重新确认。",
             Self::Storage => "未能保存成员的 CLI 配置。",
@@ -48,12 +50,11 @@ impl Error {
 
 // The caller holds an immediate transaction from authorization through commit.
 // Adapter identity comes from the member row, never a client-supplied command.
-pub(crate) fn check(
+pub(super) fn inspect(
     tx: &Transaction<'_>,
     group: &str,
     member: &str,
-    expected: &str,
-) -> Result<(), Error> {
+) -> Result<(String, bool), Error> {
     guide_access::require_mutable(tx, group).map_err(|_| Error::Denied)?;
     let (source, busy): (String, bool) = tx
         .query_row(
@@ -77,6 +78,16 @@ pub(crate) fn check(
     {
         return Err(Error::Denied);
     }
+    Ok((source, busy))
+}
+
+pub(crate) fn check(
+    tx: &Transaction<'_>,
+    group: &str,
+    member: &str,
+    expected: &str,
+) -> Result<(), Error> {
+    let (source, busy) = inspect(tx, group, member)?;
     if source != expected {
         return Err(Error::Stale);
     }
@@ -100,6 +111,7 @@ pub(crate) fn apply(
     }
     if input.adapter != input.expected_adapter {
         session::forget_member(tx, group, member).map_err(|_| Error::Storage)?;
+        super::effort::clear(tx, member).map_err(|_| Error::Storage)?;
         let changed = tx.execute(
             "UPDATE agent_profiles SET adapter=?1, api_key=NULL, api_url=NULL, model=NULL,
                 executable_path=NULL, cli_session_id=NULL, runtime_status='unknown',

@@ -34,6 +34,7 @@ import {
   mergeCliAdapters,
   type CliAdapterOption,
 } from "./agents/adaptersCatalog";
+import type { SetEffort } from "./members/effort";
 import { acceptsMemberKey, applyMemberConfig, createMemberWriter, editableCli, hasActiveWork, isLocalAgent,
   memberConfigKey, type SwitchCli } from "./members/memberCli";
 import { createAdminSetter, protectedAdmin } from "./members/projectAdmin";
@@ -1048,6 +1049,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     setCurrent(prev => prev?.group.id === member.groupId && !prev.group.archived
       ? { ...prev, members: prev.members.map(m => applyMemberConfig(m, member, updated)) } : prev);
   };
+  const setEffort: SetEffort = (member, input) => {
+    if (!isAdmin || !current || currentGroupIdRef.current !== current.group.id ||
+        !editableCli(current.group, member) || input.expectedAdapter !== member.adapter ||
+        detecting === member.id || hasActiveWork(current.runs, member)) throw new Error("当前无法更改推理强度。");
+    return writeMember.exclusive(member, () => api.setMemberEffort(member.groupId, member.id, input));
+  };
   const switchCli: SwitchCli = async (member, input) => {
     if (!current || !editableCli(current.group, member) || member.adapter !== input.expectedAdapter ||
         detecting === member.id || hasActiveWork(current.runs, member)) throw new Error("当前无法切换 CLI。");
@@ -1618,6 +1625,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         onRemove={removeMember}
         adminBusy={adminBusy}
         configuring={configuring}
+        onSetEffort={setEffort}
         onSwitchCli={switchCli}
         onAdmin={setAdmin}
         isAdmin={isAdmin}
@@ -2225,6 +2233,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         <MemberDetail
           key={memberConfigKey(selectedMember)}
           configBusy={configuring.has(selectedMember.id)}
+          onSetEffort={setEffort}
           onSwitchCli={switchCli}
           canEditSecrets={!requiresAuth}
           isAdmin={isAdmin}

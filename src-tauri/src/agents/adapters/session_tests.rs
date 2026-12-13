@@ -12,12 +12,21 @@ use std::{
     sync::{atomic::AtomicBool, Arc},
 };
 
+mod effort;
+
 const ID: &str = "95828f30-6911-428f-a950-7064fb8ca1e7";
 const STUB: &str = r#"
 use std::{fs, env, process};
 fn main() {
     let args = env::args().skip(1).collect::<Vec<_>>();
     fs::write("argv", args.join("\n")).unwrap();
+    if args.get(1).map(String::as_str) == Some("resume") {
+        if let Ok(error)=fs::read_to_string("resume-error") {
+            fs::write("resume-argv",args.join("\n")).unwrap();
+            eprint!("{error}");
+            process::exit(1);
+        }
+    }
     let session = args.windows(2).find(|p| p[0] == "--session-id")
         .map(|p| p[1].as_str()).unwrap_or("none");
     print!("{}", fs::read_to_string("stdout").unwrap().replace("{{session}}", session));
@@ -29,30 +38,37 @@ fn main() {
 }
 "#;
 
+pub(crate) fn fixture_cli(dir: &std::path::Path) -> PathBuf {
+    let exe = dir.join(format!("stub{}", std::env::consts::EXE_SUFFIX));
+    fs::write(dir.join("stub.rs"), STUB).unwrap();
+    assert!(Command::new("rustc")
+        .current_dir(dir)
+        .args(["--edition", "2021", "stub.rs", "-o"])
+        .arg(&exe)
+        .status()
+        .unwrap()
+        .success());
+    exe
+}
+
 struct Stub {
     dir: tempfile::TempDir,
     exe: PathBuf,
     lines: Vec<String>,
+    model: Option<&'static str>,
+    effort: Option<&'static str>,
 }
 
 impl Stub {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir
-            .path()
-            .join(format!("stub{}", std::env::consts::EXE_SUFFIX));
-        fs::write(dir.path().join("stub.rs"), STUB).unwrap();
-        assert!(Command::new("rustc")
-            .current_dir(dir.path())
-            .args(["--edition", "2021", "stub.rs", "-o"])
-            .arg(&exe)
-            .status()
-            .unwrap()
-            .success());
+        let exe = fixture_cli(dir.path());
         Self {
             dir,
             exe,
             lines: Vec::new(),
+            model: Some("new-model"),
+            effort: None,
         }
     }
 
@@ -68,16 +84,19 @@ impl Stub {
         fs::write(self.dir.path().join("stdout"), out).unwrap();
         fs::write(self.dir.path().join("stderr"), err).unwrap();
         run_streaming(
-            spec,
-            &self.exe,
-            self.dir.path(),
-            None,
+            &super::Invocation {
+                spec: &spec,
+                executable: &self.exe,
+                workspace: self.dir.path(),
+                runner: None,
+                model: self.model,
+                effort: self.effort,
+                timeout_secs: Some(10),
+                auth,
+            },
             "task words",
             id,
-            Some("new-model"),
-            Some(10),
             &Arc::new(AtomicBool::new(false)),
-            auth,
             |_, text, _| {
                 self.lines.push(text);
                 std::future::ready(Ok(()))

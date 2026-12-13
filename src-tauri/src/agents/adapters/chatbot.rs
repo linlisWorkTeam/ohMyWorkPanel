@@ -7,8 +7,7 @@ use std::sync::{
 };
 use tokio::process::Command;
 
-/// 官方 API 的安全默认模型（deepseek 官方 / opencode zen 网关均可用）。
-/// 历史遗留 `deepseek-v4-flash` 在两个官方 API 上不存在（400），统一归一到这里。
+/// 未明确指定模型时使用的默认值。
 pub const CHATBOT_MODEL: &str = "deepseek-chat";
 
 pub fn provider_base_url(provider: &str) -> Result<&'static str, String> {
@@ -51,14 +50,13 @@ pub fn normalize_adapter(provider: &str) -> Result<&'static str, String> {
     }
 }
 
-/// 每 provider 的模型归一：空 → 默认；`deepseek-v4-flash`（旧默认，官方 API 不存在）→ 默认。
-pub fn default_model_for(provider: &str, model: Option<&str>) -> String {
-    let m = model.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("");
-    let _ = provider; // 目前所有 provider 统一用 deepseek-chat 作为安全默认
-    if m.is_empty() || m == "deepseek-v4-flash" {
-        return CHATBOT_MODEL.to_string();
-    }
-    m.to_string()
+/// 所有提供方都尊重成员选择的模型。提供方不支持时，由本次请求返回错误。
+pub fn default_model_for(_provider: &str, model: Option<&str>) -> String {
+    model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && *m != "default")
+        .unwrap_or(CHATBOT_MODEL)
+        .to_string()
 }
 
 /// 把滚动窗口文本（"名字: 内容" 行）解析成多轮消息：
@@ -360,10 +358,14 @@ mod tests {
     }
 
     #[test]
-    fn model_legacy_flash_normalized_to_chat() {
+    fn explicit_model_is_never_replaced_by_a_provider_default() {
         assert_eq!(
             default_model_for("deepseek", Some("deepseek-v4-flash")),
-            "deepseek-chat"
+            "deepseek-v4-flash"
+        );
+        assert_eq!(
+            default_model_for("deepseek", Some("default")),
+            CHATBOT_MODEL
         );
         assert_eq!(default_model_for("deepseek", None), "deepseek-chat");
         assert_eq!(default_model_for("custom", Some("my-model")), "my-model");

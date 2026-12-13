@@ -67,6 +67,14 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 成员推理强度
+
+平台管理员可用 `GET /api/groups/{group_id}/members/{member_id}/effort` 查看成员的推理强度。向同一路径发送 `PUT`，例如 `{"expectedAdapter":"codex","effort":"low"}`。返回对象包含 `memberId`、`adapter` 和 `effort`。强度可选 `low`、`medium`、`high`，显式传 `null` 恢复工具默认值。
+
+Codex 和 Claude Code 使用独立参数。OpenCode 按选定模型附加变体，需预先选择不含 `#` 的 `provider/model`。想改为自带变体的模型时，先清除强度。实际支持的档位取决于工具版本和模型。服务拒绝时请核实配置，不会自动换模型或改用另一档。
+
+工具已切换或已有运行和排队任务时，更新返回 409。与原工具不匹配或损坏的已存设置会阻止执行，管理员可明确清除。操作不修改 CLI 的全局配置。
+
 ### 切换成员 CLI
 
 平台管理员可用 `PUT /api/groups/{group_id}/members/{member_id}/cli` 提交 `{"expectedAdapter":"codex","adapter":"claude-code"}`。目标可选 `codex`、`claude-code`、`cursor`、`opencode` 和 `dsh`。已有 OpenClaw 成员可迁出。更换工具前，先确认清除该成员各版本的会话及旧工具配置。切换后状态为 `unknown`，仍需安装、登录并重新检测。接口不运行工具，也不会修改本机 CLI 登录文件。

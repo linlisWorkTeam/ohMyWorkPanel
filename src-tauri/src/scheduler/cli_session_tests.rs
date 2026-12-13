@@ -5,6 +5,7 @@ use crate::models::TaskRun;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
+mod effort;
 mod switching;
 mod worker_prompts;
 
