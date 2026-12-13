@@ -2,7 +2,7 @@
 //! one snapshot, without relying on a group or role asserted by the client.
 use super::{map_acl_err, AppState, ClaimsExtractor};
 use crate::{
-    db,
+    db::{self, ProjectResource as Resource},
     models::{
         CreateFeatureInput, CreateFeatureTaskInput, CreateRoadmapItemInput, Feature, FeatureTask,
         RoadmapItem, RoadmapOrchestration, RoadmapState, UpdateFeatureInput,
@@ -16,7 +16,7 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, TransactionBehavior};
 use std::sync::Arc;
 
 type Error = (StatusCode, String);
@@ -27,7 +27,14 @@ fn storage(err: impl ToString) -> Error {
 }
 
 fn denied() -> Error {
-    (StatusCode::FORBIDDEN, "无权访问该项目或关联资源。".into())
+    (StatusCode::FORBIDDEN, db::INVALID_PROJECT_LINKS.into())
+}
+
+fn project_error(err: String) -> Error {
+    match err.as_str() {
+        db::INVALID_PROJECT_LINKS | db::ARCHIVED_WORK => (StatusCode::FORBIDDEN, err),
+        _ => storage(err),
+    }
 }
 
 fn require_title(title: &str) -> Result<(), Error> {
@@ -37,90 +44,21 @@ fn require_title(title: &str) -> Result<(), Error> {
     Ok(())
 }
 
-// A pending invitation is a roster placeholder, not an assignee.
-fn valid_links(
-    conn: &Connection,
-    group: &str,
-    member: Option<&str>,
-    item: Option<&str>,
-) -> Result<bool, Error> {
-    conn.prepare_cached(
-        "SELECT (?2 IS NULL OR EXISTS(
-            SELECT 1 FROM members WHERE id=?2 AND group_id=?1 AND is_active=1 AND roster_hidden=0
-                AND (kind<>'user' OR EXISTS(SELECT 1 FROM users WHERE users.id=members.auth_user_id))))
-         AND (?3 IS NULL OR EXISTS(
-            SELECT 1 FROM roadmap_items WHERE id=?3 AND group_id=?1))",
-    )
-    .map_err(storage)?
-    .query_row(params![group, member, item], |r| r.get(0))
-    .map_err(storage)
-}
-
 fn visible_features(conn: &Connection, group: &str) -> Result<Vec<Feature>, Error> {
     let mut visible = Vec::new();
     for feature in db::get_features(conn, group).map_err(storage)? {
-        if valid_links(
+        if db::valid_feature_links(
             conn,
             group,
             feature.assignee_member_id.as_deref(),
             feature.target_roadmap_item_id.as_deref(),
-        )? {
+        )
+        .map_err(storage)?
+        {
             visible.push(feature);
         }
     }
     Ok(visible)
-}
-
-enum Resource<'a> {
-    Group(&'a str),
-    Item(&'a str),
-    Feature(&'a str),
-    Task(&'a str),
-}
-
-impl Resource<'_> {
-    fn group(&self, conn: &Connection) -> Result<String, Error> {
-        match *self {
-            Self::Group(id) => Ok(id.into()),
-            Self::Item(id) => conn
-                .query_row(
-                    "SELECT group_id FROM roadmap_items WHERE id=?1",
-                    [id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(storage)?
-                .ok_or_else(denied),
-            Self::Feature(id) => {
-                let (group, member, item): (String, Option<String>, Option<String>) = conn
-                    .query_row(
-                        "SELECT group_id,assignee_member_id,target_roadmap_item_id
-                         FROM features WHERE id=?1",
-                        [id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
-                    .optional()
-                    .map_err(storage)?
-                    .ok_or_else(denied)?;
-                if !valid_links(conn, &group, member.as_deref(), item.as_deref())? {
-                    return Err(denied());
-                }
-                Ok(group)
-            }
-            Self::Task(id) => {
-                let feature: String = conn
-                    .query_row(
-                        "SELECT feature_id FROM feature_tasks WHERE id=?1",
-                        [id],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(storage)?
-                    .ok_or_else(denied)?;
-                Resource::Feature(&feature).group(conn)
-            }
-        }
-    }
 }
 
 enum Access {
@@ -151,7 +89,7 @@ fn project<T>(
     if !exists {
         return Err(denied());
     }
-    let group_id = resource.group(&tx)?;
+    let group_id = resource.group(&tx).map_err(project_error)?;
     db::require_group_access(&tx, user, &group_id).map_err(map_acl_err)?;
     let group = db::get_group(&tx, &group_id).map_err(|_| denied())?;
     if matches!(access, Access::Manage) {
@@ -188,7 +126,7 @@ pub(super) async fn create_roadmap_item_web(
         Resource::Group(&input.group_id),
         |conn, _| {
             require_title(&input.title)?;
-            db::create_roadmap_item_db(conn, &input).map_err(storage)
+            db::create_roadmap_item_db(conn, &input).map_err(project_error)
         },
     )
 }
@@ -204,7 +142,7 @@ pub(super) async fn update_roadmap_item_web(
         &claims.sub,
         Access::Manage,
         Resource::Item(&id),
-        |conn, _| db::update_roadmap_item_db(conn, &id, &input).map_err(storage),
+        |conn, _| db::update_roadmap_item_db(conn, &id, &input).map_err(project_error),
     )
 }
 
@@ -218,22 +156,7 @@ pub(super) async fn delete_roadmap_item_web(
         &claims.sub,
         Access::Manage,
         Resource::Item(&id),
-        |conn, group| {
-            // The FK uses ON DELETE SET NULL. A legacy mismatched link must
-            // never let deleting a local item update a different group's feature.
-            let foreign: bool = conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM features
-                        WHERE target_roadmap_item_id=?1 AND group_id<>?2)",
-                    params![id, group],
-                    |r| r.get(0),
-                )
-                .map_err(storage)?;
-            if foreign {
-                return Err(denied());
-            }
-            db::delete_roadmap_item_db(conn, &id).map_err(storage)
-        },
+        |conn, _| db::delete_roadmap_item_db(conn, &id).map_err(project_error),
     )
 }
 
@@ -261,17 +184,9 @@ pub(super) async fn create_feature_web(
         &claims.sub,
         Access::Manage,
         Resource::Group(&input.group_id),
-        |conn, group| {
+        |conn, _| {
             require_title(&input.title)?;
-            if !valid_links(
-                conn,
-                group,
-                input.assignee_member_id.as_deref(),
-                input.target_roadmap_item_id.as_deref(),
-            )? {
-                return Err(denied());
-            }
-            db::create_feature_db(conn, &input).map_err(storage)
+            db::create_feature_db(conn, &input).map_err(project_error)
         },
     )
 }
@@ -287,17 +202,7 @@ pub(super) async fn update_feature_web(
         &claims.sub,
         Access::Manage,
         Resource::Feature(&id),
-        |conn, group| {
-            if !valid_links(
-                conn,
-                group,
-                input.assignee_member_id.as_deref(),
-                input.target_roadmap_item_id.as_deref(),
-            )? {
-                return Err(denied());
-            }
-            db::update_feature_db(conn, &id, &input).map_err(storage)
-        },
+        |conn, _| db::update_feature_db(conn, &id, &input).map_err(project_error),
     )
 }
 
@@ -311,7 +216,7 @@ pub(super) async fn delete_feature_web(
         &claims.sub,
         Access::Manage,
         Resource::Feature(&id),
-        |conn, _| db::delete_feature_db(conn, &id).map_err(storage),
+        |conn, _| db::delete_feature_db(conn, &id).map_err(project_error),
     )
 }
 
@@ -341,7 +246,7 @@ pub(super) async fn create_feature_task_web(
         Resource::Feature(&input.feature_id),
         |conn, _| {
             require_title(&input.title)?;
-            db::create_feature_task_db(conn, &input).map_err(storage)
+            db::create_feature_task_db(conn, &input).map_err(project_error)
         },
     )
 }
@@ -357,7 +262,7 @@ pub(super) async fn update_feature_task_web(
         &claims.sub,
         Access::Manage,
         Resource::Task(&id),
-        |conn, _| db::update_feature_task_db(conn, &id, &input).map_err(storage),
+        |conn, _| db::update_feature_task_db(conn, &id, &input).map_err(project_error),
     )
 }
 
@@ -371,7 +276,7 @@ pub(super) async fn delete_feature_task_web(
         &claims.sub,
         Access::Manage,
         Resource::Task(&id),
-        |conn, _| db::delete_feature_task_db(conn, &id).map_err(storage),
+        |conn, _| db::delete_feature_task_db(conn, &id).map_err(project_error),
     )
 }
 
