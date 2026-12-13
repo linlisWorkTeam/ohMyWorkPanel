@@ -268,3 +268,25 @@ fn two_codes_cannot_create_duplicate_membership_for_the_same_login() {
         1
     );
 }
+
+#[test]
+fn web_session_registration_is_atomic_with_invite_consumption() {
+    use sha2::{Digest, Sha256};
+    let (_file, conn) = fixture();
+    let code = issue(&conn);
+    conn.execute_batch(
+        "CREATE TRIGGER ignore_session BEFORE INSERT ON app_settings
+         WHEN NEW.key GLOB 'web_session_sha256:*'
+         BEGIN SELECT RAISE(IGNORE); END;",
+    )
+    .unwrap();
+    assert!(matches!(signup(&conn, &code, "new"), Err(Failure::Storage)));
+    assert_eq!(new_accounts(&conn), 0);
+    assert!(preview_invite(&conn, &code).unwrap().valid);
+    conn.execute_batch("DROP TRIGGER ignore_session").unwrap();
+    let user = signup(&conn, &code, "new").unwrap();
+    let digest = db::get_setting_str(&conn, &format!("web_session_sha256:{user}"))
+        .unwrap()
+        .unwrap();
+    assert!(digest == format!("{:x}", Sha256::digest(b"signed")));
+}

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { verifySessionRotation } from "./session-rotation.mjs";
 import { withWebServer } from "./web-fixture.mjs";
 
 const secret = () => randomBytes(32).toString("hex");
@@ -90,12 +91,13 @@ await withWebServer(async ({ start, stop, api, login }) => {
   const replacement = randomBytes(32).toString("hex");
   await start({ password: replacement });
   await api("/api/auth/login", { body: { username: "root", password: replacement }, status: 401 });
-  const saved = await login("root", password);
-  assert.equal(saved.user_id, admin.user_id);
-  assert.equal(saved.isAdmin, true);
   const session = await api("/api/auth/verify", { token });
   assert.equal(session.sub, admin.user_id);
   assert.equal(session.isAdmin, true);
+  const saved = await login("root", password);
+  assert.equal(saved.user_id, admin.user_id);
+  assert.equal(saved.isAdmin, true);
+  await api("/api/auth/verify", { token, status: 401 });
   assert.deepEqual(await api(setup), { required: false });
 });
 
@@ -178,4 +180,5 @@ await withWebServer(async ({ start, dir, api, login }) => {
     body: { username: "root", password: passwords[statuses.indexOf(409)] }, status: 401,
   });
 });
+await verifySessionRotation();
 console.log("Cloud startup OK: configuration, setup code rotation, browser admin login, race, restart and session");

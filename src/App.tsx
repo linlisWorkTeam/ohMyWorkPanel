@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FormEvent, KeyboardEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
-import { api, getAuthToken, onUnauthorized, requiresAuth, setAuthToken } from "./api";
+import { api, getAuthToken, requiresAuth, setAuthToken } from "./api";
 import {
   BOTTOM_THRESHOLD_PX,
   firstUnreadIndex,
@@ -194,7 +194,10 @@ function SceneSlot({ groupId, ...props }: SceneViewProps & { groupId: string }) 
   return <View {...props} roomSeed={roomSeed} />;
 }
 
-export function App() {
+export function App({ loginNotice = null, onSignOut }: {
+  loginNotice?: string | null;
+  onSignOut?: (notice: string | null) => void;
+} = {}) {
   const desktopUsername = useContext(DesktopUsername);
   const guide = useContext(DesktopGuide);
   const canCreateProject = guide?.access !== "chat";
@@ -207,7 +210,7 @@ export function App() {
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
   const [current, setCurrent] = useState<GroupState | null>(null);
   const [composer, setComposer] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(loginNotice);
   const [invitation, setInvitation] = useState<InvitationWindow | null>(null);
   useEffect(() => { setInvitation(null); }, [current?.group.id]);
   const [showCreate, setShowCreate] = useState(false);
@@ -241,7 +244,7 @@ export function App() {
   const [extTogglingId, setExtTogglingId] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [sendKeyMode, setSendKeyMode] = useState<SendKeyMode>(() => loadSendKeyMode());
-  const [authUser, setAuthUser] = useState<AuthUser | null>(() => loadAuthUser());
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => (!requiresAuth || getAuthToken()) ? loadAuthUser() : null);
   const isAdmin = authUser ? authUser.isAdmin === true : !requiresAuth;
   const [showAddMember, setShowAddMember] = useState(false);
   const [newMember, setNewMember] = useState<NewMember>(emptyMember);
@@ -439,33 +442,10 @@ export function App() {
     }
   };
 
-  const goLogin = (message?: string | null) => {
-    // 首次访问没有 token 时，401 只是「未登录」，不应显示「登录已失效」。
-    const hadToken = typeof localStorage !== "undefined" && Boolean(localStorage.getItem("ohmyworkpanel_auth_token"));
+  const goLogin = (message: string | null) => {
     setAuthToken(null);
-    saveAuthUser(null);
-    setAuthUser(null);
-    setShowAddMember(false);
-    setNewMember(emptyMember);
-    setMainView("chat");
-    setSettings(null);
-    setInvitation(null);
-    setVersionBlock(null);
-    setComposer("");
-    setQuote(null);
-    selectionVersion.current++;
-    currentGroupIdRef.current = undefined;
-    setCurrent(null);
-    setGroups([]);
-    setSession("login");
-    setError(message && hadToken ? message : null);
+    onSignOut?.(message);
   };
-
-  // Any API 401 → drop session and show login (covers stale token / Missing token).
-  useEffect(() => {
-    if (!requiresAuth) return;
-    return onUnauthorized(() => goLogin("登录已失效，请重新登录"));
-  }, []);
 
   useEffect(() => subscribeWsLinkState((state, elapsedMs) => setWsLink({ state, elapsedMs })), []);
 
@@ -501,7 +481,8 @@ export function App() {
     if (session !== "checking" || inviteToken) return;
     let disposed = false;
     void (async () => {
-      if (!getAuthToken()) {
+      const token = getAuthToken();
+      if (!token) {
         if (!disposed) setSession("login");
         return;
       }
@@ -548,7 +529,7 @@ export function App() {
           { verify: true, presence: true, models: true },
         );
       } catch (reason) {
-        if (!disposed) goLogin(isUnauthorizedError(reason) ? "请先登录" : readError(reason));
+        if (!disposed && getAuthToken() === token) goLogin(readError(reason));
       }
     })();
     return () => { disposed = true; };
@@ -588,10 +569,7 @@ export function App() {
       return refresh(groupId);
     },
     resync: async () => { await resyncAll(); await goals.refresh(); },
-    reportError: (reason: unknown) => {
-      if (isUnauthorizedError(reason)) goLogin("登录已失效，请重新登录");
-      else setError(readError(reason));
-    },
+    reportError: (reason: unknown) => setError(readError(reason)),
   };
 
   // Desktop bootstrap + event subscription (web bootstrap happens in checking phase).
@@ -2354,7 +2332,3 @@ function DSHView({ onClose }: { onClose?: () => void }) {
 
 
 function NumberSetting({ label, value, onChange, min, max }: { label: string; value: number; onChange: (value: number) => void; min: number; max: number }) { return <label>{label}<input type="number" min={min} max={max} value={value} onChange={(event) => onChange(Number(event.target.value))} /></label>; }
-function isUnauthorizedError(reason: unknown) {
-  const message = readError(reason);
-  return /401|Missing token|Invalid token|ExpiredSignature|expired|Unauthorized/i.test(message);
-}
