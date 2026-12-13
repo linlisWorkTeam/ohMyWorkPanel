@@ -180,3 +180,49 @@ async fn personal_runs_reject_identity_parameters_bad_paging_and_stale_tokens() 
     assert!(matches!(late, Err((StatusCode::UNAUTHORIZED, _))));
     request(&state, &member, PATH, Value::Null, 401).await;
 }
+
+#[tokio::test]
+async fn scene_history_counts_older_receipts_and_keeps_the_cursor_stable() {
+    let (_file, state, conn) = fixture().await;
+    let (_, member) = tokens(&state).await;
+    for n in 0..105 {
+        insert(&conn, &format!("r{n}"), 200, n % 2 == 0);
+    }
+    evidence(&conn, "r0", "delivery_adapter", "out-r0", 11);
+    evidence(&conn, "r104", "delivery_adapter", "out-r104", 17);
+    evidence(&conn, "r103", "delivery_adapter", "out-r104", 123);
+    evidence(&conn, "r102", "delivery_reported", "out-r102", 61);
+    let path = "/api/groups/g/scene/history?memberId=a";
+    let first = request(&state, &member, path, Value::Null, 200).await;
+    assert_eq!(first["totalRuns"], 105);
+    assert_eq!(first["completed"], 105);
+    assert_eq!(first["knownTokens"], 28);
+    assert_eq!(first["unknownRuns"], 103);
+    assert_eq!(first["runs"].as_array().unwrap().len(), 20);
+    assert_eq!(first["runs"][0]["tokens"], 17);
+    assert_eq!(first["runs"][19]["runId"], "r85");
+    assert!(first["runs"][1]["tokens"].is_null());
+    assert!(!first.to_string().contains("private"));
+    insert(&conn, "fresh", 200, true);
+    let second = request(
+        &state,
+        &member,
+        &format!("{path}&beforeRunId=r85"),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(second["runs"][0]["runId"], "r84");
+    assert_eq!(second["totalRuns"], 106);
+    assert_eq!(second["hasMore"], true);
+    let last = request(
+        &state,
+        &member,
+        &format!("{path}&beforeRunId=r1"),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(last["runs"][0]["tokens"], 11);
+    assert_eq!(last["hasMore"], false);
+}

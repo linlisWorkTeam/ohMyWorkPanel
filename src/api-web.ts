@@ -1,3 +1,4 @@
+import type { SceneHistory } from "./scene/history";
 import type { SceneRoom } from "./scene/room";
 import { mergeCliAdapters } from "./agents/adaptersCatalog";
 import { memberInput, type AddMemberInput } from "./members/addMember";
@@ -219,6 +220,12 @@ export const api = {
     apiFetch<GroupProfile>(`/api/groups/${encodeURIComponent(groupId)}/profile`, {
       ...profileOptions, method: "PUT", body: JSON.stringify(checkedGroupInput(input)),
     }),
+  sceneHistory: (groupId: string, memberId: string, beforeRunId?: string) =>
+    {
+      const query = new URLSearchParams({ memberId });
+      if (beforeRunId) query.set("beforeRunId", beforeRunId);
+      return apiFetch<SceneHistory>(`/api/groups/${encodeURIComponent(groupId)}/scene/history?${query}`, profileOptions);
+    },
   updateGroupScene: (groupId: string, input: SceneRoom) =>
     apiFetch<SceneRoom>(`/api/groups/${encodeURIComponent(groupId)}/scene`, {
       ...profileOptions, method: "PUT", body: JSON.stringify(input),

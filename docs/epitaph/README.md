@@ -8,6 +8,10 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-13 · [成员任务历史与用量](./2026-12-13-scene-history.md)
+
+- 2026-12-13 · [场景任务操作](./2026-12-13-scene-operations.md)
+
 - 2026-12-13 · [共享场景布置](./2026-12-13-scene-room.md)
 
 - 2026-12-13 · [协作关系与任务进度](./2026-12-13-scene-flow.md)

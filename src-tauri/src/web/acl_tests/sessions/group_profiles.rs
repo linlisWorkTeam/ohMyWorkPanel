@@ -259,3 +259,38 @@ async fn scene_configuration_requires_the_current_creator_even_for_admin() {
     .unwrap();
     request_method(&state, &member, "PUT", path, saved, 403).await;
 }
+
+#[tokio::test]
+async fn scene_history_is_group_scoped_even_after_the_viewer_leaves() {
+    let (_file, state, c) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,group_kind)
+         VALUES('room','same','','creator',2,'chat');
+         INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+         VALUES('creator','room','user','Owner','','',1,'u-scoped'),
+               ('bot','room','chatbot','Bot','','',1,NULL);").unwrap();
+    let path = "/api/groups/room/scene/history?memberId=bot";
+    let data = request(&state, &member, path, Value::Null, 200).await;
+    assert_eq!(data["totalRuns"], 0);
+    assert!(data["knownTokens"].is_null());
+    request(
+        &state,
+        &admin,
+        &format!("{path}&beforeRunId=unrelated"),
+        Value::Null,
+        400,
+    )
+    .await;
+    request(
+        &state,
+        &member,
+        "/api/groups/room/scene/history?memberId=creator",
+        Value::Null,
+        403,
+    )
+    .await;
+    c.execute("UPDATE members SET is_active=0 WHERE id='creator'", [])
+        .unwrap();
+    request(&state, &member, path, Value::Null, 403).await;
+    request(&state, &admin, path, Value::Null, 200).await;
+}

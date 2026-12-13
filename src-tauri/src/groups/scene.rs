@@ -1,5 +1,6 @@
 //! Shared Playground appearance is scoped by group ID, never by workspace.
 //! The order of seats is strictly visual. It cannot reorder the scheduler.
+pub(crate) mod history;
 use super::{guide, guide_access, rules};
 use crate::{
     accounts::desktop,

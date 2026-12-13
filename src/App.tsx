@@ -1134,14 +1134,16 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     }
   };
 
-  const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers), knowledge = false) => {
+  const sendRequest = async (text: string, mentions = findMentionedMemberIds(text, activeMembers), source: "chat" | "scene" | "knowledge" = "chat") => {
+    const knowledge = source === "knowledge";
+    const scene = source === "scene";
     if (archived) throw new Error("本群已归档，不能发送消息。");
     const actor = knowledge ? versionMemberId : senderMemberId;
     if (!current || !actor) throw new Error(isAdmin ? "当前群缺少群主成员，无法发送" : "未找到你在本群的成员身份，无法发言");
     if (currentGroupIdRef.current !== current.group.id) throw new Error("正在切换群，请稍后再发送");
     const attempt = selectionVersion.current;
     const groupId = current.group.id;
-    const body = !knowledge && quote ? formatQuotePrefix(quote.id) + text : text;
+    const body = !knowledge && !scene && quote ? formatQuotePrefix(quote.id) + text : text;
     checkWorkerMentions(body, mentions, members, current.group, guide?.access === "chat");
     try {
       await api.sendMessage(groupId, actor, body, mentions);
@@ -1155,7 +1157,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       } : null);
       throw reason;
     }
-    if (!knowledge) setQuote((selected) => selected === quote ? null : selected);
+    if (!knowledge && !scene) setQuote((selected) => selected === quote ? null : selected);
     if (currentGroupIdRef.current === current.group.id) {
       await refresh(current.group.id).catch((reason) => setError(readError(reason)));
     }
@@ -1520,6 +1522,17 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     }
     await refresh(current.group.id);
   };
+  const sceneActions: import("./scene/desk").SceneActions = {
+    groups,
+    switchGroup: group => {
+      selectGroup(group);
+      setMainView("scene");
+    },
+    sender: senderMemberId,
+    manager: managesQueue,
+    act: queueAction,
+    send: (request, recipient) => sendRequest(request, [recipient], "scene"),
+  };
   const hasGitActivity = !isChatGroup && !current?.group.isSystem && current?.queue?.gitActivity;
   const queuePanel = !archived && current?.queue && (current.queue.running || current.queue.pending.length || current.queue.waiting.length || hasGitActivity || activeRequests(current).length) ? (
     <QueueBar key={current.group.id} state={{ ...current, messages: allMessages }} queue={current.queue} members={members} manager={managesQueue}
@@ -1569,7 +1582,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
       senderId: current.group.archived ? null : versionMemberId,
       onSend: async (text, recipient) => {
         const selection = selectionVersion.current;
-        await sendRequest(text, [recipient], true);
+        await sendRequest(text, [recipient], "knowledge");
         if (selection === selectionVersion.current) setMainView(view => view === "knowledge" ? "chat" : view);
       },
     }} />
@@ -1610,6 +1623,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   if (previewDesign) {
     const workbench = (
       <PreviewWorkbench
+        sceneActions={sceneActions}
         invitationControl={invitationControl}
         leaveControl={leaveControl}
         emptyHome={emptyHome}
@@ -1839,13 +1853,19 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
           />
         ) : mainView === "scene" ? (
           <SceneSlot
+            actions={sceneActions}
             key={current.group.id}
             viewerId={versionMemberId}
             onRefresh={() => refresh(current.group.id)}
-            state={current}
+            state={{ ...current, messages: allMessages }}
             groupId={current.group.id}
             onExit={() => setMainView("chat")}
-            onSelectAgent={() => setShowMembers(true)}
+            onSelectAgent={id => {
+              setSelectedMemberId(id);
+              setSelectedRunId(null);
+              setRightPanelTab("core.details");
+              setShowMembers(true);
+            }}
           />
         ) : mainView === "knowledge" ? (
           knowledgePage

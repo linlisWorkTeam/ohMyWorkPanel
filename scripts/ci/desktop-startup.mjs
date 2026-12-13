@@ -333,6 +333,17 @@ try {
         return [...createdStates.values()].map(({ group }) => ({
           groupId: group.id, name: group.name, avatar: null, canEdit: !group.archived, canManage: true,
         }));
+      case "scene_history_cmd": {
+        assert.equal(args.groupId, reopenedProject.group.id);
+        assert.equal(args.page.memberId, "Codex");
+        const older = !!args.page.beforeRunId;
+        if (older) assert.equal(args.page.beforeRunId, "latest");
+        return {
+          totalRuns: 2, completed: 2, running: 0, queued: 0, knownTokens: 19, unknownRuns: 1, hasMore: !older,
+          runs: [{ runId: older ? "older" : "latest", status: "completed", createdAt: 1,
+            elapsedMs: older ? 12 : null, tokens: older ? 19 : null }],
+        };
+      }
       case "update_group_scene_cmd": {
         assert.equal(args.groupId, reopenedProject.group.id);
         assert.equal(args.input.revision, reopenedProject.scene?.revision ?? "");
@@ -1345,6 +1356,33 @@ try {
     await scene.getByText("等待授权", { exact: true }).waitFor();
     assert.doesNotMatch(await scene.innerText(), /ci-withheld-answer/);
     assert.ok(await scene.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await page.getByRole("group", { name: "成员执行状态" }).getByRole("button", { name: /Codex/ }).first().click();
+    const desk = page.getByRole("dialog", { name: "场景任务" });
+    assert.ok(await desk.isVisible(), "BR-320 clicking a named actor must open its task desk");
+    const beforeDispatch = projectRequests.length;
+    const actorLog = desk.getByRole("region", { name: "历史任务与用量" });
+    assert.equal(await actorLog.getByRole("listitem").count(), 0);
+    await button("查看历史与用量").click();
+    await actorLog.getByText("已上报 Token 19 · 1 次用量未知").waitFor();
+    await actorLog.getByText("耗时 未提供 · Token 未提供").waitFor();
+    await button("更早记录").click();
+    await actorLog.getByText("耗时 12 ms · Token 19").waitFor();
+    await button("较新记录").click();
+    await actorLog.getByText("运行编号 latest").waitFor();
+    await button("收起历史").click();
+    await desk.getByLabel("任务内容").fill("只核对入口");
+    const targets = desk.getByRole("region", { name: "选择接收成员" });
+    const receiver = targets.getByRole("button", { name: "Claude Code", exact: true });
+    await targets.getByText("⠿ 拖动草稿").dragTo(receiver);
+    assert.equal(await receiver.getAttribute("aria-pressed"), "true");
+    assert.equal(projectRequests.length, beforeDispatch);
+    assert.ok(await desk.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await button("发送给 Claude Code").click();
+    await desk.waitFor({ state: "hidden" });
+    assert.equal(projectRequests.length, beforeDispatch + 1);
+    assert.deepEqual(projectRequests.at(-1), {
+      groupId: sceneGroup, senderMemberId: "owner", content: "只核对入口", mentionMemberIds: ["Claude Code"],
+    });
     const beforeDecoration = calls.length;
     const decorate = button("布置场景");
     await decorate.click();
@@ -1374,7 +1412,7 @@ try {
     delete reopenedProject.delegations;
     delete reopenedProject.collaborations;
     await sendProject("继续处理", "继续处理");
-    assert.equal(projectRequests.length, start + 8);
+    assert.equal(projectRequests.length, start + 9);
     delete reopenedProject.handoffs;
 
     // BR-061–078: pending decisions must not block sending or management of waiting requests.
@@ -1474,6 +1512,16 @@ try {
       } else {
         await progress.getByText("暂无执行中的任务", { exact: true }).waitFor();
       }
+      await actors.getByRole("button", { name: /Codex/ }).first().click();
+      if (label === "工作") {
+        await desk.getByText("当前进度 active", { exact: true }).waitFor();
+        await desk.getByRole("button", { name: "暂停任务" }).click();
+        await desk.getByText(/不支持原地挂起/).waitFor();
+        await desk.getByRole("button", { name: "立即停止" }).waitFor();
+      } else {
+        await desk.getByRole("button", { name: "恢复执行" }).waitFor();
+      }
+      await desk.getByRole("button", { name: "关闭弹窗" }).click();
       assert.ok(await actors.getByRole("button").first().evaluate(el => el.offsetHeight >= 44 && el.offsetWidth >= 44));
       await button(legacy ? "返回聊天" : "返回协作 ↗").click();
     };
