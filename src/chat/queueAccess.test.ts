@@ -54,6 +54,28 @@ describe("queue operations", () => {
     expect(moveWaiting(waiting, "later", "normal")).toBeNull();
   });
 
+  it("only offers personal chat controls for a direct, active human request", () => {
+    const run = { id: "r", groupId: "g", rootMessageId: "m", parentRunId: null, depth: 0, status: "running" } as TaskRun;
+    const state: GroupState = {
+      group: { id: "g", groupKind: "chat", name: "chat", workspacePath: "", ownerMemberId: "owner", adminMemberId: null, createdAt: 1 },
+      members: [{ id: "alice", groupId: "g", kind: "user", isActive: true } as GroupState["members"][number]],
+      messages: [{ id: "m", senderMemberId: "alice", groupId: "g", content: "hello", parentRunId: null, status: "completed", createdAt: 1 }],
+      runs: [run],
+    };
+    const route = () => runRoute(state, run, "alice", false);
+    expect(route()).toBe("legacy");
+    expect(runRoute(state, run, "bob", false)).toBeNull();
+    state.members[0].isActive = false;
+    expect(route()).toBeNull();
+    state.members[0].isActive = true;
+    state.messages[0].groupId = "other";
+    expect(route()).toBeNull();
+    state.messages[0].groupId = "g";
+    run.parentRunId = "parent";
+    expect(route()).toBeNull();
+    expect(runRoute(state, run, "owner", true)).toBe("legacy");
+  });
+
   it("routes legacy controls through the same ownership and current-state checks", () => {
     const run = { id: "r", groupId: "g", rootMessageId: "m", status: "failed" } as TaskRun;
     const state: GroupState = {

@@ -368,7 +368,7 @@ await withWebServer(async ({ start, stop, login, api, dir }) => {
   for (const decision of ["approve", "reject"]) {
     await api(base + "/git-actions/not-a-ticket", { token, status: 403, body: { decision } });
   }
-  const afterRemoval = await verifySharedConfiguration({ api, dir, admin, target, sender: joined.id, token });
+  const afterRemoval = await verifySharedConfiguration({ api, dir, admin, target, sender: joined.id, token, peer: created });
   const events = observeEvents(origin, token);
   const sendHome = content => api("/api/messages", {
     token: admin.token, body: {
