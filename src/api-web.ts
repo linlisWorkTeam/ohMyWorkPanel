@@ -1,4 +1,6 @@
 import { downloadLogs } from "./observability/logExport";
+import type { NoticeTarget } from "./notifications/NoticeDetail";
+import type { InboxItem } from "./notifications/inbox";
 import type { Trace } from "./observability/trace";
 import type { LogPage, LogSearch } from "./observability/logSearch";
 import type { AlertReport, Limits, LimitEdit } from "./observability/alerts";
@@ -246,6 +248,11 @@ export const api = {
     }, current);
   },
   monitorTrace: (runId: string) => apiFetch<Trace>(`/api/metrics/runs/${encodeURIComponent(runId)}/trace`, profileOptions),
+  notificationTarget: (id: string) => apiFetch<NoticeTarget>(`/api/notifications/${encodeURIComponent(id)}/target`, profileOptions),
+  listNotifications: () => apiFetch<InboxItem[]>("/api/notifications", profileOptions),
+  readNotifications: (ids: string[]) => apiFetch<InboxItem[]>("/api/notifications/read", {
+    ...profileOptions, method: "POST", body: JSON.stringify({ ids }),
+  }),
   getHostMetrics: () => apiFetch<HostMetrics>("/api/metrics/host", profileOptions),
   platformReport: (window: WindowQuery) =>
     {

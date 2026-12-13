@@ -8,6 +8,7 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 740 } });
   page.setDefaultTimeout(7000);
+  let fixtureRead = false;
   const calls = [];
   const errors = [];
   let state = { step: "admin" };
@@ -232,6 +233,20 @@ try {
       case "host_metrics":
         return { ts: Date.now(), cpuPct: 12.5, memory: { available: 1024, total: 4096 },
           disk: null, receivedPerSec: 0, sentPerSec: 2048 };
+      case "notification_target":
+        assert.equal(args.id, "notice-1");
+        return { id: args.id, groupId: "offline", messageId: null, runId: "notification-task",
+          actor: "离线成员", body: "这次运行的公开答复", status: "completed", createdAt: 100 };
+      case "read_notifications":
+        assert.deepEqual(args.mark.ids, ["notice-1"]);
+        fixtureRead = true;
+        return [{ id: "notice-1", kind: "completed", groupName: "离线项目", groupId: "offline",
+          runId: "notification-task", createdAt: 100, read: true }];
+      case "list_notifications":
+        return [{ id: "notice-1", kind: "completed", groupName: "离线项目", groupId: "offline",
+          runId: "notification-task", createdAt: 100, read: fixtureRead },
+          { id: "notice-mention", kind: "mention", groupName: "离线项目", groupId: "offline",
+            messageId: "mentioned-message", createdAt: 90, read: true }];
       case "monitor_trace":
         assert.equal(args.runId, "monitored-run");
         return { linked: true, nodes: [{ id: args.runId, member: "历史执行成员", status: "completed",
@@ -1202,6 +1217,27 @@ try {
     await composer.fill("");
     // BR-215: group access, including queue management, never grants global logs.
     if (!legacy) await page.setViewportSize({ width: 1800, height: 980 });
+    fixtureRead = false;
+    await page.getByRole("button", { name: "通知中心", exact: true }).click();
+    const notices = page.getByRole("dialog", { name: "通知中心" });
+    await notices.getByText("任务已完成", { exact: true }).waitFor();
+    await notices.getByText("离线项目 · 消息 mentioned-message", { exact: true }).waitFor();
+    await notices.getByRole("button", { name: "查看运行" }).click();
+    await notices.getByText("这次运行的公开答复", { exact: true }).waitFor();
+    await notices.getByRole("button", { name: "返回通知列表" }).click();
+    await notices.getByRole("button", { name: "标为已读" }).click();
+    await notices.getByRole("listitem").filter({ hasText: "notification-task" }).getByText("已读", { exact: true }).waitFor();
+    assert.equal(await notices.getByRole("button", { name: /重试/ }).count(), 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (legacy) await page.locator('main.app-shell[data-left="rail"]').waitFor();
+    assert.ok(await notices.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await page.setViewportSize({ width: 1800, height: 980 });
+    await notices.getByRole("button", { name: "关闭弹窗" }).click();
+    // The legacy layout deliberately stays collapsed after widening.
+    if (legacy) {
+      await page.keyboard.press("Control+1");
+      await page.locator('main.app-shell[data-left="open"]').waitFor();
+    }
     const traceCheckpoint = calls.length;
     const platformLogs = legacy ? page.locator(".sidebar-link").filter({ hasText: "可观测" }) : page.getByTitle("可观测", { exact: true });
     await platformLogs.click();

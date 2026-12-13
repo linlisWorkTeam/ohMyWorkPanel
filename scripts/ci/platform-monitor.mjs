@@ -21,12 +21,19 @@ export async function verifyPlatformMonitor() {
     try {
       db.exec("PRAGMA busy_timeout=5000");
       const at = Date.UTC(2026, 3, 12, 12);
+      db.exec(`INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
+        VALUES('mention-me','report-a','report-a-agent','Private mention body','completed',1);
+        INSERT INTO mentions VALUES('mention-me','report-a-owner');`);
       for (const id of ids) {
         db.prepare(`INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at)
           VALUES(?,?,?,?,'completed',?)`).run("root-" + id, id, id + "-owner", marker, at);
         db.prepare(`INSERT INTO task_runs(id,group_id,root_message_id,agent_member_id,depth,status,created_at,started_at,completed_at)
           VALUES(?,?,?,?,0,?,?,?,?)`).run("run-" + id, id, "root-" + id, id + "-agent",
           id === groupId ? "completed" : "failed", at, at, at + (id === groupId ? 40 : 80));
+        const proof = { user: "seed-user-root", member: id + "-owner", group: id, run: "run-" + id,
+          root: "root-" + id, sender: id + "-owner", agent: id + "-agent" };
+        db.prepare("INSERT INTO run_events(id,run_id,kind,payload,seq,created_at) VALUES(?,?,'personal_dispatch',?,1,?)")
+          .run("receipt-" + id, proof.run, JSON.stringify(proof), at);
       }
     } finally {
       db.close();
@@ -37,6 +44,21 @@ export async function verifyPlatformMonitor() {
       const open = accountPages({ browser, origin, errors, marker, groupId });
       for (const legacy of [false, true]) {
         const page = await open(admin, legacy);
+        await button(page, "通知中心").click();
+        const inbox = page.getByRole("dialog", { name: "通知中心" });
+        await inbox.getByText("任务已完成", { exact: true }).waitFor();
+        await inbox.getByText("任务执行失败", { exact: true }).waitFor();
+        await inbox.getByText("有人提到了你", { exact: true }).waitFor();
+        assert.equal(await inbox.getByText("Private mention body").count(), 0);
+        assert.equal(await inbox.getByText(marker).count(), 0);
+        await button(inbox, "查看消息").click();
+        await inbox.getByText("Private mention body", { exact: true }).waitFor();
+        await button(inbox, "返回通知列表").click();
+        assert.equal(await inbox.getByText("Private mention body").count(), 0);
+        if (!legacy) await button(inbox, "全部已读").click();
+        await inbox.getByText("0 条未读 · 最近 3 条").waitFor();
+        assert.equal(await inbox.getByRole("button", { name: /重试/ }).count(), 0);
+        await button(inbox, "关闭弹窗").click();
         const nav = legacy ? page.locator(".sidebar-link").filter({ hasText: "可观测" }) : page.getByTitle("可观测", { exact: true });
         await nav.click();
         const logs = page.getByRole("region", { name: "平台日志" });

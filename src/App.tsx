@@ -23,6 +23,7 @@ import "./chat/replies.css";
 import { DesktopGuide, DesktopUsername } from "./accounts/desktopSetup";
 import { GuideNextStep } from "./accounts/AgentSetup";
 import { bootSession } from "./shell/bootSession";
+import { NotificationCenter } from "./notifications/NotificationCenter";
 import { PreviewWorkbench } from "./design/PreviewWorkbench";
 import { dispatchChatEvent, type ChatEventBridgeDeps } from "./chat/chatEventBridge";
 import { checkWorkerMentions, currentMentionQuery, findMentionedMemberIds } from "./chat/mentions";
@@ -1620,9 +1621,12 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
     </Modal>
   );
 
+  const notificationCenter = <NotificationCenter key={authUser?.userId ?? "desktop"} />;
+
   if (previewDesign) {
     const workbench = (
       <PreviewWorkbench
+        notificationCenter={notificationCenter}
         sceneActions={sceneActions}
         invitationControl={invitationControl}
         leaveControl={leaveControl}
@@ -1738,6 +1742,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         >
           {frame.leftMode === "open" ? "◀◀" : "▶▶"}
         </button>
+        {notificationCenter}
         <button type="button" className="sidebar-link" onClick={() => setMainView("settings")}>设置</button>
         <button type="button" className="sidebar-link" onClick={() => setMainView("observability")}>可观测</button>
         {isAdmin && <button type="button" className="sidebar-link" onClick={() => setMainView("agent-config")}>Agent 配置</button>}

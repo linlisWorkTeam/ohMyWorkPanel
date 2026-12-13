@@ -87,6 +87,7 @@ pub(super) async fn request_method(
         if method == "POST"
             && path != "/api/presence/heartbeat"
             && path != "/api/logs/search"
+            && path != "/api/notifications/read"
             && !path.ends_with("/model-catalog")
             && !path.ends_with("/detect")
         {

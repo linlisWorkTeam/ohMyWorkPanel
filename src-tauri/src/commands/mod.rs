@@ -38,6 +38,7 @@ pub mod members;
 pub use members::*;
 pub mod pm;
 pub use pm::*;
+pub mod notifications;
 pub mod observability;
 pub use observability::*;
 pub mod ops;

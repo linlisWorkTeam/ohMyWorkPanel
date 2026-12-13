@@ -202,6 +202,7 @@ pub(crate) fn has_other_admin(conn: &Connection, target: &str) -> Result<bool, S
 
 // Keep the unique username and id reserved for historical ownership.
 pub(crate) fn retire_account(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Result<(), String> {
+    crate::operations::notifications::forget(tx, user_id)?;
     crate::db::set_setting_str(tx, &status_key(user_id), "deleted")?;
     let updated = tx
         .execute(

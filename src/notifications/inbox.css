@@ -1,0 +1,45 @@
+.inbox-entry.ui-button {
+  min-height: 44px;
+  max-width: 100%;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.inbox-entry span {
+  min-width: 22px;
+  border-radius: 12px;
+  padding: 2px 6px;
+  color: var(--lp-bg-panel);
+  background: var(--lp-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.personal-inbox.ui-page {
+  color: var(--lp-text-primary);
+  max-width: 100%;
+  max-height: 72dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.personal-inbox ol { list-style: none; padding: 0; margin: 0; }
+.personal-inbox li {
+  padding: 14px;
+  margin-block: 10px;
+  border: 1px solid var(--lp-border);
+  border-radius: var(--lp-radius-md);
+}
+.personal-inbox li[data-read="false"] {
+  background: var(--lp-bg-elevated);
+  border-inline-start: 4px solid var(--lp-text-primary);
+}
+.personal-inbox li :is(p, time, span) { color: var(--lp-text-secondary); }
+.personal-inbox time { display: block; margin-block: 8px; font-size: .9em; }
+.personal-inbox button { min-height: 44px; min-width: 44px; }
+@media (max-width: 720px) {
+  .personal-inbox li { padding: 10px; }
+  .personal-inbox { font-size: 14px; }
+}
+
+.personal-inbox .notice-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
