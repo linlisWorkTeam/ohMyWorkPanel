@@ -219,3 +219,43 @@ async fn group_profiles_reject_bad_fields_and_roll_back_ignored_writes() {
     events.try_recv().unwrap();
     assert!(events.try_recv().is_err());
 }
+
+#[tokio::test]
+async fn scene_configuration_requires_the_current_creator_even_for_admin() {
+    let (file, state, c) = fixture().await;
+    let (admin, member) = tokens(&state).await;
+    c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,created_at,group_kind)
+         VALUES('room','same','','creator',2,'chat');
+         INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+         VALUES('creator','room','user','Owner','','',1,'u-scoped'),
+               ('bot','room','chatbot','Bot','','',1,NULL);").unwrap();
+    let path = "/api/groups/room/scene";
+    let room = json!({"theme":"ocean","layout":"circle","revision":"",
+        "actors":[{"memberId":"bot","tone":"blue","accessory":"ears"}]});
+    request_method(&state, &admin, "PUT", path, room.clone(), 403).await;
+    let mut invalid = room.clone();
+    invalid["theme"] = json!("https://invalid.local/pixel");
+    request_method(&state, &member, "PUT", path, invalid, 400).await;
+    let mut extra = room.clone();
+    extra["owner"] = json!("u-admin");
+    request_method(&state, &member, "PUT", path, extra, 400).await;
+    let saved = request_method(&state, &member, "PUT", path, room.clone(), 200).await;
+    assert_ne!(saved["revision"], "");
+    request_method(&state, &member, "PUT", path, room, 409).await;
+    let view = request(&state, &admin, "/api/groups/room", Value::Null, 200).await;
+    assert_eq!(view["scene"], saved);
+    let reopened = db::open_db(file.path()).unwrap();
+    assert_eq!(
+        serde_json::to_value(db::group_state(&reopened, "room").unwrap().scene).unwrap(),
+        saved
+    );
+    c.execute("UPDATE groups SET archived=1 WHERE id='room'", [])
+        .unwrap();
+    request_method(&state, &member, "PUT", path, saved.clone(), 403).await;
+    c.execute_batch(
+        "UPDATE groups SET archived=0 WHERE id='room';
+      UPDATE members SET is_active=0 WHERE id='creator'",
+    )
+    .unwrap();
+    request_method(&state, &member, "PUT", path, saved, 403).await;
+}

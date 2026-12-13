@@ -5,7 +5,11 @@
  * 保持纯函数，方便单测与后续替换成 Canvas 渲染。
  */
 
-export type SceneAgentState = "idle" | "working" | "blocked" | "done";
+export const sceneLabels = {
+  idle: "空闲", thinking: "思考", working: "工作", queued: "排队", paused: "暂停", blocked: "异常", done: "完成",
+} as const;
+
+export type SceneAgentState = keyof typeof sceneLabels;
 
 export interface SceneMemberInput {
   id: string;
@@ -35,9 +39,11 @@ export interface SceneRunInput {
   memberId: string;
   /** run 状态字符串，来自现有调度投影（running / queued / failed / done ...）。 */
   status: string;
+  phase?: string | null;
 }
 
 export interface SceneAgent {
+  costume?: import("./room").Costume;
   id: string;
   name: string;
   role: string;
@@ -135,17 +141,23 @@ export const SCENE_ZONES: SceneZone[] = [
 /**
  * run 状态 → 场景状态。未知状态按 idle 处理，避免新状态把角色画成"卡住"。
  */
-export function sceneStateForRun(status?: string | null): SceneAgentState {
+export function sceneStateForRun(status?: string | null, phase?: string | null): SceneAgentState {
   switch (status) {
     case "running":
-      return "working";
+      return phase === "awaiting_first_token" || phase === "thinking" ? "thinking" : "working";
     case "queued":
-      return "working";
+      return "queued";
+    case "interrupted":
+    case "awaiting_review":
+    case "paused":
+      return "paused";
     case "failed":
     case "error":
+    case "changes_requested":
+      return "blocked";
     case "canceled":
     case "cancelled":
-      return "blocked";
+      return "idle";
     case "done":
     case "succeeded":
     case "completed":
@@ -167,16 +179,15 @@ export function projectSceneAgents(
   runs: SceneRunInput[],
   layout: SceneLayout = DEFAULT_SCENE_LAYOUT,
 ): SceneAgent[] {
-  const latestStatus = new Map<string, string>();
+  const latestStatus = new Map<string, SceneAgentState>();
   for (const run of runs) {
-    latestStatus.set(run.memberId, run.status);
+    latestStatus.set(run.memberId, sceneStateForRun(run.status, run.phase));
   }
 
   let loungeIndex = 0;
   let meetingIndex = 0;
   return members.map((member, index) => {
-    const status = latestStatus.get(member.id);
-    const state = status === undefined ? "idle" : sceneStateForRun(status);
+    const state = latestStatus.get(member.id) ?? "idle";
     const seat = index;
 
     if (state === "idle") {
@@ -234,6 +245,9 @@ export function projectSceneAgents(
 export interface SceneSummary {
   total: number;
   idle: number;
+  thinking: number;
+  paused: number;
+  queued: number;
   working: number;
   blocked: number;
   done: number;
@@ -243,6 +257,9 @@ export function summarizeScene(agents: SceneAgent[]): SceneSummary {
   const summary: SceneSummary = {
     total: agents.length,
     idle: 0,
+    thinking: 0,
+    paused: 0,
+    queued: 0,
     working: 0,
     blocked: 0,
     done: 0,

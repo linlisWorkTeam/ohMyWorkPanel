@@ -67,6 +67,29 @@
 
 成功后返回群状态，订阅方收到 `group_updated`。每次改派都由平台写入 `project.manager.transfer` A2A 记录和一条署名为前任管理员的消息。在群状态的 `handoffs` 中按 `sourceMessageId` 关联交接卡片。交接不创建任务。新任第一次领取普通用户直接派发的任务时接收当时的交接摘要，后续执行仍按当前权限和状态判断。
 
+### 共享场景布置
+
+`GET /api/groups/{id}` 可返回 `scene`。尚未布置时可省略。仅本群创建者能用 `PUT /api/groups/{id}/scene` 保存，完整示例如下。
+
+```json
+{
+  "revision": "",
+  "theme": "garden",
+  "layout": "circle",
+  "actors": [{ "memberId": "agent-id", "tone": "mint", "accessory": "ears" }]
+}
+```
+
+首次传空版本，此后传上一次读取的版本。成功返回带新版本的完整场景，群内收到 `group_updated`。版本冲突返回 409，重新读取后再编辑。权限不符、系统群或已归档群返回 403。无效选项、重复角色和非本群在场 Agent 返回 400。
+
+- 主题可选 `default`、`garden`、`ocean`、`sunset`。布局可选 `zones`、`rows`、`circle`。
+- 配色可选 `default`、`mint`、`amber`、`blue`、`rose`。头饰可选 `default`、`headphones`、`crown`、`visor`、`ears`。
+- 角色数组只决定展示顺序，未指定的在场 Agent 追加在末尾。每页最多 12 个角色。不会重排任务。
+
+### 场景中的委派关系
+
+`GET /api/groups/{id}` 有可验证的委派时返回 `delegations`。每项包含受托运行 `runId`、发出委派的成员 `fromMemberId` 和类型 `kind`（`task` 或 `goal`）。受托人从同一响应的 `runs` 取得。普通委派要求有完整的本群来源链，目标委派按当轮记录核对。仅显示当前窗口内的关系，省略字段时不从聊天内容或父任务猜测。
+
 ### 项目管理员身份
 
 历史项目若把 ChatBot 记为管理员，`POST /api/goals/{goal_id}/start` 会返回 400。请先通过项目成员管理指定可用的本地 CLI。修复引用保留已有消息，不生成原管理员并未发出的交接。原任务不会因换人自动重新执行。

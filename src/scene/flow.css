@@ -1,0 +1,34 @@
+.scene-flow {
+  padding: 10px 14px;
+  margin-block: 10px;
+  border: 1px solid var(--lp-border);
+  border-radius: 10px;
+  color: var(--lp-text-primary);
+  background: var(--lp-bg-surface);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.scene-view .scene-flow { flex: none; max-height: 40%; overflow: auto; margin: 0; }
+.scene-running, .scene-running > div, .scene-relations li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.scene-running > div { flex: 1 1 14rem; }
+.scene-running > span, .scene-relations li > small { color: var(--lp-text-secondary); }
+.scene-relations > summary { padding-block: 12px; cursor: pointer; color: var(--lp-accent); min-height: 44px; }
+.scene-relations > ol { padding: 0; list-style: none; margin: 0; }
+.scene-relations li { border-top: 1px solid var(--lp-border); padding: 8px 0; }
+.scene-relations li strong { padding: 3px 8px; border-radius: 5px; background: var(--lp-bg-hover); }
+.scene-relations li span[aria-label] { color: var(--lp-accent); }
+.scene-relations li > span:last-child { margin-inline-start: auto; }
+@media (max-width: 720px) {
+  .scene-flow { padding: 8px; }
+  .scene-relations li { gap: 6px; }
+  .scene-relations li > small { flex-basis: 100%; }
+  .scene-view .scene-flow:has(.scene-relations[open]) { max-height: 56%; }
+}

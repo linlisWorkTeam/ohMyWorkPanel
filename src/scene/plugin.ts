@@ -1,6 +1,6 @@
 //! 像素场景的前端插件声明。
 //!
-//! 场景是「纯前台插件」：只读消费既有成员与 run 数据，不新增后端接口。
+//! 运行状态来自现有群快照，布置由群创建者保存。
 //! 通过 `svc.scene` 把视图组件交给壳，壳不再直接 import `SceneView`。
 
 import type { ComponentType } from "react";

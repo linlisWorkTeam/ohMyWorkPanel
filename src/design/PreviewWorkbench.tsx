@@ -604,7 +604,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 case "goals":
                   return props.goalPage;
                 case "scene":
-                  return <ScenePage {...pageProps} />;
+                  return current ? <ScenePage key={current.group.id} {...pageProps} viewerId={props.versionMemberId} state={current} /> : null;
                 case "extensions":
                   return <ExtensionsPage {...pageProps} />;
                 case "agent-config":

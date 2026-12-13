@@ -67,9 +67,8 @@ it("overlays profiles only for active linked IDs in the current group, preservin
 });
 
 it("ignores stale presence and relies on active status, never the displayed name", () => {
-  const scene = render(<ScenePage group={group} members={members} runs={[]} onlineUserIds={onlineUserIds}
-    isAdmin={false} senderMemberId={active.id} goalBar={null} light={false} onToggleLight={noop}
-    onMember={noop} onRefresh={noop} onView={noop} />);
+  const scene = render(<ScenePage state={{ group, members, messages, runs: [] }} onlineUserIds={onlineUserIds}
+    onMember={noop} onView={noop} />);
   expect(scene).not.toContain(former.displayName);
   expect(scene).toContain(active.displayName);
   const roster = render(<Roster members={members} group={group} runs={[]} onlineUserIds={onlineUserIds}

@@ -364,3 +364,6 @@
 }
 .pv-root .bubble, .pv-root .bubble p { color: var(--ink); }
 .pv-root .bubble { line-height: 1.6; }
+
+.pv-root .scene .pixel { min-width:44px; min-height:44px; max-width:100%; }
+.pv-root .scene .pixel small { font-size:12px; overflow-wrap:anywhere; color:var(--lp-text-secondary); }

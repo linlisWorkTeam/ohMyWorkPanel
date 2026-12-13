@@ -1,4 +1,5 @@
 //! Explicit delegation and a single administrator summary for one user-dispatched task tree.
+pub(crate) mod projection;
 use super::handoff;
 use crate::{
     db::{self, AppResult},
@@ -491,6 +492,57 @@ mod tests {
         on_completed(&conn, &summary, "!delegate @Tester", 3).unwrap();
         assert_eq!(tagged(&conn, "delegation_summary").len(), 1);
         assert_eq!(tagged(&conn, "delegated").len(), 3);
+    }
+
+    #[test]
+    fn scene_delegations_follow_real_edges_and_survive_restart() {
+        let (file, conn, root) = fixture();
+        let root = finish(&conn, &root, "!delegate @Code");
+        on_completed(&conn, &root, "!delegate @Code", 2).unwrap();
+        let code = finish(&conn, &tagged(&conn, "delegated")[0], "!delegate @Tester");
+        on_completed(&conn, &code, "!delegate @Tester", 2).unwrap();
+        let leaf = finish(&conn, &tagged(&conn, "delegated")[1], "done");
+        on_completed(&conn, &leaf, "done", 2).unwrap();
+        let expected = serde_json::json!([
+            {"runId":code.id,"fromMemberId":"a","kind":"task"},
+            {"runId":leaf.id,"fromMemberId":"b","kind":"task"}
+        ]);
+        let state =
+            |c: &Connection| serde_json::to_value(db::group_state(c, "g").unwrap()).unwrap();
+        assert_eq!(state(&conn)["delegations"], expected);
+        let c = db::open_db(file.path()).unwrap();
+        assert_eq!(state(&c)["delegations"], expected);
+        let visible = db::get_runs(&c, "g").unwrap();
+        assert!(projection::assignments(&c, "x", &visible)
+            .unwrap()
+            .is_empty());
+        let partial: Vec<_> = visible.into_iter().filter(|r| r.id != root.id).collect();
+        assert!(projection::assignments(&c, "g", &partial)
+            .unwrap()
+            .is_empty());
+        // A review and a delegation referencing the same parent must not
+        // be joined, even if a conflicting ticket survived a restore.
+        c.execute_batch("SAVEPOINT mixed").unwrap();
+        db::insert_run_event(&c, &code.id, "review_request", "{}").unwrap();
+        assert!(state(&c).get("delegations").is_none());
+        c.execute_batch("ROLLBACK TO mixed; RELEASE mixed").unwrap();
+        c.execute(
+            "UPDATE messages SET sender_member_id='other' WHERE id=?1",
+            [&code.output_message_id],
+        )
+        .unwrap();
+        assert_eq!(state(&c)["delegations"].as_array().unwrap().len(), 1);
+        c.execute(
+            "UPDATE messages SET sender_member_id='b' WHERE id=?1",
+            [&code.output_message_id],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE run_events SET payload='invalid' WHERE run_id=?1 AND kind='delegated'",
+            [&code.id],
+        )
+        .unwrap();
+        assert!(state(&c).get("delegations").is_none());
     }
 
     #[test]

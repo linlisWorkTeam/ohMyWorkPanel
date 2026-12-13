@@ -1,0 +1,27 @@
+.room-editor { display: grid; gap: 14px; min-width: 0; }
+.room-editor fieldset { padding: 0; margin: 0; min-width: 0; border: 0; }
+.room-editor legend { padding: 0 0 12px; color: var(--lp-text-secondary); }
+.room-editor section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 14px;
+  border-top: 1px solid var(--lp-border);
+}
+.room-editor strong { overflow-wrap: anywhere; }
+.room-editor .room-options {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 12px;
+}
+.room-editor .ui-form-field { min-width: 0; }
+.room-editor select { width: 100%; min-width: 0; }
+.room-editor [role="alert"] { color: var(--lp-error); }
+.room-editor select, .room-editor button, .room-open { min-height: 44px; }
+.room-preview { display: flex; min-width: 0; flex-direction: column; }
+.room-preview .scene-canvas-wrap { flex: none; height: clamp(200px, 35vh, 420px); min-height: 0; }
+.room-editor .room-preview .scene-canvas-wrap { height: clamp(158px, 26vh, 260px); }
+.room-editor .scene-canvas { cursor: default; }

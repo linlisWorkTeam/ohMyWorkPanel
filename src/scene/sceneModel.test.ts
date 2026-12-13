@@ -20,9 +20,12 @@ const members: SceneMemberInput[] = [
 describe("sceneStateForRun", () => {
   it("maps调度状态到场景状态", () => {
     expect(sceneStateForRun("running")).toBe("working");
-    expect(sceneStateForRun("queued")).toBe("working");
+    expect(sceneStateForRun("queued")).toBe("queued");
+    expect(sceneStateForRun("running", "awaiting_first_token")).toBe("thinking");
+    expect(sceneStateForRun("running", "streaming")).toBe("working");
+    expect(sceneStateForRun("interrupted")).toBe("paused");
     expect(sceneStateForRun("failed")).toBe("blocked");
-    expect(sceneStateForRun("canceled")).toBe("blocked");
+    expect(sceneStateForRun("canceled")).toBe("idle");
     expect(sceneStateForRun("done")).toBe("done");
     expect(sceneStateForRun(undefined)).toBe("idle");
     expect(sceneStateForRun("some-new-status")).toBe("idle");
@@ -106,7 +109,8 @@ describe("大场景", () => {
   });
 });
 
-describe("summarizeScene", () => {  it("统计各状态数量", () => {
+describe("summarizeScene", () => {
+  it("统计各状态数量", () => {
     const agents = projectSceneAgents(members, [
       { memberId: "m1", status: "running" },
       { memberId: "m2", status: "failed" },
@@ -115,6 +119,9 @@ describe("summarizeScene", () => {  it("统计各状态数量", () => {
     expect(summarizeScene(agents)).toEqual({
       total: 3,
       idle: 0,
+      thinking: 0,
+      queued: 0,
+      paused: 0,
       working: 1,
       blocked: 1,
       done: 1,
@@ -188,7 +195,7 @@ describe("blocked agents gather in the meeting zone", () => {
   it("places blocked agents inside the meeting area instead of desks", () => {
     const agents = projectSceneAgents(members, [
       { memberId: "m1", status: "failed" },
-      { memberId: "m2", status: "canceled" },
+      { memberId: "m2", status: "error" },
     ]);
     const blocked = agents.filter((agent) => agent.state === "blocked");
 

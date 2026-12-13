@@ -241,6 +241,10 @@ async function checkAssignments(rig, token, workers) {
   rejectInternal(view);
   rejectInternal(done);
   rejectInternal(await api(group + "/goals", { token }));
+  const assignments = view.delegations.filter(edge => tasks.some(task => task.runId === edge.runId));
+  assert.deepEqual(assignments, tasks.map(task => ({
+    runId: task.runId, fromMemberId: view.group.adminMemberId, kind: "goal",
+  })), "BR-313: each actual Goal worker attempt belongs to the issuing manager");
   const job = view.runs.find((run) => run.id === tasks[2].runId);
   assert.equal(job.agentMemberId, b);
   const result = view.messages.find((message) => message.id === job.outputMessageId);

@@ -1,4 +1,6 @@
-import { useEffect, useRef, type MouseEvent } from "react";
+import { ButtonGroup, UiButton } from "../components/ui/ButtonGroup";
+import { arrangePage, seatsPerPage, themes, type SceneRoom } from "./room";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { agentKindOf, SCENE_ZONES, type SceneAgent } from "./sceneModel";
 
 /** 虚拟画布尺寸；真实像素由容器缩放决定。 */
@@ -23,21 +25,25 @@ function readPalette(element: HTMLElement): Palette {
   const style = getComputedStyle(element);
   const read = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
   return {
-    bg: read("--bg", "transparent"),
-    surf: read("--surf", "transparent"),
-    elev: read("--elev", "transparent"),
-    ink: read("--ink", "currentColor"),
-    dim: read("--dim", "currentColor"),
-    acc: read("--acc", "currentColor"),
-    ok: read("--ok", "currentColor"),
-    warning: read("--warning", "currentColor"),
-    critical: read("--critical", "currentColor"),
-    line: read("--line", "currentColor"),
+    bg: read("--lp-bg-app", "transparent"),
+    surf: read("--lp-bg-surface", "transparent"),
+    elev: read("--lp-bg-elev", "transparent"),
+    ink: read("--lp-text-primary", "currentColor"),
+    dim: read("--lp-text-secondary", "currentColor"),
+    acc: read("--lp-accent", "currentColor"),
+    ok: read("--lp-success", "currentColor"),
+    warning: read("--lp-warn", "currentColor"),
+    critical: read("--lp-error", "currentColor"),
+    line: read("--lp-border", "currentColor"),
   };
 }
 
 function stateColor(agent: SceneAgent, palette: Palette): string {
   switch (agent.state) {
+    case "queued":
+    case "paused":
+      return palette.warning;
+    case "thinking":
     case "working":
       return palette.acc;
     case "blocked":
@@ -49,9 +55,18 @@ function stateColor(agent: SceneAgent, palette: Palette): string {
   }
 }
 
-function drawFloor(ctx: CanvasRenderingContext2D, palette: Palette, roomSeed: number) {
+function drawFloor(ctx: CanvasRenderingContext2D, palette: Palette, roomSeed: number, theme: SceneRoom["theme"], layout: SceneRoom["layout"]) {
   ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+
+  const accent = { default: palette.acc, garden: palette.ok, ocean: palette.acc, sunset: palette.warning }[theme];
+  if (theme !== "default") {
+    ctx.save();
+    ctx.globalAlpha = 0.16;
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 60, VIEW_WIDTH, VIEW_HEIGHT - 60);
+    ctx.restore();
+  }
 
   // 房间色带：同一群 seed 固定，不同群分区位置不同（纯装饰，不影响交互）。
   ctx.save();
@@ -87,6 +102,33 @@ function drawFloor(ctx: CanvasRenderingContext2D, palette: Palette, roomSeed: nu
   ctx.fillStyle = palette.elev;
   ctx.fillRect(0, 56, VIEW_WIDTH, 4);
 
+  if (theme !== "default") {
+    ctx.fillStyle = accent;
+    ctx.font = "bold 16px sans-serif";
+    ctx.fillText(themes[theme], 28, 35);
+    for (let x = 520; x <= 680; x += 36) {
+      if (theme === "garden") {
+        ctx.fillRect(x, 24, 4, 18);
+        ctx.fillRect(x - 6, 20, 16, 10);
+        ctx.fillRect(x - 2, 15, 8, 5);
+      } else if (theme === "sunset") {
+        ctx.fillRect(x - 6, 26, 20, 7);
+        ctx.fillRect(x - 2, 22, 12, 4);
+        ctx.fillRect(x - 10, 35, 28, 2);
+      } else {
+        ctx.fillRect(x - 10, 27, 15, 4);
+        ctx.fillRect(x + 5, 31, 13, 4);
+      }
+    }
+  }
+  if (layout === "circle") {
+    ctx.fillStyle = palette.elev;
+    ctx.beginPath();
+    ctx.ellipse(360, 283, 176, 116, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (layout !== "zones") return;
+
   // 功能区：工位 / 会议 / 候场（描边 + 标签，纯视觉分区）。
   ctx.save();
   ctx.globalAlpha = 0.35;
@@ -96,7 +138,7 @@ function drawFloor(ctx: CanvasRenderingContext2D, palette: Palette, roomSeed: nu
   ctx.font = "11px 'IBM Plex Mono', Consolas, monospace";
   ctx.textAlign = "left";
   for (const zone of SCENE_ZONES) {
-    ctx.strokeRect(zone.x + 0.5, zone.y + 0.5, zone.width, zone.height);
+    ctx.strokeRect(zone.x + 0.5, zone.y + 0.5, zone.width, zone.id === "meeting" ? 282 : zone.height);
     ctx.fillStyle = palette.dim;
     ctx.fillText(zone.label, zone.x + 8, zone.y + 16);
   }
@@ -138,8 +180,8 @@ function drawAgent(
   ctx.fillStyle = palette.elev;
   ctx.fillRect(agent.x - 4, y + 6, 3, 5);
   ctx.fillRect(agent.x + 1, y + 6, 3, 5);
-  // 身体
-  ctx.fillStyle = color;
+  const tone = { default: color, mint: palette.ok, amber: palette.warning, blue: palette.acc, rose: palette.critical }[agent.costume?.tone ?? "default"];
+  ctx.fillStyle = tone;
   ctx.fillRect(agent.x - 5, y - 6, 10, 13);
   // 头
   ctx.fillStyle = palette.surf;
@@ -150,7 +192,27 @@ function drawAgent(
   ctx.fillRect(agent.x + 1, y - 13, 2, 2);
 
   // 头饰/配件：不同 adapter 的像素造型区分（纯装饰，不参与交互）。
-  switch (agentKindOf(agent.adapter)) {
+  const accessory = agent.costume?.accessory;
+  ctx.fillStyle = tone;
+  switch (!accessory || accessory === "default" ? agentKindOf(agent.adapter) : accessory) {
+    case "headphones":
+      ctx.fillRect(agent.x - 7, y - 18, 14, 2);
+      ctx.fillRect(agent.x - 8, y - 16, 3, 7);
+      ctx.fillRect(agent.x + 5, y - 16, 3, 7);
+      break;
+    case "crown":
+      ctx.fillRect(agent.x - 6, y - 19, 12, 3);
+      for (const dx of [-6, -1, 4]) ctx.fillRect(agent.x + dx, y - 22, 2, 3);
+      break;
+    case "visor":
+      ctx.fillRect(agent.x - 6, y - 14, 12, 4);
+      ctx.fillStyle = palette.ink;
+      ctx.fillRect(agent.x - 3, y - 13, 6, 1);
+      break;
+    case "ears":
+      ctx.fillRect(agent.x - 6, y - 21, 4, 5);
+      ctx.fillRect(agent.x + 2, y - 21, 4, 5);
+      break;
     case "codex":
       ctx.fillStyle = palette.acc;
       ctx.fillRect(agent.x - 6, y - 18, 12, 2);
@@ -180,6 +242,12 @@ function drawAgent(
       break;
   }
 
+  if (agent.state === "thinking" || agent.state === "queued" || agent.state === "paused") {
+    ctx.fillStyle = color;
+    ctx.font = "bold 11px monospace";
+    ctx.textAlign = "left";
+    ctx.fillText(agent.state === "thinking" ? "…" : agent.state === "queued" ? "◷" : "Ⅱ", agent.x + 9, y - 10);
+  }
   if (agent.state === "done") {
     ctx.fillStyle = palette.ok;
     ctx.fillRect(agent.x + 6, y - 20, 5, 5);
@@ -201,12 +269,12 @@ function drawLabel(ctx: CanvasRenderingContext2D, agent: SceneAgent, palette: Pa
   ctx.textAlign = "center";
   // 候场区座位间距小，长名字会互相压字：超长截断（完整名字在右侧成员栏可查）。
   const name = agent.name.length > 10 ? `${agent.name.slice(0, 9)}…` : agent.name;
-  const textWidth = ctx.measureText(name).width;
+  const textWidth = Math.min(52, ctx.measureText(name).width);
   // 品牌色小方块：adapter 一眼可辨（比头饰更耐缩放）。
   ctx.fillStyle = kindColor(agent.adapter, palette);
   ctx.fillRect(agent.x - textWidth / 2 - 7, agent.y - 28, 4, 4);
   ctx.fillStyle = palette.dim;
-  ctx.fillText(name, agent.x, agent.y - 24);
+  ctx.fillText(name, agent.x, agent.y - 24, 52);
 }
 
 /** adapter → 品牌色（全部走主题 token，保持颜色门禁）。 */
@@ -231,13 +299,20 @@ function kindColor(adapter: string, palette: Palette): string {
 
 interface PixelSceneProps {
   agents: SceneAgent[];
+  room?: SceneRoom;
   selectedId?: string | null;
   onSelectAgent?: (agentId: string) => void;
   /** 房间种子（由群 id 派生）：决定地板色带分区，0..7。 */
   roomSeed?: number;
 }
 
-export function PixelScene({ agents, selectedId, onSelectAgent, roomSeed = 0 }: PixelSceneProps) {
+export function PixelScene({ agents: all, selectedId, onSelectAgent, roomSeed = 0, room }: PixelSceneProps) {
+  const theme = room?.theme ?? "default";
+  const layout = room?.layout ?? "zones";
+  const [requested, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(all.length / seatsPerPage));
+  const page = Math.min(pages - 1, requested);
+  const agents = arrangePage(all.slice(page * seatsPerPage, (page + 1) * seatsPerPage), layout);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const agentsRef = useRef<SceneAgent[]>(agents);
@@ -268,7 +343,7 @@ export function PixelScene({ agents, selectedId, onSelectAgent, roomSeed = 0 }: 
     floor.height = VIEW_HEIGHT;
     const floorCtx = floor.getContext("2d");
     const renderFloor = () => {
-      if (floorCtx) drawFloor(floorCtx, palette, roomSeed);
+      if (floorCtx) drawFloor(floorCtx, palette, roomSeed, theme, layout);
     };
 
     const resize = () => {
@@ -300,7 +375,7 @@ export function PixelScene({ agents, selectedId, onSelectAgent, roomSeed = 0 }: 
       if (floorCtx) {
         ctx.drawImage(floor, 0, 0);
       } else {
-        drawFloor(ctx, palette, roomSeed);
+        drawFloor(ctx, palette, roomSeed, theme, layout);
       }
       const agentsNow = agentsRef.current;
       for (const agent of agentsNow) {
@@ -328,7 +403,7 @@ export function PixelScene({ agents, selectedId, onSelectAgent, roomSeed = 0 }: 
       observer.disconnect();
       themeObserver.disconnect();
     };
-  }, [roomSeed]);
+  }, [roomSeed, theme, layout]);
 
   const handleClick = (event: MouseEvent<HTMLCanvasElement>) => {
     if (!onSelectAgent) return;
@@ -339,14 +414,21 @@ export function PixelScene({ agents, selectedId, onSelectAgent, roomSeed = 0 }: 
     const x = (event.clientX - rect.left - offsetX) / scale;
     const y = (event.clientY - rect.top - offsetY) / scale;
     const hit = agentsRef.current.find(
-      (agent) => Math.abs(agent.x - x) <= 16 && Math.abs(agent.y - 8 - y) <= 22,
+      (agent) => Math.abs(agent.x - x) <= 16 && Math.abs(agent.y + 4 - y) <= 22,
     );
     if (hit) onSelectAgent(hit.id);
   };
 
   return (
-    <div ref={wrapRef} className="scene-canvas-wrap">
+    <>
+    {pages > 1 && <ButtonGroup>
+      <UiButton disabled={!page} onClick={() => setPage(page - 1)}>上一页</UiButton>
+      <span>{page + 1} / {pages}</span>
+      <UiButton disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>下一页</UiButton>
+    </ButtonGroup>}
+    <div ref={wrapRef} className="scene-canvas-wrap" data-layout={layout} data-theme-name={theme}>
       <canvas ref={canvasRef} className="scene-canvas" onClick={handleClick} />
     </div>
+    </>
   );
 }

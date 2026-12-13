@@ -13,7 +13,7 @@ const OWNED: &str = "
 WITH versions AS (
     SELECT id,length(CAST(id AS BLOB)) AS bytes FROM project_versions WHERE group_id=?1
 ), local_keys(key) AS (
-    VALUES('group_avatar:'||?1),('project_rules:'||?1),('rule_files.notice.'||?1),
+    VALUES('group.scene.v1.'||?1),('group_avatar:'||?1),('project_rules:'||?1),('rule_files.notice.'||?1),
           ('queue.order.'||?1),('group.git.activity.'||?1),('version.manager.'||?1)
     UNION ALL SELECT 'member.retiring.'||id FROM members WHERE group_id=?1
     UNION ALL SELECT 'worker.prompt.'||id FROM members WHERE group_id=?1
