@@ -60,6 +60,10 @@ export function applyAgentModelsPayload(payload: AgentModelsPayload | null | und
   liveOverlays = next;
 }
 
+export function builtinModelsForAdapter(adapter: string): string[] {
+  return Object.hasOwn(STATIC, adapter) ? [...STATIC[adapter]] : [];
+}
+
 export function modelsForAdapter(adapter: string | null | undefined): string[] {
   if (!adapter || !Object.hasOwn(STATIC, adapter)) return [];
   const live = liveOverlays[adapter];

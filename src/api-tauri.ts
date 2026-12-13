@@ -1,6 +1,7 @@
 import { memberInput, type AddMemberInput } from "./members/addMember";
 import { disabledExperienceWrites } from "./observability/experienceAccess";
 import { invoke } from "@tauri-apps/api/core";
+import { desktopModelCatalog } from "./members/modelCatalog";
 import { desktopModelChoice } from "./members/modelChoice";
 import { desktopCliLimits } from "./members/cliLimits";
 import { desktopPanelTools } from "./members/panelTools";
@@ -23,6 +24,7 @@ export const api = {
   ...desktopWorkerProfiles(invoke),
   ...desktopMemberCli(invoke),
   ...desktopEffort(invoke),
+  ...desktopModelCatalog(invoke),
   ...desktopModelChoice(invoke),
   ...desktopCliLimits(invoke),
   ...desktopPanelTools(invoke),

@@ -137,3 +137,24 @@ fn write<R>(
     );
     Ok(saved)
 }
+
+#[tauri::command]
+pub async fn refresh_member_model_catalog(
+    group_id: String,
+    member_id: String,
+    input: crate::agents::member_catalog::Input,
+    state: State<'_, AppState>,
+) -> AppResult<crate::agents::member_catalog::Catalog> {
+    use crate::agents::member_catalog;
+    let read = || {
+        let mut c = db::open_db(&state.db_path)?;
+        let tx = c.transaction().map_err(|e| e.to_string())?;
+        member_catalog::snapshot(&tx, &group_id, &member_id, &input)
+            .map_err(|e| e.message().to_string())
+    };
+    let initial = read()?;
+    let models = initial.fetch(true).await;
+    initial
+        .finish(read()?, models)
+        .map_err(|e| e.message().to_string())
+}

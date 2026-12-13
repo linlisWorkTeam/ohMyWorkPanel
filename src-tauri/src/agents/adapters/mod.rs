@@ -14,7 +14,7 @@ pub mod models;
 mod openclaw;
 mod opencode;
 pub mod parse;
-mod process;
+pub(in crate::agents) mod process;
 mod session;
 #[cfg(test)]
 mod session_tests;

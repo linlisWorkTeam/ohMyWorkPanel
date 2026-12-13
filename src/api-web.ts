@@ -2,6 +2,7 @@ import { mergeCliAdapters } from "./agents/adaptersCatalog";
 import { memberInput, type AddMemberInput } from "./members/addMember";
 import type { DeletionPreview } from "./groups/groupDeletion";
 import { archiveChanged, archiveForbidden, type ArchivePreview } from "./groups/groupArchive";
+import { modelCatalogClient } from "./members/modelCatalog";
 import { modelChoiceClient } from "./members/modelChoice";
 import { cliLimitsClient, cliLimitsChanged } from "./members/cliLimits";
 import { checkedPanelToolInput, checkedPanelTools, panelToolsChanged, type PanelToolInput, type PanelTools } from "./members/panelTools";
@@ -75,6 +76,7 @@ async function apiFetch<T>(
     if (path.startsWith("/api/admin/accounts/") || path.startsWith("/api/account/")) {
       throw new AccountRequestError(res.status);
     }
+    if (path.endsWith("/model-catalog")) throw new Error("未能读取模型候选。");
     if (path.endsWith("/cli-limits") && res.status === 409) throw new Error(cliLimitsChanged);
     if (path.endsWith("/panel-tools") && res.status === 409) throw new Error(panelToolsChanged);
     if (path.endsWith("/archive") && res.status === 409) throw new Error(archiveChanged);
@@ -161,6 +163,10 @@ export const api = {
       `/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/panel-tools`,
       { ...profileOptions, method: "PUT", body: JSON.stringify(checkedPanelToolInput(input)) },
     )),
+  ...modelCatalogClient((groupId, memberId, input) =>
+    apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/model-catalog`, {
+      ...profileOptions, method: "POST", body: JSON.stringify(input),
+    })),
   ...modelChoiceClient((groupId, memberId, input) =>
     apiFetch<Member>(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/model-choice`, {
       ...profileOptions, method: "PUT", body: JSON.stringify(input),

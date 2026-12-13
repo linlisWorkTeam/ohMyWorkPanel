@@ -258,6 +258,11 @@ try {
         selected.archived = args.archived;
         return selected;
       }
+      case "refresh_member_model_catalog": {
+        const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
+        assert.deepEqual(args.input, { expectedAdapter: member.adapter });
+        return { memberId: member.id, adapter: member.adapter, source: "live", models: ["fixture/from-cli"] };
+      }
       case "set_member_model_choice": {
         const member = createdStates.get(args.groupId).members.find(m => m.id === args.memberId);
         assert.deepEqual(args.input, {
@@ -1570,6 +1575,12 @@ try {
       await configureModel.click();
       assert.equal(await modelName.inputValue(), sessionWorker.model ?? "");
       await modelName.fill(model);
+      const options = modelEditor.locator("datalist option");
+      assert.ok(!(await options.evaluateAll(rows => rows.map(r => r.value))).includes("fixture/from-cli"));
+      await modelEditor.getByRole("button", { name: "刷新候选", exact: true }).click();
+      await modelEditor.getByText(/实时候选/).first().waitFor();
+      assert.deepEqual(await options.evaluateAll(rows => rows.map(r => r.value)), ["fixture/from-cli"]);
+      assert.equal(await modelName.inputValue(), model);
       await modelEditor.getByRole("button", { name: "保存模型" }).click();
       await modelEditor.waitFor({ state: "hidden" });
       await memberInfo.getByText("模型已保存。", { exact: true }).waitFor();

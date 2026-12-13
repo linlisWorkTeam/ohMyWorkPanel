@@ -84,7 +84,10 @@ pub(super) async fn request_method(
     assert!(!response.contains(token) && !response.contains(OLD) && !response.contains(NEW));
     if expected == 200 {
         let result: serde_json::Value = serde_json::from_str(data).unwrap();
-        if method == "POST" && path != "/api/presence/heartbeat" {
+        if method == "POST"
+            && path != "/api/presence/heartbeat"
+            && !path.ends_with("/model-catalog")
+        {
             assert!(result.is_null());
         }
         result
