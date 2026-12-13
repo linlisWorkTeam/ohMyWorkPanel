@@ -194,7 +194,14 @@ impl AdapterKind {
     }
 }
 
-fn candidate_exists(path: &Path) -> bool {
+pub(crate) fn candidate_exists(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
     path.is_file()
 }
 

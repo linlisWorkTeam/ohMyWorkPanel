@@ -25,7 +25,7 @@ fn fixture() -> (tempfile::NamedTempFile, Connection) {
            ('u','g','user','Owner','','',1,'seed-user-root'),('a','g','agent','Leader','','',1,NULL),
            ('b','g','agent','Builder','','',1,NULL),('c','g','agent','Reviewer','','',1,NULL);
          INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES
-           ('a','codex','ready',1),('b','codex','ready',1),('c','codex','ready',1);
+           ('a','mock','ready',1),('b','mock','ready',1),('c','mock','ready',1);
          INSERT INTO messages VALUES ('old','g','u',NULL,'private-ordinary-history','completed',1);
          INSERT INTO project_versions(id,group_id,name,kind,status,what,created_at,updated_at)
            VALUES ('v','g','v1','draft','planning','approved-goal',1,1);"

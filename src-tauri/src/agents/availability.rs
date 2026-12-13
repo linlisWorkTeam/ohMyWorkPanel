@@ -134,9 +134,8 @@ pub(crate) fn probe(c: &Connection, id: &str) -> AppResult<Probe> {
 
 impl Probe {
     pub(crate) fn web_ready(&self) -> bool {
-        self.local.unwrap_or_else(|| {
-            manifest::candidates(&self.adapter).is_ok_and(|names| runner::has_tool(&names))
-        })
+        self.local
+            .unwrap_or_else(|| cli_present(&self.adapter, self.executable.as_deref(), true))
     }
 
     pub(crate) fn save(&self, c: &Connection, id: &str, ready: bool) -> AppResult<String> {
@@ -146,5 +145,74 @@ impl Probe {
             }
             store(c, id, ready)
         })
+    }
+}
+
+/// This is a file lookup only. Never invoke --version with a writer lock.
+fn cli_present(adapter: &str, configured: Option<&str>, web: bool) -> bool {
+    let Ok(names) = manifest::candidates(adapter) else {
+        return false;
+    };
+    if web {
+        return runner::installed_tool(&names, configured).is_ok();
+    }
+    use crate::adapters::{candidate_exists, find_executable_on_path};
+    if let Some(path) = configured
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with("http://") && !s.starts_with("https://"))
+    {
+        let p = std::path::Path::new(path);
+        if p.components().count() > 1 {
+            return p.is_absolute() && candidate_exists(p);
+        }
+        return find_executable_on_path(path).is_some();
+    }
+    names
+        .iter()
+        .any(|name| find_executable_on_path(name).is_some())
+}
+
+pub(crate) fn preflight(c: &Connection, id: &str, web: bool) -> AppResult<()> {
+    preflight_with(c, id, web, cli_present)
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_cli(c: &Connection, id: &str, web: bool) -> AppResult<()> {
+    preflight_with(c, id, web, |name, path, _| {
+        matches!(name, "codex" | "claude-code") && path.is_none_or(|s| s.is_empty())
+    })
+}
+
+fn preflight_with(
+    c: &Connection,
+    id: &str,
+    web: bool,
+    installed: impl Fn(&str, Option<&str>, bool) -> bool,
+) -> AppResult<()> {
+    let cli: Option<(String, Option<String>)> = c.query_row(
+        "SELECT p.adapter,p.executable_path FROM agent_profiles p JOIN members m ON p.member_id=m.id
+         WHERE m.id=?1 AND m.kind='agent' AND p.adapter!='mock' AND p.runtime_status NOT IN ('unavailable','disabled','missing')",
+        [id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
+    if let Some((name, path)) = cli {
+        if !installed(&name, path.as_deref(), web) {
+            return Err(db::UNAVAILABLE.into());
+        }
+    }
+    Ok(())
+}
+
+/// The claim transaction can persist the failed check, so existing review,
+/// delegation and failure handlers can decide how to close each kind of job.
+pub(crate) fn before_claim(c: &Connection, id: &str, web: bool) -> AppResult<()> {
+    match preflight(c, id, web) {
+        Err(e) if e == db::UNAVAILABLE => {
+            store(c, id, false)?;
+            match db::require_available_executor(c, id) {
+                Err(reason) if reason == db::UNAVAILABLE => Ok(()),
+                Err(error) => Err(error),
+                Ok(()) => Err("未能记录执行成员不可用。".into()),
+            }
+        }
+        result => result,
     }
 }

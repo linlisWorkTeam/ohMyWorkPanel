@@ -91,8 +91,23 @@ export async function verifyAvailability() {
     await clean();
     const current = await api(base, { token: user.token });
     assert.equal(current.members.find(m => m.id === offline).runtimeStatus, "ready");
+    // A previously installed runner may disappear without an explicit
+    // recheck. Never execute a real tool, even on a machine with Codex.
+    const profile = new DatabaseSync(join(dir, "data", "ohmyworkpanel.sqlite3"));
+    try {
+      profile.exec("PRAGMA busy_timeout=5000");
+      for (const status of ["ready", "unknown"]) {
+        profile.prepare("UPDATE agent_profiles SET adapter='codex',runtime_status=?,executable_path=? WHERE member_id='peer'")
+          .run(status, join(dir, "removed", "missing-binary"));
+        await send("@Offline @Available blocked-probe missing", [offline, "peer"]);
+        await clean();
+      }
+      profile.exec("UPDATE agent_profiles SET adapter='mock',runtime_status='ready',executable_path=NULL WHERE member_id='peer'");
+    } finally {
+      profile.close();
+    }
     const sent = await send("@Offline manual request", [offline], 200);
     assert.equal(sent.runIds.length, 1);
-    console.log("Availability OK: explicit, implicit, atomic order, retained drafts, restart and manual recovery");
+    console.log("Availability OK: explicit, implicit, atomic order, retained drafts, restart, missing executable and manual recovery");
   });
 }

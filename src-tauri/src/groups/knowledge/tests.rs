@@ -23,7 +23,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
 }
 
 fn send(c: &mut Connection, text: &str) -> TaskRun {
-    let d = dispatch::send(c, "g", "guest", text.into(), &[], USER).unwrap();
+    let d = dispatch::send_with_fixture_cli(c, "g", "guest", text.into(), &[], USER).unwrap();
     assert_eq!(d.result.run_ids.len(), 1);
     completion::run_by_id(c, &d.result.run_ids[0]).unwrap()
 }
@@ -119,7 +119,7 @@ fn a_member_can_ask_only_their_own_administrator_and_changes_survive_reopening()
     );
     assert!(apply(&mut c, &t, "delete").contains("项目知识已删除"));
     assert!(db::query_experiences(&c, "g", "", 50).unwrap().is_empty());
-    assert!(dispatch::send(&mut c, "g", "guest", update, &[], USER).is_err());
+    assert!(dispatch::send_with_fixture_cli(&mut c, "g", "guest", update, &[], USER).is_err());
     assert!(!dir.path().join("shared").exists());
 }
 
@@ -168,8 +168,8 @@ fn granting_a_chat_cannot_be_used_as_a_cross_group_or_outdated_edit() {
     let foreign = db::insert_experience(&c, "other", "b", "foreign", "outside-secret", "").unwrap();
     let ts = db::query_experiences(&c, "other", "", 10).unwrap()[0].updated_at;
     let request = format!("请删除项目知识 {foreign} {ts}\n删除");
-    assert!(dispatch::send(&mut c, "g", "guest", request, &[], USER).is_err());
-    let d = dispatch::send(
+    assert!(dispatch::send_with_fixture_cli(&mut c, "g", "guest", request, &[], USER).is_err());
+    let d = dispatch::send_with_fixture_cli(
         &mut c,
         "g",
         "guest",
@@ -315,6 +315,20 @@ fn permit_uses_the_group_creator_and_the_exact_unexpired_request_once() {
             assert!(db::query_experiences(&c, "g", "", 10).unwrap().is_empty());
             continue;
         }
+        // The owner approves from the desktop. Give that host an explicit
+        // temporary executable independent of PATH. No process is started.
+        let tool = _dir.path().join("fixture.exe");
+        std::fs::write(&tool, b"offline").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        c.execute(
+            "UPDATE agent_profiles SET executable_path=?1 WHERE member_id='a'",
+            [tool.to_str().unwrap()],
+        )
+        .unwrap();
         let id = queue_access::act(&mut c, None, &action).unwrap().unwrap();
         assert!(queue_access::act(&mut c, None, &action).is_err());
         assert_ne!(id, t.id);
@@ -334,7 +348,7 @@ fn permit_uses_the_group_creator_and_the_exact_unexpired_request_once() {
 #[test]
 fn desktop_works_only_with_its_bound_user_and_review_preview_does_not_expose_credentials() {
     let (_dir, mut c) = setup();
-    assert!(dispatch::send(
+    assert!(dispatch::send_with_fixture_cli(
         &mut c,
         "g",
         "guest",
@@ -343,7 +357,8 @@ fn desktop_works_only_with_its_bound_user_and_review_preview_does_not_expose_cre
         Some("seed-user-root")
     )
     .is_err());
-    let sent = dispatch::send(&mut c, "g", "u", ADD.into(), &["a".into()], None).unwrap();
+    let sent =
+        dispatch::send_with_fixture_cli(&mut c, "g", "u", ADD.into(), &["a".into()], None).unwrap();
     let t = completion::run_by_id(&c, &sent.result.run_ids[0]).unwrap();
     let out = reply(&t, "create");
     let live = start(&c, &t, &out);

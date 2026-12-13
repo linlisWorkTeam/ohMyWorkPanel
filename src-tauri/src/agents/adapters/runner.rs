@@ -251,23 +251,7 @@ impl RunnerWorkspace {
         candidates: Vec<String>,
         configured: Option<&str>,
     ) -> AppResult<PathBuf> {
-        if let Some(configured) = configured.map(str::trim).filter(|value| !value.is_empty()) {
-            let path = Path::new(configured);
-            if path.is_absolute() {
-                if let Some(executable) = trusted_executable(path) {
-                    return Ok(executable);
-                }
-            }
-            return Err("Runner CLI 必须安装在受信任的工具目录。".into());
-        }
-        for name in candidates {
-            if let Some(path) = std::env::split_paths(TOOL_PATH)
-                .find_map(|dir| trusted_executable(&dir.join(&name)))
-            {
-                return Ok(path);
-            }
-        }
-        Err("Runner 的受信任工具目录未安装此 CLI。".into())
+        installed_tool(&candidates, configured)
     }
 
     pub(crate) fn command(&self, executable: &Path) -> AppResult<Command> {
@@ -469,24 +453,45 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
-/// Discovery for the team picker uses the same trusted roots as execution.
-/// It never grants workspace access or starts a CLI.
+/// Shared by execution, explicit checks and the queue. A configured path
+/// has priority and cannot silently fall back to another installation.
 #[cfg(target_os = "linux")]
-pub(crate) fn has_tool(candidates: &[String]) -> bool {
-    candidates.iter().any(|name| {
-        std::env::split_paths(TOOL_PATH).any(|dir| trusted_executable(&dir.join(name)).is_some())
-    })
+pub(crate) fn installed_tool(
+    candidates: &[String],
+    configured: Option<&str>,
+) -> AppResult<PathBuf> {
+    if let Some(configured) = configured.map(str::trim).filter(|value| !value.is_empty()) {
+        let path = Path::new(configured);
+        if path.is_absolute() {
+            if let Some(executable) = trusted_executable(path) {
+                return Ok(executable);
+            }
+        }
+        return Err("Runner CLI 必须安装在受信任的工具目录。".into());
+    }
+    for name in candidates {
+        if let Some(path) =
+            std::env::split_paths(TOOL_PATH).find_map(|dir| trusted_executable(&dir.join(name)))
+        {
+            return Ok(path);
+        }
+    }
+    Err("Runner 的受信任工具目录未安装此 CLI。".into())
+}
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn installed_tool(_: &[String], _: Option<&str>) -> AppResult<std::path::PathBuf> {
+    Err("Web 本地 CLI Runner 需要 Linux。".into())
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn has_tool(_: &[String]) -> bool {
-    false
+pub(crate) fn has_tool(candidates: &[String]) -> bool {
+    installed_tool(candidates, None).is_ok()
 }
 
 #[cfg(target_os = "linux")]
 fn trusted_executable(path: &Path) -> Option<PathBuf> {
     let path = path.canonicalize().ok()?;
-    (path.is_file() && (path.starts_with("/usr") || path.starts_with(TOOLS))).then_some(path)
+    (super::candidate_exists(&path) && (path.starts_with("/usr") || path.starts_with(TOOLS)))
+        .then_some(path)
 }
 
 #[cfg(not(target_os = "linux"))]

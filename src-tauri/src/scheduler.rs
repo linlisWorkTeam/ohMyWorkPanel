@@ -214,6 +214,13 @@ fn try_claim_next(
             *blocked = true;
             continue;
         }
+        if let Some(web) = web {
+            if !crate::groups::git_actions::matches_mode(&tx, &run_id, web)? {
+                tx.commit().map_err(|e| e.to_string())?;
+                return Ok(None);
+            }
+            crate::agents::availability::before_claim(&tx, &agent_id, web)?;
+        }
         if goal_round::ready(&tx, &run_id)?
             && !exchange::retire_invalid(&tx, &run_id, web.or(mode).unwrap_or(false))?
             && crate::workflow::wave::ready(&tx, &run_id)?
@@ -227,12 +234,6 @@ fn try_claim_next(
                 crate::groups::queue::withdrawal::cancel_assigned(&tx, group_id, &agent_id)?;
                 *blocked = true;
                 continue;
-            }
-            if let Some(web) = web {
-                if !crate::groups::git_actions::matches_mode(&tx, &run_id, web)? {
-                    tx.commit().map_err(|e| e.to_string())?;
-                    return Ok(None);
-                }
             }
             if crate::groups::queue_lifecycle::fail_unavailable(&tx, &run_id, &agent_id)? {
                 *blocked = true;

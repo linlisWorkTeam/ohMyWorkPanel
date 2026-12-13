@@ -3741,7 +3741,7 @@ mod acl_tests {
             VALUES('b','codex','ready',1);",
         )
         .unwrap();
-        let run = crate::groups::dispatch::send(
+        let run = crate::groups::dispatch::send_with_fixture_cli(
             &mut c,
             "g",
             "om",

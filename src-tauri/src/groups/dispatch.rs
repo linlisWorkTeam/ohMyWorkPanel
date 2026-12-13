@@ -91,10 +91,56 @@ pub(crate) fn send(
     mentions: &[String],
     web_user: Option<&str>,
 ) -> Result<Dispatch, SendError> {
+    send_using(
+        conn,
+        group_id,
+        sender,
+        content,
+        mentions,
+        web_user,
+        crate::agents::availability::preflight,
+    )
+}
+
+// Protocol fixtures supply their own CLI replies. Keep real credentials,
+// authorization and dispatch checks and replace only installation lookup.
+#[cfg(test)]
+pub(crate) fn send_with_fixture_cli(
+    conn: &mut Connection,
+    group_id: &str,
+    sender: &str,
+    content: String,
+    mentions: &[String],
+    web_user: Option<&str>,
+) -> Result<Dispatch, SendError> {
+    send_using(
+        conn,
+        group_id,
+        sender,
+        content,
+        mentions,
+        web_user,
+        crate::agents::availability::fixture_cli,
+    )
+}
+
+type InstallationCheck = fn(&Connection, &str, bool) -> db::AppResult<()>;
+
+fn send_using(
+    conn: &mut Connection,
+    group_id: &str,
+    sender: &str,
+    content: String,
+    mentions: &[String],
+    web_user: Option<&str>,
+    installed: InstallationCheck,
+) -> Result<Dispatch, SendError> {
     // Serialize writers before reading membership, the default responder or
     // queue state. Concurrent messages can never interleave their run rows.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let sent = send_in_tx(&tx, group_id, sender, content, mentions, web_user)?;
+    let sent = send_in_tx(
+        installed, &tx, group_id, sender, content, mentions, web_user,
+    )?;
     tx.commit()?;
     Ok(sent)
 }
@@ -102,6 +148,7 @@ pub(crate) fn send(
 // Resuming a private request must remove the saved copy at the exact
 // same commit point as the message, mentions and all ordered tasks.
 pub(super) fn send_in_tx(
+    installed: InstallationCheck,
     tx: &Transaction<'_>,
     group_id: &str,
     sender: &str,
@@ -205,6 +252,7 @@ pub(super) fn send_in_tx(
             if workflow::ask_allows_agent_run(tx, group_id, sender, &agent_id, mentions, false)
                 .map_err(Storage)?
             {
+                installed(tx, &agent_id, web_user.is_some()).map_err(SendError::target)?;
                 // Only actual runs need a version. Human-only messages, Ask
                 // suppression, slash replies and release drain keep working.
                 if group.group_kind == "project" && !group.is_system && version.is_none() {
@@ -284,7 +332,7 @@ mod tests {
                     ('claude','g','agent','Claude Code','#000','',1,4),
                     ('removed','g','agent','Removed','#000','',0,5);
              INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
-             VALUES ('codex','codex','ready',1), ('claude','claude-code','ready',1);",
+             VALUES ('codex','mock','ready',1), ('claude','mock','ready',1);",
         ).unwrap();
         (file, conn)
     }
