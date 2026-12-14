@@ -236,9 +236,12 @@ pub(super) fn decide(
     });
     match p.action.as_str() {
         "pause" | "revise" => {
-            g.status = GoalStatus::Paused;
+            // Adopting a plan cannot turn a pending round vote into a resumable pause.
+            if g.status != GoalStatus::AwaitingApproval {
+                g.status = GoalStatus::Paused;
+                g.pause_reason = Some("已按用户确认的计划暂停，恢复后将重新评估。".into());
+            }
             g.acceptance = None;
-            g.pause_reason = Some("已按用户确认的计划暂停，恢复后将重新评估。".into());
             if let Some(value) = p.objective {
                 g.objective = value
             }

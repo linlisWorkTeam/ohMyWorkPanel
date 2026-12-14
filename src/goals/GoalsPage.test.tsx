@@ -109,6 +109,13 @@ describe("goal lifecycle", () => {
     expect(owner).toContain("拒绝调整");
     expect(owner).toContain("&lt;img&gt;仅测试");
     expect(owner).toContain("旧终验");
+    for (const action of ["pause", "revise"] as const) {
+      const pending = view({ ...changed, status: "awaiting_approval", autoAdvance: true,
+        brief: { ...brief, proposal: { ...proposal, action } } }, true);
+      expect(pending).toContain("仍需单独批准本轮");
+      expect(pending).toContain("批准本轮后");
+      expect(pending).not.toContain("恢复目标后");
+    }
     expect(owner).not.toMatch(/hidden-proposal-id|<img>/);
     expect(view(changed, false)).not.toMatch(/采纳调整|拒绝调整/);
     const other = view({ ...changed, brief: { ...brief, proposal: { ...proposal, canApply: false } } }, true);

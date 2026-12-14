@@ -8,6 +8,9 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [管理员候选的接入资格](./2026-12-14-manager-adapter-scope.md)
+- 2026-12-14 · [目标调整与逐轮批准](./2026-12-14-goal-change-approval.md)
+- 2026-12-14 · [引导群协作与摘要长度](./2026-12-14-guide-collaboration.md)
 - 2026-12-14 · [规划与验收的版本核对](./2026-12-14-workflow-binding.md)
 - 2026-12-14 · [任务版本归属唯一性](./2026-12-14-unique-version-binding.md)
 - 2026-12-14 · [较长昵称与草稿修改](./2026-12-14-longer-mention.md)

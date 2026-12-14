@@ -885,7 +885,8 @@ fn member_change_error(e: String) -> (StatusCode, String) {
         StatusCode::FORBIDDEN
     } else if e.contains("找不到") {
         StatusCode::NOT_FOUND
-    } else if e.contains("项目群") || e.contains("默认响应者") {
+    } else if e == crate::adapters::RETIRED || e.contains("项目群") || e.contains("默认响应者")
+    {
         StatusCode::BAD_REQUEST
     } else {
         StatusCode::INTERNAL_SERVER_ERROR

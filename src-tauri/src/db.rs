@@ -630,7 +630,10 @@ pub fn member_from_row(row: &Row<'_>) -> rusqlite::Result<Member> {
 pub const MEMBER_SELECT: &str = "SELECT m.id,m.group_id,m.kind,
          CASE WHEN tombstone.key IS NULL THEN m.display_name ELSE m.display_name||'（已删除）' END,
          m.avatar_color,m.role_description,
-         CASE WHEN tombstone.key IS NULL THEN m.is_active ELSE 0 END,p.adapter,p.executable_path,
+         CASE WHEN tombstone.key IS NULL THEN m.is_active ELSE 0 END,
+         CASE WHEN m.kind IN ('agent','chatbot') AND EXISTS(
+             SELECT 1 FROM connecter_provider_profiles remote WHERE remote.member_id=m.id)
+             THEN 'connecter-remote' ELSE p.adapter END,p.executable_path,
          CASE WHEN retiring.key IS NOT NULL THEN 'retiring' ELSE p.runtime_status END,COALESCE(m.tags,''),m.created_at,p.workspace_path,p.api_key,COALESCE(p.keep_alive,0),p.warm_status,p.model,m.auth_user_id,COALESCE(p.system_locked,0),p.api_url,
          CASE WHEN m.kind='user' AND m.auth_user_id IS NULL AND m.is_active=1 AND COALESCE(m.roster_hidden,0)=0
               THEN EXISTS(SELECT 1 FROM group_invites i WHERE i.member_id=m.id AND i.group_id=m.group_id

@@ -69,6 +69,8 @@ pub(crate) fn assign(
     let mut warm_agent = None;
     if let Some(id) = member_id {
         let kind = writable_member_kind(tx, group_id, id, true)?;
+        // Legacy remote bindings can coexist with a local-looking adapter name.
+        db::require_supported_executor(tx, id)?;
         if project {
             let adapter = tx
                 .query_row(
@@ -398,6 +400,39 @@ mod tests {
           SELECT 'fake',group_id,sender_member_id,content,status,created_at FROM messages WHERE id=?1",
           [&card.source_message_id]).unwrap();
         assert_eq!(db::group_state(&c, "project").unwrap().handoffs.len(), 2);
+    }
+
+    #[test]
+    fn historical_remote_records_cannot_take_over_as_local_responders() {
+        for (group, candidate) in [("project", "b"), ("chat", "foreign"), ("chat", "chat-bot")] {
+            let (file, c) = setup();
+            c.execute("INSERT INTO connecter_provider_profiles VALUES (?1,'offline','unused','g','subject','env',1,1)",[candidate]).unwrap();
+            assert!(db::require_supported_executor(&c, candidate).is_err());
+            let before = db::get_group(&c, group).unwrap().admin_member_id;
+            assert!(
+                super::set(&c, group, Some(candidate)).is_err(),
+                "{candidate} accepted"
+            );
+            drop(c);
+            let c = db::open_db(file.path()).unwrap();
+            let state = db::group_state(&c, group).unwrap();
+            assert_eq!(state.group.admin_member_id, before);
+            assert!(state.messages.is_empty() && state.handoffs.is_empty());
+            let row = state.members.iter().find(|m| m.id == candidate).unwrap();
+            assert_eq!(row.adapter.as_deref(), Some("connecter-remote"));
+            assert!(!row.keep_alive);
+            // A stale incumbent must remain replaceable without forging a handoff.
+            c.execute(
+                "UPDATE groups SET admin_member_id=?1 WHERE id=?2",
+                params![candidate, group],
+            )
+            .unwrap();
+            super::set(&c, group, before.as_deref()).unwrap();
+            let repaired = db::group_state(&c, group).unwrap();
+            assert_eq!(repaired.group.admin_member_id, before);
+            assert!(repaired.messages.is_empty() && repaired.handoffs.is_empty());
+            assert!(db::require_supported_executor(&c, candidate).is_err());
+        }
     }
 
     #[test]
