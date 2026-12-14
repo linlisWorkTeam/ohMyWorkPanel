@@ -8,6 +8,10 @@ PR 以事件中的 base SHA 对比被检出的合并结果。推送使用 before
 
 在干净检出上运行 `pnpm run check:ai` 和 `pnpm run test:gate`。本地门禁包含故障注入，CI 额外执行 Linux 隔离、打包和浏览器检查。真实 CLI 和线上数据不参与验收。详见[测试策略](testing-strategy.md)。
 
+## Linux 构建依赖来源
+
+质量检查安装 GTK、WebKitGTK、Xvfb 等依赖时，更新和安装两条 APT 命令共用运行器的 `/etc/apt/sources.list.d/ubuntu.sources`。命令只读取这份配置，保留 Ubuntu 镜像、安全更新与签名校验。运行器预装的第三方源不参与这一步。配置缺失、为空或索引更新失败时，先检查运行器镜像与 Ubuntu 镜像连通性。不要忽略更新错误或关闭签名校验。
+
 ## 触发方式
 
 - Pull Request → main：执行质量门禁，并构建 Web/Server、Linux 桌面与 Windows 桌面产出件。

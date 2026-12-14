@@ -32,8 +32,12 @@ jobs:
           fetch-depth: 0
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          # Ignore unrelated third-party repositories on the hosted runner.
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$sources" || { echo "Missing or empty $sources" >&2; exit 1; }
+          ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu[@]}" update --error-on=any
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends \
             libsqlite3-dev pkg-config ripgrep bubblewrap util-linux meson ninja-build libcap-dev xvfb xauth dbus-x11 \
             libwebkit2gtk-4.1-dev libgtk-3-dev \
             libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev

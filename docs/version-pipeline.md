@@ -189,177 +189,179 @@ status: active
 
 ### 轨道 E — 确定性 CI 与业务验收
 
-**B43 Windows 更新助手专项门禁（待合入）** 在 Windows 打包前执行仅在 Windows 编译的安装交接和恢复保护用例。
+**Linux 构建依赖来源** 质量检查仅使用运行器自带的 Ubuntu 软件源。保留签名验证，所需索引更新失败时阻断构建。详见[依赖来源](ci-build.md#linux-构建依赖来源)。
 
-**CI 桌面启动测试的构建隔离（待合入）** 固定桌面测试所用的构建产物，避免后续 Web 构建覆盖。
+**B43 Windows 更新助手专项门禁（[PR #115](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/115)）** 在 Windows 打包前执行仅在 Windows 编译的安装交接和恢复保护用例。
 
-**B44 更新交接与未开放入口（待合入）** 用两套桌面布局核对更新确认和未开放功能的边界。
+**CI 桌面启动测试的构建隔离（[PR #115](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/115)）** 固定桌面测试所用的构建产物，避免后续 Web 构建覆盖。
 
-**CI 业务规则回归索引（待合入）** 为三条用户路径的业务规则保留可复跑的用例定位与证据边界。
+**B44 更新交接与未开放入口（[PR #115](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/115)）** 用两套桌面布局核对更新确认和未开放功能的边界。
 
-**B47 托盘中的版本编排与跨群协作（待合入）** 在隐藏窗口下检验版本推进停在用户终验、跨群协作只交接一次。
+**CI 业务规则回归索引（[PR #115](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/115)）** 为三条用户路径的业务规则保留可复跑的用例定位与证据边界。
 
-**B47 托盘中的通知与执行记录（待合入）** 核对托盘驻留时的本地通知和运行详情。
+**B47 托盘中的版本编排与跨群协作（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 在隐藏窗口下检验版本推进停在用户终验、跨群协作只交接一次。
 
-**B47 托盘中的目标自动推进（待合入）** 验证隐藏窗口中的目标自动推进和重启确认边界。
+**B47 托盘中的通知与执行记录（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 核对托盘驻留时的本地通知和运行详情。
 
-**B47 托盘驻留中的任务队列（待合入）** 在 Windows 原生关闭之后检查进行中的工作与后续任务。
+**B47 托盘中的目标自动推进（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 验证隐藏窗口中的目标自动推进和重启确认边界。
 
-**B47 Windows 原窗口唤醒与托盘驻留（待合入）** 在隔离的 Windows 桌面构建上，确认重复启动会显示原窗口，关闭到托盘后仍可再次唤醒。
+**B47 托盘驻留中的任务队列（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 在 Windows 原生关闭之后检查进行中的工作与后续任务。
 
-**B43 更新后的本地身份与密钥（待合入）** 检查更新成功及回滚后的管理员、初始化进度和本地面板密钥可用性。
+**B47 Windows 原窗口唤醒与托盘驻留（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 在隔离的 Windows 桌面构建上，确认重复启动会显示原窗口，关闭到托盘后仍可再次唤醒。
 
-**B40 场景内控制运行（待合入）** 受控桌面在场景任务面板直接执行暂停、恢复、停止并核对关联运行。
+**B43 更新后的本地身份与密钥（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 检查更新成功及回滚后的管理员、初始化进度和本地面板密钥可用性。
 
-**B37 ChatBot 参与目标规划（待合入）** 用回环 HTTP 服务核对项目管理员委派 ChatBot 提供计划建议后的审批边界。
+**B40 场景内控制运行（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 受控桌面在场景任务面板直接执行暂停、恢复、停止并核对关联运行。
 
-**B33 管理员候选的接入资格（待合入）** 改派时核对历史远程接入记录，阻止不支持的候选接管项目。
+**B37 ChatBot 参与目标规划（[PR #114](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/114)）** 用回环 HTTP 服务核对项目管理员委派 ChatBot 提供计划建议后的审批边界。
 
-**B26 目标调整与逐轮批准（待合入）** 调整待批准的目标时保留逐轮确认，取消旧委派。
+**B33 管理员候选的接入资格（[PR #113](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/113)）** 改派时核对历史远程接入记录，阻止不支持的候选接管项目。
 
-**B22 引导群协作与摘要长度（待合入）** 从完成首次向导的空工作区引导群提出请求，并将跨群参考摘要的省略号计入长度。
+**B26 目标调整与逐轮批准（[PR #113](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/113)）** 调整待批准的目标时保留逐轮确认，取消旧委派。
 
-**B16 规划与验收的版本核对（待合入）** 复核澄清、建议、执行与预验收的来源，防止版本证据冲突时旧建议或结论继续生效。
+**B22 引导群协作与摘要长度（[PR #113](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/113)）** 从完成首次向导的空工作区引导群提出请求，并将跨群参考摘要的省略号计入长度。
 
-**B15 任务版本归属唯一性（待合入）** 对重复或损坏的版本归属不做猜测，写入时核对落库，避免异常任务被继承、计入多个报告或放行发布。
+**B16 规划与验收的版本核对（[PR #112](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/112)）** 复核澄清、建议、执行与预验收的来源，防止版本证据冲突时旧建议或结论继续生效。
 
-**B04 较长昵称与草稿修改（待合入）** 用户编辑草稿的其他部分时，名单更新不能将已有提及转交给昵称更长的成员。
+**B15 任务版本归属唯一性（[PR #112](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/112)）** 对重复或损坏的版本归属不做猜测，写入时核对落库，避免异常任务被继承、计入多个报告或放行发布。
 
-**B06 引用标记与独立交接（待合入）** 按完整引用语法判定交接边界，普通文本示例不改变接收者。
+**B04 较长昵称与草稿修改（[PR #111](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/111)）** 用户编辑草稿的其他部分时，名单更新不能将已有提及转交给昵称更长的成员。
 
-**B07 重试后的结构化交接（待合入）** 发送方重试成功后，保留原派发的顺序，交接仍由后续实际接收者消费一次。
+**B06 引用标记与独立交接（[PR #111](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/111)）** 按完整引用语法判定交接边界，普通文本示例不改变接收者。
 
-**B02 引导群写入保护（待合入）** 用通过桌面向导建好的群验证归档、删除和成员管理均被拒绝。
+**B07 重试后的结构化交接（[PR #111](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/111)）** 发送方重试成功后，保留原派发的顺序，交接仍由后续实际接收者消费一次。
 
-**B01 向导各阶段跳过（待合入）** 在受控桌面中分别挂起检测和安装响应，验证跳过和迟到结果。
+**B02 引导群写入保护（[PR #110](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/110)）** 用通过桌面向导建好的群验证归档、删除和成员管理均被拒绝。
 
-**B04 草稿提及与成员身份（待合入）** 草稿记录解析时的提及身份，避免名单刷新引发静默改派。
+**B01 向导各阶段跳过（[PR #110](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/110)）** 在受控桌面中分别挂起检测和安装响应，验证跳过和迟到结果。
 
-**B04 过期提及的派发边界（待合入）** 对提交时已失效的明确提及拒绝整条派发，保留草稿。
+**B04 草稿提及与成员身份（[PR #109](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/109)）** 草稿记录解析时的提及身份，避免名单刷新引发静默改派。
 
-**B01 Linux 桌面构建产物（待合入）** 在独立目录构建正式前端的 Linux x64 桌面程序，验证归档校验和、权限和隔离启动。只作为 CI 产物供下载。
+**B04 过期提及的派发边界（[PR #109](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/109)）** 对提交时已失效的明确提及拒绝整条派发，保留草稿。
 
-**B10 未标记运行的中断恢复（待合入）** BR-084 至 086。异常退出后未标记的聊天、旧任务及路线图执行保留中断状态，等待手动决定。
+**B01 Linux 桌面构建产物（[PR #108](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/108)）** 在独立目录构建正式前端的 Linux x64 桌面程序，验证归档校验和、权限和隔离启动。只作为 CI 产物供下载。
 
-**B02 引导群协作演示（待合入）** BR-014、019、020。两套界面都可在引导群查看多位成员按顺序执行和管理员自主委派的示例。
+**B10 未标记运行的中断恢复（[PR #107](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/107)）** BR-084 至 086。异常退出后未标记的聊天、旧任务及路线图执行保留中断状态，等待手动决定。
 
-**B01 原生桌面启动（待合入）** BR-001 至 004、012、013、391。原生窗口使用独立标识，测试前端只在临时副本操作管理员表单和向导。
+**B02 引导群协作演示（[PR #106](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/106)）** BR-014、019、020。两套界面都可在引导群查看多位成员按顺序执行和管理员自主委派的示例。
 
-**B47 用户登录时启动（待合入）** BR-390。由用户在桌面托盘菜单中开启或关闭登录自启。
+**B01 原生桌面启动（[PR #105](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/105)）** BR-001 至 004、012、013、391。原生窗口使用独立标识，测试前端只在临时副本操作管理员表单和向导。
 
-**B47 关闭选择与后台驻留（待合入）** BR-383 至 389。询问关闭意图，保留托盘运行，真正退出复查并终止已确认的运行。
+**B47 用户登录时启动（[PR #105](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/105)）** BR-390。由用户在桌面托盘菜单中开启或关闭登录自启。
 
-**B47 桌面重复启动（待合入）** BR-391、392。在建立窗口、数据库和后台循环前按桌面数据目录互斥，重复启动请求恢复和聚焦已有窗口。
+**B47 关闭选择与后台驻留（[PR #105](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/105)）** BR-383 至 389。询问关闭意图，保留托盘运行，真正退出复查并终止已确认的运行。
 
-**B46 手机和平板工作台（待合入）** 使用真实网页服务校验触摸屏上的登录、群列表、设置、发言和重载历史。
+**B47 桌面重复启动（[PR #105](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/105)）** BR-391、392。在建立窗口、数据库和后台循环前按桌面数据目录互斥，重复启动请求恢复和聚焦已有窗口。
 
-**B46 消息排版与按需展开（待合入）** 在两套布局中统一渲染 Markdown、代码与按需读取的消息分段。
+**B46 手机和平板工作台（[PR #104](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/104)）** 使用真实网页服务校验触摸屏上的登录、群列表、设置、发言和重载历史。
 
-**B46 侧栏宽度与收起状态（待合入）** 为两套桌面布局连接宽度调整和收起操作，保留窄屏独立抽屉。
+**B46 消息排版与按需展开（[PR #104](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/104)）** 在两套布局中统一渲染 Markdown、代码与按需读取的消息分段。
 
-**B46 字号、密度与发送快捷键（待合入）** 两套布局共用阅读偏好和发送键判断，手机保留触控目标。
+**B46 侧栏宽度与收起状态（[PR #104](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/104)）** 为两套桌面布局连接宽度调整和收起操作，保留窄屏独立抽屉。
 
-**B46 统一主题选择（待合入）** 两套布局共用浅色、深色、跟随系统和历史偏好迁移。
+**B46 字号、密度与发送快捷键（[PR #104](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/104)）** 两套布局共用阅读偏好和发送键判断，手机保留触控目标。
 
-**B45 关闭外部扩展接口（待合入）** 保留路由兼容与内部机制，拒绝对外发现、变更、代理访问和 Live 事件。
+**B46 统一主题选择（[PR #104](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/104)）** 两套布局共用浅色、深色、跟随系统和历史偏好迁移。
 
-**B45 收起扩展和语音入口（待合入）** 两套界面移除外部入口和运行设置，保留内核。
+**B45 关闭外部扩展接口（[PR #103](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/103)）** 保留路由兼容与内部机制，拒绝对外发现、变更、代理访问和 Live 事件。
 
-**B43 Linux 便携更新（待合入）** 仅处理面板自身的 x86_64 Type 2 AppImage。核对已运行映像和下载物，备份后在同一个目录原子替换，失败走统一回滚。
+**B45 收起扩展和语音入口（[PR #103](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/103)）** 两套界面移除外部入口和运行设置，保留内核。
 
-**B43 Windows 更新交接（待合入）** 仅支持已识别的当前用户安装目录。应用退出后由临时副本复核安装包、备份并等待安装器，核验目标版本和数据后报告结果。
+**B43 Linux 便携更新（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 仅处理面板自身的 x86_64 Type 2 AppImage。核对已运行映像和下载物，备份后在同一个目录原子替换，失败走统一回滚。
 
-**B43 安装失败自动回滚（待合入）** 先校验内部备份和更新目标，再运行安装。失败时核对并恢复旧程序与面板数据。
+**B43 Windows 更新交接（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 仅支持已识别的当前用户安装目录。应用退出后由临时副本复核安装包、备份并等待安装器，核验目标版本和数据后报告结果。
 
-**B43 安装前保留程序和面板数据（待合入）** 安装前使用 SQLite 在线备份，保留同目录密钥与原程序，校验失败阻止安装。
+**B43 安装失败自动回滚（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 先校验内部备份和更新目标，再运行安装。失败时核对并恢复旧程序与面板数据。
 
-**B43 更新前确认终止活动任务（待合入）** 只有用户明确同意并且本轮执行器全部退出后才可进入安装阶段。
+**B43 安装前保留程序和面板数据（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 安装前使用 SQLite 在线备份，保留同目录密钥与原程序，校验失败阻止安装。
 
-**B43 下载与安装前复核（待合入）** 安装前再次核对更新包来源和摘要，拒绝旧路径、重复提交及被替换的文件。
+**B43 更新前确认终止活动任务（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 只有用户明确同意并且本轮执行器全部退出后才可进入安装阶段。
 
-**B43 更新来源和平台匹配（待合入）** 默认检查项目 GitHub 正式发布，按系统、架构和版本匹配资产并核对 SHA-256。
+**B43 下载与安装前复核（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 安装前再次核对更新包来源和摘要，拒绝旧路径、重复提交及被替换的文件。
 
-**B43 桌面更新发现与拒绝（待合入）** 两套布局在进入工作台后提示新版本，可稍后或忽略该版本。网页不发起桌面更新检查。
+**B43 更新来源和平台匹配（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 默认检查项目 GitHub 正式发布，按系统、架构和版本匹配资产并核对 SHA-256。
 
-**B42 系统桌面通知（待合入）** Windows 与 Linux 桌面收到新增提醒时向本机发送通用提示。
+**B43 桌面更新发现与拒绝（[PR #102](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/102)）** 两套布局在进入工作台后提示新版本，可稍后或忽略该版本。网页不发起桌面更新检查。
 
-**B42 新通知声音提醒（待合入）** 工作台收到新未读事件时播放短提示音。
+**B42 系统桌面通知（[PR #101](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/101)）** Windows 与 Linux 桌面收到新增提醒时向本机发送通用提示。
 
-**B42 CLI 登录过期通知（待合入）** 仅根据可信 CLI 结构化错误标记失败任务。
+**B42 新通知声音提醒（[PR #101](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/101)）** 工作台收到新未读事件时播放短提示音。
 
-**B42 资源告警通知（待合入）** 管理员可从通知中心查看平台阈值告警。
+**B42 CLI 登录过期通知（[PR #101](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/101)）** 仅根据可信 CLI 结构化错误标记失败任务。
 
-**B42 Agent 提问通知（待合入）** 将当前版本的有效澄清问题提醒给发起人，不根据问号猜测提问。
+**B42 资源告警通知（[PR #101](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/101)）** 管理员可从通知中心查看平台阈值告警。
 
-**B42 版本终验通知（待合入）** 在通知中核对待终验的具体交付报告。驳回需要原因，通过后等待手动发布。
+**B42 Agent 提问通知（[PR #100](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/100)）** 将当前版本的有效澄清问题提醒给发起人，不根据问号猜测提问。
 
-**B42 目标验收通知（待合入）** 由可管理目标的用户接收终验、已完成、已停止通知，终验复用证据批次。
+**B42 版本终验通知（[PR #100](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/100)）** 在通知中核对待终验的具体交付报告。驳回需要原因，通过后等待手动发布。
 
-**B42 通知人工审批（待合入）** 仅向当前有权处理的用户展示人工审查，在详情页确认批准或拒绝。
+**B42 目标验收通知（[PR #100](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/100)）** 由可管理目标的用户接收终验、已完成、已停止通知，终验复用证据批次。
 
-**B42 通知定位（待合入）** 在通知中心打开对应消息或运行详情，点击时重查当前权限，保留正在编辑的对话。
+**B42 通知人工审批（[PR #100](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/100)）** 仅向当前有权处理的用户展示人工审查，在详情页确认批准或拒绝。
 
-**B42 个人提及（待合入）** 按消息实际绑定的成员和当前有效席位识别个人提及。
+**B42 通知定位（[PR #99](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/99)）** 在通知中心打开对应消息或运行详情，点击时重查当前权限，保留正在编辑的对话。
 
-**B42 个人通知中心（待合入）** 从当前授权的个人任务读取完成、失败和静默超时事件，保留账号级已读状态。继续按事件补齐提醒和跳转。
+**B42 个人提及（[PR #99](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/99)）** 按消息实际绑定的成员和当前有效席位识别个人提及。
 
-**B41 单任务执行链（待合入）** 管理员按运行查看原需求内的同批执行、委派、重试和审查。只展示阶段、状态与计时。
+**B42 个人通知中心（[PR #99](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/99)）** 从当前授权的个人任务读取完成、失败和静默超时事件，保留账号级已读状态。继续按事件补齐提醒和跳转。
 
-**B41 日志导出与清理（待合入）** 导出当前筛选结果的完整脱敏快照。清空需确认，清理和留存清理记录同一事务完成。
+**B41 单任务执行链（[PR #98](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/98)）** 管理员按运行查看原需求内的同批执行、委派、重试和审查。只展示阶段、状态与计时。
 
-**B41 实时日志搜索（待合入）** 两套布局统一使用脱敏后的来源、级别和全文搜索。实时刷新最新页，翻页时固定同一批记录。
+**B41 日志导出与清理（[PR #98](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/98)）** 导出当前筛选结果的完整脱敏快照。清空需确认，清理和留存清理记录同一事务完成。
 
-**B41 平台日志脱敏（待合入）** 写入前保留必要事件信息，对历史日志按同一规则读取。调试工具不输出原始事件、错误和任意详情。
+**B41 实时日志搜索（[PR #98](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/98)）** 两套布局统一使用脱敏后的来源、级别和全文搜索。实时刷新最新页，翻页时固定同一批记录。
 
-**B41 监控告警（待合入）** 管理员统一设置阈值。按最近采样和滚动 24 小时运行用量提醒，保留独立的 Goal 预算约束。
+**B41 平台日志脱敏（[PR #98](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/98)）** 写入前保留必要事件信息，对历史日志按同一规则读取。调试工具不输出原始事件、错误和任意详情。
 
-**B41 执行环境与在线人数（待合入）** 按默认可执行文件、实际成员配置和有效会话检查环境。只返回汇总，保留成员状态。
+**B41 监控告警（[PR #97](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/97)）** 管理员统一设置阈值。按最近采样和滚动 24 小时运行用量提醒，保留独立的 Goal 预算约束。
 
-**B41 主机资源（待合入）** Windows 和 Linux 分别读取本机 CPU、内存、数据盘空间和网络吞吐量。仅管理员查看。资源采样不干预任务。
+**B41 执行环境与在线人数（[PR #97](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/97)）** 按默认可执行文件、实际成员配置和有效会话检查环境。只返回汇总，保留成员状态。
 
-**B41 已上报费用（待合入）** 只按适配器实际返回的美元金额汇总，标出缺失记录。金额与 Token 独立处理，不使用推算单价。
+**B41 主机资源（[PR #97](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/97)）** Windows 和 Linux 分别读取本机 CPU、内存、数据盘空间和网络吞吐量。仅管理员查看。资源采样不干预任务。
 
-**B41 运行归属（待合入）** 按用户、模型、Goal 和项目版本分组。保留实际派发与执行依据，缺少依据的运行单列。
+**B41 已上报费用（[PR #96](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/96)）** 只按适配器实际返回的美元金额汇总，标出缺失记录。金额与 Token 独立处理，不使用推算单价。
 
-**B41 全局任务监控（待合入）** 平台管理员按时间、群、Agent 和任务查看运行结果、平均耗时和可信用量，两套界面共用统计口径。
+**B41 运行归属（[PR #96](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/96)）** 按用户、模型、Goal 和项目版本分组。保留实际派发与执行依据，缺少依据的运行单列。
 
-**B40 成员任务历史与用量（待合入）** 按成员查看本群任务记录、全量工作次数与已上报 Token 数。历史超过最近 100 次时仍可继续查看。
+**B41 全局任务监控（[PR #96](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/96)）** 平台管理员按时间、群、Agent 和任务查看运行结果、平均耗时和可信用量，两套界面共用统计口径。
 
-**B40 场景任务操作（待合入）** 从角色进入资料与当前运行，派发新指令和拖放草稿，复用当前群的运行控制。多项目切换沿用可见群列表。
+**B40 成员任务历史与用量（[PR #95](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/95)）** 按成员查看本群任务记录、全量工作次数与已上报 Token 数。历史超过最近 100 次时仍可继续查看。
 
-**B39 共享场景布置（待合入）** 群创建者可设置角色造型、顺序、布局和主题。两套界面按群展示，过期编辑不得覆盖新版本。
+**B40 场景任务操作（[PR #95](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/95)）** 从角色进入资料与当前运行，派发新指令和拖放草稿，复用当前群的运行控制。多项目切换沿用可见群列表。
 
-**B39 协作关系与任务进度（待合入）** 在两套场景展示本群委派、A2A 交接、跨群协作及当前任务。只使用获授权的本群快照。
+**B39 共享场景布置（[PR #94](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/94)）** 群创建者可设置角色造型、顺序、布局和主题。两套界面按群展示，过期编辑不得覆盖新版本。
 
-**B39 场景中的执行状态（待合入）** 保留像素场景，按本群真实运行与待决项展示 Agent 状态。优先显示进行中的工作。
+**B39 协作关系与任务进度（[PR #94](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/94)）** 在两套场景展示本群委派、A2A 交接、跨群协作及当前任务。只使用获授权的本群快照。
 
-**B37 ChatBot 工作区隔离（待合入）** 构建 ChatBot 上下文时跳过工作区文件和 Wiki 子进程。保留经授权的面板上下文与交接。
+**B39 场景中的执行状态（[PR #94](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/94)）** 保留像素场景，按本群真实运行与待决项展示 Agent 状态。优先显示进行中的工作。
 
-**B37 跨群披露授权（待合入）** 聊天群默认响应者可以发起请求，只有目标群有效管理员 Agent 可以决定披露。逐跳核验。
+**B37 ChatBot 工作区隔离（[PR #93](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/93)）** 构建 ChatBot 上下文时跳过工作区文件和 Wiki 子进程。保留经授权的面板上下文与交接。
 
-**B37 项目管理身份（待合入）** 旧数据中的 ChatBot 可以对话、提出计划建议和审查，不得独立驱动 Goal、决定返工、受理管理员交接、管理项目知识或推进版本。
+**B37 跨群披露授权（[PR #93](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/93)）** 聊天群默认响应者可以发起请求，只有目标群有效管理员 Agent 可以决定披露。逐跳核验。
 
-**B36 派发前检查 CLI（待合入）** 发送消息及领取任务时重新确认本机或服务端 CLI 文件还在。不能因为上次检测成功就向已经卸载的工具派单。
+**B37 项目管理身份（[PR #93](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/93)）** 旧数据中的 ChatBot 可以对话、提出计划建议和审查，不得独立驱动 Goal、决定返工、受理管理员交接、管理项目知识或推进版本。
 
-**B36 不可用成员派发（待合入）** 新任务不能指向已知不可用的执行成员，普通消息的多次提及要整体校验。保留历史和重新检测入口。
+**B36 派发前检查 CLI（[PR #92](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/92)）** 发送消息及领取任务时重新确认本机或服务端 CLI 文件还在。不能因为上次检测成功就向已经卸载的工具派单。
 
-**B36 成员模型候选刷新（待合入）** 管理员按成员主动查询模型，失败或没有可用列表时保留内置候选和手动输入。网页不能调用服务器主机的 CLI。
+**B36 不可用成员派发（[PR #91](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/91)）** 新任务不能指向已知不可用的执行成员，普通消息的多次提及要整体校验。保留历史和重新检测入口。
 
-**B36 手动选择成员模型（待合入）** 两套成员详情和手动添加支持候选及直接输入。模型列表刷新不能改写成员选择。保留同一成员会话，明确拒绝不能生效的模型设置。
+**B36 成员模型候选刷新（[PR #90](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/90)）** 管理员按成员主动查询模型，失败或没有可用列表时保留内置候选和手动输入。网页不能调用服务器主机的 CLI。
 
-**B36 接入范围（待合入）** 只开放内置本地 CLI 与使用 API Key 的 ChatBot。停用远程成员和外部适配器，保留历史数据。模拟成员继续服务于离线演示和确定性测试。
+**B36 手动选择成员模型（[PR #89](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/89)）** 两套成员详情和手动添加支持候选及直接输入。模型列表刷新不能改写成员选择。保留同一成员会话，明确拒绝不能生效的模型设置。
 
-**B35 成员原生 CLI 限制（待合入）** 让管理员为受支持的工具指定原生受限模式，切换 CLI 不得默默取消限制。面板工具开关继续独立生效。
+**B36 接入范围（[PR #88](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/88)）** 只开放内置本地 CLI 与使用 API Key 的 ChatBot。停用远程成员和外部适配器，保留历史数据。模拟成员继续服务于离线演示和确定性测试。
 
-**B35 成员面板工具权限（待合入）** 按执行成员限制项目上下文检索、面板 Git 操作和跨群协作。保留原有业务授权与人工确认，拒绝使用撤销前的凭据。CLI 自身的工具限制另行验收。
+**B35 成员原生 CLI 限制（[PR #87](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/87)）** 让管理员为受支持的工具指定原生受限模式，切换 CLI 不得默默取消限制。面板工具开关继续独立生效。
 
-**B35 成员推理强度（待合入）** 每位执行成员可独立指定受支持的推理强度，未配置时不增加执行参数。修改强度保留当前会话。更换工具后清除旧设置。
+**B35 成员面板工具权限（[PR #86](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/86)）** 按执行成员限制项目上下文检索、面板 Git 操作和跨群协作。保留原有业务授权与人工确认，拒绝使用撤销前的凭据。CLI 自身的工具限制另行验收。
 
-**B35 切换执行成员的 CLI（待合入）** 管理员可为独立成员更换内置 CLI，确认前说明会话和成员级配置的影响。保留角色、工作区和历史，禁止给其他工具转交原凭据。
+**B35 成员推理强度（[PR #85](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/85)）** 每位执行成员可独立指定受支持的推理强度，未配置时不增加执行参数。修改强度保留当前会话。更换工具后清除旧设置。
 
-**B35 执行成员资料（待合入）** 同一 CLI 的多个成员可独立设置名称、头像、角色与系统提示。改变角色保留会话，成员资料不修改共享登录凭据。后续单独验证 CLI 切换、工具权限与模型。
+**B35 切换执行成员的 CLI（[PR #84](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/84)）** 管理员可为独立成员更换内置 CLI，确认前说明会话和成员级配置的影响。保留角色、工作区和历史，禁止给其他工具转交原凭据。
 
-**B35 移除执行成员（待合入）** Agent 和 ChatBot 正在执行时延迟移除，撤销其等待项，拒绝新任务。保留消息和运行记录，桌面和网页遵循同一规则。
+**B35 执行成员资料（[PR #83](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/83)）** 同一 CLI 的多个成员可独立设置名称、头像、角色与系统提示。改变角色保留会话，成员资料不修改共享登录凭据。后续单独验证 CLI 切换、工具权限与模型。
+
+**B35 移除执行成员（[PR #82](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/82)）** Agent 和 ChatBot 正在执行时延迟移除，撤销其等待项，拒绝新任务。保留消息和运行记录，桌面和网页遵循同一规则。
 
 **B34 项目管理员交接（[PR #81](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/81)）** 改派管理员时自动生成群内 A2A 交接，记录进度、待办、版本、目标、已确认决策与记忆维护责任。不得直接删除项目管理员。
 
