@@ -59,6 +59,7 @@ jobs:
           if [[ -n "$SOURCE_RUN" ]]; then
             [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
             gh run download "$SOURCE_RUN" -n ohmyworkpanel-windows-x64-setup -D target
+            cp "target/src-tauri/target/release/bundle/nsis/ohMyWorkPanel_${VERSION}_x64-setup.exe" target/
           else
             gh release download "v$VERSION" -p "ohMyWorkPanel_${VERSION}_x64-setup.exe" -D target
           fi
