@@ -1176,6 +1176,29 @@ try {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   availableRoles = roles;
+  // Hold the next real IPC response in the renderer. Release explicitly instead of timing the network.
+  const holdResponse = (command, id) => page.evaluate(([command, id]) => {
+    const tauri = window.__TAURI_INTERNALS__;
+    const invoke = tauri.invoke;
+    tauri.invoke = async (name, args) => {
+      if (name !== command || (id !== undefined && (args.groupId ?? args.runId ?? args.versionId ?? args.input?.decisionId) !== id)) return invoke(name, args);
+      tauri.invoke = invoke;
+      const response = await invoke(name, args);
+      return new Promise(resolve => {
+        window.releaseResponse = () => {
+          delete window.releaseResponse;
+          resolve(response);
+        };
+      });
+    };
+  }, [command, id]);
+  const holdNextGroupState = id => holdResponse("get_group_state", id);
+  const waitForHeldResponse = () => page.waitForFunction(() => typeof window.releaseResponse === "function");
+  const releaseResponse = () => page.evaluate(async () => {
+    window.releaseResponse();
+    // Allow the resumed invoke and React commit to run before inspecting the selected group.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   // Simulate another desktop installation, skipping after a failed environment probe.
   calls.length = 0;
   confirmedClis = [];
@@ -1189,6 +1212,47 @@ try {
   assert.ok(!calls.includes("bootstrap") && !calls.includes("get_group_state"));
   assert.equal(await page.getByTitle("创建群").count(), 0);
   failProbe = false;
+  // BR-012. Block the IPC response instead of timing a real probe or installer.
+  const skipStage = async (pending = false) => {
+    const before = calls.filter(c => c === "finish_desktop_setup").length;
+    if (pending) await waitForHeldResponse();
+    await button("跳过初始化").click();
+    const empty = page.getByRole("heading", { name: "工作台暂无可用成员" });
+    await empty.waitFor();
+    if (pending) await releaseResponse();
+    assert.equal(await empty.isVisible(), true);
+    assert.equal(state.guideAccess, "empty");
+    assert.equal(calls.filter(c => c === "finish_desktop_setup").length, before + 1);
+    assert.ok(!calls.some(c => ["desktop_confirm_config", "desktop_set_cli_confirmed", "bootstrap", "get_group_state", "create_group"].includes(c)));
+    assert.ok(await button("继续配置").isEnabled());
+  };
+  installed = false;
+  await holdResponse("desktop_environment");
+  await button("继续配置").click();
+  await skipStage(true);
+  await button("继续配置").click();
+  await button("安装 Claude Code CLI").click();
+  await page.getByRole("alert").waitFor();
+  await holdResponse("desktop_install_cli");
+  await button("安装 Claude Code CLI").click();
+  await page.getByText("跳过初始化不会取消已经启动的安装。").waitFor();
+  await skipStage(true);
+  await button("继续配置").click();
+  await button("Claude Code CLI 登录指引").click();
+  await button("确认 Claude Code CLI 已登录").waitFor();
+  await skipStage();
+  await button("继续配置").click();
+  await button("配置 API Key").click();
+  await page.getByLabel("API Key", { exact: true }).fill("unsaved-fixture");
+  await skipStage();
+  await button("继续配置").click();
+  await upload(JSON.stringify({ schemaVersion: 1, codex: { model: "skipped-model" } }));
+  await page.getByText(/Codex · skipped-model/).waitFor();
+  const cancelledBefore = calls.filter(c => c === "desktop_cancel_config").length;
+  await skipStage();
+  assert.equal(calls.filter(c => c === "desktop_cancel_config").length, cancelledBefore + 1);
+  const resumedBeforeChat = calls.filter(c => c === "desktop_resume_setup").length;
+  assert.equal(resumedBeforeChat, 5);
   await button("继续配置").click();
   await button("配置 API Key").click();
   await page.getByLabel("配置对象").selectOption("chatbot-deepseek");
@@ -1240,7 +1304,7 @@ try {
   await welcome.waitFor();
   await button("创建项目群").waitFor();
   await demonstrate(page.getByLabel("消息内容"), "Codex", "Claude Code");
-  assert.equal(calls.filter(c => c === "desktop_resume_setup").length, 2);
+  assert.equal(calls.filter(c => c === "desktop_resume_setup").length, resumedBeforeChat + 2);
   assert.ok(!calls.includes("create_group"));
 
   // The legacy layout must not expose member edits or archival in the guide either.
@@ -1288,29 +1352,6 @@ try {
   reopenedProject = createdStates.get("group-2");
   const sourceId = "source-reply-42";
   const destination = createdStates.get("group-1");
-  // Hold the next real IPC response in the renderer. Release explicitly instead of timing the network.
-  const holdResponse = (command, id) => page.evaluate(([command, id]) => {
-    const tauri = window.__TAURI_INTERNALS__;
-    const invoke = tauri.invoke;
-    tauri.invoke = async (name, args) => {
-      if (name !== command || (args.groupId ?? args.runId ?? args.versionId ?? args.input?.decisionId) !== id) return invoke(name, args);
-      tauri.invoke = invoke;
-      const response = await invoke(name, args);
-      return new Promise(resolve => {
-        window.releaseResponse = () => {
-          delete window.releaseResponse;
-          resolve(response);
-        };
-      });
-    };
-  }, [command, id]);
-  const holdNextGroupState = id => holdResponse("get_group_state", id);
-  const waitForHeldResponse = () => page.waitForFunction(() => typeof window.releaseResponse === "function");
-  const releaseResponse = () => page.evaluate(async () => {
-    window.releaseResponse();
-    // Allow the resumed invoke and React commit to run before inspecting the selected group.
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
   for (const legacy of [false, true]) {
     reopenedProject.messages = [{
       id: sourceId, groupId: reopenedProject.group.id, senderMemberId: "Codex",
