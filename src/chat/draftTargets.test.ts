@@ -25,6 +25,32 @@ describe("explicit draft targets", () => {
     expect(() => assertDraftTargets(selected, [other, replacement])).not.toThrow();
   });
 
+  it("keeps a selected identity when a new longer name overlaps untouched draft text", () => {
+    const short = worker("short", "Claude");
+    const initial = pinDraft("任务 @Claude Code review", [short]);
+    for (const roster of [[original], [short, original]]) {
+      for (const text of [initial.text + " today", "📄 " + initial.text, "需求 @Claude Code review"]) {
+        const saved = decodeDraft(encodeDraft(pinDraft(text, roster, initial)));
+        expect(saved.targets).toEqual(initial.targets);
+        expect(() => assertDraftTargets(saved, roster)).toThrow(/请删除原提及/);
+        const cleared = pinDraft("任务", roster, saved);
+        expect(() => assertDraftTargets(pinDraft(text, roster, cleared), roster)).not.toThrow();
+      }
+    }
+  });
+
+  it("allows shortening the actual mention and preserves shifted repeated mentions", () => {
+    const short = worker("short", "Claude");
+    const roster = [short, original];
+    const long = pinDraft("@Claude Code review", roster);
+    const edited = pinDraft("@Claude review", roster, long);
+    expect(edited.targets).toEqual([{ id: "short", displayName: "Claude" }]);
+    const two = pinDraft("@Claude Code @Claude Code review", [short]);
+    const shifted = pinDraft("@Reviewer " + two.text, [other, ...roster], two);
+    expect(shifted.targets.map(t => t.id)).toEqual(["review", "short", "short"]);
+    expect(() => assertDraftTargets(shifted, [other, ...roster])).toThrow();
+  });
+
   it("resolves a longer display name as the user finishes typing", () => {
     const roster = [worker("short", "Claude"), original];
     const initial = pinDraft("@Claude ", roster);

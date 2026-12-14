@@ -5,13 +5,39 @@ import { findMentions } from "./mentions";
 type Target = Pick<Member, "id" | "displayName">;
 export type Draft = { text: string; targets: Target[] };
 
+// Map intact mention spans across the edit. A new, longer name may cover
+// existing prose. Completing that name by typing is a different operation.
+function preservedMentions(prior: Draft, text: string, names: (Target & { isActive: boolean })[]) {
+  const before = prior.text;
+  const limit = Math.min(text.length, before.length);
+  let prefix = 0;
+  while (prefix < limit && text[prefix] === before[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < limit && text[text.length - 1 - suffix] === before[before.length - 1 - suffix]) suffix++;
+
+  const previous = new Map<number, Target>();
+  findMentions(before, names).forEach(({ start }, i) => {
+    const target = prior.targets[i];
+    if (target && before.startsWith("@" + target.displayName, start)) previous.set(start, target);
+  });
+  return (start: number, end: number) => {
+    if (end <= prefix) return previous.get(start);
+    if (start >= text.length - suffix) return previous.get(start + before.length - text.length);
+  };
+}
+
 // Keep the original identity while its mention remains in the edited text.
 // Old names come first so a replacement with the same name cannot take over.
 export function pinDraft(text: string, members: Member[], prior?: Draft): Draft {
   if (!text.includes("@")) return { text, targets: [] };
   const pinned = prior?.targets.map(t => ({ ...t, isActive: true })) ?? [];
   const matches = findMentions(text, [...pinned, ...members.filter(availableMember)]);
-  const targets = matches.map(({ id, start, end }) => ({ id, displayName: text.slice(start + 1, end) }));
+  const preserved = prior?.targets.length ? preservedMentions(prior, text, pinned) : undefined;
+  const targets = matches.map(({ id, start, end }) => {
+    const previous = preserved?.(start, end);
+    const displayName = text.slice(start + 1, end);
+    return previous && previous.displayName.length < displayName.length ? previous : { id, displayName };
+  });
   return { text, targets };
 }
 

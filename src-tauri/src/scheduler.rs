@@ -2507,6 +2507,126 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn handoff_warnings_allow_the_waiting_agent_to_finish_without_upstream_output() {
+        for (reply, status, reason) in [
+            ("private-value", "missing", "未收到"),
+            (
+                r#"!handoff {"target":"AgentB","required":false}"#,
+                "declined",
+                "无需交接",
+            ),
+            (
+                r#"!handoff {"target":"AgentB","required":true,"fields":{"objective":"private-value"}}"#,
+                "invalid",
+                "无效",
+            ),
+        ] {
+            let (_file, state, mut conn, ctx) = prepared_reply(reply, true);
+            super::finish_completed(&state, &ctx).await;
+            let (id, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+            let next = super::get_execution_context(&state, &id).unwrap();
+            assert_eq!(next.agent.id, "b");
+            assert!(next.root_task.contains("未交接") && next.root_task.contains(reason));
+            assert!(!next.prompt.contains("private-value"));
+            conn.execute(
+                "UPDATE messages SET content='finished independently' WHERE id=?1",
+                [output],
+            )
+            .unwrap();
+            super::finish_completed(&state, &next).await;
+            let view = crate::db::group_state(&conn, "g").unwrap();
+            assert_eq!(view.handoffs.len(), 1);
+            assert_eq!(view.handoffs[0].status, status);
+            assert!(view.handoffs[0].fields.is_none());
+            let runs = crate::db::get_runs(&conn, "g").unwrap();
+            assert_eq!(runs.len(), 2);
+            assert!(runs.iter().all(|r| r.status == "completed"));
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_handoff_reaches_the_waiting_recipient_not_a_later_request() {
+        for replace in [false, true] {
+            let (_file, state, mut conn, ctx) = prepared_reply("not-a-completed-answer", true);
+            if replace {
+                conn.execute_batch("INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,tags)
+            VALUES('c','g','agent','AgentC','#000','',1,1,'');
+            INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES('c','mock','ready',1);").unwrap();
+            }
+            let mut run = ctx.run.id;
+            let mut output = String::new();
+            for attempt in 0..2 {
+                super::finish_failed(&state, &run, "retry requested").await;
+                let next = if replace && attempt == 1 {
+                    crate::groups::queue_access::act(
+                        &mut conn,
+                        None,
+                        &crate::groups::queue::QueueAction {
+                            group_id: "g".into(),
+                            run_id: Some(run),
+                            action: "retry".into(),
+                            agent_member_id: Some("c".into()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap()
+                } else {
+                    crate::groups::queue_access::retry(&mut conn, None, &run)
+                        .unwrap()
+                        .unwrap()
+                        .0
+                };
+                (run, output) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+                assert_eq!(run, next);
+            }
+            let success = super::get_execution_context(&state, &run).unwrap();
+            let text = r#"raw-retry-output
+!handoff {"target":"AgentB","required":true,"fields":{"objective":"audit","completed":"for-waiting-b","paths":"无","decisions":"无","verification":"ok","openIssues":"无","nextSteps":"review"}}"#;
+            conn.execute(
+                "UPDATE messages SET content=?1 WHERE id=?2",
+                params![text, output],
+            )
+            .unwrap();
+            super::finish_completed(&state, &success).await;
+            drop(conn);
+            crate::db::init_db(&state.db_path).unwrap();
+            let mut conn = open_db(&state.db_path).unwrap();
+            let (target, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+            let receiver = super::get_execution_context(&state, &target).unwrap();
+            assert_eq!(receiver.agent.id, "b");
+            assert!(!receiver.prompt.contains("raw-retry-output"));
+            assert!(!receiver.prompt.contains("not-a-completed-answer"));
+            super::finish_completed(&state, &receiver).await;
+            crate::groups::dispatch::send(
+                &mut conn,
+                "g",
+                "u",
+                "independent task".into(),
+                &["b".into()],
+                None,
+            )
+            .unwrap();
+            let (later, _) = super::claim_next_run(&mut conn, "g").unwrap().unwrap();
+            let later = super::get_execution_context(&state, &later).unwrap();
+            assert_eq!(
+                (
+                    receiver.root_task.contains("for-waiting-b"),
+                    later.root_task.contains("for-waiting-b")
+                ),
+                (true, false)
+            );
+            let view = crate::db::group_state(&conn, "g").unwrap();
+            assert_eq!(view.handoffs.len(), 1);
+            assert_eq!(view.handoffs[0].source_message_id, output);
+            assert_eq!(
+                view.handoffs[0].source_member_id,
+                if replace { "c" } else { "a" }
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn collaboration_retries_preserve_assignment_and_admin_receives_one_summary() {
         let (_file, state, mut conn, ctx) =
             prepared_reply("please verify\n!delegate @AgentB", false);

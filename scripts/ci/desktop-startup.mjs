@@ -1634,7 +1634,7 @@ try {
     if (!legacy) await page.setViewportSize({ width: 390, height: 740 });
     await page.reload();
     await bubbles.filter({ hasText: "已核对" }).waitFor();
-    {
+    for (const longer of [true, false]) {
       // BR-035. A roster refresh can replace a selected worker before submission.
       const original = reopenedProject.members.find(m => m.id === "Claude Code");
       const sameName = "@Claude Code review the request";
@@ -1643,21 +1643,30 @@ try {
         await page.waitForFunction(id => localStorage.getItem("lp.composer." + id)?.includes("review the request"), reopenedProject.group.id);
       }
       original.id = "replacement-id";
+      if (longer) original.displayName = "Claude Code review";
       const changed = { ...reopenedProject.messages[0], id: "changed", content: "名单已经刷新", createdAt: 2 };
       reopenedProject.messages.push(changed);
       if (legacy) await page.reload();
       else await page.evaluate(id => window.emitChat({ groupId: id, kind: "refresh" }), reopenedProject.group.id);
       await bubbles.filter({ hasText: changed.content }).waitFor();
       await page.waitForFunction(() => document.querySelector(".wp-composer textarea, .composer textarea")?.value === "@Claude Code review the request");
+      const edited = longer ? sameName + " today" : sameName;
+      if (longer) await composer.fill(edited);
       await composer.press("Enter");
       await page.waitForFunction(() => document.body.innerText.includes("请删除原提及") ||
         document.querySelector(".wp-composer textarea, .composer textarea")?.value === "");
       assert.equal(projectRequests.length, start, "BR-035: a replacement worker must not receive an earlier draft");
-      assert.equal(await composer.inputValue(), sameName);
+      assert.equal(await composer.inputValue(), edited);
       await page.getByText(/请删除原提及/).first().waitFor();
       await composer.fill("");
       original.id = "Claude Code";
+      original.displayName = "Claude Code";
       reopenedProject.messages.pop();
+      if (longer) {
+        if (legacy) await page.waitForFunction(id => !localStorage.getItem("lp.composer." + id), reopenedProject.group.id);
+        await page.reload();
+        await bubbles.filter({ hasText: "已核对" }).waitFor();
+      }
     }
     // BR-294. Reject a mixed request as one unit, even when the first
     // target is ready. Restoring availability must not replay the draft.
