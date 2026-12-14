@@ -1,0 +1,138 @@
+{
+  "schema": 1,
+  "benchmark": "official-tasks",
+  "version": "2.1.1",
+  "hardware": "950DT",
+  "solution": "linlisWorkTeam",
+  "leaderboard": {
+    "source": "https://cannbench.com/leaderboard",
+    "utc": "2026-12-14T02:06:58.985773+00:00",
+    "rank": 29,
+    "teams": 87,
+    "score": 1880.116,
+    "standard_score": 1486.4116,
+    "hidden_score": 393.7044,
+    "standard_operators": 45,
+    "standard_complete": 34,
+    "standard_passed": 853,
+    "standard_available": 1200,
+    "hidden_operators": 10,
+    "hidden_complete": 8
+  },
+  "audit": {
+    "time": "2026-12-14T10:23:37+08:00",
+    "all_team_jobs_in_flight": 10,
+    "queue": 9,
+    "validating": 1,
+    "scope": "Nine distinct reviewed standard submissions in the recovery group. Other team jobs and hidden evaluations are outside this list."
+  },
+  "native": {
+    "through": 107,
+    "unique_runs": 106,
+    "failed": 13,
+    "role_counts": {
+      "astra": 3,
+      "dsh": 24,
+      "open": 60,
+      "sol": 19
+    }
+  },
+  "submissions": [
+    {
+      "operator": "dilation_2d",
+      "job_url": "https://cannbench.com/workspace/jobs/job_e30e43cb699f",
+      "queued_utc": "2026-12-13T17:22:07.934067Z",
+      "state": "succeeded",
+      "submit_zip_sha256": "68aed3a113020ab6eb9d613f27b75f07ed4cceec7e774c3e6107a71fc44cd06e",
+      "operator_sha256": "b9b371c7c96f73550bfedad0bb980c592f11f24634d720be7b4a2cd77ca4c03d",
+      "linux_import_verified": true,
+      "latest_independent_review": 12,
+      "standard_passed": 20,
+      "standard_total": 20,
+      "score": 30.5468
+    },
+    {
+      "operator": "engram_gate_fusion",
+      "job_url": "https://cannbench.com/workspace/jobs/job_efdfc62bd157",
+      "queued_utc": "2026-12-13T17:23:02.285476Z",
+      "state": "succeeded",
+      "submit_zip_sha256": "9b27c23d974664c9bb1fdb7490b4e6763ff3b3ffd68b0318e9bae9e5fedde8a5",
+      "operator_sha256": "61d328f0825cfedab1368f080b2caa9c37f323403131b12458929ae51fdfb7c2",
+      "linux_import_verified": true,
+      "latest_independent_review": 27,
+      "standard_passed": 20,
+      "standard_total": 20,
+      "score": 30.0961
+    },
+    {
+      "operator": "cummin",
+      "job_url": "https://cannbench.com/workspace/jobs/job_3df1a6024bc9",
+      "queued_utc": "2026-12-13T18:19:42.495816Z",
+      "state": "queued",
+      "submit_zip_sha256": "c64b1ac36d6c34dc1f4994d39a77d6edb0ec7106be921880ab0244a40dcfc7b9",
+      "operator_sha256": "a659c00b3a1239f0ff8d947ec9f953f3ebc8fd7f2628020005c8db706042c557",
+      "linux_import_verified": true,
+      "latest_independent_review": 40
+    },
+    {
+      "operator": "mhc_post_grad",
+      "job_url": "https://cannbench.com/workspace/jobs/job_058b166441c6",
+      "queued_utc": "2026-12-13T18:20:26.223008Z",
+      "state": "queued",
+      "submit_zip_sha256": "98ee00bdc4e64c9fd0efc9e7d71fbc8c8e96e072f808ae78dd1a282ba366aea2",
+      "operator_sha256": "13256399783648291cba0456ea8d514803c51b73cba21d7c8670bb786f061663",
+      "linux_import_verified": true,
+      "latest_independent_review": 40
+    },
+    {
+      "operator": "gcd",
+      "job_url": "https://cannbench.com/workspace/jobs/job_a3d319934205",
+      "queued_utc": "2026-12-13T21:04:19.303919Z",
+      "state": "queued",
+      "submit_zip_sha256": "c4a476ed52648b381b06d77a2ced3f445831aa4af561405be026d6595bbeb18f",
+      "operator_sha256": "fe6f6f5eaa05d9786e9fed42e3e1275d0075a4b843512bfb9789f7159a0656c5",
+      "linux_import_verified": true,
+      "latest_independent_review": 66
+    },
+    {
+      "operator": "tensor_program_vm",
+      "job_url": "https://cannbench.com/workspace/jobs/job_e833039ee366",
+      "queued_utc": "2026-12-13T22:29:33.684446Z",
+      "state": "queued",
+      "submit_zip_sha256": "b0bbe7e3e5ece5ffa1594ca50b4ffd4cc1f24ad435b912c75e91d298e28cbf54",
+      "operator_sha256": "20bd6a4b3fd0bfb713dbb2d7ecbe0dab9ae8d6fdbe2d9ac57a63e3f0803bfaf4",
+      "linux_import_verified": true,
+      "latest_independent_review": 78
+    },
+    {
+      "operator": "kimi_delta_attention",
+      "job_url": "https://cannbench.com/workspace/jobs/job_8236adcf34e4",
+      "queued_utc": "2026-12-13T22:55:34.627595Z",
+      "state": "queued",
+      "submit_zip_sha256": "571ba03459fc0e8f056d5869ceab2b08fbc938454b27eb37ab19dcf478d2d195",
+      "operator_sha256": "7ecdba7b55eeeb6fea7120359403aa0d9a6fb78db25f729c95fc02f2fa14cd94",
+      "linux_import_verified": true,
+      "latest_independent_review": 82
+    },
+    {
+      "operator": "compressed_sparse_attention_core",
+      "job_url": "https://cannbench.com/workspace/jobs/job_fce374e06b6b",
+      "queued_utc": "2026-12-13T23:32:44.703635Z",
+      "state": "queued",
+      "submit_zip_sha256": "6564e96d01a31f036ac44bdc826c882b05bf400ac93e74d15e1e33678bfa1356",
+      "operator_sha256": "8d01be3cbec4cdbaeef935dfbefb5178801ed28ecd5e9bbcb53939cb2328443c",
+      "linux_import_verified": true,
+      "latest_independent_review": 75
+    },
+    {
+      "operator": "nms",
+      "job_url": "https://cannbench.com/workspace/jobs/job_4652a6a60da0",
+      "queued_utc": "2026-12-14T02:22:34.640056Z",
+      "state": "queued",
+      "submit_zip_sha256": "e2196a41e34446bf37d2e1fba48cbbf4abd036c544cf04f26551aa2ae35cd9a5",
+      "operator_sha256": "f9fc89a04099b72f470fdae1d7d4fcf908fb45967f47864c2295463b895eaf43",
+      "linux_import_verified": true,
+      "latest_independent_review": 108
+    }
+  ]
+}
