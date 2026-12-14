@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-14
+
+### Changed
+
+- Promote the desktop and self-hosted changes in 2.2.0-rc.1 to stable after [candidate installation and upgrade checks](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49305000175).
+
 ## [2.2.0-rc.1] - 2026-12-14
 
 ### Changed
