@@ -1,7 +1,7 @@
 import { blockedRuntime, availableMember } from "../members/memberForm";
 import type { Group, Member } from "../types";
 
-export function findMentions(content: string, members: Member[]) {
+export function findMentions(content: string, members: Pick<Member, "id" | "displayName" | "isActive">[]) {
   if (!content.includes("@")) return [];
   const byName = new Map<string, string>();
   for (const { displayName, isActive, id } of members) {

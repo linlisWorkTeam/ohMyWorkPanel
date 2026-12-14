@@ -154,17 +154,7 @@ fn quote_fingerprint(
 }
 
 fn targets(c: &Connection, g: &Group, mentions: &[String]) -> Result<Vec<String>, SendError> {
-    let active: bool = c.query_row(
-        "SELECT NOT EXISTS(SELECT 1 FROM json_each(?2) ids
-           WHERE NOT EXISTS(SELECT 1 FROM members m WHERE m.id=ids.value AND m.group_id=?1
-             AND m.is_active=1 AND m.roster_hidden=0
-             AND NOT EXISTS(SELECT 1 FROM app_settings WHERE key='member.retiring.'||m.id)))",
-        params![g.id, serde_json::json!(mentions).to_string()],
-        |r| r.get(0),
-    )?;
-    if !active {
-        return Err(Invalid("提及的成员已不可用，请重新选择。".into()));
-    }
+    dispatch::require_active_mentions(c, &g.id, mentions)?;
     let ids = db::resolve_target_agent_ids(c, &g.id, g.admin_member_id.as_deref(), mentions)
         .map_err(SendError::target)?;
     if ids.is_empty() {
