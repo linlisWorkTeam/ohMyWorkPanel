@@ -43,6 +43,22 @@ status: active
 
 执行 `bash scripts/smoke-linux-server-package.sh <解包目录>` 时依次运行原有聊天冒烟、云端和邀请用例。任意脚本失败都会阻止打包检查通过。每条链路都列明尚未验证的目标，新增规则先记录失败，再在同一 PR 修复并保留断言。业务基线的核对结果保留为调研时点的快照。
 
+## B43 Windows 更新助手专项门禁
+
+在 Windows 仓库根目录运行 `node scripts/ci/windows-update.mjs`。脚本运行更新助手 Rust 测试，逐项核对业务索引中的 Windows 专项名称。过滤后没有执行、忽略或失败均不能放行。验证使用合成文件，不替换用户程序。
+
+## CI 桌面启动测试的构建隔离
+
+执行桌面冒烟前读取独立的桌面资源快照，阻止将 Web 入口当作桌面程序。可用 `pnpm exec vite build --outDir output/ci/desktop/dist` 构建专用目录，再执行 `node scripts/ci/desktop-startup.mjs output/ci/desktop/dist`。默认仍支持构建后的 dist 目录。
+
+## B44 更新交接与未开放入口
+
+验证更新前的版本、来源和校验值，在受控桌面中确认更新。下载完成前不允许重复派发或安装，失败时保留提示。核对更新、群设置和个人设置没有开放整机备份、定时备份、跨设备迁移或克隆群。
+
+## CI 业务规则回归索引
+
+从[业务回归索引](reference/business-baseline/regression.md)按规则找用例和专项脚本。索引区分可用本地测试回执核对的用例、独立场景和人工核查。
+
 ## B47 托盘中的版本编排与跨群协作
 
 Windows 手动专项在测试临时目录编译固定响应程序。使用本地身份，通过桌面 IPC 让管理员起草路线图，修改批准后启动 Wave。核对执行、复核和预验收后仍等待用户终验。另用两个隔离的项目群发送跨群请求，对照返回消息和事件计数。

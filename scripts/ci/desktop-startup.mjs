@@ -1,9 +1,10 @@
 // Exercise the production desktop bundle with a deterministic Tauri transport.
 // SQLite transitions are covered by accounts::desktop tests, not by this fake.
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { captureDesktop } from "./desktop-bundle.mjs";
 import { chromium } from "playwright-core";
 
+const desktop = captureDesktop(process.argv[2]);
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 740 } });
@@ -11,6 +12,13 @@ try {
   let fixtureRead = false;
   let extraNotice;
   let updateCandidate;
+  const installCalls = [];
+  const checkBoundaries = async (view) => {
+    const name = /克隆(?:项目)?群|复制(?:项目)?群(?:组|聊)?$|备份|跨设备迁移|迁移(?:全部|数据)|整机恢复/;
+    for (const role of ["button", "link", "menuitem", "checkbox", "switch", "tab"]) {
+      assert.equal(await view.getByRole(role, { name }).count(), 0, "unsupported desktop action: " + role);
+    }
+  };
   let noticeDecision = "";
   let goalDecision = "";
   let versionDecision = "";
@@ -161,8 +169,8 @@ try {
     const url = new URL(route.request().url());
     if (url.origin !== "http://desktop.test") return route.abort();
     const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    if (!/^(index\.html|assets\/[\w.-]+)$/.test(name)) return route.abort();
-    return route.fulfill({ path: resolve("dist", name) });
+    const resource = desktop.get(name);
+    return resource ? route.fulfill(resource) : route.abort();
   });
   await page.exposeFunction("desktopInvoke", async (name, args) => {
     calls.push(name);
@@ -226,6 +234,12 @@ try {
         return state = { step: "ready", username: state.username,
           guideAccess: codexKeySet || confirmedClis.length ? "project" : botConfigured ? "chat" : "empty",
         };
+      case "download_update":
+        installCalls.push({ name, args });
+        return "isolated-package.exe";
+      case "exit_and_install":
+        installCalls.push({ name, args });
+        throw new Error("Controlled installer refusal");
       case "check_for_update":
         return updateCandidate ? { enabled: true, hasUpdate: true, currentVersion: "2.1.2", latestVersion: updateCandidate,
           notes: "离线更新检查", downloadUrl: "https://updates.invalid/setup.exe", sha256: "f".repeat(64) } :
@@ -1376,6 +1390,34 @@ try {
     assert.equal(await page.evaluate(() => localStorage.getItem("updateIgnored")), "9.1.0");
     assert.ok(calls.slice(updateCalls).includes("check_for_update"));
     assert.ok(!calls.slice(updateCalls).some(name => ["download_update", "exit_and_install"].includes(name)));
+    // Exercise user confirmation and a rejected handoff without any host installer.
+    updateCandidate = legacy ? "9.2.1" : "9.2.0";
+    const offset = installCalls.length;
+    await page.reload();
+    await updateDialog.getByText(updateCandidate, { exact: true }).waitFor({ timeout: 10000 });
+    await checkBoundaries(updateDialog);
+    await updateDialog.getByText("查看 SHA-256").click();
+    const digest = "f".repeat(64);
+    await updateDialog.getByText(digest, { exact: true }).waitFor();
+    assert.equal(installCalls.length, offset);
+    await holdResponse("download_update");
+    await updateDialog.getByRole("button", { name: "确认更新" }).click();
+    await waitForHeldResponse();
+    const busy = updateDialog.getByRole("button", { name: "正在更新…" });
+    assert.ok(await busy.isDisabled());
+    await busy.evaluate(button => button.click());
+    assert.deepEqual(installCalls.slice(offset), [
+      { name: "download_update", args: { url: "https://updates.invalid/setup.exe", expectedSha256: digest } },
+    ]);
+    await releaseResponse();
+    await updateDialog.getByRole("alert").waitFor();
+    assert.deepEqual(installCalls.slice(offset + 1), [
+      { name: "exit_and_install", args: { installerPath: "isolated-package.exe" } },
+    ]);
+    assert.ok(await updateDialog.getByRole("button", { name: "确认更新" }).isDisabled());
+    await updateDialog.getByRole("button", { name: "稍后" }).click();
+    await updateDialog.waitFor({ state: "detached" });
+    console.log("Update handoff OK", legacy ? "legacy" : "default");
     updateCandidate = undefined;
     // BR-373. Preference and effective palette are independent.
     const expectPalette = mode => page.locator('html[data-theme="' + mode + '"]').waitFor();
@@ -1383,6 +1425,8 @@ try {
       await page.setViewportSize({ width: 1800, height: 980 });
       await page.getByTitle("设置", { exact: true }).first().click();
       const choices = page.getByRole("group", { name: "切换界面主题" });
+      await choices.waitFor();
+      await checkBoundaries(page);
       await choices.getByRole("button", { name: "跟随系统" }).click();
       assert.equal(await choices.getByRole("button").count(), 3);
       await page.emulateMedia({ colorScheme: "dark" });
@@ -2301,6 +2345,7 @@ try {
     if (!legacy) assert.ok(await button("群设置").evaluate(el => el.offsetWidth >= 44 && el.offsetHeight >= 44));
     await openRules();
     await rulesView.waitFor();
+    await checkBoundaries(page);
     if (legacy) {
       await page.getByText(/更换群工作区后.*本群所有版本.*失效/).waitFor();
       await page.getByText(/更换成员工作区后.*该成员所有版本.*失效/).waitFor();
