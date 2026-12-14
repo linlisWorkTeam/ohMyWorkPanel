@@ -8,6 +8,9 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [较长昵称与草稿修改](./2026-12-14-longer-mention.md)
+- 2026-12-14 · [引用标记与独立交接](./2026-12-14-quote-receipt.md)
+- 2026-12-14 · [重试后的结构化交接](./2026-12-14-retry-handoff.md)
 - 2026-12-14 · [引导群写入保护](./2026-12-14-guide-protection.md)
 - 2026-12-14 · [向导各阶段跳过](./2026-12-14-wizard-skip.md)
 - 2026-12-14 · [草稿提及与成员身份](./2026-12-14-draft-mentions.md)

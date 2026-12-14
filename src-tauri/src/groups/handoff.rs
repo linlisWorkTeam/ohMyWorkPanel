@@ -176,14 +176,15 @@ impl Fields {
 // on every read. In particular SQLite's individual foreign keys cannot ensure
 // that a run, its input, its output and both senders belong to the same group.
 const DISPATCHES: &str = "
-WITH scopes AS (
+WITH RECURSIVE scopes AS (
     SELECT b.run_id, COUNT(*) AS n, MAX(v.id) AS version
     FROM run_events b JOIN task_runs t ON t.id=b.run_id AND t.group_id=?1
     LEFT JOIN project_versions v ON v.group_id=t.group_id AND v.id=
         CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.versionId') END
     WHERE b.kind='version_binding' GROUP BY b.run_id
-), direct AS (
-    SELECT r.id,r.rowid AS pos,r.agent_member_id AS member,r.status,r.review_status,scope.version,
+), candidates AS (
+    SELECT r.id,r.rowid AS seq,r.agent_member_id AS member,r.status,r.review_status,scope.version,
+           (a.roster_hidden=0 AND a.is_active=1) AS visible,
            r.root_message_id AS root,r.output_message_id AS output,
            i.rowid AS request_pos,i.content AS request,a.display_name AS name
     FROM task_runs r
@@ -194,9 +195,28 @@ WITH scopes AS (
     WHERE r.group_id=?1 AND r.parent_run_id IS NULL AND r.depth=0
       AND (scope.run_id IS NULL OR (scope.n=1 AND scope.version IS NOT NULL))
       AND i.status='completed' AND i.parent_run_id IS NULL AND u.kind='user'
-      AND a.kind IN ('agent','chatbot') AND a.roster_hidden=0 AND a.is_active=1
+      AND a.kind IN ('agent','chatbot')
       AND r.id IN (SELECT run_id FROM run_events WHERE kind='user_dispatch')
       AND r.id NOT IN (SELECT run_id FROM run_events WHERE kind IN ('wave_step','version_precheck'))
+), retries AS (
+    SELECT e.run_id, count(*) AS n,
+           max(CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.runId') END) AS prior
+    FROM run_events e JOIN candidates r ON r.id=e.run_id WHERE e.kind='retry_of' GROUP BY e.run_id
+), positions(id,pos,recipient) AS (
+    -- Retry rows are appended after the waiting teammates. Keep dispatch
+    -- order but never transfer an addressed receipt to a replacement.
+    SELECT c.id,c.seq,c.id FROM candidates c LEFT JOIN retries e ON e.run_id=c.id WHERE e.run_id IS NULL
+    UNION ALL
+    SELECT c.id,p.pos,CASE WHEN c.member=old.member THEN p.recipient END
+    FROM positions p JOIN candidates old ON old.id=p.id
+    JOIN retries e ON e.prior=old.id AND e.n=1
+    JOIN candidates c ON c.id=e.run_id AND c.seq>old.seq AND c.root=old.root AND c.version IS old.version
+    WHERE c.member=old.member OR EXISTS(
+        SELECT 1 FROM run_events done WHERE done.run_id=old.id AND done.kind='queue_resolved'
+          AND CASE WHEN json_valid(done.payload) THEN json_extract(done.payload,'$.runId')=c.id
+                   AND json_extract(done.payload,'$.action')='retry' ELSE 0 END)
+), direct AS (
+    SELECT c.*,p.pos,p.recipient FROM candidates c JOIN positions p ON p.id=c.id WHERE c.visible
 ), completed AS (
     SELECT r.*,o.content AS reply FROM direct r
     JOIN messages o ON o.id=r.output AND o.group_id=?1 AND o.parent_run_id=r.id
@@ -331,36 +351,51 @@ pub(crate) fn receive(conn: &Connection, run_id: &str) -> AppResult<()> {
     let mut query = conn
         .prepare(&format!(
             "{DISPATCHES},
-        independent AS (
-            SELECT * FROM direct WHERE instr(request,'[引用消息 ')<>1
-              AND id NOT IN (SELECT run_id FROM run_events WHERE kind='retry_of')
-        )
-        SELECT s.id,e.id FROM independent t
+        recipient AS (SELECT * FROM direct WHERE id=?2 AND recipient=id)
+        SELECT d.pos,d.id,d.request,NULL FROM recipient t
+        JOIN direct d ON d.version IS t.version AND d.member=t.member AND d.pos<=t.pos AND d.recipient=d.id
+        UNION ALL
+        SELECT s.pos,s.id,NULL,e.id FROM recipient t
         JOIN completed s ON s.version IS t.version AND s.member<>t.member AND s.pos<t.pos AND s.request_pos<=t.request_pos
         LEFT JOIN run_events e ON e.run_id=s.id AND e.kind='handoff_offer'
           AND CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.target') END=t.member
-        WHERE t.id=?2 AND s.pos>COALESCE((
-            SELECT MAX(pos) FROM independent WHERE version IS t.version AND member=t.member AND pos<t.pos
-        ),0)
-        ORDER BY e.id IS NOT NULL DESC,s.pos DESC"
+        ORDER BY 1 DESC"
         ))
         .map_err(|e| e.to_string())?;
     let mut rows = query
         .query(params![group, run_id])
         .map_err(|e| e.to_string())?;
-    let mut bound = false;
+    let mut offers = Vec::new();
+    let mut fallback = None;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        let source: String = row.get(0).map_err(|e| e.to_string())?;
-        let offer: Option<String> = row.get(1).map_err(|e| e.to_string())?;
-        // Prefer addressed offers. In their absence warn only about the
-        // immediately preceding completed task, never its raw reply.
-        if bound && offer.is_none() {
-            break;
+        let id: String = row.get(1).map_err(|e| e.to_string())?;
+        if let Some(request) = row.get::<_, Option<String>>(2).map_err(|e| e.to_string())? {
+            // The first row is the current request. Skip earlier quotes and
+            // stop at the previous independent dispatch to this recipient.
+            let quoted = super::conversation::quote_id(&request).is_some();
+            if id == run_id && quoted {
+                return Ok(());
+            }
+            if id != run_id && !quoted {
+                break;
+            }
+            continue;
         }
+        let offer: Option<String> = row.get(3).map_err(|e| e.to_string())?;
+        if offer.is_some() {
+            offers.push((id, offer));
+        } else if fallback.is_none() {
+            fallback = Some((id, None));
+        }
+    }
+    // Without addressed offers, warn only about the most recent completion.
+    if offers.is_empty() {
+        offers.extend(fallback);
+    }
+    for (source, offer) in offers {
         let binding =
             serde_json::json!({"sourceRunId":source,"targetRunId":run_id,"offerId":offer});
         db::insert_run_event(conn, run_id, "handoff_received", &binding.to_string())?;
-        bound = true;
     }
     Ok(())
 }
@@ -369,32 +404,26 @@ pub(crate) fn input(conn: &Connection, run: &TaskRun) -> AppResult<Option<String
     if run.parent_run_id.is_some() {
         return Ok(None);
     }
-    // A retry inherits only its own original receipt. The decreasing rowid
-    // prevents cycles; a different group, request or recipient breaks the chain.
-    let original: Option<String> = conn.query_row(
-        "WITH RECURSIVE attempts(id,pos) AS (
-           SELECT id,rowid FROM task_runs WHERE id=?1 AND group_id=?2
-             AND root_message_id=?3 AND agent_member_id=?4 AND parent_run_id IS NULL
-           UNION
-           SELECT p.id,p.rowid FROM attempts a
-           JOIN run_events e ON e.run_id=a.id AND e.kind='retry_of'
-           JOIN task_runs p ON p.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.runId') END
-           WHERE p.group_id=?2 AND p.root_message_id=?3 AND p.agent_member_id=?4
-             AND p.parent_run_id IS NULL AND p.rowid<a.pos
-         )
-         SELECT id FROM attempts WHERE id IN (SELECT run_id FROM run_events WHERE kind='handoff_received')
-         ORDER BY pos LIMIT 1",
-        params![run.id, run.group_id, run.root_message_id, run.agent_member_id], |r| r.get(0),
-    ).optional().map_err(|e| e.to_string())?;
+    let original: Option<String> = conn
+        .query_row(
+            &format!(
+                "{DISPATCHES}
+         SELECT recipient FROM direct WHERE id=?2 AND root=?3 AND member=?4
+           AND recipient IN (SELECT run_id FROM run_events WHERE kind='handoff_received')"
+            ),
+            params![
+                run.group_id,
+                run.id,
+                run.root_message_id,
+                run.agent_member_id
+            ],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
     let Some(original) = original else {
         return Ok(None);
     };
-    if original != run.id
-        && super::conversation::version(conn, &run.group_id, &original)?
-            != super::conversation::version(conn, &run.group_id, &run.id)?
-    {
-        return Ok(None);
-    }
     let mut prompts = vec![];
     for card in bound_cards(conn, &run.group_id, Some(&original), None)? {
         prompts.push(match card.fields {
@@ -440,7 +469,7 @@ fn bound_cards(
         )
         SELECT s.id,s.output,s.member,t.member,e.payload,s.reply,t.name
         FROM receipts b
-        JOIN direct t ON t.id=b.run_id AND t.id=json_extract(b.body,'$.targetRunId')
+        JOIN direct t ON t.id=b.run_id AND t.recipient=t.id AND t.id=json_extract(b.body,'$.targetRunId')
         JOIN completed s ON s.id=json_extract(b.body,'$.sourceRunId') AND s.version IS t.version
           AND s.member<>t.member AND s.pos<t.pos AND s.request_pos<=t.request_pos
         LEFT JOIN run_events e ON e.id=json_extract(b.body,'$.offerId') AND e.run_id=s.id AND e.kind='handoff_offer'
@@ -631,6 +660,71 @@ mod tests {
     }
 
     #[test]
+    fn retry_sources_require_one_consistent_lineage_even_when_the_receipt_exists() {
+        for broken in [
+            "duplicate",
+            "foreign_root",
+            "version",
+            "cycle",
+            "other_agent",
+        ] {
+            let (_file, c) = fixture();
+            let first = dispatch(&c, "m1", "a");
+            let target = dispatch(&c, "m1", "b");
+            c.execute(
+                "UPDATE task_runs SET status='failed' WHERE id=?1",
+                [&first.id],
+            )
+            .unwrap();
+            let (id, _) = db::retry_run(&c, &first.id).unwrap().unwrap();
+            let retry = TaskRun {
+                id: id.clone(),
+                ..first.clone()
+            };
+            let done = finish(&c, retry, VALID);
+            receive(&c, &target.id).unwrap();
+            assert!(input(&c, &target).unwrap().unwrap().contains("only-for-b"));
+            match broken {
+                "duplicate" => db::insert_run_event(&c, &id, "retry_of", "{}").unwrap(),
+                "foreign_root" => {
+                    c.execute(
+                        "UPDATE task_runs SET root_message_id='m2' WHERE id=?1",
+                        [&first.id],
+                    )
+                    .unwrap();
+                }
+                "version" => {
+                    c.execute_batch("INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+                        VALUES('another','g','other','draft','planning',1,1)").unwrap();
+                    db::insert_run_event(
+                        &c,
+                        &first.id,
+                        "version_binding",
+                        r#"{"versionId":"another"}"#,
+                    )
+                    .unwrap();
+                }
+                "cycle" => db::insert_run_event(
+                    &c,
+                    &first.id,
+                    "retry_of",
+                    &serde_json::json!({"runId":done.id}).to_string(),
+                )
+                .unwrap(),
+                _ => {
+                    c.execute(
+                        "UPDATE task_runs SET agent_member_id='b' WHERE id=?1",
+                        [&first.id],
+                    )
+                    .unwrap();
+                }
+            }
+            assert!(input(&c, &target).unwrap().is_none(), "{broken}");
+            assert!(cards(&c, "g").unwrap().is_empty(), "{broken}");
+        }
+    }
+
+    #[test]
     fn ignored_background_and_future_roots_cannot_be_used_as_sources() {
         let (_file, conn) = fixture();
         let job = dispatch(&conn, "m1", "a");
@@ -645,6 +739,36 @@ mod tests {
         receive(&conn, &earlier.id).unwrap();
         assert!(input(&conn, &earlier).unwrap().is_none());
         assert!(cards(&conn, "g").unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_a_complete_quote_can_defer_an_addressed_handoff() {
+        for (message, linked) in [
+            ("[引用消息 id] 示例\n继续", false),
+            ("[引用消息 id]", false),
+            ("[引用消息 ]\n继续", false),
+            ("[引用消息 a b]\n继续", false),
+            ("[引用消息 id]\r\n继续", true),
+        ] {
+            let (_file, c) = fixture();
+            finish(&c, dispatch(&c, "m1", "a"), VALID);
+            c.execute("UPDATE messages SET content=?1 WHERE id='m2'", [message])
+                .unwrap();
+            let first = dispatch(&c, "m2", "b");
+            let later = dispatch(&c, "m3", "b");
+            let has_offer = |task: &TaskRun| {
+                receive(&c, &task.id).unwrap();
+                input(&c, task)
+                    .unwrap()
+                    .is_some_and(|p| p.contains("only-for-b"))
+            };
+            assert_eq!(
+                (has_offer(&first), has_offer(&later)),
+                (!linked, linked),
+                "{message}"
+            );
+            assert_eq!(cards(&c, "g").unwrap().len(), 1);
+        }
     }
 
     #[test]
