@@ -213,3 +213,66 @@ fn handles_missing_program_after_false_success() {
     assert_eq!(fs::read(&key).unwrap(), [1u8; 32]);
     assert_eq!(fs::read(&exe).unwrap(), old);
 }
+
+#[test]
+fn update_reopens_the_same_desktop_identity_and_decrypts_its_member_configuration() {
+    use crate::{accounts::desktop, agents::desktop_setup::Pending};
+    const MEMBER: &str = "seed-member-codex";
+    for success in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("panel.sqlite3");
+        let exe = dir.path().join("panel.exe");
+        fs::write(&exe, b"previous desktop").unwrap();
+        desktop::initialize(&path).unwrap();
+        let mut c = db::open_db(&path).unwrap();
+        desktop::create_admin(&mut c, "local-admin", "synthetic-passphrase").unwrap();
+        let pending = Pending::default();
+        let offer=pending.preview(&c,r#"{"schemaVersion":1,"codex":{"apiKey":"synthetic-only","model":"fixture-model"}}"#).unwrap();
+        let token =
+            serde_json::from_value(serde_json::to_value(offer).unwrap()["token"].clone()).unwrap();
+        pending.confirm(&mut c, token).unwrap();
+        let ready = desktop::finish_with(&c, &["codex".into()]).unwrap();
+        db::set_cli_session_id(&c, MEMBER, Some("local-session")).unwrap();
+        release_drain::set_enabled(&c, true).unwrap();
+        drop(c);
+
+        let checkpoint = Checkpoint::capture(&path, &exe).unwrap();
+        let outcome = checkpoint
+            .attempt(&path, &exe, || {
+                fs::write(&exe, b"replacement").unwrap();
+                if !success {
+                    fs::write(path.with_extension("key"), [0u8; 32]).unwrap();
+                }
+                success
+            })
+            .unwrap();
+        assert_eq!(
+            outcome,
+            if success {
+                recover::Outcome::Installed
+            } else {
+                recover::Outcome::RolledBack
+            }
+        );
+        drop(checkpoint);
+        desktop::initialize(&path).unwrap();
+        let mut c = db::open_db(&path).unwrap();
+        assert_eq!(desktop::startup(&c).unwrap(), ready);
+        assert!(desktop::create_admin(&mut c, "replacement", "another-passphrase").is_err());
+        let hash:String=c.query_row("SELECT password_hash FROM users WHERE id='seed-user-root' AND username='local-admin' AND is_admin=1",[],|r|r.get(0)).unwrap();
+        assert!(crate::auth::verify_password("synthetic-passphrase", &hash).unwrap());
+        let encrypted: String = c
+            .query_row(
+                "SELECT api_key FROM agent_profiles WHERE member_id=?1 AND model='fixture-model'",
+                [MEMBER],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(encrypted.starts_with("v1:") && !encrypted.contains("synthetic-only"));
+        assert!(db::get_agent_api_key(&c, MEMBER).unwrap().as_deref() == Some("synthetic-only"));
+        assert_eq!(
+            db::get_cli_session_id(&c, MEMBER).unwrap().as_deref(),
+            Some("local-session")
+        );
+    }
+}
