@@ -173,6 +173,69 @@ mod tests {
     }
 
     #[test]
+    fn completed_guide_rejects_archive_deletion_and_member_changes_across_restart() {
+        use crate::groups::{admin, deletion, lifecycle};
+
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut c = setup(file.path());
+        let installed: [String; 2] = ["claude".into(), "dsh".into()];
+        for cli in &installed {
+            set_confirmed(&mut c, cli, true, &installed).unwrap();
+        }
+        desktop::finish_with(&c, &installed).unwrap();
+        let original = db::group_state(&c, GROUP).unwrap();
+        assert_eq!(original.members.len(), 3);
+        assert_eq!(original.messages.len(), 1);
+        assert_eq!(
+            original.group.admin_member_id.as_deref(),
+            Some("guide-claude")
+        );
+
+        assert!(matches!(
+            lifecycle::preview(&mut c, None, GROUP, true),
+            Err(lifecycle::Error::Denied)
+        ));
+        assert!(matches!(
+            lifecycle::apply(&c, None, GROUP, true, None),
+            Err(lifecycle::Error::Denied)
+        ));
+        assert!(matches!(
+            deletion::preview(&mut c, None, GROUP),
+            Err(deletion::Error::Denied)
+        ));
+        assert!(matches!(
+            deletion::apply(&mut c, None, GROUP, &original.group.name, ""),
+            Err(deletion::Error::Denied)
+        ));
+        assert!(admin::set(&c, GROUP, Some("guide-dsh")).is_err());
+        {
+            let tx = c.transaction().unwrap();
+            assert!(admin::require_open(&tx, GROUP).is_err());
+            assert!(admin::deactivate(&tx, GROUP, "guide-dsh").is_err());
+            tx.commit().unwrap();
+        }
+        assert!(db::hard_delete_member(&c, GROUP, "guide-dsh").is_err());
+        drop(c);
+        desktop::initialize(file.path()).unwrap();
+        let c = db::open_db(file.path()).unwrap();
+        let after = db::group_state(&c, GROUP).unwrap();
+        assert!(!after.group.archived);
+        assert!(after.group.workspace_path.is_empty());
+        assert_eq!(after.group.admin_member_id, original.group.admin_member_id);
+        let roster = |items: &[crate::models::Member]| {
+            items
+                .iter()
+                .map(|m| (m.id.clone(), m.display_name.clone(), m.is_active))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(roster(&after.members), roster(&original.members));
+        assert_eq!(after.messages.len(), 1);
+        assert_eq!(after.messages[0].id, original.messages[0].id);
+        assert_eq!(after.messages[0].content, original.messages[0].content);
+        assert!(after.runs.is_empty());
+    }
+
+    #[test]
     fn unreadable_keys_allow_skip_without_erasing_saved_credentials() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let mut conn = setup(file.path());
