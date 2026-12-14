@@ -56,6 +56,8 @@ const SOURCE: &str = "
     JOIN members a ON a.id=t.agent_member_id AND a.group_id=g.id
     LEFT JOIN agent_profiles p ON p.member_id=a.id
     JOIN run_events b ON b.run_id=t.id AND b.kind='version_binding'
+      AND b.run_id IN (SELECT run_id FROM run_events WHERE kind='version_binding'
+        GROUP BY run_id HAVING count(*)=1)
     JOIN project_versions v ON v.group_id=g.id AND v.id=
        CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.versionId') END
     WHERE g.id=?1 AND g.group_kind='project' AND g.is_system=0 AND g.archived=0
@@ -334,6 +336,18 @@ mod tests {
         mark_released(&conn, &new.id, None).unwrap();
         assert!(latest(&conn, "g").unwrap().is_none());
         assert!(accept(&conn, "g", &run, Some("u")).is_err());
+    }
+
+    #[test]
+    fn conflicting_versions_expire_the_suggestion_even_after_publication() {
+        let (_file, mut c) = fixture();
+        let id = finish(&mut c, "a", NEXT);
+        crate::workflow::acceptance::approve_fixture(&mut c, "vg", "u");
+        mark_released(&c, "vg", None).unwrap();
+        assert!(latest(&c, "g").unwrap().is_some());
+        db::insert_run_event(&c, &id, "version_binding", r#"{"versionId":"vx"}"#).unwrap();
+        assert!(latest(&c, "g").unwrap().is_none());
+        assert!(accept(&c, "g", &id, Some("u")).is_err());
     }
 
     #[test]

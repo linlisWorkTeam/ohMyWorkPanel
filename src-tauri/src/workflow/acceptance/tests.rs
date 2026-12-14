@@ -57,6 +57,28 @@ fn archive_work_closes_pending_precheck_even_during_legacy_restore() {
 }
 
 #[test]
+fn conflicting_versions_do_not_lend_a_released_verdict_to_the_successor() {
+    let (_file, mut c, g) = fixture();
+    approve_fixture(&mut c, "v", "u");
+    let id = status(&c, &g).run_id.unwrap();
+    wf::mark_released(&c, "v", None).unwrap();
+    let v = wf::get_version(&c, "v").unwrap();
+    assert!(released_for_transfer(&c, &v).unwrap().is_some());
+    db::insert_run_event(&c, &id, "version_binding", r#"{"versionId":"v"}"#).unwrap();
+    assert!(released_for_transfer(&c, &v).unwrap().is_none());
+    assert_eq!(wf::get_version(&c, "v").unwrap().status, "released");
+}
+
+#[test]
+fn conflicting_versions_invalidate_precheck_even_if_the_report_is_unchanged() {
+    let (_file, c, g) = fixture();
+    let id = act(&c, &g, "recheck", None, None).unwrap().run_id.unwrap();
+    assert!(active(&c, &id).unwrap().is_some());
+    db::insert_run_event(&c, &id, "version_binding", r#"{"versionId":"v"}"#).unwrap();
+    assert!(active(&c, &id).unwrap().is_none());
+}
+
+#[test]
 fn release_needs_real_precheck_and_user_approval_not_only_a_status() {
     let (_file, c, g) = fixture();
     assert!(wf::mark_released(&c, "v", None).is_err());

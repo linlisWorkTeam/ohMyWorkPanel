@@ -8,13 +8,14 @@ use crate::{
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 
-fn recorded(conn: &Connection, id: &str) -> AppResult<Option<String>> {
-    let sql = "SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.versionId') END
-               FROM run_events WHERE run_id=?1 AND kind='version_binding' ORDER BY seq LIMIT 1";
-    conn.query_row(sql, [id], |r| r.get(0))
-        .optional()
-        .map_err(|e| e.to_string())
-}
+// ?1 is the group. Count before discarding invalid references. A missing
+// row is legacy work, a NULL version is an ambiguous or broken binding.
+pub(crate) const SCOPES: &str = "
+    SELECT b.run_id, CASE WHEN COUNT(*)=1 THEN MAX(v.id) END AS version
+    FROM run_events b JOIN task_runs t ON t.id=b.run_id AND t.group_id=?1
+    LEFT JOIN project_versions v ON v.group_id=t.group_id AND v.id=
+        CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.versionId') END
+    WHERE b.kind='version_binding' GROUP BY b.run_id";
 
 // The caller holds the same write transaction that enqueued the task.
 // Both the retry and its parent may pass through this boundary.
@@ -33,33 +34,40 @@ pub(crate) fn bind(conn: &Connection, run_id: &str, version_id: &str) -> AppResu
     if !eligible {
         return Err("任务与版本不属于同一项目群。".into());
     }
-    match recorded(conn, run_id)? {
+    match super::conversation::version(conn, &version.group_id, run_id)? {
         Some(id) if id == version_id => Ok(()),
         Some(_) => Err("任务已关联其他版本，不能重新分配。".into()),
-        None => db::insert_run_event(
-            conn,
-            run_id,
-            "version_binding",
-            &serde_json::json!({"versionId":version_id}).to_string(),
-        ),
+        None => {
+            db::insert_run_event(
+                conn,
+                run_id,
+                "version_binding",
+                &serde_json::json!({"versionId":version_id}).to_string(),
+            )?;
+            if super::conversation::version(conn, &version.group_id, run_id)?.as_deref()
+                != Some(version_id)
+            {
+                return Err("未能保存任务的版本归属。".into());
+            }
+            Ok(())
+        }
     }
 }
 
 // Legacy and background tasks have no recorded version. Preserve that
 // distinction instead of assigning the project's current version to them.
 pub(crate) fn inherit(conn: &Connection, source: &str, target: &str) -> AppResult<()> {
-    let same_group: bool = conn
+    let group: String = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM task_runs s JOIN task_runs t ON t.group_id=s.group_id
-         WHERE s.id=?1 AND t.id=?2 AND s.rowid<t.rowid)",
+            "SELECT s.group_id FROM task_runs s JOIN task_runs t ON t.group_id=s.group_id
+         WHERE s.id=?1 AND t.id=?2 AND s.rowid<t.rowid",
             params![source, target],
             |r| r.get(0),
         )
-        .map_err(|e| e.to_string())?;
-    if !same_group {
-        return Err("来源任务不存在或不属于当前群。".into());
-    }
-    if let Some(id) = recorded(conn, source)? {
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("来源任务不存在或不属于当前群。")?;
+    if let Some(id) = super::conversation::version(conn, &group, source)? {
         bind(conn, target, &id)?;
     }
     Ok(())
@@ -69,21 +77,24 @@ pub(crate) fn ensure_settled(conn: &Connection, version_id: &str) -> AppResult<(
     super::git_actions::ensure_settled(conn, version_id)?;
     // Non-binding events can contain plain text, including restart reasons.
     // A broken binding must block publication only in the affected group.
-    let sql = "SELECT bound.id IS NULL
-         FROM project_versions v
-         JOIN task_runs t ON t.group_id=v.group_id
-         JOIN run_events b ON b.run_id=t.id AND b.kind='version_binding'
-         LEFT JOIN project_versions bound ON bound.group_id=t.group_id AND bound.id=
-             CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.versionId') END
-         WHERE v.id=?1 AND (bound.id IS NULL OR (bound.id=v.id AND (
+    let group: String = conn
+        .query_row(
+            "SELECT group_id FROM project_versions WHERE id=?1",
+            [version_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let sql = format!("SELECT b.version IS NULL
+         FROM ({SCOPES}) b JOIN task_runs t ON t.id=b.run_id
+         WHERE b.version IS NULL OR (b.version=?2 AND (
              t.status IN ('queued','running','awaiting_review') OR t.review_status='pending'
              OR (t.status IN ('failed','cancelled','interrupted')
                  AND EXISTS(SELECT 1 FROM run_events e WHERE e.run_id=t.id AND e.kind='queue_pending')
                  AND NOT EXISTS(SELECT 1 FROM run_events e WHERE e.run_id=t.id
                                 AND e.kind IN ('queue_resolved','queue_terminated')))
-         ))) LIMIT 1";
+         )) ORDER BY b.version IS NULL DESC LIMIT 1");
     let damaged = conn
-        .query_row(sql, [version_id], |row| row.get(0))
+        .query_row(&sql, params![group, version_id], |row| row.get(0))
         .optional()
         .map_err(|e| e.to_string())?;
     match damaged {
@@ -106,12 +117,11 @@ pub(crate) fn bindings(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let sql = "SELECT t.id,v.id FROM task_runs t
-         JOIN run_events e ON e.run_id=t.id AND e.kind='version_binding'
-         JOIN project_versions v ON v.group_id=t.group_id
-             AND v.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.versionId') END
-         WHERE t.group_id=?1 AND t.id IN (SELECT value FROM json_each(?2))";
-    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let sql = format!(
+        "SELECT run_id,version FROM ({SCOPES})
+         WHERE version IS NOT NULL AND run_id IN (SELECT value FROM json_each(?2))"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(
             params![
@@ -365,6 +375,57 @@ mod tests {
             assert_eq!(runs.len(), 1);
             assert!(bindings(&conn, "g", &runs).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn duplicate_bindings_cannot_select_a_version_for_display_retry_or_release() {
+        for extra in [
+            r#"{"versionId":"vg"}"#,
+            r#"{"versionId":"past"}"#,
+            "invalid",
+        ] {
+            let (_file, c) = fixture();
+            c.execute_batch(
+                "INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+                VALUES('past','g','prior','draft','released',0,0);",
+            )
+            .unwrap();
+            let id = db::create_task_run(&c, "g", "m", "a", None, 0).unwrap();
+            bind(&c, &id, "vg").unwrap();
+            c.execute("UPDATE task_runs SET status='completed' WHERE id=?1", [&id])
+                .unwrap();
+            db::insert_run_event(&c, &id, "version_binding", extra).unwrap();
+            let runs = db::get_runs(&c, "g").unwrap();
+            let visible = bindings(&c, "g", &runs).unwrap();
+            let allowed = ensure_settled(&c, "vg").is_ok();
+            let repeated = bind(&c, &id, "vg").is_ok();
+            let retried = db::retry_run(&c, &id).is_ok();
+            assert_eq!(
+                (visible.get(&id), allowed, repeated, retried),
+                (None, false, false, false),
+                "{extra}"
+            );
+            assert_eq!(rows(&c).2, 1);
+            ensure_settled(&c, "vx").unwrap();
+        }
+    }
+
+    #[test]
+    fn ignored_binding_cannot_leave_an_unversioned_user_dispatch() {
+        let (_file, mut c) = fixture();
+        c.execute_batch("CREATE TRIGGER skip_binding BEFORE INSERT ON run_events WHEN NEW.kind='version_binding'
+          BEGIN SELECT RAISE(IGNORE); END;").unwrap();
+        let before = rows(&c);
+        assert!(send(
+            &mut c,
+            "g",
+            "u",
+            "urgent".into(),
+            &["a".into(), "b".into()],
+            None
+        )
+        .is_err());
+        assert_eq!(rows(&c), before);
     }
 
     #[test]

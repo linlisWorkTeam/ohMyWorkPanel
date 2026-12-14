@@ -187,6 +187,8 @@ fn bound(c: &Connection, s: &State, r: &TaskRun, stage: &str) -> AppResult<bool>
         "SELECT EXISTS(SELECT 1 FROM run_events e JOIN run_events v ON v.run_id=e.run_id
            JOIN messages m ON m.id=?2 AND m.group_id=?3 AND m.sender_member_id=?4
            WHERE e.run_id=?1 AND e.kind='wave_step' AND v.kind='version_binding'
+             AND NOT EXISTS(SELECT 1 FROM run_events other WHERE other.run_id=v.run_id
+               AND other.kind=v.kind AND other.rowid<>v.rowid)
              AND m.status='completed' AND m.parent_run_id IS NULL
              AND CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.waveId')=?5 AND json_extract(e.payload,'$.stage')=?6 END
              AND CASE WHEN json_valid(v.payload) THEN json_extract(v.payload,'$.versionId')=?7 END

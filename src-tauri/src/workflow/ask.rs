@@ -111,6 +111,8 @@ fn source(conn: &Connection, run: &str) -> AppResult<Option<Source>> {
         JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
         JOIN members u ON u.id=m.sender_member_id AND u.group_id=t.group_id
         JOIN run_events b ON b.run_id=t.id AND b.kind='version_binding'
+          AND NOT EXISTS(SELECT 1 FROM run_events other WHERE other.run_id=b.run_id
+            AND other.kind=b.kind AND other.rowid<>b.rowid)
         JOIN project_versions v ON v.group_id=g.id AND v.id=
            CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.versionId') END
         WHERE t.id=?1 AND t.parent_run_id IS NULL AND t.depth=0
@@ -216,12 +218,46 @@ fn pinned(conn: &Connection, run: &str) -> AppResult<Option<Pin>> {
         .transpose()
 }
 
+// Recheck earlier turns as well as the current one. A stored session
+// cannot grant authority to an ambiguous draft or question after restart.
+fn history_bound(conn: &Connection, group: &str, data: &Clarification) -> AppResult<bool> {
+    let runs: Vec<_> = data
+        .turns
+        .iter()
+        .map(|turn| &turn.run_id)
+        .chain(data.draft.iter().map(|draft| &draft.run_id))
+        .collect();
+    if runs.is_empty() {
+        return Ok(true);
+    }
+    let sql = format!(
+        "SELECT count(*)=json_array_length(?3) FROM ({})
+        WHERE version=?2 AND run_id IN (SELECT value FROM json_each(?3))",
+        crate::groups::version_binding::SCOPES
+    );
+    conn.query_row(
+        &sql,
+        params![
+            group,
+            data.version_id,
+            serde_json::to_string(&runs).map_err(|e| e.to_string())?
+        ],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn validated(conn: &Connection, run: &str, pin: &Pin) -> AppResult<Option<Session>> {
     let src = &pin.source;
     if source(conn, run)?.as_ref() != Some(src) {
         return Ok(None);
     }
     let state = load(conn, &src.version)?;
+    if let Some(active) = &state.active {
+        if !history_bound(conn, &src.group, active)? {
+            return Ok(None);
+        }
+    }
     let asking = super::get_version(conn, &src.version)?.status == "asking";
     Ok(
         (state.token == pin.token && asking == pin.active && agrees(&state, src, asking))
@@ -276,7 +312,7 @@ pub(crate) fn view(conn: &Connection, version: &str) -> AppResult<Option<Clarifi
     {
         return Ok(None);
     }
-    Ok(valid.then_some(data))
+    Ok((valid && history_bound(conn, &v.group_id, &data)?).then_some(data))
 }
 
 pub(crate) fn review_draft(conn: &Connection, version: &str, run: &str) -> AppResult<()> {
@@ -562,6 +598,45 @@ mod tests {
         let last = send(&mut c, "draft");
         finish(&mut c, &last, PLAN);
         assert!(list(None).is_empty());
+    }
+
+    #[test]
+    fn conflicting_versions_cannot_publish_review_or_continue_a_draft() {
+        for phase in ["before", "draft", "turn"] {
+            let (_file, mut c) = fixture();
+            let id = send(&mut c, "plan");
+            if phase == "draft" {
+                finish(&mut c, &id, PLAN);
+                assert!(view(&c, "v").unwrap().unwrap().draft.is_some());
+            } else if phase == "turn" {
+                finish(
+                    &mut c,
+                    &id,
+                    r#"!ask {"question":"which operating system?"}"#,
+                );
+                assert_eq!(view(&c, "v").unwrap().unwrap().turns.len(), 1);
+            }
+            db::insert_run_event(&c, &id, "version_binding", r#"{"versionId":"elsewhere"}"#)
+                .unwrap();
+            if phase == "before" {
+                finish(&mut c, &id, PLAN);
+            }
+            assert!(view(&c, "v").unwrap().is_none(), "{phase}");
+            assert!(review_draft(&c, "v", &id).is_err());
+            if phase == "turn" {
+                let next = send(&mut c, "Linux");
+                finish(&mut c, &next, PLAN);
+                assert_eq!(
+                    load(&c, "v")
+                        .unwrap()
+                        .active
+                        .unwrap()
+                        .draft
+                        .map(|d| d.run_id),
+                    None
+                );
+            }
+        }
     }
 
     #[test]
