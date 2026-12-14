@@ -142,14 +142,23 @@ fn read_request(input: impl Read) -> AppResult<(String, String)> {
 fn install(dir: &Path, digest: &str, version: &str) -> AppResult<Outcome> {
     let exe = destination()?;
     same_program(&exe, &exe)?;
-    if file_version(&exe).as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+    // Windows stores the numeric core in VS_FIXEDFILEINFO, even for an RC.
+    let core = concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
+    if file_version(&exe).as_deref() != Some(core) {
         return Err(MANUAL.into());
     }
     let root = dir.parent().ok_or(ERROR)?;
     let db = root.join("ohmyworkpanel.sqlite3");
     let setup = dir.join(SETUP);
     let _held = checked_file(&setup, digest)?;
-    let _me = checked_file(&dir.join(COMPANION), &hash(&exe)?)?;
+    let original = hash(&exe)?;
+    let _me = checked_file(&dir.join(COMPANION), &original)?;
     let target = exe.parent().and_then(Path::to_str).ok_or(MANUAL)?;
     let saved = Checkpoint::capture(&db, &exe)?;
     let result = saved.attempt(&db, &exe, || {
@@ -162,6 +171,8 @@ fn install(dir: &Path, digest: &str, version: &str) -> AppResult<Outcome> {
             .status()
             .is_ok_and(|s| s.success())
             && file_version(&exe).as_deref() == Some(version)
+            // A no-op install must not look like RC -> stable on the same core.
+            && hash(&exe).is_ok_and(|installed| installed != original)
     });
     if result.is_err() {
         saved.persist();

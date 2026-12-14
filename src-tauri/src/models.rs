@@ -705,7 +705,11 @@ pub fn parse_version(v: &str) -> (u64, u64, u64) {
 /// latest > current（数值比较；等号不算有更新）。供「检查更新」使用。
 #[cfg(any(feature = "gui", test))]
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
-    parse_version(latest) > parse_version(current)
+    // The release feed only offers stable versions. Build metadata is not a prerelease.
+    let prerelease = |v: &str| v.split('+').next().unwrap_or(v).contains('-');
+    let next = parse_version(latest);
+    let installed = parse_version(current);
+    !prerelease(latest) && (next > installed || (next == installed && prerelease(current)))
 }
 
 #[cfg(test)]
@@ -719,6 +723,16 @@ mod version_compare_tests {
         assert_eq!(parse_version("2.1.2+build77"), (2, 1, 2));
         assert_eq!(parse_version("v2.1.3"), (2, 1, 3)); // GitHub 风格 tag 前缀归一
         assert_eq!(parse_version("2.10.0"), (2, 10, 0));
+    }
+
+    #[test]
+    fn stable_release_supersedes_the_same_core_candidate() {
+        assert!(is_newer_version("2.2.0", "2.2.0-rc.1"));
+        assert!(is_newer_version("v2.2.0", "2.2.0-rc.1+build"));
+        assert!(!is_newer_version("2.2.0", "2.2.0+build-7"));
+        assert!(!is_newer_version("2.2.0-rc.1", "2.2.0"));
+        assert!(!is_newer_version("2.1.2", "2.2.0-rc.1"));
+        assert!(!is_newer_version("2.3.0-rc.1", "2.2.0"));
     }
 
     #[test]

@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0-rc.1] - 2026-12-14
+
+### Changed
+
+- Desktop startup now separates local administrator creation, resumable tool setup and the guide group from project directories.
+- Ordered mentions, explicit handoffs, retries, review decisions and version acceptance preserve task history across restarts.
+- Web access now follows invitations, group membership and revocation. Desktop updates can move from a candidate to the stable release with the same version core.
+
 ### Added
 
+- Linux x64 desktop archive and release installation checks for clean Windows installs, reinstall and upgrades.
+- Regression index for desktop, server and invited-user journeys, plus Windows tray, notifications and background work checks.
 - Added an opt-in `OHMYWORKPANEL_CODEX_NATIVE_AUTH` mode for reusing an authenticated Codex CLI session.
 
 ### Removed

@@ -9,7 +9,11 @@ status: active
 > **本文是产品/平台演进的单一事实源（SSOT）。**  
 > 新功能先在本文件占位（轨道 + 阶段），再开 Feature / 写 epitaph；禁止「东改西改」无版本归属的散弹改动。  
 > 细节仍以 `docs/epitaph/*` 与 `docs/superpowers/{specs,plans}/*` 为准；本文件只看**流水线与方向**。  
-> 当前 Git 标签：**`v2.0.0`**（Cursor 环境包 + DSH 壳层时代）。前序 **`v1.3.0`**（工作流 `8e3869d`）、**`v1.2.0`**（`0750306`）、**`v1.1.0`**。`package.json` / Cargo 已对齐 **2.1.0**（tag `v2.1.0` 待灰度后打）。
+> 上一正式版为 [v2.1.2](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.1.2)。新版本按独立标签交付，保留原安装包和记录。
+
+## 轨道 E · v2.2.0 发布
+
+先发布 v2.2.0-rc.1 预览版。用已发布的安装包验证首次启动、卸载重装和从 v2.1.2 升级的数据保留。正式版使用独立构建，需另验 RC 升级、旧版升级和新安装，通过后才标为最新正式版。详见[发布验收](how-to/release-2.2.md)。
 
 ## 怎么用（Agent / 人类）
 

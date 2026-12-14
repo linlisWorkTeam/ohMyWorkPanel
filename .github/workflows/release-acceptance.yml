@@ -1,0 +1,125 @@
+name: Release installation acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact product version without the v prefix
+        required: true
+        type: string
+      source_run:
+        description: Main build run for unpublished stable bytes. Leave empty for published assets.
+        type: string
+      windows_sha:
+        description: SHA-256 of the Windows installer
+        required: true
+        type: string
+      linux_sha:
+        description: SHA-256 of the Linux desktop archive
+        required: true
+        type: string
+      server_sha:
+        description: SHA-256 of the Linux Web and server archive
+        required: true
+        type: string
+      rc_sha:
+        description: SHA-256 of the published RC installer for RC to stable upgrades
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  SOURCE_RUN: ${{ inputs.source_run }}
+
+jobs:
+  windows:
+    name: Windows from ${{ matrix.from }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ${{ fromJSON(inputs.version == '2.2.0' && '["clean","2.1.2","2.2.0-rc.1"]' || '["clean","2.1.2"]') }}
+    env:
+      PREVIOUS: ${{ matrix.from }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch exact release inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" == "2.2.0-rc.1" || "$VERSION" == "2.2.0" ]]
+          if [[ -n "$SOURCE_RUN" ]]; then
+            [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+            gh run download "$SOURCE_RUN" -n ohmyworkpanel-windows-x64-setup -D target
+          else
+            gh release download "v$VERSION" -p "ohMyWorkPanel_${VERSION}_x64-setup.exe" -D target
+          fi
+          if [[ "$PREVIOUS" != clean ]]; then
+            gh release download "v$PREVIOUS" -p "ohMyWorkPanel_${PREVIOUS}_x64-setup.exe" -D previous
+          fi
+      - name: Install, launch, verify data and launch again
+        env:
+          INSTALLER_SHA: ${{ inputs.windows_sha }}
+          PREVIOUS_SHA: ${{ matrix.from == '2.1.2' && '395e27c34ef43ee7f50fcbc1484ad1a68c730694aa5ae6c28b0425099aa72b72' || inputs.rc_sha }}
+          ACCEPTANCE_HOST: ${{ runner.environment }}
+        run: python scripts/ci/release-install.py "$env:VERSION" "$env:PREVIOUS"
+
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch and verify Linux release archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINUX_SHA: ${{ inputs.linux_sha }}
+          SERVER_SHA: ${{ inputs.server_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" == "2.2.0-rc.1" || "$VERSION" == "2.2.0" ]]
+          [[ "$LINUX_SHA" =~ ^[a-f0-9]{64}$ && "$SERVER_SHA" =~ ^[a-f0-9]{64}$ ]]
+          for name in ohmyworkpanel-desktop-linux-x64 ohmyworkpanel-web-server-linux-x64; do
+            if [[ -n "$SOURCE_RUN" ]]; then
+              [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+              gh run download "$SOURCE_RUN" -n "$name" -D payload
+            else
+              gh release download "v$VERSION" -p "$name.tar.gz" -D payload
+            fi
+          done
+          cd payload
+          echo "$LINUX_SHA  ohmyworkpanel-desktop-linux-x64.tar.gz" | sha256sum -c -
+          echo "$SERVER_SHA  ohmyworkpanel-web-server-linux-x64.tar.gz" | sha256sum -c -
+      - name: Install desktop runtime
+        run: |
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$sources"
+          ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu[@]}" update --error-on=any
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends xvfb xauth dbus-x11 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: src-tauri -> target
+      - name: Launch downloaded desktop and exercise packaged Web and server
+        run: |
+          set -euo pipefail
+          tar -xzf payload/ohmyworkpanel-desktop-linux-x64.tar.gz -C payload
+          tar -xzf payload/ohmyworkpanel-web-server-linux-x64.tar.gz -C payload
+          xvfb-run -a dbus-run-session -- node scripts/ci/native-entry.mjs --unpacked
+          pnpm install --frozen-lockfile
+          pnpm exec playwright-core install --with-deps chromium --only-shell
+          bash scripts/smoke-linux-server-package.sh payload/ohMyWorkPanel-linux-x64

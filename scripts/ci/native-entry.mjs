@@ -153,7 +153,10 @@ assert.ok(process.env.DISPLAY && process.env.DBUS_SESSION_BUS_ADDRESS, "run insi
 const dir = mkdtempSync(join(tmpdir(), "panel-native-"));
 try {
   verifySnapshot(dir);
-  if (process.argv[2] === "--package") {
+  if (process.argv[2] === "--unpacked") {
+    const { identifier } = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+    await exercise(dir, identifier, join(process.cwd(), "payload", "ohmyworkpanel"), true);
+  } else if (process.argv[2] === "--package") {
     const { packageDesktop } = await import("./linux-desktop.mjs");
     const { identifier } = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
     const exe = packageDesktop(dir, join(process.env.CARGO_TARGET_DIR, "release", "ohmyworkpanel"));
