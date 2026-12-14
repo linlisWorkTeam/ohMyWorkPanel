@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -149,11 +150,9 @@ def check_flows(database, root, primary, hwnd):
     print("Tray collaboration OK: one request, one answer, one continuation")
 
 
-def check_goal(database, root, primary, hwnd):
+def check_goal(database, root, primary, hwnd, port, identifier):
     require(belongs(hwnd, primary) and not user.IsWindowVisible(hwnd), "goal must start in tray")
-    port_file = root / "webview" / "EBWebView" / "DevToolsActivePort"
-    port = port_file.read_text(encoding="ascii").splitlines()[0]
-    command = ["node", "scripts/ci/native-windows-ipc.mjs", port]
+    command = ["node", "scripts/ci/native-windows-ipc.mjs", str(port), identifier]
     goal = subprocess.check_output(command, timeout=65, text=True).strip()
     check_flows(database, root, primary, hwnd)
 
@@ -206,7 +205,7 @@ def exercise(exe, root, identifier, profile, queue=False, recover=None):
         "SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE",
     ) if k in os.environ}
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
-    env["WEBVIEW2_USER_DATA_FOLDER"] = str(root / "webview")
+    env["WEBVIEW2_USER_DATA_FOLDER"] = str(root / "webview" / uuid.uuid4().hex)
     database = profile / "ohmyworkpanel.sqlite3"
     (profile / "window-close.txt").write_text("tray", encoding="utf-8")
 
@@ -227,8 +226,13 @@ def exercise(exe, root, identifier, profile, queue=False, recover=None):
     if queue:
         seed_queue(database, root / "workspace")
         seed_flows(database, root)
+        # Hosted WebView2 builds need not produce a DevToolsActivePort file.
+        # Only the probe uses this port. Check its application id before any action.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-            "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1")
+            f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1")
 
     primary = launch()
     try:
@@ -265,7 +269,7 @@ def exercise(exe, root, identifier, profile, queue=False, recover=None):
                 and not user.IsWindowVisible(hwnd) and ready(), "primary did not survive closing")
         if queue:
             check_queue(database, primary, hwnd)
-            return check_goal(database, root, primary, hwnd)
+            return check_goal(database, root, primary, hwnd, port, identifier)
     finally:
         if primary.poll() is None:
             primary.kill()
@@ -289,7 +293,7 @@ def main():
     profile = Path(os.environ["APPDATA"]).resolve() / identifier
     require(Path("dist/index.html").is_file(), "run pnpm run build first")
     with tempfile.TemporaryDirectory(prefix="panel-wake-") as folder:
-        root = Path(folder)
+        root = Path(folder).resolve()
         config = root / "probe.json"
         config.write_text(json.dumps({
             "identifier": identifier,

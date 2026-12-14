@@ -60,7 +60,11 @@ async function probe() {
   assert.equal(pages.length, 1)
   const [page] = pages
   assert.match(page.url(), /^https?:\/\/tauri\.localhost\//)
-  const resume = process.argv[3]
+  const identifier = process.argv[3]
+  assert.match(identifier, /^com\.ohmyworkpanel\.ci[a-f0-9]{32}$/)
+  const actual = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:app|identifier"))
+  assert.equal(actual, identifier, "unexpected application for the Windows probe")
+  const resume = process.argv[4]
   if (resume) assert.match(resume, /^[a-f0-9-]{36}$/)
   if (!resume) {
     const startup = await page.evaluate(async () => {
