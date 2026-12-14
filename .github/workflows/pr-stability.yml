@@ -8,6 +8,11 @@ on:
       - main
       - "release/**"
   workflow_dispatch:
+    inputs:
+      windows_wake:
+        description: Run the Windows desktop wake and tray probe
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -235,3 +240,10 @@ jobs:
             output/artifacts/windows/manifest.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: Exercise native Windows wake and close to tray
+        if: github.event_name == 'workflow_dispatch' && inputs.windows_wake
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          OHMYWORKPANEL_CI_TARGET_DIR: ${{ runner.temp }}\windows-wake
+        run: python scripts/ci/native-windows.py

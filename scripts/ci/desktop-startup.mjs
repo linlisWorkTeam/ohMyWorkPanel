@@ -587,9 +587,10 @@ try {
         } else if (input.action === "pause") {
           interrupt(input.runId, "interrupted");
         } else if (input.action === "resume") {
-          projectRun("resumed");
+          const resumed = input.runId === "scene-active" ? "scene-resumed" : "resumed";
+          projectRun(resumed);
           queue.pending = queue.pending.filter(item => item.runId !== input.runId);
-          return "resumed";
+          return resumed;
         } else if (["retry", "skip", "terminate", "revise_conflict", "allow_conflict", "cancel_conflict"].includes(input.action)) {
           queue.pending = queue.pending.filter(item => item.runId !== input.runId);
         } else if (input.action === "reorder") {
@@ -2080,6 +2081,7 @@ try {
     assert.ok(await original.getByText("请同时核对日志", { exact: true }).isVisible(),
       "Show appended instructions on the original run after reload");
     assert.equal(await historical.filter({ hasText: "当前进度 resumed" }).getByText("请同时核对日志").count(), 0);
+    await exerciseSceneControls({ page, legacy, desk, groupId, reopenedProject, projectRun, queueActions, stoppedRuns });
     // BR-092: delivery data is requested for one run, never derived from the shared workspace.
     delete reopenedProject.queue;
     const beforeDelivery = deliveryCalls.length;
@@ -4114,4 +4116,35 @@ try {
   console.log("Desktop startup OK: create admin, resume, detect, install retry, confirm/revoke, endpoint preview, cancel, save, skip, empty/chat/project, resume, mention, legacy, project directory, manual team, template, admin, chat, ordered mentions, reply and cancel, delayed group changes, handoffs, queue, pause, resume, append, live logs, silence decisions, lazy delivery evidence, project rule permissions, conflict decisions, rework, manual approval, queue priority, version selection, release lock, preserved drafts, Git previews, version suggestions, clarification, roadmap review, dynamic Waves, pause, resume, precheck, final acceptance and manual release, private waiting requests, inheritance, scoped Git release preview, recovery, panel-only publication, explicit workspace snapshots, Agent Git decisions and one-time push/merge approval cross-group cards, priority, retries, manual decisions and goal lifecycle, plans, delegation history, goal changes, platform log permissions, CLI session status, project knowledge private lookup summaries, group profiles and archive confirmation");
 } finally {
   await browser.close();
+}
+
+// BR-324: the desk must send decisions itself, with the correct run after resume.
+async function exerciseSceneControls({ page, legacy, desk, groupId, reopenedProject, projectRun, queueActions, stoppedRuns }) {
+  const before = queueActions.length;
+  const stops = stoppedRuns.length;
+  reopenedProject.queue = { pending: [], waiting: [] };
+  projectRun("scene-active");
+  await page.reload();
+  await page.locator(legacy ? ".group-nav" : "#tabs").getByRole("button", { name: /场景/ }).click();
+  const actors = page.getByRole("group", { name: "成员执行状态" });
+  await actors.getByRole("button", { name: /Codex.*工作/ }).click();
+  const action = name => desk.getByRole("button", { name, exact: true });
+  await desk.getByText("当前进度 scene-active", { exact: true }).waitFor();
+  await action("暂停任务").click();
+  await desk.getByText(/不支持原地挂起/).waitFor();
+  assert.equal(queueActions.length, before);
+  await action("确认中断").click();
+  await action("恢复执行").click();
+  await desk.getByText("当前进度 scene-resumed", { exact: true }).waitFor();
+  await action("立即停止").click();
+  await action("立即停止").waitFor({ state: "hidden" });
+  await action("关闭弹窗").click();
+  await page.reload();
+  await page.locator(legacy ? ".group-nav" : "#tabs").getByRole("button", { name: /场景/ }).waitFor();
+  assert.deepEqual(queueActions.slice(before), [
+    { action: "pause", groupId, runId: "scene-active" },
+    { action: "resume", groupId, runId: "scene-active" },
+  ]);
+  assert.deepEqual(stoppedRuns.slice(stops), ["scene-resumed"]);
+  assert.equal(reopenedProject.queue.running, null);
 }

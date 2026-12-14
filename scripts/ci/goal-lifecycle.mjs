@@ -49,7 +49,7 @@ async function prepare({ api, tmp, stop, restart, providerUrl }) {
   } finally {
     config.close();
   }
-  return { token: await restart(), workers, manager };
+  return { token: await restart(), workers, manager, transport };
 }
 
 async function checkReadOnlyMember(api, token, goalId, receipt) {
@@ -200,6 +200,7 @@ export async function checkGoals(rig) {
   await goalNotice(other.id, "goal_aborted");
   await post("start", 400, {}, other.id);
   await checkAssignments(rig, token, seed.workers);
+  await checkBotAdvice(rig, token, seed);
   await checkChanges(rig, token, { groupId, group, manager: seed.manager });
   await checkKnowledge(rig, { groupId, group, manager: seed.manager, worker: seed.workers[0] });
   console.log("Goals OK: manager, single flight, evidence, user acceptance, replay and cold restart");
@@ -301,4 +302,45 @@ async function checkAssignments(rig, token, workers) {
   await change("abort");
   assert.deepEqual(replies, []);
   console.log("Goal assignments OK: plan, failure, retry, reassign, review, human decision");
+}
+
+// Use a ChatBot seat, not the CLI test double that shares its HTTP endpoint.
+async function checkBotAdvice(rig, token, { manager, transport }) {
+  const { api, requests, replies, hold, waiting, takeReply, waitForQueue, tmp } = rig;
+  const { id } = await api(group + "/goals", {
+    token, body: { groupId, objective: "ci-goal-advice" },
+  });
+  const path = "/api/goals/" + id;
+  const post = (action, body = {}) => api(path + "/" + action, { token, body });
+  await post("start");
+  const before = requests.length;
+  const request = {
+    action: "assign", memberId: transport, priority: "high",
+    plan: "Collect recommendations", instruction: "ci-suggest-a-plan",
+  };
+  replies.push("!goal-plan " + JSON.stringify(request) + "\n[GOAL:DELEGATE]",
+    "ci-bot-recommendation\n[EVIDENCE] ci-bot-claim\n[GOAL:MET]", hold);
+  await post("advance");
+  const review = await waitForQueue(token, g => waiting() || g.status !== "active" || !g.inFlightRunId, path);
+  assert.equal(review.status, "active");
+  assert.ok(waiting() && !review.acceptance, "BR-308: ChatBot cannot submit its own verdict");
+  const tasks = review.work.history.filter(h => h.memberId);
+  assert.deepEqual(tasks.map(h => [h.memberId, h.status]), [[transport, "completed"]]);
+  const state = await api(group, { token });
+  assert.equal(state.group.adminMemberId, manager);
+  assert.equal(state.members.find(m => m.id === transport)?.kind, "chatbot");
+  assert.equal(state.runs.find(r => r.id === review.inFlightRunId)?.agentMemberId, manager);
+  assert.equal(requests.length, before + 3);
+  const prompt = requests[before + 1].body.messages;
+  assert.ok(prompt.at(-1).content.includes(request.instruction));
+  assert.ok(!prompt.some(m => m.content.includes(tmp)), "BR-304: private host directory");
+  assert.ok(requests[before + 2].body.messages.at(-1).content.includes("ci-bot-recommendation"));
+  takeReply()("[EVIDENCE] ci-manager-verification\n[GOAL:MET]");
+  const done = await waitForQueue(token, g => g.status === "awaiting_acceptance", path);
+  assert.deepEqual(done.acceptance.evidence, ["ci-manager-verification"]);
+  assert.equal((await post("acceptance", {
+    goalId: id, decision: "accept", decisionId: done.acceptance.decisionId,
+  })).status, "completed");
+  assert.deepEqual(replies, []);
+  console.log("ChatBot advice OK: scoped instruction, independent review and human acceptance");
 }

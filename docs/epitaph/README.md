@@ -8,6 +8,14 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [托盘中的版本编排与跨群协作](./2026-12-14-windows-tray-flows.md)
+- 2026-12-14 · [托盘中的通知与执行记录](./2026-12-14-windows-tray-inbox.md)
+- 2026-12-14 · [托盘中的目标自动推进](./2026-12-14-windows-tray-goal.md)
+- 2026-12-14 · [托盘驻留中的任务队列](./2026-12-14-windows-tray-queue.md)
+- 2026-12-14 · [Windows 原窗口唤醒与托盘驻留](./2026-12-14-windows-wake.md)
+- 2026-12-14 · [更新后的本地身份与密钥](./2026-12-14-update-local-identity.md)
+- 2026-12-14 · [场景内控制运行](./2026-12-14-scene-run-actions.md)
+- 2026-12-14 · [ChatBot 参与目标规划](./2026-12-14-chatbot-goal-advice.md)
 - 2026-12-14 · [管理员候选的接入资格](./2026-12-14-manager-adapter-scope.md)
 - 2026-12-14 · [目标调整与逐轮批准](./2026-12-14-goal-change-approval.md)
 - 2026-12-14 · [引导群协作与摘要长度](./2026-12-14-guide-collaboration.md)
