@@ -1,13 +1,25 @@
-// Use the packaged WebView's real Tauri command surface, without changing scheduler timing.
-import assert from "node:assert/strict"
-import { chromium } from "playwright-core"
+// Copied only into the temporary CI build, before Tauri embeds the frontend.
+const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args)
+const identifier = "CI_IDENTIFIER"
+const endpoint = "CI_ENDPOINT"
+const assert = {
+  ok(value) { if (!value) throw Error("Failed condition") },
+  equal(value, expected) { if (value !== expected) throw Error("Expected " + expected) },
+  notEqual(value, other) { if (value === other) throw Error("Duplicate request") },
+  deepEqual(value, expected) {
+    // Only arrays of strings are compared here.
+    this.equal(JSON.stringify(value), JSON.stringify(expected))
+  },
+  match(value, pattern) { this.ok(pattern.test(value)) },
+}
 
-const port = Number(process.argv[2])
-assert(Number.isInteger(port) && port > 0 && port <= 65535)
-const browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, { timeout: 10000 })
-async function checkFlows(page) {
-  const invoke = (name, args) =>
-    page.evaluate(([name, args]) => window.__TAURI_INTERNALS__.invoke(name, args), [name, args])
+async function signal(message) {
+  const response = await fetch(endpoint, { method: "POST", body: message })
+  assert.ok(response.ok)
+  return response.text()
+}
+
+async function checkFlows() {
   const board = (groupId) => invoke("get_version_board", { groupId })
   async function waitForBoard(ready, label) {
     for (let i = 0; i < 150; i++) {
@@ -55,30 +67,22 @@ async function checkFlows(page) {
   await send("origin", "tray-flow ask current version of native-peer")
 }
 
-async function probe() {
-  const pages = browser.contexts().flatMap((context) => context.pages())
-  assert.equal(pages.length, 1)
-  const [page] = pages
-  assert.match(page.url(), /^https?:\/\/tauri\.localhost\//)
-  const resume = process.argv[3]
+async function probe(resume) {
   if (resume) assert.match(resume, /^[a-f0-9-]{36}$/)
   if (!resume) {
-    const startup = await page.evaluate(async () => {
-      const { invoke } = window.__TAURI_INTERNALS__
-      await invoke("create_desktop_admin", { username: "traytester", password: crypto.randomUUID() })
-      return invoke("finish_desktop_setup")
-    })
+    await invoke("create_desktop_admin", { username: "traytester", password: crypto.randomUUID() })
+    const startup = await invoke("finish_desktop_setup")
     assert.equal(startup.step, "ready")
     assert.equal(startup.username, "traytester")
-    const feed = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_notifications"))
+    const feed = () => invoke("list_notifications")
     const relevant = (items) => items.filter((item) => item.groupId === "tray-group" && item.kind === "completed")
     // Restored synthetic runs have no personal dispatch receipt.
     assert.equal(relevant(await feed()).length, 0)
     const requests = []
     for (const content of ["Tray A", "Tray B"]) {
-      const sent = await page.evaluate((content) => window.__TAURI_INTERNALS__.invoke("send_message", {
+      const sent = await invoke("send_message", {
         groupId: "tray-group", senderMemberId: "tray-user", content, mentionMemberIds: ["tray-agent"],
-      }), content)
+      })
       assert.equal(sent.runIds.length, 1)
       requests.push(sent.runIds[0])
     }
@@ -95,12 +99,10 @@ async function probe() {
     for (const runId of requests) {
       const item = items.find((notice) => notice.runId === runId)
       assert.equal(item?.read, false)
-      const target = await page.evaluate((id) =>
-        window.__TAURI_INTERNALS__.invoke("notification_target", { id }), item.id)
+      const target = await invoke("notification_target", { id: item.id })
       assert.equal(target.runId, runId)
       assert.equal(target.groupId, "tray-group")
-      const trace = await page.evaluate((id) =>
-        window.__TAURI_INTERNALS__.invoke("monitor_trace", { runId: id }), runId)
+      const trace = await invoke("monitor_trace", { runId })
       const node = trace.nodes.find((entry) => entry.id === runId)
       assert.equal(node?.status, "completed")
       assert.ok(node.startedAt >= last && node.completedAt >= node.startedAt)
@@ -108,16 +110,14 @@ async function probe() {
       last = node.completedAt
     }
     const first = items[0].id
-    await page.evaluate((id) =>
-      window.__TAURI_INTERNALS__.invoke("read_notifications", { mark: { ids: [id] } }), first)
+    await invoke("read_notifications", { mark: { ids: [first] } })
     const updated = relevant(await feed())
     assert.deepEqual(updated.map((item) => item.id), items.map((item) => item.id))
     for (const item of updated) assert.equal(item.read, item.id === first)
     console.error("Tray inbox OK: two native dispatch notices, linked traces, one read")
-    await checkFlows(page)
+    await checkFlows()
   }
-  const goal = await page.evaluate(async (goalId) => {
-    const { invoke } = window.__TAURI_INTERNALS__
+  const goal = await (async (goalId) => {
     if (goalId) {
       const current = await invoke("get_goal", { goalId })
       if (current.groupId !== "tray-group" || current.status !== "paused" ||
@@ -136,16 +136,24 @@ async function probe() {
       },
     })
     return invoke("start_goal", { goalId: id })
-  }, resume)
+  })(resume)
   assert.equal(goal.groupId, "tray-group")
   assert.equal(goal.status, "active")
   assert.equal(goal.autoAdvance, true)
   assert.match(goal.id, /^[a-f0-9-]{36}$/)
-  process.stdout.write(goal.id)
+  return goal.id
 }
 
-try {
-  await probe()
-} finally {
-  await browser.close()
+async function main() {
+  assert.match(identifier, /^com\.ohmyworkpanel\.ci[a-f0-9]{32}$/)
+  assert.equal(await invoke("plugin:app|identifier"), identifier)
+  const action = await signal("ready")
+  if (action === "idle") return
+  assert.equal(action, "start")
+  const goal = await probe()
+  assert.equal(await signal("paused-check:" + goal), "resume")
+  assert.equal(await probe(goal), goal)
+  await signal("resumed:" + goal)
 }
+
+main().catch((error) => signal("failed:" + (error.stack || String(error)).slice(0, 500)))

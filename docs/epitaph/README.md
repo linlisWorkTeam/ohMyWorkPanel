@@ -8,6 +8,10 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [Windows 更新助手专项门禁](./2026-12-14-windows-update-gate.md)
+- 2026-12-14 · [桌面启动测试的构建隔离](./2026-12-14-desktop-bundle-isolation.md)
+- 2026-12-14 · [更新交接与未开放入口](./2026-12-14-update-action-boundaries.md)
+- 2026-12-14 · [业务规则回归索引](./2026-12-14-business-regression-index.md)
 - 2026-12-14 · [托盘中的版本编排与跨群协作](./2026-12-14-windows-tray-flows.md)
 - 2026-12-14 · [托盘中的通知与执行记录](./2026-12-14-windows-tray-inbox.md)
 - 2026-12-14 · [托盘中的目标自动推进](./2026-12-14-windows-tray-goal.md)
