@@ -7,7 +7,9 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import Empty, Queue
+from threading import Thread
 import sqlite3
 import subprocess
 import sys
@@ -150,10 +152,67 @@ def check_flows(database, root, primary, hwnd):
     print("Tray collaboration OK: one request, one answer, one continuation")
 
 
-def check_goal(database, root, primary, hwnd, port, identifier):
+class StageHandler(BaseHTTPRequestHandler):
+    """The private WebView sends receipts. Only the Python test selects the next step."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        origin = self.headers.get("Origin")
+        if origin not in ("http://tauri.localhost", "https://tauri.localhost") or self.path != self.server.path:
+            return self.send_error(403)
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= 2048:
+            return self.send_error(400)
+        command = Queue()
+        self.server.receipts.put((self.rfile.read(size).decode("utf-8"), command))
+        try:
+            action = command.get(timeout=75)
+        except Empty:
+            return self.send_error(408)
+        self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(action.encode("ascii"))
+
+
+def receipt(server, expected, timeout=30):
+    try:
+        message, reply = server.receipts.get(timeout=timeout)
+    except Empty as error:
+        raise RuntimeError(f"missing WebView receipt for {expected}") from error
+    kind, _, value = message.partition(":")
+    require(kind == expected, f"unexpected WebView receipt: {message}")
+    return value, reply
+
+
+def instrument(root, server, identifier):
+    base = f"http://127.0.0.1:{server.server_port}"
+    server.path = "/" + uuid.uuid4().hex
+    server.receipts = Queue()
+    dist = root / "desktop"
+    shutil.copytree("dist", dist)
+    script = Path("scripts/ci/native-windows-ipc.mjs").read_text(encoding="utf-8")
+    script = script.replace("CI_IDENTIFIER", identifier).replace("CI_ENDPOINT", base + server.path)
+    (dist / "tray-probe.js").write_text(script, encoding="utf-8")
+    index = dist / "index.html"
+    html = index.read_text(encoding="utf-8")
+    require(html.count("</body>") == 1, "missing desktop entry")
+    index.write_text(html.replace("</body>", '<script type="module" src="/tray-probe.js"></script></body>'),
+                     encoding="utf-8")
+    csp = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["app"]["security"]["csp"]
+    require("connect-src " in csp, "missing test connection policy")
+    return os.path.relpath(dist, "src-tauri"), csp.replace("connect-src ", "connect-src " + base + " ", 1)
+
+
+def check_goal(database, root, primary, hwnd, server, ready):
     require(belongs(hwnd, primary) and not user.IsWindowVisible(hwnd), "goal must start in tray")
-    command = ["node", "scripts/ci/native-windows-ipc.mjs", str(port), identifier]
-    goal = subprocess.check_output(command, timeout=65, text=True).strip()
+    ready.put("start")
+    goal, resume = receipt(server, "paused-check", timeout=65)
+    require(str(uuid.UUID(goal)) == goal, "unexpected goal id")
+    print("Tray inbox and Wave OK: native notifications, traces and manual acceptance")
     check_flows(database, root, primary, hwnd)
 
     def settled():
@@ -179,7 +238,9 @@ def check_goal(database, root, primary, hwnd, port, identifier):
     wait(primary, settled, "automatic goal settlement in tray")
     # Mock output deliberately contains no formal verdict. Confirm continuation
     # so the recovery test starts with an active goal, not the previous pause.
-    resumed = subprocess.check_output(command + [goal], timeout=20, text=True).strip()
+    resume.put("resume")
+    resumed, finish = receipt(server, "resumed", timeout=20)
+    finish.put("done")
     require(resumed == goal and belongs(hwnd, primary) and not user.IsWindowVisible(hwnd),
             "could not resume the same goal while hidden")
     print("Tray goal OK: automatic round, inconclusive reply, explicit resume while hidden")
@@ -200,7 +261,7 @@ def check_recovery(database, primary, goal):
     print("Goal recovery OK: awaiting confirmation after restart")
 
 
-def exercise(exe, root, identifier, profile, queue=False, recover=None):
+def exercise(exe, root, identifier, profile, server, queue=False, recover=None):
     env = {k: os.environ[k] for k in (
         "SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE",
     ) if k in os.environ}
@@ -226,13 +287,6 @@ def exercise(exe, root, identifier, profile, queue=False, recover=None):
     if queue:
         seed_queue(database, root / "workspace")
         seed_flows(database, root)
-        # Hosted WebView2 builds need not produce a DevToolsActivePort file.
-        # Only the probe uses this port. Check its application id before any action.
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-            listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
-        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
-            f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1")
 
     primary = launch()
     try:
@@ -240,6 +294,9 @@ def exercise(exe, root, identifier, profile, queue=False, recover=None):
         hwnd = wait(primary, lambda: user.FindWindowW(None, identifier), "primary window")
         require(belongs(hwnd, primary), "window identity")
         require(not user.IsWindowVisible(hwnd), "probe must start hidden")
+        _, page_ready = receipt(server, "ready")
+        if not queue:
+            page_ready.put("idle")
         if recover:
             return check_recovery(database, primary, recover)
         for cycle in range(1 if queue else 2):
@@ -269,7 +326,7 @@ def exercise(exe, root, identifier, profile, queue=False, recover=None):
                 and not user.IsWindowVisible(hwnd) and ready(), "primary did not survive closing")
         if queue:
             check_queue(database, primary, hwnd)
-            return check_goal(database, root, primary, hwnd, port, identifier)
+            return check_goal(database, root, primary, hwnd, server, page_ready)
     finally:
         if primary.poll() is None:
             primary.kill()
@@ -292,13 +349,19 @@ def main():
     identifier = "com.ohmyworkpanel.ci" + uuid.uuid4().hex
     profile = Path(os.environ["APPDATA"]).resolve() / identifier
     require(Path("dist/index.html").is_file(), "run pnpm run build first")
-    with tempfile.TemporaryDirectory(prefix="panel-wake-") as folder:
+    # An absolute drive path is parsed as a file URL. Keep frontendDist relative
+    # to src-tauri even when the runner temp folder lives on a different drive.
+    Path("output/ci").mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="panel-wake-", dir="output/ci") as folder, ThreadingHTTPServer(
+        ("127.0.0.1", 0), StageHandler
+    ) as server:
         root = Path(folder).resolve()
+        dist, csp = instrument(root, server, identifier)
         config = root / "probe.json"
         config.write_text(json.dumps({
             "identifier": identifier,
-            "build": {"beforeBuildCommand": None},
-            "app": {"windows": [{"title": identifier, "visible": False, "skipTaskbar": True,
+            "build": {"beforeBuildCommand": None, "frontendDist": dist},
+            "app": {"security": {"csp": csp}, "windows": [{"title": identifier, "visible": False, "skipTaskbar": True,
                                  "width": 1000, "height": 650, "x": -32000, "y": -32000}]},
         }), encoding="utf-8")
         target = Path(os.environ.get("OHMYWORKPANEL_CI_TARGET_DIR", "src-tauri/target/ci-windows-wake")).resolve()
@@ -308,17 +371,19 @@ def main():
         exe = target / "debug" / "ohmyworkpanel.exe"
         require(exe.is_file(), "missing probe executable")
         require(identifier.encode() in exe.read_bytes(), "refuse to run a non-probe executable")
+        Thread(target=server.serve_forever, daemon=True).start()
         created = []
         try:
             for path in dict.fromkeys([profile, Path(os.environ["LOCALAPPDATA"]).resolve() / identifier]):
                 path.mkdir()
                 created.append(path)
-            exercise(exe, root, identifier, profile)
+            exercise(exe, root, identifier, profile, server)
             remove_probe(root / "webview")
-            goal = exercise(exe, root, identifier, profile, queue=True)
+            goal = exercise(exe, root, identifier, profile, server, queue=True)
             remove_probe(root / "webview")
-            exercise(exe, root, identifier, profile, recover=goal)
+            exercise(exe, root, identifier, profile, server, recover=goal)
         finally:
+            server.shutdown()
             remove_probe(root / "webview")
             for path in created:
                 if path.resolve() == path and path.name == identifier:
