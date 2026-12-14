@@ -13,7 +13,7 @@ status: active
 
 ## 轨道 E · v2.2.0 发布
 
-先发布 v2.2.0-rc.1 预览版。用已发布的安装包验证首次启动、卸载重装和从 v2.1.2 升级的数据保留。正式版使用独立构建，需另验 RC 升级、旧版升级和新安装，通过后才标为最新正式版。详见[发布验收](how-to/release-2.2.md)。
+v2.2.0-rc.1 已发布，[安装和升级验收](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49305000175)通过。正式版使用独立构建，需另验 RC 升级、旧版升级和新安装，通过后才标为最新正式版。详见[发布验收](how-to/release-2.2.md)。
 
 ## 怎么用（Agent / 人类）
 

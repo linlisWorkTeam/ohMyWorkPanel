@@ -8,6 +8,7 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [v2.2.0 正式版](./2026-12-14-v2.2.0.md)
 - 2026-12-14 · [v2.2.0-rc.1 发布候选](./2026-12-14-v2.2.0-rc.md)
 - 2026-12-14 · [Linux 构建依赖来源](./2026-12-14-linux-package-sources.md)
 - 2026-12-14 · [Windows 更新助手专项门禁](./2026-12-14-windows-update-gate.md)
