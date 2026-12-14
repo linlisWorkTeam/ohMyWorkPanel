@@ -193,6 +193,54 @@ fn accepted(id: &str) -> String {
 }
 
 #[test]
+fn desktop_guide_requests_an_authorized_summary_without_a_workspace() {
+    use crate::{accounts::desktop, groups::guide};
+    let file = tempfile::NamedTempFile::new().unwrap();
+    desktop::initialize(file.path()).unwrap();
+    let mut c = db::open_db(file.path()).unwrap();
+    desktop::create_admin(&mut c, "guide-user", "local-test-passphrase").unwrap();
+    let installed = ["claude".to_owned()];
+    guide::set_confirmed(&mut c, "claude", true, &installed).unwrap();
+    desktop::finish_with(&c, &installed).unwrap();
+    c.execute_batch("INSERT INTO groups(id,name,workspace_path,owner_member_id,admin_member_id,created_at,group_kind)
+       VALUES('h','CI target','other-dir','v','b',1,'project');
+       INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at,auth_user_id)
+       VALUES('v','h','user','Owner','','',1,'seed-user-root'),('b','h','agent','B','','',1,NULL);
+       INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at) VALUES('b','mock','ready',1);").unwrap();
+    let mut f = Fixture { file, c };
+    let source = dispatch::send_with_fixture_cli(
+        &mut f.c,
+        guide::GROUP,
+        "seed-member-owner-root",
+        "Please ask CI target about progress".into(),
+        &["guide-claude".into()],
+        None,
+    )
+    .unwrap()
+    .result
+    .run_ids
+    .remove(0);
+    f.finish(&source, REQUEST);
+    let outgoing = cards(&f.c, guide::GROUP).unwrap();
+    assert_eq!(outgoing.len(), 1);
+    let run = f.task("collab_request");
+    assert_eq!(run.group_id, "h");
+    assert_eq!(environment(&f.c, &run.id).unwrap(), Some(false));
+    f.finish(&run.id, &accepted(&outgoing[0].id));
+    f.c = db::open_db(f.file.path()).unwrap();
+    let follow = f.task("collab_result");
+    assert_eq!(follow.group_id, guide::GROUP);
+    assert_eq!(follow.agent_member_id, "guide-claude");
+    let (prompt, isolated) = instructions(&f.c, &follow, false).unwrap().unwrap();
+    assert!(isolated && prompt.contains("approved only") && !prompt.contains("other-dir"));
+    let guide = db::get_group(&f.c, guide::GROUP).unwrap();
+    assert!(guide.is_system && guide.workspace_path.is_empty());
+    assert!(crate::workflow::list_versions(&f.c, guide::GROUP)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn both_cards_and_exactly_one_isolated_followup_survive_restart() {
     let mut f = Fixture::new();
     let (id, run) = f.request();

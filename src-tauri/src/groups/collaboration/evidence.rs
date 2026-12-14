@@ -124,6 +124,7 @@ fn snippet(text: &str) -> Option<String> {
     }
     let mut result: String = text.chars().take(220).collect();
     if result.len() != text.len() {
+        result.pop(); // The ellipsis counts towards the 220-character limit.
         result.push('…');
     }
     Some(result)
@@ -257,6 +258,11 @@ mod tests {
             c.execute("INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at) VALUES (?1,'g','u',?2,'completed',99)",rusqlite::params![n.to_string(),"长".repeat(500)]).unwrap();
         }
         let out = project(&c, "g", "conversation").unwrap();
-        assert!(out.contains("长") && out.chars().count() <= 1600);
+        assert_eq!(out.lines().count(), 6);
+        assert!(out
+            .lines()
+            .all(|s| s.chars().count() == 220 && s.ends_with('…')));
+        let exact = "🟢".repeat(220);
+        assert_eq!(snippet(&exact), Some(exact));
     }
 }

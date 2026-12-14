@@ -278,3 +278,52 @@ fn a_pending_offer_cannot_move_to_a_different_candidate_or_be_tampered_with() {
     db::set_setting_str(&c, &key(&g.id), &raw.replace("abort", "resume")).unwrap();
     assert!(!pending(&c, &service::snapshot(&c, &g.id).unwrap()).unwrap());
 }
+
+#[test]
+fn changing_a_plan_cannot_replace_explicit_round_approval() {
+    for action in ["pause", "revise"] {
+        let (f, _, mut g) = fixture();
+        let path = f.path();
+        let mut c = db::open_db(path).unwrap();
+        g.require_approval_each_round = true;
+        g.auto_advance = true;
+        store::save_goal_conn(&c, &g).unwrap();
+        service::finish_round(
+            &c,
+            &g,
+            super::super::RoundVerdict::Progress,
+            "first round",
+            10,
+            vec![],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            service::snapshot(&c, &g.id).unwrap().status,
+            GoalStatus::AwaitingApproval
+        );
+        let r = message(&mut c);
+        let text = request(&c, &r, &g, action);
+        assert!(publish_text(&c, &r, &text).is_some());
+        let offer = service::get_goal_for(path, &g.id, USER).unwrap().unwrap();
+        service::apply(path, &g.id, USER, selection(&offer, "apply")).unwrap();
+        service::recover_on_startup(path).unwrap();
+        assert!(
+            service::apply(path, &g.id, USER, Action::Start).is_err(),
+            "{action} must not unlock Start"
+        );
+        let saved = service::snapshot(&c, &g.id).unwrap();
+        assert_eq!(saved.status, GoalStatus::AwaitingApproval);
+        assert!(saved.require_approval_each_round && saved.auto_advance);
+        assert_eq!(saved.rounds.len(), 1);
+        assert!(saved.work.is_none());
+        let r = message(&mut c);
+        let resume = request(&c, &r, &saved, "resume");
+        assert!(publish_text(&c, &r, &resume).is_none());
+        let active = service::apply(path, &g.id, USER, Action::Approve).unwrap();
+        assert_eq!(active.status, GoalStatus::Active);
+        assert!(active.pause_reason.is_none());
+        let prompt = super::super::driver::administrator_prompt(&c, &active).unwrap();
+        assert!(prompt.contains("只检查 Windows"));
+    }
+}

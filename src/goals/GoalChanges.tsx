@@ -28,6 +28,7 @@ export function GoalChanges({ goal, proposal, busy, canManage, blocked, act }: C
   const { action, decisionId } = proposal;
   const owner = canManage && proposal.canApply === true;
   const current = currentValues(goal);
+  const needsApproval = goal.status === "awaiting_approval";
   function decide(decision: GoalChangeInput["decision"]) {
     if (!canManage || busy || (decision === "apply" && (!owner || blocked))) return;
     void act(() => api.decideGoalChange({ goalId: goal.id, decisionId, decision }));
@@ -50,13 +51,17 @@ export function GoalChanges({ goal, proposal, busy, canManage, blocked, act }: C
         })}
       </dl>
       {(action === "pause" || action === "revise") && (
-        <p>确认后将暂停目标，本轮任务和旧终验失效。保留历史证据，恢复后按新计划复查。</p>
+        needsApproval
+          ? <p>采纳后撤销旧委派，保留历史证据，仍需单独批准本轮。批准后按新计划复查。</p>
+          : <p>确认后将暂停目标，本轮任务和旧终验失效。保留历史证据，恢复后按新计划复查。</p>
       )}
       {action === "abort" && <p>终止后保留历史，此目标无法恢复。</p>}
       {goal.autoAdvance && <p>
         等待确认期间暂不自动派发。
         {goal.status === "active" && "拒绝后会恢复自动推进，可能继续产生费用。"}
-        {action !== "abort" && "恢复目标后会自动调用模型，可能继续产生费用。"}
+        {action !== "abort" && (needsApproval
+          ? "批准本轮后会自动调用模型，可能继续产生费用。"
+          : "恢复目标后会自动调用模型，可能继续产生费用。")}
       </p>}
       {!owner && <p>等待发起人确认。</p>}
       {canManage && <>

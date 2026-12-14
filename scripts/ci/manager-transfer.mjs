@@ -24,7 +24,13 @@ export async function verifyManagerTransfer() {
         INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
           VALUES('deputy','office','agent','NextLead','','',1);
         INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
-          VALUES('deputy','claude-code','ready',1);`);
+          VALUES('deputy','claude-code','ready',1);
+        INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,created_at)
+          VALUES('legacy-lead','office','agent','LegacyLead','','',1);
+        INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+          VALUES('legacy-lead','codex','ready',1);
+        INSERT INTO connecter_provider_profiles(member_id,base_url,bearer_token,group_ref,target_subject_id,env,created_at,updated_at)
+          VALUES('legacy-lead','offline','unused','office','legacy','env',1,1);`);
       db.prepare("INSERT INTO messages(id,group_id,sender_member_id,content,status,created_at) VALUES('point','office','office-owner',?,'completed',1)").run(marker);
     } finally {
       db.close();
@@ -38,6 +44,11 @@ export async function verifyManagerTransfer() {
     await change(guest, "deputy", 403);
     await change(owner, "neighbor-agent", 404);
     await change(owner, null, 400);
+    await change(owner, "legacy-lead", 400);
+    const unchanged = await view(guest);
+    assert.equal(unchanged.group.adminMemberId, shared.adminMemberId);
+    assert.equal(unchanged.handoffs?.length ?? 0, 0);
+    assert.equal(unchanged.members.find(m => m.id === "legacy-lead")?.adapter, "connecter-remote");
     await change(owner, "deputy");
     const verify = async (id, count) => {
       const state = await view(guest);
