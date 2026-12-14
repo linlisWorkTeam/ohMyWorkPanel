@@ -2,7 +2,7 @@
   "name": "ohmyworkpanel",
   "private": true,
   "packageManager": "pnpm@10.34.9",
-  "version": "2.1.2",
+  "version": "2.2.0-rc.1",
   "type": "module",
   "scripts": {
     "dev": "vite",

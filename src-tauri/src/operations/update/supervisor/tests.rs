@@ -3,6 +3,12 @@ use super::*;
 #[test]
 fn companion_requires_exact_complete_request_and_newer_version() {
     assert!(!run_companion());
+    let stable = env!("CARGO_PKG_VERSION").split('-').next().unwrap();
+    let same_core = serde_json::to_vec(&("a".repeat(64), stable)).unwrap();
+    assert_eq!(
+        read_request(same_core.as_slice()).is_ok(),
+        !env!("CARGO_PKG_VERSION_PRE").is_empty()
+    );
     let bytes = serde_json::to_vec(&("b".repeat(64), "50000.0.1")).unwrap();
     for i in 0..bytes.len() {
         assert!(read_request(&bytes[..i]).is_err());
