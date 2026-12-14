@@ -60,7 +60,10 @@ fn storage(db_path: &Path, create: bool) -> AppResult<PathBuf> {
         .map_err(|e| e.to_string())?;
     let root = parent.join("message-deliveries");
     if create && !root.exists() {
+        #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
