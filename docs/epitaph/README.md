@@ -8,6 +8,8 @@ Active handoff notes for future agents.
 
 ### CI 与验收
 
+- 2026-12-14 · [规划与验收的版本核对](./2026-12-14-workflow-binding.md)
+- 2026-12-14 · [任务版本归属唯一性](./2026-12-14-unique-version-binding.md)
 - 2026-12-14 · [较长昵称与草稿修改](./2026-12-14-longer-mention.md)
 - 2026-12-14 · [引用标记与独立交接](./2026-12-14-quote-receipt.md)
 - 2026-12-14 · [重试后的结构化交接](./2026-12-14-retry-handoff.md)

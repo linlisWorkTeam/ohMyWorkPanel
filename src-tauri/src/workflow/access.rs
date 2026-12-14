@@ -446,6 +446,8 @@ pub(super) fn enqueue_step(
             "SELECT EXISTS(SELECT 1 FROM messages m JOIN task_runs r ON r.root_message_id=m.id
              JOIN run_events e ON e.run_id=r.id AND e.kind='wave_step'
              JOIN run_events v ON v.run_id=r.id AND v.kind='version_binding'
+               AND v.run_id IN (SELECT run_id FROM run_events WHERE kind='version_binding'
+                 GROUP BY run_id HAVING count(*)=1)
              WHERE m.id=?1 AND m.sender_member_id=?2 AND m.group_id=?3 AND r.group_id=?3
               AND m.parent_run_id IS NULL AND m.status='completed' AND
               CASE WHEN json_valid(v.payload) THEN json_extract(v.payload,'$.versionId') END=?4

@@ -174,9 +174,8 @@ pub(crate) fn build(c: &Connection, v: &ProjectVersion) -> AppResult<VersionRepo
         UNION
         SELECT r.id FROM task_runs r JOIN checks p ON p.id=r.parent_run_id WHERE r.group_id=?1
     ), scoped AS (
-        SELECT t.* FROM task_runs t WHERE t.group_id=?1 AND t.id NOT IN checks
-          AND EXISTS (SELECT 1 FROM run_events v WHERE v.run_id=t.id AND v.kind='version_binding'
-            AND CASE WHEN json_valid(v.payload) THEN json_extract(v.payload,'$.versionId') END=?2)
+        SELECT t.* FROM task_runs t JOIN ({}) b ON b.run_id=t.id AND b.version=?2
+        WHERE t.group_id=?1 AND t.id NOT IN checks
     ), superseded(id,root) AS (
         SELECT DISTINCT CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.runId') END,
                b.root_message_id
@@ -190,7 +189,7 @@ pub(crate) fn build(c: &Connection, v: &ProjectVersion) -> AppResult<VersionRepo
     LEFT JOIN superseded next ON next.id=t.id AND next.root=t.root_message_id
     JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
     LEFT JOIN messages o ON o.id=t.output_message_id AND o.parent_run_id=t.id AND o.group_id=t.group_id AND o.sender_member_id=t.agent_member_id
-    ORDER BY t.created_at,t.id",queue::REQUESTS);
+    ORDER BY t.created_at,t.id",queue::REQUESTS,crate::groups::version_binding::SCOPES);
     let mut stmt = c.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![v.group_id, v.id], |r| {
@@ -362,5 +361,17 @@ mod tests {
         latest.status = "awaiting_release".into();
         latest.updated_at += 1;
         assert_eq!(saved.fingerprint, build(&c, &latest).unwrap().fingerprint);
+        c.execute_batch(
+            "INSERT INTO project_versions(id,group_id,name,kind,status,created_at,updated_at)
+            VALUES ('older','g','older','draft','released',0,0)",
+        )
+        .unwrap();
+        db::insert_run_event(&c, "work", "version_binding", r#"{"versionId":"older"}"#).unwrap();
+        let older = super::super::get_version(&c, "older").unwrap();
+        for target in [&v, &older] {
+            let report = build(&c, target).unwrap();
+            assert_eq!(report.tokens, None);
+            assert!(report.adapter.tests.is_empty());
+        }
     }
 }

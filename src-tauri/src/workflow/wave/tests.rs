@@ -84,6 +84,23 @@ fn legacy_manager_chatbot_cannot_start_or_resume_a_wave() {
 }
 
 #[test]
+fn conflicting_versions_block_both_wave_claim_and_publication() {
+    for claimed in [false, true] {
+        let (_file, c, g, waves) = init(&[]);
+        play(&c, &g);
+        let plan = queued(&c);
+        db::insert_run_event(&c, &plan.id, "version_binding", r#"{"versionId":"v"}"#).unwrap();
+        if claimed {
+            settle(&c, &plan, PLAN);
+        } else {
+            assert!(!ready(&c, &plan.id).unwrap());
+        }
+        assert_eq!(wf::get_wave(&c, &waves[0].id).unwrap().play_state, "paused");
+        assert_eq!(db::get_runs(&c, "g").unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn legacy_manager_chatbot_cannot_claim_or_publish_an_already_assigned_plan() {
     for claimed in [false, true] {
         let (_file, c, g, waves) = init(&[]);

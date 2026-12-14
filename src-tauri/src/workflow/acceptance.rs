@@ -228,6 +228,8 @@ fn candidate(c: &Connection, id: &str) -> AppResult<Option<Snapshot>> {
          FROM task_runs t JOIN messages m ON m.id=t.root_message_id AND m.group_id=t.group_id
          JOIN run_events e ON e.run_id=t.id AND e.kind='version_precheck'
          JOIN run_events b ON b.run_id=t.id AND b.kind='version_binding'
+           AND NOT EXISTS(SELECT 1 FROM run_events other WHERE other.run_id=b.run_id
+             AND other.kind=b.kind AND other.rowid<>b.rowid)
          JOIN project_versions v ON v.group_id=t.group_id
            AND v.id=CASE WHEN json_valid(b.payload) THEN json_extract(b.payload,'$.versionId') END
            AND v.id=CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.versionId') END
@@ -278,6 +280,8 @@ fn verdict_digest(c: &Connection, s: &Snapshot) -> AppResult<Option<String>> {
             ON m.id=t.output_message_id AND m.parent_run_id=t.id AND m.sender_member_id=t.agent_member_id AND m.group_id=t.group_id
           JOIN run_events e ON e.run_id=t.id AND e.kind='version_precheck'
           JOIN run_events b ON b.run_id=t.id AND b.kind='version_binding'
+            AND NOT EXISTS(SELECT 1 FROM run_events other WHERE other.run_id=b.run_id
+              AND other.kind=b.kind AND other.rowid<>b.rowid)
           WHERE t.id=?1 AND t.group_id=?2 AND t.agent_member_id=?3 AND m.status='completed'
           AND t.status='completed' AND (t.review_status IS NULL OR t.review_status='approved')
           AND CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.versionId')=?4 AND json_extract(e.payload,'$.reportId')=?5 END
