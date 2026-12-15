@@ -1,6 +1,6 @@
 [package]
 name = "ohmyworkpanel"
-version = "2.2.0"
+version = "2.2.1-rc.1"
 description = "A local-first multi-agent group chat desktop app"
 authors = ["ohMyWorkPanel contributors"]
 edition = "2021"

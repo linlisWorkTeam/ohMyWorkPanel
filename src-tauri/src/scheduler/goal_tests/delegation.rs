@@ -22,6 +22,63 @@ fn ordinary(c: &Connection) -> String {
 }
 
 #[test]
+fn guide_routes_two_developers_and_two_verifiers_by_exact_id() {
+    let (file, state, goal) = fixture();
+    let mut c = open_db(file.path()).unwrap();
+    let workers = ["dev-2", "dev", "verify-2", "verify"];
+    for id in workers {
+        c.execute(
+            "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at)
+             VALUES(?1,'g','agent',?1,'c','',1,4)",
+            [id],
+        )
+        .unwrap();
+    }
+    advance(&state, &goal.id, OWNER).unwrap();
+    let mut last = None;
+    for id in workers {
+        let admin = claim(&mut c);
+        let guide = get_execution_context(&state, &admin).unwrap();
+        assert_eq!(guide.agent.id, "admin");
+        if let Some(ref evidence) = last {
+            assert!(guide.prompt.contains(evidence));
+        }
+        finish(&mut c, &admin, &plan(id, "assign", "high"));
+        let run = claim(&mut c);
+        let worker = get_execution_context(&state, &run).unwrap();
+        assert_eq!(worker.agent.id, id);
+        let evidence = format!("报告 {id} 完成");
+        finish(&mut c, &run, &evidence);
+        last = Some(evidence);
+    }
+    let admin = claim(&mut c);
+    finish(&mut c, &admin, "[EVIDENCE] 两份验收报告已返回\n[GOAL:MET]");
+    let saved = service::get_goal(file.path(), &goal.id).unwrap().unwrap();
+    assert_eq!(saved.status, GoalStatus::AwaitingAcceptance);
+    assert_eq!(saved.work.unwrap().history.len(), 4);
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn web_goal_checks_the_worker_before_creating_a_cli_run() {
+    let (file, state, goal) = fixture();
+    let mut c = open_db(file.path()).unwrap();
+    c.execute_batch(
+        "INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+         VALUES('reviewer','dsh','ready',1);",
+    )
+    .unwrap();
+    advance(&state, &goal.id, OWNER).unwrap();
+    let admin = claim(&mut c);
+    finish(&mut c, &admin, &plan("reviewer", "assign", "high"));
+    let saved = service::get_goal(file.path(), &goal.id).unwrap().unwrap();
+    assert_eq!(saved.status, GoalStatus::Paused);
+    assert!(saved.pause_reason.unwrap().contains("Linux Runner"));
+    assert!(saved.in_flight_run_id.is_none());
+    assert!(queue::snapshot(&c, "g").unwrap().waiting.is_empty());
+}
+
+#[test]
 fn delegated_results_return_to_the_admin_and_never_complete_a_goal() {
     let (file, state, goal) = fixture();
     let mut c = open_db(file.path()).unwrap();

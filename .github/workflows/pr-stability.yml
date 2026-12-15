@@ -146,6 +146,7 @@ jobs:
         run: |
           pnpm run build
           node scripts/ci/desktop-startup.mjs
+          node scripts/ci/transcript-smoke.mjs
       - name: Rebuild twice, verify archives and exercise packaged chat
         env:
           BUILD_COMMIT: ${{ github.sha }}
@@ -199,6 +200,10 @@ jobs:
         env:
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: node scripts/ci/windows-update.mjs
+      - name: Verify Windows workspace and Goal dispatch boundaries
+        working-directory: src-tauri
+        run: |
+          cargo test --locked --no-default-features --lib -- default_agent_workspace_round_trip web_cli_goal_pauses_once web_goal_checks_the_worker
       - name: Build Windows installer
         run: pnpm exec tauri build -- --locked
       - name: Verify installer exists

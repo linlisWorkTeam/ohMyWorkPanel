@@ -35,6 +35,47 @@ pub(crate) fn fixture() -> (NamedTempFile, SchedulerState, Goal) {
     (file, state, goal)
 }
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn web_cli_goal_pauses_once_without_dispatch_and_requires_native_resume() {
+    use service::Action;
+    let (file, state, goal) = fixture();
+    let path = file.path();
+    let c = open_db(path).unwrap();
+    let user = Some("u-goal");
+    service::apply(path, &goal.id, user, Action::Auto(true)).unwrap();
+    c.execute_batch(
+        "INSERT INTO agent_profiles(member_id,adapter,runtime_status,updated_at)
+         VALUES('admin','opencode','ready',1);",
+    )
+    .unwrap();
+    let err = super::automatic(&state, &goal.id).unwrap_err();
+    assert!(err.contains("Linux Runner"), "{err}");
+    super::automatic(&state, &goal.id).unwrap();
+    let paused = service::snapshot(&c, &goal.id).unwrap();
+    assert_eq!(paused.status, super::GoalStatus::Paused);
+    assert!(paused.pause_reason.unwrap().contains("Linux Runner"));
+    assert!(service::apply(path, &goal.id, user, Action::Start).is_err());
+    let count = || {
+        c.query_row("SELECT COUNT(*) FROM task_runs", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(count(), 0);
+    assert!(service::apply(path, &goal.id, None, Action::Start).is_err());
+    c.execute_batch(
+        "INSERT INTO members(id,group_id,kind,display_name,avatar_color,role_description,is_active,created_at,auth_user_id)
+         VALUES('local','g','user','Local','c','',1,4,'seed-user-root');",
+    )
+    .unwrap();
+    let resumed = service::apply(path, &goal.id, None, Action::Start).unwrap();
+    assert!(resumed.web_user.is_none());
+    super::automatic(&state, &goal.id).unwrap();
+    assert!(advance(&state, &goal.id, user).is_err());
+    assert_eq!(count(), 0);
+    let actor = service::validate_run(&c, &resumed).unwrap();
+    assert_eq!(actor.sender_member_id, "local");
+}
+
 #[test]
 fn advance_returns_after_enqueue_and_never_duplicates_a_round() {
     let (file, state, goal) = fixture();

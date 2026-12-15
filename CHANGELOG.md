@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.1-rc.1] - 2026-12-14
+
+### Fixed
+
+- Default the CLI fallback deadline to 24 hours when missing. Existing timeouts, explicit adapter limits and ordinary runs remain unchanged.
+
 ## [2.2.0] - 2026-12-14
 
 ### Changed

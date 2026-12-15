@@ -18,16 +18,21 @@ function plain(text: string, members: Member[]) {
 
 // Match only original text. No replacement runs over previously emitted tags.
 function inlineFormat(raw: string, members: Member[]): string {
-  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(?<!\S)\*([^*\n]+)\*(?!\w)|\[([^[\]\n]+)\]\((https?:\/\/[^\s)"<>]+)\)/g;
+  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(?<!\S)\*([^*\n]+)\*(?!\w)|\[([^[\]\n]+)\]\(([^)\n]+)\)|(?<!\S)(https?:\/\/[^\s<>"）。，]+[^\s<>"）。，.!?])/g;
   let html = "";
   let cursor = 0;
   for (const match of raw.matchAll(pattern)) {
-    const [token, code, strong, emphasis, label, url] = match;
+    const [token, code, strong, emphasis, label, target, bare] = match;
+    const url = target ?? bare;
     html += plain(raw.slice(cursor, match.index), members);
     if (code) html += `<code>${escapeHtml(code)}</code>`;
     else if (strong) html += `<strong>${plain(strong, members)}</strong>`;
     else if (emphasis) html += `<em>${plain(emphasis, members)}</em>`;
-    else html += `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer noopener">${escapeHtml(label)}</a>`;
+    else if (/^https?:\/\/[^\s"<>]+$/i.test(url) && URL.canParse(url)) {
+      html += `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer noopener">${escapeHtml(label ?? url)}</a>`;
+    } else if (/^(?:file:|[A-Za-z]:[\\/]|\.{0,2}\/|\\\\)/i.test(url)) {
+      html += `<span class="fileRef">${escapeHtml(label)} · 本地路径，请复制后在对应设备打开 <code>${escapeHtml(url)}</code></span>`;
+    } else html += escapeHtml(token);
     cursor = match.index + token.length;
   }
   return html + plain(raw.slice(cursor), members);
