@@ -51,6 +51,11 @@ pub fn apply(path: &Path, goal_id: &str, user: Option<&str>, action: Action) -> 
                     if !crate::groups::admin::manager_identity(c, &g.group_id, &admin)? {
                         return Err("当前项目管理员不可用，请先指定本群的 CLI Agent。".into());
                     }
+                    check_runner(c, user.is_some(), &admin)?;
+                    if user.is_none() && g.web_user.is_some() {
+                        // A desktop decision must have its own sender, never borrow the Web identity.
+                        actor(c, &g.group_id, None)?;
+                    }
                 }
                 ensure_slot(c, &g)?;
                 if matches!(action, Action::Start) {

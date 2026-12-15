@@ -154,7 +154,19 @@ pub fn resolve_agent_workspace(
         let p = Path::new(raw);
         // 绝对路径原样使用；相对路径按群工作区解析（如 `agents/a1`）。
         let candidate = if p.is_absolute() || p.has_root() {
-            normalize_lexical(p)
+            let absolute = normalize_lexical(p);
+            // Windows canonicalization adds a verbatim prefix. Rebase only
+            // descendants of the supplied root before either boundary check.
+            #[cfg(windows)]
+            let absolute = if group_ws.is_absolute() && !absolute.starts_with(&group_canon) {
+                match absolute.strip_prefix(normalize_lexical(group_ws)) {
+                    Ok(relative) => group_canon.join(relative),
+                    Err(_) => absolute,
+                }
+            } else {
+                absolute
+            };
+            absolute
         } else {
             normalize_lexical(&group_canon.join(p))
         };
@@ -216,6 +228,30 @@ mod tests {
         assert!(!note.contains("shared result"));
         assert!(read_memory_excerpt(group.path(), Some("b"), 1600).contains("shared result"));
         assert!(read_agent_memory_excerpt(Path::new(""), "b", 800).is_empty());
+    }
+
+    #[test]
+    fn default_agent_workspace_round_trip_keeps_group_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path().join("group");
+        std::fs::create_dir(&group).unwrap();
+        let default = default_agent_workspace(&group, "a1");
+        let resolve =
+            |p: &Path| resolve_agent_workspace_under_group(&group, "a1", Some(p.to_str().unwrap()));
+        let saved = resolve(&default).unwrap();
+        assert_eq!(saved, default.canonicalize().unwrap());
+        assert_eq!(resolve(&saved).unwrap(), saved);
+        assert_eq!(
+            resolve(default.strip_prefix(&group).unwrap()).unwrap(),
+            saved
+        );
+        assert_eq!(
+            resolve_agent_workspace_under_group(&group, "a1", None).unwrap(),
+            saved
+        );
+        let sibling = dir.path().join("group-other");
+        assert!(resolve(&sibling).is_err());
+        assert!(!sibling.exists());
     }
 
     #[test]

@@ -340,7 +340,7 @@ pub fn init_db_with_admin_password(path: &Path, admin_password: Option<&str>) ->
     );
     for (key, value) in [
         ("max_concurrent_runs", "3"),
-        ("run_timeout_seconds", "900"),
+        ("run_timeout_seconds", "86400"),
         ("context_message_limit", "40"),
         ("chat_context_message_limit", "12"),
         ("max_delegation_depth", "2"),
@@ -3151,6 +3151,29 @@ pub fn get_message_feedback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_task_default_preserves_existing_deadlines() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        init_db(file.path()).unwrap();
+        let conn = open_db(file.path()).unwrap();
+        assert_eq!(
+            get_settings_from(&conn).unwrap().run_timeout_seconds,
+            86_400
+        );
+        for seconds in [900, 3600, 172_800] {
+            conn.execute(
+                "UPDATE app_settings SET value=?1 WHERE key='run_timeout_seconds'",
+                [seconds.to_string()],
+            )
+            .unwrap();
+            init_db(file.path()).unwrap();
+            assert_eq!(
+                get_settings_from(&conn).unwrap().run_timeout_seconds,
+                seconds
+            );
+        }
+    }
 
     #[test]
     fn message_feedback_vote_toggles_and_counts() {

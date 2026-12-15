@@ -80,6 +80,9 @@ fn dispatch(
     if !crate::groups::rules::can_receive(c, agent)? {
         return service::pause_invalid(c, g, db::UNAVAILABLE);
     }
+    if let Err(reason) = service::check_runner(c, g.web_user.is_some(), agent) {
+        return service::pause_invalid(c, g, &reason);
+    }
     let root = db::id();
     let content = stage.message(g);
     c.execute(

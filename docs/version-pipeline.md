@@ -11,6 +11,22 @@ status: active
 > 细节仍以 `docs/epitaph/*` 与 `docs/superpowers/{specs,plans}/*` 为准；本文件只看**流水线与方向**。  
 > 上一正式版为 [v2.1.2](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.1.2)。新版本按独立标签交付，保留原安装包和记录。
 
+## 轨道 E · Goal 执行环境
+
+非 Linux 网页在启动和实际派单前检查本地 CLI 可用性。桌面仍需本机确认，网页不得切换成本机权限。
+
+## 轨道 E · 工作台阅读与状态
+
+用合成对话核对同刻派单顺序、失败审阅、长文、文件引用及窄屏成员状态。只改展示，不回写历史。
+
+## 轨道 E · Windows 成员工作区
+
+默认成员目录保存后应能再次加载。普通绝对路径、相对路径与规范化路径应指向同一群内目录，拒绝相邻群目录。
+
+## 轨道 E · v2.2.1-rc.1 长任务修复
+
+仅对缺失任务超时设置的环境提供一天默认值，保留旧库和适配器显式值。仅发布候选版。
+
 ## 轨道 E · v2.2.0 发布
 
 v2.2.0-rc.1 已发布，[安装和升级验收](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49305000175)通过。正式版使用独立构建，需另验 RC 升级、旧版升级和新安装，通过后才标为最新正式版。详见[发布验收](how-to/release-2.2.md)。

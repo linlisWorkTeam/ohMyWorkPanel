@@ -1,0 +1,47 @@
+.pv-root .transcript {
+  --lp-bg-elev: var(--panel);
+  --lp-text: var(--ink);
+  --lp-border: var(--border);
+  background: var(--lp-bg-elev);
+  color: var(--lp-text);
+  overflow-wrap: anywhere;
+}
+.pv-root .message.user .bubble {
+  background: var(--surface);
+  border: 1px solid var(--lp-border);
+  padding: 15px 17px;
+}
+.pv-root .bubble .md-body, .pv-root .bubble .md-body p { color: inherit; overflow-wrap: anywhere; }
+.pv-root .bubble .md-body code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pv-root .bubble .md-body pre { max-width: 100%; overflow: auto; }
+.pv-root .bubble .md-body a { color: var(--blue); text-decoration: underline; }
+.pv-root .bubble .md-body .fileRef { display: block; user-select: all; }
+.pv-root .longReply summary { cursor: pointer; white-space: pre-wrap; }
+.pv-root .longReply[open] summary { margin-bottom: 1em; }
+.pv-root .longReply[open] summary span:first-child,
+.pv-root .longReply:not([open]) summary span:last-child { display: none; }
+.pv-root .messageRefs button {
+  display: block; max-width: 100%; text-align: start; min-height: 44px;
+  white-space: normal; overflow-wrap: anywhere; color: inherit;
+}
+.pv-root .failureNotice { border-inline-start: 3px solid var(--red); padding-inline-start: 10px; }
+.pv-root .messageMeta, .pv-root .runLine { flex-wrap: wrap; }
+.pv-root .messageMeta strong { max-width: 100%; }
+.pv-root .messageMeta small, .pv-root .memberInfo small {
+  flex-basis: 100%; order: 1; font-size: 12px; line-height: 1.5;
+  overflow-wrap: anywhere; color: var(--dim);
+}
+.pv-root .memberInfo { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.pv-root .memberRow:not([data-online="true"]) .avatar::after { display: none; }
+.pv-root .app.phone .membersBtn { display: flex; }
+.pv-root .app.phone .membersBtn > .tinyAv { display: none; }
+.pv-root .app.phone .membersBtn > span:last-child { display: inline; margin: 0; }
+@media (max-width: 1020px) {
+  .pv-root .membersBtn > .tinyAv { display: none; }
+  .pv-root .membersBtn > span:last-child { display: inline; margin: 0; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .pv-root .membersBtn, .pv-root .longReply summary, .pv-root .messageTools button {
+    min-height: 44px; min-width: 44px;
+  }
+}

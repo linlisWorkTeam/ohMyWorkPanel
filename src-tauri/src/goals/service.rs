@@ -87,6 +87,24 @@ pub(super) fn require_project(c: &Connection, g: &Goal) -> AppResult<()> {
     Ok(())
 }
 
+/// Never downgrade a Web goal to an unrestricted local process.
+pub(super) fn check_runner(c: &Connection, web: bool, member: &str) -> AppResult<()> {
+    if web && !cfg!(target_os = "linux") {
+        let cli: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM members m JOIN agent_profiles p ON p.member_id=m.id
+                 WHERE m.id=?1 AND m.kind='agent' AND p.adapter<>'mock')",
+                [member],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if cli {
+            return Err("网页运行本地 CLI 需要 Linux Runner，未派单。请使用 Linux 服务，或由本机管理员在桌面端确认同一项目与目标后启动。".into());
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalActor {
     pub driver_member_id: String,

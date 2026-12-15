@@ -55,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" == "2.2.0-rc.1" || "$VERSION" == "2.2.0" ]]
+          [[ "$VERSION" == "2.2.1-rc.1" || "$VERSION" == "2.2.0-rc.1" || "$VERSION" == "2.2.0" ]]
           if [[ -n "$SOURCE_RUN" ]]; then
             [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
             gh run download "$SOURCE_RUN" -n ohmyworkpanel-windows-x64-setup -D target
@@ -86,7 +86,7 @@ jobs:
           SERVER_SHA: ${{ inputs.server_sha }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" == "2.2.0-rc.1" || "$VERSION" == "2.2.0" ]]
+          [[ "$VERSION" == "2.2.1-rc.1" || "$VERSION" == "2.2.0-rc.1" || "$VERSION" == "2.2.0" ]]
           [[ "$LINUX_SHA" =~ ^[a-f0-9]{64}$ && "$SERVER_SHA" =~ ^[a-f0-9]{64}$ ]]
           for name in ohmyworkpanel-desktop-linux-x64 ohmyworkpanel-web-server-linux-x64; do
             if [[ -n "$SOURCE_RUN" ]]; then

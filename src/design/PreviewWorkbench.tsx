@@ -52,6 +52,8 @@ import { isRetiredCard, retiredCardNotice } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type { Group, GroupState, Member, Message, TaskRun } from "../types";
 import "./preview.css";
+import { causalMessages, presence, referencesIn, resultState } from "../chat/transcript";
+import "./transcript.css";
 
 const TABS = [
   ["chat", "◷", "协作"],
@@ -247,10 +249,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   )?.outputMessageId;
   const myMessages = useMemo(
     () =>
-      messages.filter((message) => {
+      causalMessages(messages, runs).filter((message) => {
         return message.status !== "streaming" || message.senderMemberId === senderMemberId || message.id === liveOutputId;
       }),
-    [messages, senderMemberId, liveOutputId],
+    [messages, runs, senderMemberId, liveOutputId],
   );
 
   useEffect(() => {
@@ -410,7 +412,11 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             <div className="headRight">
               <span className="connected"><span className="dot" /> {connected ? "已连接" : "连接中"}</span>
               <button type="button" className="icon" title="群公告" aria-label="群公告" disabled={!group} onClick={() => setNoticeOpen(true)}>⚑</button>
-              <button type="button" className="membersBtn" onClick={toggleRight}>
+              <button type="button" className="membersBtn" aria-label="群成员" onClick={() => {
+                setRightTab("members");
+                if ((phone || window.innerWidth <= 1020) && rightTab !== "members") setMemberOpen(true);
+                else toggleRight();
+              }}>
                 {agents.slice(0, 3).map((a, index) => (
                   <span key={a.id} className={`tinyAv ${AVATAR_TONES[index % 4]}`}><ProfileAvatar member={a} /></span>
                 ))}
@@ -460,13 +466,15 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     }
                     const run = runFor(message);
                     const own = message.senderMemberId === senderMemberId;
-                    const streaming = message.status === "streaming" || run?.status === "running" || run?.status === "queued";
+                    const { failed, reviewable } = resultState(message, run);
+                    const streaming = !failed && (run ? run.status === "running" || run.status === "queued" : message.status === "streaming");
                     const avatarTone = own ? "you" : AVATAR_TONES[(members.findIndex((m) => m.id === message.senderMemberId) % 3) + 1] || "a";
                     const decision = current?.reworks?.[run?.id ?? message.parentRunId ?? ""]?.decision;
                     const reply = !group?.archived && !decision && !streaming ? quoteForMessage(message, sender) : null;
                     const projected = projectContentForList(message.content);
                     const displayText = parseMessageContent(projected.content)?.parts
                       .map(part => part.text).join("\n") ?? projected.content;
+                    const references = streaming ? [] : referencesIn(displayText);
                     return (
                       <article key={message.id} className={`message${own ? " user" : ""}`}>
                         <div className={`avatar ${avatarTone}`}><ProfileAvatar member={sender} /></div>
@@ -480,7 +488,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                           <div
                             className="bubble"
                             style={{ cursor: "pointer" }}
-                            onClick={() => {
+                            onClick={(event) => {
+                              if ((event.target as Element).closest("a,button,summary")) return;
                               selectMessage(message.id);
                               setRightTab("details");
                               if (window.innerWidth <= 1020) setMemberOpen(true);
@@ -494,7 +503,25 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                               <LazyChannelPart groupId={group.id} messageId={message.id}
                                 channel="artifact" label="工具日志" streaming={streaming} />
                             )}
-                            <MarkdownBlock text={displayText || (streaming ? "…" : "")} members={members} />
+                            {displayText.trim() ? (!streaming && displayText.length > 1000 ?
+                              <details className="longReply">
+                                <summary><span>{Array.from(displayText.slice(0, 220)).slice(0, 160).join("")}… · 展开完整原文</span><span>收起原文</span></summary>
+                                <MarkdownBlock text={displayText} members={members} />
+                              </details> : <MarkdownBlock text={displayText} members={members} />)
+                              : streaming ? "…" : !failed && <p>未提供正文{run?.status === "completed" ? "。运行已结束，请群管理员查看下方交付结果，核对文件后再验收。" : "。"}</p>}
+                            {references.length > 0 && <details className="messageRefs">
+                              <summary>路径与校验值（{references.length}）</summary>
+                              {references.map(value => <button type="button" key={value} onClick={async () => {
+                                try { await navigator.clipboard.writeText(value); showToast("已复制"); }
+                                catch { showToast("复制失败，请手动选择原文"); }
+                              }}>复制 · <code>{value}</code></button>)}
+                            </details>}
+                            {failed && <div className="failureNotice" role="note">
+                              <strong>执行失败</strong> · {run?.errorMessage?.trim() || "未提供失败原因"}
+                              <p>{run?.errorMessage?.includes("工作区") && "请先检查成员工作区是否位于群目录内。"}
+                                {run && canChangeRun(run) && queuePanel ? "请在队列中查看可用的重试或更换 Agent 操作。" : "请联系任务发起人或管理员确认后续处理。"}
+                              </p>
+                            </div>}
                             {streaming && (
                               <div className="runLine">
                                 <span className="dot" />
@@ -507,14 +534,14 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                                 )}
                               </div>
                             )}
-                            {!streaming && run && (
+                            {!streaming && !failed && run && (
                               <div className="runLine">
                                 <span className="dot" />
                                 <span>{run.status === "interrupted" ? "已中断" : run.status === "cancelled" ? "已停止" :
                                   run.status === "failed" ? "失败" : run.status === "changes_requested" ? "需修改" :
                                   run.status === "awaiting_review" ? "待审阅" : "执行完成"}</span>
                                 <span>·</span> {timeLabel(run.completedAt ?? message.createdAt)}
-                                {run.reviewStatus && (
+                                {reviewable && run.reviewStatus && (
                                   <span style={{ marginLeft: "auto" }}>
                                     {run.reviewStatus === "approved" ? "✓ 已审阅" : run.reviewStatus === "pending" ? "等待审阅" : "需修改"}
                                   </span>
@@ -532,7 +559,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                           )}
                           {!decision && !own && !streaming && (
                             <div className="messageTools">
-                              {run?.reviewStatus === "pending" && canChangeRun(run) && <>
+                              {reviewable && run?.reviewStatus === "pending" && canChangeRun(run) && <>
                                 <button type="button" className="review-choice" onClick={() => onReview(run, "approved")}>✓ 通过审阅</button>
                                 <button type="button" className="review-choice" onClick={() => onReview(run, "rejected")}>↺ 要求修改</button>
                               </>}
@@ -542,7 +569,10 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                                   composerRef.current?.focus();
                                 }}>引用回复</button>
                               )}
-                              <button type="button" onClick={() => { void navigator.clipboard?.writeText(displayText); showToast("已复制消息内容"); }}>▢ 复制</button>
+                              {displayText.trim() && <button type="button" onClick={async () => {
+                                try { await navigator.clipboard.writeText(displayText); showToast("已复制消息内容"); }
+                                catch { showToast("复制失败，请手动选择原文"); }
+                              }}>▢ 复制原文</button>}
                             </div>
                           )}
                         </div>
@@ -674,15 +704,15 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 {props.invitationControl}
                 <div className="eyebrow">PEOPLE <span>{people.length} 位</span></div>
                 {people.map((person, index) => {
-                  const online = Boolean(person.authUserId && onlineUserIds?.has(person.authUserId));
+                  const state = presence(person, onlineUserIds);
                   return (
-                    <button type="button" key={person.id} className="memberRow" onClick={() => { setMemberView(person); onMember(person); }}>
+                    <button type="button" key={person.id} className="memberRow" data-online={state === "在线" && !blockedRuntime(person) && person.runtimeStatus !== "retiring"} onClick={() => { setMemberView(person); onMember(person); }}>
                       <div className={`avatar ${index === 0 ? "you" : ""}`}><ProfileAvatar member={person} /></div>
                       <div className="memberInfo">
                         <ProfileName member={person} />
                         <small>{person.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
                           blockedRuntime(person) ? blockedRuntime(person)?.label :
-                          person.invitePending ? "邀请未接受" : roleLabel(person) + (online ? " · 在线" : " · 离线")}</small>
+                          [roleLabel(person), state].filter(Boolean).join(" · ")}</small>
                       </div>
                     </button>
                   );

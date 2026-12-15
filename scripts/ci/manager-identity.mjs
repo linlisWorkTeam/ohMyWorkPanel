@@ -52,7 +52,12 @@ export async function verifyManagerIdentity() {
     assert.ok(snapshot.messages.some(m => m.id === "previous" && m.content === "prior discussion"));
     assert.equal(snapshot.handoffs?.length ?? 0, 0);
     assert.equal(snapshot.runs.length, 0);
-    assert.equal((await api(path + "/start", { token, body: {} })).status, "active");
+    if (process.platform === "linux") {
+      assert.equal((await api(path + "/start", { token, body: {} })).status, "active");
+    } else {
+      await api(path + "/start", { token, body: {}, status: 400, label: "CLI requires Linux Runner" });
+      assert.equal((await api(path, { token })).status, "draft");
+    }
     await api(path + "/abort", { token, body: {} });
     assert.equal((await api(base, { token })).runs.length, 0);
     console.log("Manager identity OK: preserved draft, repaired owner, no synthetic handoff or automatic dispatch");
