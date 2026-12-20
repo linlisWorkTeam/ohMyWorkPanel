@@ -1,0 +1,7 @@
+.run-summary { display: grid; gap: 12px; margin-block: 14px; }
+.run-summary > div { padding: 12px; background: var(--lp-bg-app); border-radius: var(--lp-radius-md); }
+.run-summary p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; line-height: 1.65; }
+.run-summary dl { display: grid; grid-template-columns: max-content minmax(0,1fr); margin: 0; gap: 6px 18px; }
+.run-summary dt { color: var(--lp-text-secondary); }
+.run-summary dd { margin: 0; overflow-wrap: anywhere; }
+.run-summary code { white-space: pre-wrap; user-select: all; }

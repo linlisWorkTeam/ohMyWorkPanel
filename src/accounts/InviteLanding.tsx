@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, setAuthToken } from "../api";
-import { Brand, ThemeSwitcher } from "../theme";
-import { FormField, PageShell, UiButton } from "../components/ui";
+import { ThemeSwitcher } from "../theme";
+import { FormField, PageShell, ProductName, UiButton } from "../components/ui";
 import type { InvitePreview } from "../types";
 import { saveAuthUser } from "./authSession";
 import { inviteLifetime, joinCurrentInvitation, invalidInviteNotice, normalizeCode } from "./invitations";
@@ -85,7 +85,7 @@ export function InviteLanding({ token, onDone }: { token: string; onDone: () => 
   return (
     <main className="auth-screen invite-landing">
       <PageShell className="auth-card">
-        <header className="auth-header"><Brand /><ThemeSwitcher /></header>
+        <header className="auth-header"><ProductName /><ThemeSwitcher /></header>
         <h1>加入群组</h1>
         {loadError && <p role="alert">无法读取邀请，请检查邀请码或网络连接。</p>}
         {preview && !preview.valid && (
@@ -95,11 +95,11 @@ export function InviteLanding({ token, onDone }: { token: string; onDone: () => 
           <>
             <p>邀请你以 <strong>{preview.displayName}</strong> 加入「{preview.groupName}」</p>
             <p className="auth-hint">{inviteLifetime(preview.expiresAt)}</p>
-            <div className="auth-tabs">
+            <div className="auth-tabs" role="group" aria-label="选择加入方式">
               {(["login", "register"] as const).map(tab => (
                 <button key={tab} type="button" className={mode === tab ? "active" : ""}
                   aria-pressed={mode === tab} disabled={busy} onClick={() => { setMode(tab); setError(null); }}>
-                  {tab === "login" ? "登录后加入" : "注册后加入"}
+                  {tab === "login" ? "已有账号" : "注册账号"}
                 </button>
               ))}
             </div>

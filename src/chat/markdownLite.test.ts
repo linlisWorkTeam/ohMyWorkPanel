@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { markdownToHtml } from "./markdownLite";
+import { markdownExcerpt, markdownToHtml } from "./markdownLite";
+
+it("condenses the opening lines while preserving the original code and link label as text", () => {
+  const source = "# **复核结论**\r\n\r\n- `x ** 2`\n* [公开说明](https://example.org)\n更多记录";
+  expect(markdownExcerpt(source)).toBe("复核结论\n• x ** 2\n• 公开说明…");
+  expect(markdownExcerpt("甲😀乙", 2)).toBe("甲😀…");
+  expect(markdownExcerpt("普通消息")).toBe("普通消息");
+  expect(markdownExcerpt("```sh\necho ok\n```\n复核")).toContain("代码片段");
+});
 
 describe("markdownLite", () => {
   it("renders headings, bold, code, and lists", () => {

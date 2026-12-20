@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { ButtonGroup, FormField, UiButton } from "../components/ui";
+import { ButtonGroup, FormField, Icon, UiButton } from "../components/ui";
 import { alertNames, fields, keys, labels, parseLimits, type AlertReport, type Fields, type Limits } from "./alerts";
-import { pollMonitor } from "./report";
+import { TriggerValues } from "./HostResources";
+import { pollMonitor, type HostMetrics } from "./report";
 
 function Editor({ current, close }: { current: Limits; close: (reload: boolean) => void }) {
   const [expected] = useState(current);
@@ -37,11 +38,14 @@ function Editor({ current, close }: { current: Limits; close: (reload: boolean) 
   </>;
 }
 
-export function MonitorAlerts() {
-  const [data, setData] = useState<AlertReport | null>();
+export function MonitorAlerts({ data, setData, sample }: {
+  sample: HostMetrics | null | undefined;
+  data: AlertReport | null | undefined;
+  setData: (data: AlertReport | null | undefined) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [revision, refresh] = useState(0);
-  useEffect(() => pollMonitor(api.getMonitorAlerts, setData), [revision]);
+  useEffect(() => pollMonitor(api.getMonitorAlerts, setData), [revision, setData]);
   function close(reload: boolean) {
     setEditing(false);
     if (reload) {
@@ -49,20 +53,22 @@ export function MonitorAlerts() {
       refresh(n => n + 1);
     }
   }
-  return <section aria-label="监控告警" className="host-resources">
-    <h3>监控告警</h3>
+  return <section aria-label="监控告警" className="host-resources monitor-alerts">
+    <div className="report-heading">
+      <h3><Icon name="notice" />监控告警</h3>
+      {data && !editing && <UiButton onClick={() => setEditing(true)}>查看和修改阈值</UiButton>}
+    </div>
     {data ? <>
       {data.active.length > 0
-        ? <strong role="alert">{data.active.map(k => alertNames[k]).join("、")}已达到提醒阈值</strong>
+        ? <strong role="alert"><Icon name="warning" size={16} />{data.active.map(k => alertNames[k]).join("、")}已达到提醒阈值</strong>
         : <strong>已知数据未触发告警</strong>}
-      <p>最近 24 小时创建的任务 · 已上报 {data.knownTokens ?? "未知"} Token · 估算费用
+      <TriggerValues report={data} sample={sample} />
+      <p className="usage-note"><b>近 24 小时任务用量</b> · 已上报 {data.knownTokens ?? "未知"} Token · 估算费用
         {data.knownUsdMicros == null ? "未知" : " $" + (data.knownUsdMicros / 1e6).toFixed(6)}。
         {data.unknownRuns} 次用量未知，{data.incompleteCosts} 次费用不完整。</p>
       {data.missing.length > 0 && <p>未采集到{data.missing.map(k => alertNames[k]).join("、")}，本次不判断。</p>}
       <small>达到平台阈值只会提醒。Goal 单独设置的预算仍然生效。</small>
-      {editing ? <Editor current={data.limits} close={close} /> : <ButtonGroup align="start">
-        <UiButton onClick={() => setEditing(true)}>查看和修改阈值</UiButton>
-      </ButtonGroup>}
+      {editing && <Editor current={data.limits} close={close} />}
     </> : <p>{data === null ? "暂时无法读取告警，稍后自动重试。" : "正在核对阈值…"}</p>}
   </section>;
 }

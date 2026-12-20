@@ -1,6 +1,6 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
-import { UiButton } from "../components/ui";
+import { Icon, UiButton } from "../components/ui";
 import type { RunDelivery, TaskRun } from "../types";
 import "./runDelivery.css";
 
@@ -11,23 +11,52 @@ const terminal = {
   failed: "失败", cancelled: "已停止", interrupted: "已中断",
 };
 
-function list(items: string[]) {
-  return items.length
-    ? <ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
-    : "未提供";
+function CopyReference({ value }: { value: string }) {
+  const [feedback, setFeedback] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setFeedback("已复制");
+    } catch {
+      setFeedback("请手动选择原文");
+    }
+  }
+  return <>
+    <code>{value}</code>
+    <button className="copy-reference" type="button" title="复制完整值" onClick={() => void copy()} aria-label={"复制完整值 " + value}>
+      <Icon name={feedback === "已复制" ? "check" : "copy"} size={16} />
+    </button>
+    {feedback && <span role="status">{feedback}</span>}
+  </>;
+}
+
+function list(items: string[], copyable = false) {
+  return items.length ? <ul>{items.map((item, index) => (
+    <li key={index}>{copyable ? <CopyReference value={item} /> : item}</li>
+  ))}</ul> : "未提供";
 }
 
 function diff(text: string | null) {
   return text ? <pre>{text}</pre> : "未提供";
 }
 
+function elapsedTime(ms: number | null) {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "未提供";
+  if (ms < 60000) return `${ms} 毫秒`;
+  const hours = Math.floor(ms / 3600000);
+  const minutes = Math.floor(ms / 60000) % 60;
+  const seconds = (ms % 60000) / 1000;
+  return [hours && `${hours} 小时`, minutes && `${minutes} 分钟`, seconds && `${seconds} 秒`]
+    .filter(Boolean).join(" ");
+}
+
 export function DeliveryValues({ data: { elapsedMs, adapter, reported } }: { data: RunDelivery }) {
   const rows: [string, ReactNode, ReactNode][] = [
-    ["文件", list(adapter.files), list(reported.files)],
+    ["文件", list(adapter.files, true), list(reported.files, true)],
     ["Diff", diff(adapter.diff), diff(reported.diff)],
     ["Token", adapter.tokens && adapter.tokens > 0 ? adapter.tokens : "未提供", "未提供"],
     ["测试", list(adapter.tests), list(reported.tests)],
-    ["交付物", list(adapter.artifacts), list(reported.artifacts)],
+    ["交付物", list(adapter.artifacts, true), list(reported.artifacts, true)],
   ];
   return (
     <table aria-label="交付明细">
@@ -38,7 +67,7 @@ export function DeliveryValues({ data: { elapsedMs, adapter, reported } }: { dat
         ))}
       </tbody>
       <tfoot>
-        <tr><th scope="row">运行耗时</th><td colSpan={2}>{elapsedMs == null ? "未提供" : `${elapsedMs} 毫秒`}</td></tr>
+        <tr><th scope="row">运行耗时</th><td colSpan={2}>{elapsedTime(elapsedMs)}</td></tr>
       </tfoot>
     </table>
   );
@@ -46,10 +75,20 @@ export function DeliveryValues({ data: { elapsedMs, adapter, reported } }: { dat
 
 type Result = "collapsed" | "loading" | "failed" | RunDelivery;
 
-function DeliveryToggle({ runId, status }: { runId: string; status: string }) {
+function DeliveryToggle({ runId, status, empty }: { runId: string; status: keyof typeof terminal; empty?: boolean }) {
   const id = useId();
   const [result, setResult] = useState<Result>("collapsed");
   const expanded = result !== "collapsed";
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // A result opened just above the composer can otherwise appear below the fold.
+    if (result === "collapsed" || result === "loading" || !section.current) return;
+    const trigger = section.current.previousElementSibling;
+    const position = trigger?.getBoundingClientRect();
+    if (trigger && position && trigger.contains(document.elementFromPoint(
+      position.x + position.width / 2, position.y + position.height / 2,
+    ))) section.current.scrollIntoView({ block: "nearest" });
+  }, [result]);
   const load = async () => {
     setResult("loading");
     try {
@@ -67,8 +106,12 @@ function DeliveryToggle({ runId, status }: { runId: string; status: string }) {
         {expanded ? "收起交付结果" : "交付结果"}
       </UiButton>
       {expanded && (
-        <section id={id} aria-label="交付结果" aria-busy={result === "loading"}>
-          <strong>运行状态 · {status}</strong>
+        <section ref={section} id={id} aria-label="交付结果" aria-busy={result === "loading"}>
+          <strong>运行状态 · {empty ? "运行结束，待核对" : terminal[status]}</strong>
+          {empty && <p role="note">未提供正文。请核对文件、交付物和测试记录，确认是否满足本次需求。</p>}
+          {status === "failed" && <div role="note" className="delivery-failed">
+            运行 <code>{runId}</code> 已失败。下方仅保留原始记录，即使部分测试通过，也不能据此判定交付通过验收。
+          </div>}
           {result === "loading" ? <span role="status">正在加载交付结果…</span> :
             result === "failed" ? <div role="alert">
               无法加载交付结果。 <UiButton type="button" size="sm" onClick={load}>重新加载</UiButton>
@@ -79,9 +122,9 @@ function DeliveryToggle({ runId, status }: { runId: string; status: string }) {
   );
 }
 
-export function RunDeliveryButton({ run }: { run: Run }) {
+export function RunDeliveryButton({ run, empty }: { run: Run; empty?: boolean }) {
   if (run.status === "running" || run.status === "queued") return null;
   if (["failed", "cancelled", "interrupted"].includes(run.status) && run.startedAt == null) return null;
   // Keep responses and expansion state scoped to the selected group and run.
-  return <DeliveryToggle key={JSON.stringify([run.groupId, run.id])} runId={run.id} status={terminal[run.status]} />;
+  return <DeliveryToggle key={JSON.stringify([run.groupId, run.id])} runId={run.id} status={run.status} empty={empty && run.status === "completed"} />;
 }

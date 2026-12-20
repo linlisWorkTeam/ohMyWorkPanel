@@ -107,19 +107,51 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # Keep UI feedback independent of native compiles. All traffic is fulfilled
+  # from the two production frontends plus synthetic, per-context responses.
+  workbench-ux:
+    name: Frontend journeys and visual regression
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install frontend and pinned browser
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright-core install --with-deps chromium --only-shell
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Verify experience checks against known good and broken examples
+        run: pnpm run ux:selftest
+      - name: Exercise desktop and Web interfaces
+        run: pnpm run ux:check
+      - name: Keep evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workbench-ux
+          path: output/workbench-ux/
+          if-no-files-found: warn
+          retention-days: 14
+
   # This exact context is required by main. Skipped dependencies must fail closed.
   required:
     name: Build, test, and Rust checks
     if: always()
-    needs: [quality, linux-server-package, windows-desktop-package]
+    needs: [quality, workbench-ux, linux-server-package, windows-desktop-package]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - env:
           QUALITY: ${{ needs.quality.result }}
+          UX: ${{ needs.workbench-ux.result }}
           LINUX: ${{ needs.linux-server-package.result }}
           WINDOWS: ${{ needs.windows-desktop-package.result }}
-        run: test "$QUALITY" = success && test "$LINUX" = success && test "$WINDOWS" = success
+        run: test "$QUALITY" = success && test "$UX" = success && test "$LINUX" = success && test "$WINDOWS" = success
 
   linux-server-package:
     name: Linux Web + Server package

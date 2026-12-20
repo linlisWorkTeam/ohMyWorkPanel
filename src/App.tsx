@@ -198,6 +198,7 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
   const [rawGroups, setGroups] = useState<Group[]>([]);
   const [groupsLoaded, setGroupsLoaded] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
+  const [presenceKnown, setPresenceKnown] = useState(false);
   const [rawCurrent, setCurrent] = useState<GroupState | null>(null);
   const directory = useGroupDirectory(api, session === "ready" && groupsLoaded, rawGroups);
   const groups = useMemo(() => rawGroups.map(group => projectGroup(group, directory.profiles)), [rawGroups, directory.profiles]);
@@ -498,7 +499,10 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
               setGroups(sortGroupsForSidebar(groups));
               setGroupsLoaded(true);
             },
-            onOnline: (ids: string[]) => setOnlineUserIds(new Set(ids)),
+            onOnline: (ids: string[]) => {
+              setPresenceKnown(true);
+              setOnlineUserIds(new Set(ids));
+            },
             onFirstGroup: (groupId: string) => {
               if (disposed) return;
               currentGroupIdRef.current ??= groupId;
@@ -1423,8 +1427,8 @@ export function App({ loginNotice = null, onSignOut, resetWorkspace, afterDepart
         archived={archivedGroups}
         onArchive={archiveApplied}
         current={current && { ...current, messages: allMessages }}
-        onlineUserIds={onlineUserIds}
-        connected={wsLink.state === "connected"}
+        onlineUserIds={requiresAuth && presenceKnown && wsLink.state === "connected" ? onlineUserIds : null}
+        connected={requiresAuth ? wsLink.state === "connected" : null}
         view={mainView}
         goalBar={goalBar}
         goalLabel={goalLabel}

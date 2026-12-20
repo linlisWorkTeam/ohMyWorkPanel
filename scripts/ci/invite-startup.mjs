@@ -144,7 +144,7 @@ async function registerByCode(origin, link, username, password) {
     await page.getByRole("heading", { name: "加入群组" }).waitFor();
     await page.getByText(link.displayName, { exact: true }).waitFor();
     await page.getByText(/长期有效/).first().waitFor();
-    await button("注册后加入").click();
+    await button("注册账号").click();
     await page.getByPlaceholder("用户名").fill(username);
     await page.getByPlaceholder("密码", { exact: true }).fill(password)
       .catch(() => { throw Error("Could not enter temporary password"); });

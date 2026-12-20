@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { ButtonGroup, FormField, UiButton } from "../components/ui";
-import { dateText, outcomeRate, reportDates, type Counts, type Dimension, type Period, type Report } from "./report";
+import { dateText, pollMonitor, type HostMetrics, outcomeRate, reportDates, type Counts, type Dimension, type Period, type Report } from "./report";
+import type { AlertReport } from "./alerts";
 import { HostResources } from "./HostResources";
 import { RuntimeHealth } from "./RuntimeHealth";
 import { MonitorAlerts } from "./MonitorAlerts";
@@ -97,14 +98,18 @@ function Results({ selection }: { selection: Selection }) {
 }
 
 export function PlatformReport() {
+  const [sample, setSample] = useState<HostMetrics | null>();
+  useEffect(() => pollMonitor(api.getHostMetrics, setSample), []);
+  const [alerts, setAlerts] = useState<AlertReport | null>();
   const [selection, select] = useState(initial);
   function patch(change: Partial<Selection>) {
     select(previous => ({ ...previous, ...change }));
   }
   return <section className="platform-report" aria-label="全局任务监控">
-    <MonitorAlerts />
-    <HostResources />
+    <MonitorAlerts sample={sample} data={alerts} setData={setAlerts} />
+    <HostResources sample={sample} limits={alerts?.limits} />
     <RuntimeHealth />
+    <div className="host-resources task-report">
     <h3>全局任务监控</h3>
     <p>按运行创建时间统计全部群，使用本地日期。重试产生的新运行独立计数。</p>
     <div className="report-query">
@@ -129,5 +134,6 @@ export function PlatformReport() {
       </>}
     </div>
     <Results key={JSON.stringify(selection)} selection={selection} />
+    </div>
   </section>;
 }

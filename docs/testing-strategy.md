@@ -8,6 +8,8 @@ status: active
 
 业务场景从[业务验收基线](reference/business-baseline/README.md)按链路查找。制定断言前先看[一致性审查](reference/business-baseline/review.md)和[后续业务决策](reference/business-baseline/decisions.md)，区分产品目标、现有实现和待确认项。
 
+默认工作台另有[前端体验规范](reference/workbench-ux.md)及[可重复执行的验收步骤](how-to/verify-workbench-ux.md)。PR 工作流中的 `workbench-ux` 作业独立运行检查器自检、桌面与 Web 前端业务操作及视觉回归。其结果与现有三项作业共同决定必需检查，缺席或失败不能通过。AI 评审另行记录，不交给模型决定确定性门禁。
+
 ## 目标
 
 在**不碰生产数据 / 不破坏双槽位发布**的前提下，用可重复的自动化门禁挡住关键回归，并把后续补测路径写清楚。

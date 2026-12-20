@@ -3,11 +3,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   overflow-wrap: anywhere;
-  margin-block: 12px 18px;
-  padding: clamp(12px, 2vw, 22px);
-  border: 1px solid var(--lp-border);
-  border-radius: var(--lp-radius-md);
-  background: var(--lp-bg-panel);
+  container: monitor / inline-size;
   color: var(--lp-text-primary);
 }
 .platform-report :is(p, dl, h3, h4, dd) { margin: 0; }
@@ -44,8 +40,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--lp-border);
+  padding: clamp(14px, 2vw, 22px);
+  background: var(--lp-bg-elev);
+  border: 1px solid var(--lp-border);
+  border-radius: var(--lp-radius-lg);
 }
 .run-trace { margin-block: 12px; }
 .run-trace ol, .run-trace ul { padding-inline-start: 20px; }
@@ -59,3 +57,73 @@
   border-inline-start-color: var(--lp-text-primary);
 }
 .run-trace ul { font-size: .92em; line-height: 1.6; }
+.platform-report .report-heading, .platform-report .report-heading h3,
+.platform-report .monitor-alerts strong[role="alert"], .platform-report .usage-summary dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.platform-report .report-heading { justify-content: space-between; flex-wrap: wrap; }
+.platform-report .host-resources h3 { font-size: 16px; font-weight: 650; }
+.platform-report .report-heading svg, .platform-report .usage-summary dt svg { color: var(--lp-accent); }
+.platform-report small { font-size: var(--lp-caption, 12px); }
+.platform-report .monitor-alerts:has(strong[role="alert"]) { border-left: 4px solid var(--lp-error); }
+.platform-report .monitor-alerts strong { font-weight: 600; line-height: 1.6; }
+.platform-report .monitor-alerts svg { flex: none; }
+.platform-report .monitor-alerts .report-query {
+  padding-top: 14px;
+  border-top: 1px solid var(--lp-border);
+  grid-template-columns: repeat(3, minmax(0,1fr));
+}
+.platform-report .report-summary > div {
+  min-width: 0;
+  background: var(--lp-bg-app);
+  border: 0;
+  border-radius: var(--lp-radius-md);
+  padding: 14px;
+}
+.platform-report .report-summary dt { font-size: 13px; }
+.platform-report .report-summary dd { line-height: 1.35; font-size: 20px; margin-block: 6px 0; }
+.platform-report .report-summary small { display: block; margin-top: 6px; font-weight: 400; }
+.platform-report .runtime-health dd { font-size: 15px; }
+.platform-report .runtime-health [data-blocked=true] small { color: var(--lp-warn); }
+.platform-report .usage-summary { grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(2, minmax(0, .85fr)); }
+.platform-report .usage-summary [data-high=true] dd { color: var(--lp-error); }
+.platform-report .usage-bar progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-block: 10px;
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  color: var(--lp-accent);
+  background: var(--lp-border);
+}
+.platform-report [data-high=true] progress { color: var(--lp-error); }
+.platform-report progress::-webkit-progress-bar { background: var(--lp-border); }
+.platform-report progress::-webkit-progress-value { background: currentColor; }
+.platform-report progress::-moz-progress-bar { background: currentColor; }
+@container monitor (max-width: 920px) {
+  .platform-report .usage-summary { grid-template-columns: repeat(6, minmax(0,1fr)); }
+  .platform-report .usage-summary > div { grid-column: span 2; }
+  .platform-report .usage-summary > div:nth-last-child(-n+2) { grid-column: span 3; }
+}
+@container monitor (max-width: 610px) {
+  .platform-report .usage-summary, .platform-report .monitor-alerts .report-query { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .platform-report .usage-summary > div:nth-child(n) { grid-column: auto; }
+  .platform-report .usage-summary > div:first-child { grid-column: 1/-1; }
+  .platform-report .report-summary > div { padding: 12px 10px; }
+  .platform-report .usage-summary dd { font-size: 17px; }
+}
+@container monitor (max-width: 346px) {
+  .platform-report .report-heading { align-items: flex-start; flex-direction: column; }
+  .platform-report .monitor-alerts .report-query { grid-template-columns: minmax(0, 1fr); }
+  .platform-report .usage-summary { gap: 6px; }
+  .platform-report .usage-summary dd { font-size: 15px; }
+}
+.platform-report .usage-bar span, .platform-report .trigger-values span { display: inline-block; }
+.platform-report .trigger-values { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
+.platform-report .trigger-values div { font-weight: 600; }
+.platform-report .usage-note { padding-top: 10px; border-top: 1px solid var(--lp-border); }

@@ -32,6 +32,14 @@ describe("run delivery", () => {
   });
 
   it.each([
+    [null, "未提供"], [-1, "未提供"], [1234, "1234 毫秒"], [60000, "1 分钟"],
+    [3600500, "1 小时 0.5 秒"], [86461250, "24 小时 1 分钟 1.25 秒"],
+  ] as const)("renders the duration of this run without rounding %s", (elapsedMs, expected) => {
+    const html = renderToStaticMarkup(<DeliveryValues data={{ ...delivery, elapsedMs }} />);
+    expect(html).toContain(`<td colSpan="2">${expected}</td>`);
+  });
+
+  it.each([
     '!delivery {"artifacts":["private.zip"]}', '!version {"name":"v0.2.0","reason":"新需求"}',
     '!goal-change {"requestId":"hidden","goalId":"internal","action":"pause","plan":"wait"}',
     '!knowledge {"requestId":"internal","action":"delete"}',

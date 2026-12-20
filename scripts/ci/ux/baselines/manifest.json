@@ -1,0 +1,2405 @@
+{
+  "schema": 1,
+  "renderer": {
+    "chromium": "160.0.8195.19",
+    "platform": "win32",
+    "font": "a316756b7694e8d10299c13aebb8057fa65920ddb13277dae87c4c26ee935309",
+    "scale": 1,
+    "raster": "software-srgb-v1"
+  },
+  "rules": "workbench-ux/1",
+  "evidence": "a6a60e8815a7639d899e3700964b95656388d3c0786fd103325b34d4c9ba0754",
+  "source": "feae7177c27abb73d0d7ffa58c3239b83cf038ff3fb2fffd4722ba229a719338",
+  "review": "2f33767ff83340fbc30e444b76a0b4842db36283c47826011c2326a0d3a94a09",
+  "frames": {
+    "components-light": {
+      "sha256": "656358f043f75511c6a3e749b4e38f2223792e043cd203dbe436067bd775daf8",
+      "marks": {
+        ".ui-product-name": {
+          "box": [
+            120,
+            50,
+            177,
+            34
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".ui-page-header h1": {
+          "box": [
+            120,
+            109,
+            392,
+            28
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "26px",
+          "radius": "0px"
+        },
+        ".ui-badge": {
+          "box": [
+            145,
+            380,
+            48,
+            21
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "12px",
+          "radius": "6.5px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            633,
+            353,
+            54,
+            37
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-page-section": {
+          "box": [
+            120,
+            184,
+            472,
+            241
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            633,
+            269,
+            422,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-product-name svg": {
+          "box": [
+            120,
+            50,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "18px",
+          "radius": "10px"
+        }
+      }
+    },
+    "components-dark": {
+      "sha256": "b6074fd69725c3fd24533d6efed7ff94127c1bc56ec70ca71a1a2e92d5c99de3",
+      "marks": {
+        ".ui-product-name": {
+          "box": [
+            120,
+            50,
+            177,
+            34
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".ui-page-header h1": {
+          "box": [
+            120,
+            109,
+            392,
+            28
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "26px",
+          "radius": "0px"
+        },
+        ".ui-badge": {
+          "box": [
+            145,
+            380,
+            48,
+            21
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgb(27, 41, 47)",
+          "font": "12px",
+          "radius": "6.5px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            633,
+            353,
+            54,
+            37
+          ],
+          "color": "rgb(8, 45, 39)",
+          "fill": "rgb(104, 223, 190)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-page-section": {
+          "box": [
+            120,
+            184,
+            472,
+            241
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(32, 46, 53)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            633,
+            269,
+            422,
+            44
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(27, 41, 47)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-product-name svg": {
+          "box": [
+            120,
+            50,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "18px",
+          "radius": "10px"
+        }
+      }
+    },
+    "bootstrap-admin": {
+      "sha256": "c3ab936804bf539a3b2ebe918c951948ca5e88b9e556805d6cbfc1e2db3def45",
+      "marks": {
+        ".ui-product-name": {
+          "box": [
+            24,
+            148,
+            177,
+            34
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".ui-page-header h1": {
+          "box": [
+            37,
+            215,
+            317,
+            28
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "22px",
+          "radius": "0px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            37,
+            635,
+            317,
+            44
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "16px",
+          "radius": "6.5px"
+        },
+        ".ui-page-section": {
+          "box": [
+            20,
+            311,
+            351,
+            385
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "16px",
+          "radius": "0px"
+        },
+        ".desktop-setup-brand": {
+          "box": [
+            20,
+            148,
+            351,
+            50
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            37,
+            353,
+            317,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "16px",
+          "radius": "6.5px"
+        },
+        ".ui-product-name svg": {
+          "box": [
+            24,
+            148,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "18px",
+          "radius": "10px"
+        }
+      }
+    },
+    "new-phone-guide": {
+      "sha256": "82f95a1fb3fa507e8a93c09abf24c4cb1546e4ae5ded9b93e0329b994a6dc4f0",
+      "marks": {
+        ".header": {
+          "box": [
+            0,
+            0,
+            390,
+            58
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            0,
+            58,
+            390,
+            46
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".transcript": {
+          "box": [
+            0,
+            197,
+            390,
+            522
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".composer": {
+          "box": [
+            10,
+            724,
+            370,
+            110
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".membersBtn": {
+          "box": [
+            322,
+            7,
+            62,
+            44
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".message .bubble": {
+          "box": [
+            12,
+            295,
+            366,
+            48
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "15px",
+          "radius": "4px"
+        },
+        ".message .messageMeta time": {
+          "box": [
+            151,
+            256,
+            28,
+            19
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".tabs button": {
+          "box": [
+            12,
+            58,
+            44,
+            45
+          ],
+          "color": "rgb(8, 117, 99)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            199,
+            142,
+            179,
+            44
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            54,
+            7,
+            80,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "16px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            278,
+            7,
+            106,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header .mobileOnly svg": {
+          "box": [
+            19,
+            20,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "new-phone-confirm": {
+      "sha256": "e623355f03d6c1924274505666d953d64f47952478d6e5752bb3d9c882346065",
+      "marks": {
+        ".ui-badge": {
+          "box": [
+            300,
+            576,
+            60,
+            21
+          ],
+          "color": "rgb(19, 115, 80)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "12px",
+          "radius": "6.5px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            17,
+            -87,
+            356,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".group-create .group-create-role": {
+          "box": [
+            17,
+            559,
+            356,
+            57
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "color(srgb 0.0901961 0.168627 0.196078 / 0.08)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-modal": {
+          "box": [
+            0,
+            16,
+            390,
+            828
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "16px",
+          "radius": "14px"
+        },
+        ".ui-modal-close svg": {
+          "box": [
+            342,
+            46,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "20px",
+          "radius": "0px"
+        }
+      }
+    },
+    "web-login": {
+      "sha256": "37043b396aecae91e95388df6d5d5ecc10a834527127969f23afb9e09c491790",
+      "marks": {
+        ".ui-product-name": {
+          "box": [
+            29,
+            204,
+            332,
+            34
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            29,
+            536,
+            332,
+            44
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "15px",
+          "radius": "6.5px"
+        },
+        ".auth-card": {
+          "box": [
+            12,
+            183,
+            366,
+            479
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "16px",
+          "radius": "14px"
+        },
+        ".auth-card h1": {
+          "box": [
+            29,
+            260,
+            332,
+            31
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "22px",
+          "radius": "0px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            29,
+            394,
+            332,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "16px",
+          "radius": "6.5px"
+        },
+        ".ui-product-name svg": {
+          "box": [
+            29,
+            204,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "18px",
+          "radius": "10px"
+        }
+      }
+    },
+    "cloud-claim": {
+      "sha256": "f3f7f3baf9da66c57f0cb0407f0b0d6be99bd591eea8645d0bc076e2f48af46f",
+      "marks": {
+        ".ui-product-name": {
+          "box": [
+            527,
+            194,
+            386,
+            34
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".ui-page-header h1": {
+          "box": [
+            527,
+            250,
+            386,
+            31
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "22px",
+          "radius": "0px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            527,
+            668,
+            386,
+            44
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "15px",
+          "radius": "6.5px"
+        },
+        ".auth-card": {
+          "box": [
+            500,
+            163,
+            440,
+            575
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "16px",
+          "radius": "14px"
+        },
+        ".auth-card h1": {
+          "box": [
+            527,
+            250,
+            386,
+            31
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "22px",
+          "radius": "0px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            527,
+            365,
+            386,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "16px",
+          "radius": "6.5px"
+        },
+        ".ui-product-name svg": {
+          "box": [
+            527,
+            194,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "18px",
+          "radius": "10px"
+        }
+      }
+    },
+    "paused-reason": {
+      "sha256": "d3d696d9e85aaf548d31aa7e489c8ab2ca82a58a1495cf48f505d8df2ad550bf",
+      "marks": {
+        ".rail": {
+          "box": [
+            0,
+            0,
+            60,
+            900
+          ],
+          "color": "rgb(210, 230, 226)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".sidebar": {
+          "box": [
+            60,
+            0,
+            232,
+            900
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header": {
+          "box": [
+            292,
+            0,
+            838,
+            71
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            292,
+            71,
+            838,
+            48
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".inspector": {
+          "box": [
+            1130,
+            0,
+            310,
+            900
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs": {
+          "box": [
+            1131,
+            0,
+            309,
+            60
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".membersBtn": {
+          "box": [
+            963,
+            17,
+            97,
+            36
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".tabs button": {
+          "box": [
+            321,
+            71,
+            54,
+            47
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".ui-page-header h1": {
+          "box": [
+            316,
+            143,
+            297,
+            28
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "26px",
+          "radius": "0px"
+        },
+        ".ui-badge": {
+          "box": [
+            571,
+            254,
+            48,
+            21
+          ],
+          "color": "rgb(136, 78, 8)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "12px",
+          "radius": "6.5px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            1024,
+            143,
+            82,
+            40
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-page-section": {
+          "box": [
+            550,
+            233,
+            565,
+            718
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "14px",
+          "radius": "10px"
+        },
+        ".goal-pause strong": {
+          "box": [
+            588,
+            370,
+            492,
+            23
+          ],
+          "color": "rgb(136, 78, 8)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".goal-detail h2": {
+          "box": [
+            571,
+            287,
+            523,
+            26
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "17px",
+          "radius": "0px"
+        },
+        ".goal-library": {
+          "box": [
+            308,
+            233,
+            226,
+            130
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            373,
+            12,
+            231,
+            26
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            921,
+            17,
+            181,
+            36
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".memberInfo small": {
+          "box": [
+            1197,
+            147,
+            221,
+            42
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".logo svg": {
+          "box": [
+            13,
+            16,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header .projectIcon svg": {
+          "box": [
+            330,
+            25,
+            21,
+            21
+          ],
+          "color": "rgb(8, 117, 99)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs .ui-icon-button svg": {
+          "box": [
+            1403,
+            21,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "mobile-chat": {
+      "sha256": "cfdf50ebbac4d97281ea26f54a94d6fa6dbc2b1d283e03217e2ae21a5e8fc44a",
+      "marks": {
+        ".header": {
+          "box": [
+            0,
+            0,
+            390,
+            58
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            0,
+            58,
+            390,
+            46
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".transcript": {
+          "box": [
+            0,
+            104,
+            390,
+            614
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".composer": {
+          "box": [
+            10,
+            724,
+            370,
+            110
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".membersBtn": {
+          "box": [
+            278,
+            7,
+            62,
+            44
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".message .bubble": {
+          "box": [
+            12,
+            112,
+            366,
+            75
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(237, 248, 244)",
+          "font": "15px",
+          "radius": "4px"
+        },
+        ".message .messageMeta time": {
+          "box": [
+            86,
+            73,
+            28,
+            19
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".tabs button": {
+          "box": [
+            12,
+            58,
+            44,
+            45
+          ],
+          "color": "rgb(8, 117, 99)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            54,
+            6,
+            176,
+            46
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "16px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            234,
+            7,
+            150,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".runLine": {
+          "box": [
+            25,
+            395,
+            340,
+            21
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".header .mobileOnly svg": {
+          "box": [
+            19,
+            20,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "mobile-members": {
+      "sha256": "a57012ccc1705311bf1d4650332ed5516a75346630705f5d2d132ba9cd78b5e1",
+      "marks": {
+        ".inspector": {
+          "box": [
+            30,
+            0,
+            360,
+            844
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs": {
+          "box": [
+            31,
+            0,
+            359,
+            60
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".memberInfo small": {
+          "box": [
+            97,
+            147,
+            271,
+            42
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".rightTabs .ui-icon-button svg": {
+          "box": [
+            349,
+            21,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "error-failure": {
+      "sha256": "7758ec7128678da6275706ed69d8a6f486e52834d88184adff130d73f5e28bc5",
+      "marks": {
+        ".rail": {
+          "box": [
+            0,
+            0,
+            60,
+            810
+          ],
+          "color": "rgb(210, 230, 226)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".sidebar": {
+          "box": [
+            60,
+            0,
+            232,
+            810
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(20, 33, 39)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header": {
+          "box": [
+            292,
+            0,
+            710,
+            71
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            292,
+            71,
+            710,
+            48
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".transcript": {
+          "box": [
+            292,
+            119,
+            710,
+            525
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(19, 32, 38)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".composer": {
+          "box": [
+            318,
+            651,
+            659,
+            120
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(32, 46, 53)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".inspector": {
+          "box": [
+            1002,
+            0,
+            278,
+            810
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(20, 33, 39)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs": {
+          "box": [
+            1003,
+            0,
+            277,
+            60
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".membersBtn": {
+          "box": [
+            838,
+            17,
+            97,
+            36
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".message .bubble": {
+          "box": [
+            364,
+            186,
+            603,
+            52
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(24, 56, 48)",
+          "font": "15px",
+          "radius": "4px"
+        },
+        ".message .messageMeta time": {
+          "box": [
+            402,
+            156,
+            28,
+            19
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".tabs button": {
+          "box": [
+            318,
+            71,
+            54,
+            47
+          ],
+          "color": "rgb(104, 223, 190)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            370,
+            12,
+            231,
+            26
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            796,
+            17,
+            181,
+            36
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".failureNotice strong": {
+          "box": [
+            396,
+            307,
+            554,
+            25
+          ],
+          "color": "rgb(255, 156, 155)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".memberInfo small": {
+          "box": [
+            1069,
+            147,
+            189,
+            42
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".runLine": {
+          "box": [
+            381,
+            551,
+            569,
+            21
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".logo svg": {
+          "box": [
+            13,
+            16,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header .projectIcon svg": {
+          "box": [
+            327,
+            25,
+            21,
+            21
+          ],
+          "color": "rgb(104, 223, 190)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs .ui-icon-button svg": {
+          "box": [
+            1243,
+            21,
+            18,
+            18
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "history-phone-bottom": {
+      "sha256": "e64db8bf72ff515863378fd5399d1846350e3c68166e467e332e402f9dee668a",
+      "marks": {
+        ".header": {
+          "box": [
+            0,
+            0,
+            390,
+            58
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            0,
+            58,
+            390,
+            46
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".transcript": {
+          "box": [
+            0,
+            104,
+            390,
+            614
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(19, 32, 38)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".composer": {
+          "box": [
+            10,
+            724,
+            370,
+            110
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(32, 46, 53)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".membersBtn": {
+          "box": [
+            278,
+            7,
+            62,
+            44
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".message .bubble": {
+          "box": [
+            12,
+            -13541,
+            366,
+            48
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(32, 46, 53)",
+          "font": "15px",
+          "radius": "4px"
+        },
+        ".message .messageMeta time": {
+          "box": [
+            144,
+            -13580,
+            28,
+            19
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".tabs button": {
+          "box": [
+            12,
+            58,
+            44,
+            45
+          ],
+          "color": "rgb(104, 223, 190)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            54,
+            6,
+            176,
+            46
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "16px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            234,
+            7,
+            150,
+            44
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".runLine": {
+          "box": [
+            25,
+            79,
+            340,
+            21
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".header .mobileOnly svg": {
+          "box": [
+            19,
+            20,
+            18,
+            18
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "platform-monitor": {
+      "sha256": "d60ddd0deba0a464da148b96a4f8523f377fb012050b24a043c430e256538b2a",
+      "marks": {
+        ".rail": {
+          "box": [
+            0,
+            0,
+            60,
+            900
+          ],
+          "color": "rgb(210, 230, 226)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".sidebar": {
+          "box": [
+            60,
+            0,
+            232,
+            900
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header": {
+          "box": [
+            292,
+            0,
+            1148,
+            61
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".pageHeading": {
+          "box": [
+            321,
+            85,
+            1090,
+            60
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".monitor-alerts": {
+          "box": [
+            321,
+            161,
+            1090,
+            225
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".usage-summary [data-high=true] dd": {
+          "box": [
+            805,
+            498,
+            186,
+            27
+          ],
+          "color": "rgb(179, 57, 54)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "20px",
+          "radius": "0px"
+        },
+        ".ui-page-header h1": {
+          "box": [
+            321,
+            85,
+            280,
+            28
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "22px",
+          "radius": "0px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            344,
+            1067,
+            82,
+            44
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            688,
+            1212,
+            355,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".trigger-values": {
+          "box": [
+            347,
+            270,
+            1041,
+            22
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".logo svg": {
+          "box": [
+            13,
+            16,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".backToGroup svg": {
+          "box": [
+            331,
+            21,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        }
+      }
+    },
+    "platform-phone-monitor": {
+      "sha256": "4e86d4e1e76b5365d27b4c792908a9c8e4e06b57f34517f10ee679fc271169d6",
+      "marks": {
+        ".header": {
+          "box": [
+            0,
+            0,
+            390,
+            57
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".pageHeading": {
+          "box": [
+            12,
+            73,
+            366,
+            60
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".monitor-alerts": {
+          "box": [
+            12,
+            145,
+            366,
+            254
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".usage-summary [data-high=true] dd": {
+          "box": [
+            210,
+            628,
+            143,
+            23
+          ],
+          "color": "rgb(179, 57, 54)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "17px",
+          "radius": "0px"
+        },
+        ".ui-page-header h1": {
+          "box": [
+            12,
+            73,
+            366,
+            28
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "19px",
+          "radius": "0px"
+        },
+        ".ui-button.is-primary": {
+          "box": [
+            27,
+            1379,
+            82,
+            44
+          ],
+          "color": "rgb(255, 255, 255)",
+          "fill": "rgb(8, 117, 99)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".ui-form-control input": {
+          "box": [
+            12,
+            1592,
+            366,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(241, 245, 246)",
+          "font": "14px",
+          "radius": "6.5px"
+        },
+        ".trigger-values": {
+          "box": [
+            30,
+            246,
+            333,
+            44
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header .mobileOnly svg": {
+          "box": [
+            19,
+            19,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".backToGroup svg": {
+          "box": [
+            64,
+            19,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        }
+      }
+    },
+    "preferences-phone-large": {
+      "sha256": "1ce7828c215659a9ae30985748ad466aa80fe408f2bb4004db9960f45dae49be",
+      "marks": {
+        ".header": {
+          "box": [
+            0,
+            0,
+            390,
+            58
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            0,
+            58,
+            390,
+            46
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".transcript": {
+          "box": [
+            0,
+            104,
+            390,
+            614
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(19, 32, 38)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".composer": {
+          "box": [
+            10,
+            724,
+            370,
+            110
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(32, 46, 53)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".membersBtn": {
+          "box": [
+            278,
+            7,
+            62,
+            44
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".message .bubble": {
+          "box": [
+            12,
+            22,
+            366,
+            85
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgb(24, 56, 48)",
+          "font": "18px",
+          "radius": "4px"
+        },
+        ".message .messageMeta time": {
+          "box": [
+            86,
+            -20,
+            36,
+            23
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "15px",
+          "radius": "0px"
+        },
+        ".tabs button": {
+          "box": [
+            12,
+            58,
+            44,
+            45
+          ],
+          "color": "rgb(104, 223, 190)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            54,
+            6,
+            176,
+            46
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "16px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            234,
+            7,
+            150,
+            44
+          ],
+          "color": "rgb(237, 245, 246)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".runLine": {
+          "box": [
+            25,
+            362,
+            340,
+            26
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "15px",
+          "radius": "0px"
+        },
+        ".header .mobileOnly svg": {
+          "box": [
+            19,
+            20,
+            18,
+            18
+          ],
+          "color": "rgb(175, 193, 201)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "layout-1024-chat": {
+      "sha256": "58c1d965c0d2faa4f8f386685458496b63a6f67ae92cbf40237c3424e637336e",
+      "marks": {
+        ".rail": {
+          "box": [
+            0,
+            0,
+            60,
+            768
+          ],
+          "color": "rgb(210, 230, 226)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".sidebar": {
+          "box": [
+            60,
+            0,
+            232,
+            768
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header": {
+          "box": [
+            292,
+            0,
+            454,
+            97
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            292,
+            97,
+            454,
+            48
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".transcript": {
+          "box": [
+            292,
+            145,
+            454,
+            505
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".composer": {
+          "box": [
+            302,
+            656,
+            434,
+            102
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".inspector": {
+          "box": [
+            746,
+            0,
+            278,
+            768
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs": {
+          "box": [
+            747,
+            0,
+            277,
+            60
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".membersBtn": {
+          "box": [
+            587,
+            30,
+            97,
+            36
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".message .bubble": {
+          "box": [
+            342,
+            143,
+            392,
+            75
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(237, 248, 244)",
+          "font": "15px",
+          "radius": "4px"
+        },
+        ".message .messageMeta time": {
+          "box": [
+            378,
+            117,
+            28,
+            19
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".tabs button": {
+          "box": [
+            312,
+            97,
+            54,
+            47
+          ],
+          "color": "rgb(8, 117, 99)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            364,
+            12,
+            168,
+            52
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            545,
+            30,
+            181,
+            36
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".memberInfo small": {
+          "box": [
+            813,
+            147,
+            189,
+            42
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".runLine": {
+          "box": [
+            355,
+            374,
+            366,
+            21
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".logo svg": {
+          "box": [
+            13,
+            16,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header .projectIcon svg": {
+          "box": [
+            322,
+            38,
+            21,
+            21
+          ],
+          "color": "rgb(8, 117, 99)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs .ui-icon-button svg": {
+          "box": [
+            987,
+            21,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    },
+    "layout-1440-chat": {
+      "sha256": "5ad7a6842e5432a1346ed66b22a12b35d5b72e168e8e651e7e78a2897cc83332",
+      "marks": {
+        ".rail": {
+          "box": [
+            0,
+            0,
+            60,
+            900
+          ],
+          "color": "rgb(210, 230, 226)",
+          "fill": "rgb(20, 54, 51)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".sidebar": {
+          "box": [
+            60,
+            0,
+            232,
+            900
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header": {
+          "box": [
+            292,
+            0,
+            838,
+            71
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        "#tabs": {
+          "box": [
+            292,
+            71,
+            838,
+            48
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".transcript": {
+          "box": [
+            292,
+            119,
+            838,
+            615
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".composer": {
+          "box": [
+            321,
+            741,
+            781,
+            120
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(255, 255, 255)",
+          "font": "14px",
+          "radius": "14px"
+        },
+        ".inspector": {
+          "box": [
+            1130,
+            0,
+            310,
+            900
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(247, 249, 250)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs": {
+          "box": [
+            1131,
+            0,
+            309,
+            60
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".membersBtn": {
+          "box": [
+            963,
+            17,
+            97,
+            36
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "6.5px"
+        },
+        ".message .bubble": {
+          "box": [
+            367,
+            212,
+            725,
+            52
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgb(237, 248, 244)",
+          "font": "15px",
+          "radius": "4px"
+        },
+        ".message .messageMeta time": {
+          "box": [
+            405,
+            182,
+            28,
+            19
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".tabs button": {
+          "box": [
+            321,
+            71,
+            54,
+            47
+          ],
+          "color": "rgb(8, 117, 99)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".group-title .currentGroupName": {
+          "box": [
+            373,
+            12,
+            231,
+            26
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "18px",
+          "radius": "0px"
+        },
+        ".header .headRight": {
+          "box": [
+            921,
+            17,
+            181,
+            36
+          ],
+          "color": "rgb(23, 43, 50)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".memberInfo small": {
+          "box": [
+            1197,
+            147,
+            221,
+            42
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "13px",
+          "radius": "0px"
+        },
+        ".runLine": {
+          "box": [
+            384,
+            434,
+            691,
+            21
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "12px",
+          "radius": "0px"
+        },
+        ".logo svg": {
+          "box": [
+            13,
+            16,
+            34,
+            34
+          ],
+          "color": "rgb(163, 243, 207)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".header .projectIcon svg": {
+          "box": [
+            330,
+            25,
+            21,
+            21
+          ],
+          "color": "rgb(8, 117, 99)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        },
+        ".rightTabs .ui-icon-button svg": {
+          "box": [
+            1403,
+            21,
+            18,
+            18
+          ],
+          "color": "rgb(80, 99, 108)",
+          "fill": "rgba(0, 0, 0, 0)",
+          "font": "14px",
+          "radius": "0px"
+        }
+      }
+    }
+  }
+}

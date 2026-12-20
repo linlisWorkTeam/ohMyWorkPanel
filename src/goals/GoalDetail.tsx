@@ -10,15 +10,16 @@ import { summarizeRounds } from "./ledger";
 
 export type GoalAction = (action?: () => Promise<Goal>) => Promise<void>;
 
-export function AutoAdvance({ enabled, onChange, disabled }: {
-  enabled: boolean; disabled: boolean; onChange: (enabled: boolean) => void;
+export function AutoAdvance({ enabled, onChange, disabled, paused }: {
+  enabled: boolean; disabled: boolean; paused?: boolean; onChange: (enabled: boolean) => void;
 }) {
   return <div>
     <label className="goal-option">
       <input type="checkbox" checked={enabled} disabled={disabled} onChange={event => onChange(event.target.checked)} />
       自动推进
     </label>
-    <p className="goal-secondary">自动推进会持续调用模型并可能产生费用。面板不设费用上限，可随时暂停。</p>
+    <p className="goal-secondary">{paused && "当前已暂停，恢复目标后才会按此设置推进。"}
+      自动推进可能产生费用，面板不设费用上限。</p>
   </div>;
 }
 
@@ -55,9 +56,15 @@ export function GoalDetail({ goal, members, versions, occupied, project, canMana
       {!change && goal.brief?.criteria && <p className="goal-field"><strong>验收标准</strong>{goal.brief.criteria}</p>}
       {!change && goal.brief?.constraints && <p className="goal-field"><strong>约束</strong>{goal.brief.constraints}</p>}
       <p className="goal-secondary">{goal.requireApprovalEachRound ? "逐轮确认" : "无需逐轮确认"} · 达成后交由用户终验</p>
-      {pauseReason && status === "paused" && <p className="goal-note">{pauseReason}</p>}
-      {stopReason && !pauseReason && <p>{GOAL_STOP_LABEL[stopReason]}</p>}
-      {!closed && oldLimits && <p className="goal-note">保留旧版提醒值，到达后暂停。恢复即确认继续，重新计数。</p>}
+      {status === "paused" ? <div className="goal-pause" role="note">
+        <strong>暂停原因 · {pauseReason || (stopReason && GOAL_STOP_LABEL[stopReason]) || "未提供"}</strong>
+        {stopReason === "tokens_exhausted" && goal.budget.maxTokens > 0 &&
+          <p>每次启动或恢复后，累计使用 {goal.budget.maxTokens.toLocaleString("zh-CN")} Token 时提醒并暂停。</p>}
+        {oldLimits && <p>恢复后重新计数，保留历史记录。</p>}
+      </div> : <>
+        {stopReason && !pauseReason && <p>{GOAL_STOP_LABEL[stopReason]}</p>}
+        {!closed && oldLimits && <p className="goal-note">保留旧版提醒值，到达后暂停。恢复即确认继续，重新计数。</p>}
+      </>}
       {project && !closed && stale && <p className="goal-note">
         {versions ? "绑定版本已失效，不能继续推进。" : "正在核对绑定版本，暂时无法推进。"}
       </p>}
@@ -72,9 +79,9 @@ export function GoalDetail({ goal, members, versions, occupied, project, canMana
       {status === "awaiting_acceptance" && !ready &&
         <p role="alert">未能核对本轮证据，请刷新目标。</p>}
       {actionable
-        ? <AutoAdvance enabled={goal.autoAdvance} disabled={busy || (stale && !goal.autoAdvance)}
+        ? <AutoAdvance enabled={goal.autoAdvance} paused={status === "paused"} disabled={busy || (stale && !goal.autoAdvance)}
             onChange={enabled => void act(() => api.setGoalAutoAdvance(id, enabled))} />
-        : <p className="goal-secondary">自动推进 · {goal.autoAdvance ? "已开启" : "已关闭"}</p>}
+        : <p className="goal-secondary">自动推进 · {goal.autoAdvance ? "已开启" : "已关闭"}{status === "paused" && "（目标已暂停）"}</p>}
       {canManage && !closed && (confirm ? (
         <div className="goal-stack">
           <p>终止后保留历史，不能再恢复此目标。</p>
@@ -116,7 +123,7 @@ export function GoalDetail({ goal, members, versions, occupied, project, canMana
           <article key={round.index}>
             <div className="goal-meta">
               <strong>第 {round.index + 1} 轮 · {VERDICT_LABEL[round.verdict]}</strong>
-              <span>{round.tokensUsed} Token · {formatTime(round.finishedAt)}</span>
+              <span>{round.tokensUsed} Token · 结束于 {formatTime(round.finishedAt)}</span>
             </div>
             <p>{round.summary}</p>
             {round.index !== acceptance?.roundIndex && validEvidence(round.evidence) &&

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
-import { ButtonGroup, Modal, PageShell, UiButton } from "../components/ui";
+import { ButtonGroup, Icon, Modal, PageShell, UiButton } from "../components/ui";
 import { destination, titles, unread, type InboxItem } from "./inbox";
 import { NoticeDetail } from "./NoticeDetail";
 import { useResourceNotices } from "./ResourceNotices";
@@ -64,7 +64,7 @@ export function NotificationCenter({ isAdmin }: { isAdmin: boolean }) {
   return <>
     <UiButton className="inbox-entry" title="通知中心" aria-label="通知中心" aria-haspopup="dialog"
       onClick={() => { report(""); select(undefined); toggle(true); void refresh(); }}>
-      通知中心{count > 0 && <span aria-label={count + " 条未读"}>{count}</span>}
+      <Icon name="bell" />通知中心{count > 0 && <span aria-label={count + " 条未读"}>{count}</span>}
     </UiButton>
     {open && createPortal(<Modal title="通知中心" onClose={() => toggle(false)}>
       <PageShell className="personal-inbox" density="compact">

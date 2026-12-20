@@ -47,3 +47,76 @@ button.invitation-open { margin-block: 8px; width: 100%; }
 @container (max-width: 360px) {
   .invite-landing .auth-header { justify-content: start; }
 }
+
+.auth-screen:is(.web-login, .invite-landing, .cloud-startup) .ui-page.auth-card {
+  background: var(--lp-bg-elev);
+  border-radius: var(--lp-radius-lg);
+  border: 1px solid var(--lp-border);
+  box-shadow: 0 8px 32px var(--lp-shadow-color);
+  backdrop-filter: none;
+  width: min(440px, 100%);
+  gap: 16px;
+}
+.auth-screen .auth-card .ui-product-name { margin-bottom: 6px; }
+.auth-screen .auth-card h1 { font-size: 22px; font-weight: 650; line-height: 1.4; }
+.auth-screen .auth-card .auth-hint { font-size: 14px; line-height: 1.65; color: var(--lp-text-secondary); }
+.auth-screen .auth-card .auth-form input, .desktop-setup .ui-page .ui-form-control input {
+  min-height: 44px;
+  color: var(--lp-text-primary);
+  background: var(--lp-bg-elev);
+  border: 1px solid var(--lp-outline);
+  font-weight: 400;
+  font-size: 15px;
+}
+.auth-screen .auth-card :is(input, button):focus-visible,
+.desktop-setup .ui-page :is(input,button):focus-visible { outline: 2px solid var(--lp-ring); outline-offset: 2px; }
+.auth-screen .auth-card .auth-form input::placeholder { color: var(--lp-text-secondary); }
+.auth-screen .auth-card .ui-form-field label, .desktop-setup .ui-form-field label { font-size: 14px; font-weight: 500; }
+.auth-screen .auth-card .ui-button { font-size: 15px; font-weight: 600; }
+.auth-screen .auth-card .auth-error { color: var(--lp-error); background: var(--lp-bg-app); }
+.auth-screen .auth-card .wp-stage {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0,1fr));
+  gap: 4px;
+}
+.auth-screen .auth-card .wp-stage .wp-theme-card {
+  width: auto;
+  min-width: 0;
+  color: var(--lp-text-secondary);
+  padding: 6px;
+  background: var(--lp-bg-app);
+  border: 0;
+  border-radius: var(--lp-radius-sm);
+  box-shadow: none;
+  min-height: 44px;
+}
+.auth-screen .auth-card .wp-stage .wp-theme-card b { font-size: 13px; font-weight: 500; }
+.auth-screen .auth-card .wp-stage .wp-theme-card.on { color: var(--lp-accent-strong); background: var(--lp-selection); }
+@media (max-width: 720px), (pointer: coarse) {
+  .auth-screen .auth-card .auth-form input, .desktop-setup .ui-page .ui-form-control input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-screen .auth-card { animation: none; }
+}
+.auth-screen .auth-card .auth-tabs {
+  background: var(--lp-bg-app);
+  padding: 4px;
+  display: flex;
+  gap: 4px;
+  border-radius: var(--lp-radius-md);
+}
+.auth-screen .auth-tabs button {
+  flex: 1;
+  border: 1px solid transparent;
+  border-radius: var(--lp-radius-sm);
+  color: var(--lp-text-secondary);
+  background: transparent;
+  font-size: 14px;
+}
+.auth-screen .auth-tabs button.active {
+  font-weight: 600;
+  color: var(--lp-accent-strong);
+  background: var(--lp-bg-elev);
+  border-color: var(--lp-border-strong);
+}

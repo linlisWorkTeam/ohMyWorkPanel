@@ -69,8 +69,10 @@
 .desktop-guide-next > span:first-child { flex: 1 1 200px; }
 .desktop-guide-next [role="alert"] { color: var(--lp-error); }
 .desktop-guide-next .ui-button { min-height: 44px; flex-shrink: 0; }
-@media (max-width: 720px) {
-  .desktop-guide-next { padding: 6px 12px; gap: 4px 10px; }
+@container workspace (max-width: 560px) {
+  .desktop-guide-next { padding: 10px 12px; gap: 8px; }
+  .desktop-guide-next > span:first-child { flex-basis: 100%; }
+  .desktop-guide-next .ui-button { flex: 1; }
 }
 
 .guide-demo {
@@ -88,3 +90,20 @@
   border-color: var(--lp-accent);
   font-weight: 700;
 }
+
+.desktop-setup .desktop-setup-brand { flex-wrap: wrap; }
+.desktop-setup .desktop-setup-brand .ui-product-name { color: var(--lp-text); font-size: 18px; }
+.desktop-setup .ui-page-header {
+  border: 1px solid var(--lp-border);
+  border-bottom: none;
+  background: var(--lp-bg-elev);
+  padding: clamp(16px, 4vw, 24px);
+}
+.desktop-setup .ui-page-header h1 { font-size: 22px; }
+.desktop-setup .ui-page-header p { font-size: 14px; line-height: 1.65; margin-top: 6px; }
+.desktop-setup .ui-page .ui-page-section { background: var(--lp-bg-elev); }
+.desktop-setup .ui-page .ui-form-hint { font-size: 13px; line-height: 1.55; }
+.desktop-step-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.desktop-step-actions .ui-button { flex: 1 1 105px; font-size: 15px; padding-inline: 8px; }
+.desktop-step-tools { display: flex; align-items: center; justify-content: space-between; }
+.desktop-step-tools .ui-button { font-size: 14px; }

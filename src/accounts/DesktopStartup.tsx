@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ButtonGroup, FormField, PageHeader, PageSection, PageShell, UiButton } from "../components/ui";
+import { ButtonGroup, FormField, PageHeader, PageSection, PageShell, ProductName, UiButton } from "../components/ui";
 import { DesktopGuide, DesktopUsername, desktopSetup, type DesktopEnvironment, type Startup } from "./desktopSetup";
 import { AgentSetup, CliSetup } from "./AgentSetup";
 import "./desktopStartup.css";
@@ -65,7 +65,7 @@ export function DesktopStartup({ children }: { children: ReactNode }) {
     <main className="desktop-setup">
       <PageShell>
         <div className="desktop-setup-brand">
-          <strong>ohMyWorkPanel</strong>
+          <ProductName />
           {state && state.step !== "ready" && <span>初次设置 · {state.step === "admin" ? 1 : 2} / 2</span>}
         </div>
         {state?.step === "ready" && <>
@@ -127,19 +127,23 @@ function EnvironmentStep({ username, saving, error, finish }: {
   }
   const busy = saving || confirming || !!installing;
   return <>
-    <PageHeader title="检查运行环境" description={`${username}，这里列出这台电脑上检测到的命令行工具。检测结果不代表已登录。`} />
+    <PageHeader title="检查运行环境" description={`${username}，检测结果不代表已登录。确认登录或保存密钥后，选择“完成初始化”。也可跳过，已保存的配置会保留。`} />
     <PageSection>
+      {error}
+      <div className="desktop-step-actions">
+        <UiButton variant="primary" disabled={busy || !environment || configBusy} onClick={finish}>完成初始化</UiButton>
+        <UiButton disabled={saving} onClick={finish}>跳过初始化</UiButton>
+      </div>
+      <div className="desktop-step-tools">
+        <strong>本机工具</strong>
+        <UiButton size="sm" disabled={busy || detecting} onClick={detect}>重新检测</UiButton>
+      </div>
       {detecting && <p role="status">正在检测 Node.js 和 Agent CLI…</p>}
       {failure && <p className="desktop-setup-error" role="alert">{failure}</p>}
       {environment && <CliSetup environment={environment} disabled={busy} installing={installing} setConfirming={setConfirming}
         setInstalling={setInstalling} detect={detect} />}
       <AgentSetup disabled={busy} setConfigBusy={setConfigBusy} detect={detect} />
-      {error}
-      <ButtonGroup>
-        <UiButton disabled={saving} onClick={finish}>跳过初始化</UiButton>
-        <UiButton disabled={busy || detecting} onClick={detect}>重新检测</UiButton>
-        <UiButton variant="primary" disabled={busy || !environment || configBusy} onClick={finish}>完成初始化</UiButton>
-      </ButtonGroup>
+
     </PageSection>
   </>;
 }

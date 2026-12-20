@@ -10,6 +10,14 @@ const mime = {
 }
 
 export function captureDesktop(dir = "dist") {
+  return captureBundle(dir, false)
+}
+
+export function captureWeb(dir) {
+  return captureBundle(dir, true)
+}
+
+function captureBundle(dir, web) {
   const bundle = new Map()
   function add(name) {
     const body = readFileSync(join(dir, name))
@@ -21,11 +29,15 @@ export function captureDesktop(dir = "dist") {
   for (const file of readdirSync(join(dir, "assets"), { withFileTypes: true })) {
     if (file.isFile() && /^[\w.-]+$/.test(file.name)) add("assets/" + file.name)
   }
-  if (!entry || !bundle.get(entry)?.body.includes("desktop_startup")) {
+  const body = bundle.get(entry)?.body
+  if (web && (!body?.includes("/api/auth/login") || body.includes("desktop_startup"))) {
+    throw new Error("Expected a Web bundle in " + dir)
+  }
+  if (!web && !body?.includes("desktop_startup")) {
     throw new Error("Expected a desktop bundle in " + dir + ". Run pnpm run build before desktop-startup.mjs.")
   }
   for (const [, name] of html.matchAll(/(?:src|href)=["']\/?(assets\/[\w.-]+)["']/g)) {
-    if (!bundle.has(name)) throw new Error("Incomplete desktop bundle: " + name)
+    if (!bundle.has(name)) throw new Error("Incomplete " + (web ? "Web" : "desktop") + " bundle: " + name)
   }
   return bundle
 }

@@ -63,3 +63,37 @@
   .run-delivery section { padding: 8px; font-size: 12px; }
   .run-delivery :is(th, td) { padding: 6px 3px; }
 }
+
+.run-delivery li > code { display: block; user-select: all; white-space: pre-wrap; font-size: inherit; }
+.run-delivery .copy-reference {
+  display: inline-flex;
+  border-radius: var(--lp-radius-sm);
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--lp-caption, 12px);
+  min-width: 44px;
+  min-height: var(--lp-control-size, 32px);
+  padding: 0;
+  margin-right: 6px;
+  border: 0;
+  color: var(--lp-accent);
+  background: transparent;
+  cursor: pointer;
+}
+.run-delivery .copy-reference:hover { background: var(--lp-bg-hover); }
+.run-delivery li > [role="status"] { color: var(--lp-text-secondary); }
+.run-delivery section { scroll-margin-block: 8px; }
+@media (max-width: 720px), (pointer: coarse) {
+  .run-delivery .copy-reference { min-height: 44px; }
+}
+.run-delivery .delivery-failed {
+  border-inline-start: 3px solid var(--lp-error);
+  padding-inline-start: 10px;
+  color: var(--lp-text);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.run-delivery .delivery-failed code { overflow-wrap: anywhere; }
+
+.run-delivery section > p { margin: 0; }

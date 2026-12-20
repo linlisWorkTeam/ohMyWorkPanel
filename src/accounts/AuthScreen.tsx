@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
-import { Brand } from "../theme";
-import { UiButton } from "../components/ui";
+import { FormField, PageShell, ProductName, UiButton } from "../components/ui";
 import { InviteCodeForm } from "./InviteLanding";
 import type { CloudAuth } from "./cloudSetup";
 
@@ -33,9 +32,8 @@ export function AuthScreen({ error, onError, onAuthed, onPreview }: Props) {
 
   return (
     <main className="auth-screen web-login">
-      <section className="auth-card">
-        <Brand />
-        <span className="auth-badge">自托管 · 本地优先</span>
+      <PageShell className="auth-card">
+        <ProductName />
         {enterCode ? (
           <InviteCodeForm preview={onPreview} cancel={() => setEnterCode(false)} />
         ) : (
@@ -43,19 +41,19 @@ export function AuthScreen({ error, onError, onAuthed, onPreview }: Props) {
             <h1>登录</h1>
             <p className="auth-hint">使用已有账号登录。首次加入请打开邀请链接或输入邀请码。</p>
             <form className="modal-form auth-form" method="post" onSubmit={submit}>
-              <label>用户名<input name="username" autoFocus required autoComplete="username" placeholder="用户名" /></label>
-              <label>密码<input name="password" type="password" required autoComplete="current-password" placeholder="密码" /></label>
+              <FormField label="用户名"><input name="username" autoFocus required autoComplete="username" placeholder="用户名" /></FormField>
+              <FormField label="密码"><input name="password" type="password" required autoComplete="current-password" placeholder="密码" /></FormField>
               {error && <div className="auth-error" role="alert">{error}</div>}
-              <button className="primary-wide" type="submit" disabled={busy} aria-busy={busy}>
+              <UiButton variant="primary" className="primary-wide" type="submit" disabled={busy} aria-busy={busy}>
                 {busy ? "正在登录…" : "进入 ohMyWorkPanel"}
-              </button>
+              </UiButton>
             </form>
             <UiButton type="button" disabled={busy} onClick={() => { setEnterCode(true); onError(null); }}>
               使用邀请码
             </UiButton>
           </>
         )}
-      </section>
+      </PageShell>
     </main>
   );
 }

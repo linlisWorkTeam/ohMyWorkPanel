@@ -174,3 +174,21 @@
 @container (max-width: 420px) {
   .goal-comparison > div { grid-template-columns: minmax(0, 1fr); }
 }
+
+.goal-workspace .goal-pause {
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--lp-warn) 7%, var(--lp-bg-elev));
+  border-inline-start: 3px solid var(--lp-warn);
+  border-radius: var(--lp-radius-sm);
+  line-height: 1.65;
+}
+.goal-workspace .goal-pause strong { display: block; margin-bottom: 4px; color: var(--lp-warn); }
+.goal-workspace .goal-pause p { color: var(--lp-text-secondary); font-size: 13px; }
+.goal-workspace .goal-library span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}

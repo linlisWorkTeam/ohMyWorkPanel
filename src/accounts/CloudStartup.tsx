@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { FormField, PageHeader, PageShell, UiButton } from "../components/ui";
-import { Brand } from "../theme";
+import { ProductName } from "../components/ui";
 import { cloudSetupRequired, claimCloudAdmin, type CloudAuth } from "./cloudSetup";
 import "./cloudStartup.css";
 
@@ -56,7 +56,7 @@ export function CloudStartup({ children, onAuthed, onError }: Props) {
   return (
     <main className="auth-screen cloud-startup">
       <PageShell className="auth-card">
-        <Brand />
+        <ProductName />
         {step === "checking" && <p className="auth-hint" role="status">正在检查管理员设置…</p>}
         {step === "failed" && (
           <>

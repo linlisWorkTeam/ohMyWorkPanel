@@ -10,6 +10,7 @@ type Props = {
   scope: Pick<GroupState, "runs" | "reworks">;
   onOpenRun?: (run: TaskRun) => void;
   detail?: boolean;
+  empty?: boolean;
 };
 
 function ContextReads({ reads }: { reads: TaskRun["contextReads"] }) {
@@ -26,7 +27,7 @@ function ContextReads({ reads }: { reads: TaskRun["contextReads"] }) {
   );
 }
 
-export function RunResult({ run, scope, onOpenRun, detail = false }: Props) {
+export function RunResult({ run, scope, onOpenRun, empty, detail = false }: Props) {
   const entry = scope.reworks?.[run.id];
   const original = entry && entry.originalRunId !== run.id
     ? scope.runs.find(r => r.groupId === run.groupId && r.id === entry.originalRunId)
@@ -49,7 +50,7 @@ export function RunResult({ run, scope, onOpenRun, detail = false }: Props) {
         </div>
       )}
       {!decision && (detail || run.status === "awaiting_review") && run.errorMessage && <p className="run-error">{run.errorMessage}</p>}
-      {!decision && <RunDeliveryButton run={run} />}
+      {!decision && <RunDeliveryButton run={run} empty={empty} />}
     </>
   );
 }

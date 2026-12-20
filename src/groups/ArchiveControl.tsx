@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
-import { ButtonGroup, Modal, UiButton } from "../components/ui";
+import { ButtonGroup, Icon, Modal, UiButton } from "../components/ui";
 import type { Group } from "../types";
 import { GroupDirectory } from "./GroupProfileSettings";
 import { archiveForbidden, canArchive, confirmArchive, loadArchive, type ArchivePreview } from "./groupArchive";
@@ -18,7 +18,7 @@ export function ArchiveControl({ group, onArchive }: Props) {
   const label = group.archived ? "恢复群组" : "归档群组";
   return <>
     <button type="button" className="group-archive-btn" title={label} aria-label={label}
-      data-archive-id={group.id} onClick={() => setOpen(true)}>{group.archived ? "恢复" : "归档"}</button>
+      data-archive-id={group.id} onClick={() => setOpen(true)}><Icon name={group.archived ? "restore" : "archive"} size={16} /></button>
     {open && createPortal(<ArchiveDialog group={group} onArchive={onArchive} close={() => setOpen(false)} />, document.body)}
   </>;
 }

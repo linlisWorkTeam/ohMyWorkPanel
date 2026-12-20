@@ -1,10 +1,8 @@
-//! 参考站各领域页面（1:1 结构，真实数据）。
-//!
-//! 所有类名来自 `.local-dev/ref/style.css`；无数据的区块按参考站空态降级。
-
+import { PageHeader, PageShell, ResponsiveGrid } from "../components/ui";
 import { loadSendKeyMode, saveSendKeyMode, type SendKeyMode } from "../chat/sendKey";
 import { ReadingControls, SendKeyChoices } from "../settings/ReadingControls";
 import { THEMES, useTheme } from "../theme";
+import { presence } from "../chat/transcript";
 import { RoomEditor, type RoomAccess } from "../scene/RoomEditor";
 import { PixelScene } from "../scene/PixelScene";
 import { roomDraft, seated } from "../scene/room";
@@ -47,17 +45,8 @@ function errText(reason: unknown): string {
   return String(reason);
 }
 
-function Heading({ over, title, sub, action }: { over: string; title: string; sub: string; action?: React.ReactNode }) {
-  return (
-    <div className="pageHeading">
-      <div>
-        <div className="overline">{over}</div>
-        <h2>{title}</h2>
-        <p>{sub}</p>
-      </div>
-      {action}
-    </div>
-  );
+function Heading({ title, sub, action }: { title: string; sub: string; action?: React.ReactNode }) {
+  return <PageHeader className="pageHeading" title={title} description={sub} actions={action} />;
 }
 
 function Stats({ items }: { items: Array<[string, string, string]> }) {
@@ -74,7 +63,7 @@ function Stats({ items }: { items: Array<[string, string, string]> }) {
 }
 
 function PageError({ message }: { message: string }) {
-  return <div className="panel"><p className="small" style={{ color: "var(--red)" }}>{message}</p></div>;
+  return <div className="panel"><p className="small" role="alert">{message}</p></div>;
 }
 
 /* ---------------------------------------------------------------- 交付 */
@@ -83,12 +72,12 @@ export function DeliveryPage({ group, members, senderMemberId, onView }: Preview
   const [error, setError] = useState<string | null>(null);
   if (!group) return null;
   return (
-    <div className="pageScroll">
-      <Heading over="DELIVERY" title="项目交付" sub="按版本查看需求、Wave 和发布记录。" />
+    <PageShell className="pageScroll">
+      <Heading title="项目交付" sub="按版本查看需求、Wave 和发布记录。" />
       {error && <PageError message={error} />}
       <VersionView group={group} members={members} senderMemberId={senderMemberId}
         onError={setError} onGotoChat={() => onView("chat")} />
-    </div>
+    </PageShell>
   );
 }
 
@@ -108,9 +97,9 @@ export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | 
   const reviews = runs.filter(run => run.groupId === group.id && run.reviewStatus === "pending");
 
   return (
-    <div className="pageScroll">
+    <PageShell className="pageScroll">
       <Heading
-        over="AGENT PLAYGROUND"
+
         title="大家都在忙什么"
         sub="每个群一个房间，场景只是协作状态的另一种表达。"
         action={<button type="button" className="secondary" onClick={() => onView("chat")}>返回协作 ↗</button>}
@@ -131,7 +120,7 @@ export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | 
       </div>}
       <div className="scene">
         <div className="zone" role="group" aria-label="成员执行状态">
-          <h4>WORK ZONE / 工位区</h4>
+          <h4>工位区</h4>
           {activity.map(({ id, state }, index) => {
             const agent = byId.get(id);
             if (!agent) return null;
@@ -146,17 +135,17 @@ export function ScenePage(props: Pick<PreviewPageProps, "onMember" | "onView" | 
           {activity.length === 0 && <p className="small muted">还没有 Agent 成员。</p>}
         </div>
         <div className="zone">
-          <h4>MEETING / 交流区</h4>
+          <h4>交流区</h4>
           {people.map((person) => (
             <button type="button" key={person.id} className="pixel" onClick={() => onMember(person)}>
               <div className="pixelPerson tone-d" />
-              <small>{person.displayName} · {person.authUserId && props.onlineUserIds?.has(person.authUserId) ? "在线" : "群成员"}</small>
+              <small>{person.displayName} · {presence(person, props.onlineUserIds)}</small>
             </button>
           ))}
         </div>
       </div>
-      <p className="small muted" style={{ marginTop: 18 }}>↗ 点击角色查看当前任务和成员资料。</p>
-    </div>
+      <p className="small muted" style={{ marginTop: 18 }}>选择成员查看当前任务和成员资料。</p>
+    </PageShell>
   );
 }
 
@@ -169,13 +158,15 @@ export function AgentsPage(props: PreviewPageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const scan = useRef(0);
-  useEffect(() => () => { ++scan.current; }, [props.group?.id, props.group?.archived, props.isAdmin, agents.filter(canDetectMember).map(m => m.id).join(",")]);
+  const detectable = agents.filter(canDetectMember);
+  const scanTargets = JSON.stringify(detectable.map(m => m.id));
+  useEffect(() => () => { ++scan.current; }, [props.group?.id, props.group?.archived, props.isAdmin, scanTargets]);
   const detectAll = async () => {
     if (!props.isAdmin || props.group?.archived) return;
     setBusy(true);
     try {
       const revision = scan.current;
-      for (const agent of agents.filter(canDetectMember)) {
+      for (const agent of detectable) {
         if (revision !== scan.current) return;
         await api.detectAgent(agent.id).catch(() => undefined);
       }
@@ -188,15 +179,15 @@ export function AgentsPage(props: PreviewPageProps) {
   };
 
   return (
-    <div className="pageScroll">
+    <PageShell className="pageScroll">
       <Heading
-        over="AGENT ENVIRONMENT"
+
         title="你的 Agent 同事"
         sub={requiresAuth ? "仅检查服务器运行环境和配置，不代表已登录。" : "适配器、模型与工作环境，在一处管理。"}
         action={props.isAdmin && !props.group?.archived && <button type="button" className="primary" disabled={busy || !agents.some(canDetectMember)} onClick={() => void detectAll()}>↻ 检测环境</button>}
       />
       {error && <PageError message={error} />}
-      <div className="configGrid">
+      <ResponsiveGrid className="configGrid">
         {agents.map((agent, index) => (
           <div className="panel" key={agent.id}>
             <div className="panelHead">
@@ -205,13 +196,13 @@ export function AgentsPage(props: PreviewPageProps) {
                 <span className={`tag ${agent.runtimeStatus === "ready" ? "green" : "amber"}`}>{agent.runtimeStatus === "ready" ? "就绪" : agent.runtimeStatus === "retiring" ? "待移除" : blockedRuntime(agent)?.label ?? "待检测"}</span>}
             </div>
             <h3 style={{ margin: 0 }}>{agent.displayName} <span className="tag">{agent.adapter ?? "未配置"}</span></h3>
-            <p className="muted small">{agent.roleDescription || "—"}<br />{displayedModel(agent.model) || "默认模型"}</p>
+            <p className="muted small"><span className="roleExcerpt" title={agent.roleDescription}>{agent.roleDescription || "未设置职责"}</span>{displayedModel(agent.model) || "默认模型"}</p>
             <button type="button" className="secondary" onClick={() => onMember(agent)}>{props.group?.archived || !availableMember(agent) ? "查看详情" : "配置与详情 ↗"}</button>
           </div>
         ))}
         {agents.length === 0 && <div className="panel"><p className="small muted">还没有 Agent 成员。</p></div>}
-      </div>
-    </div>
+      </ResponsiveGrid>
+    </PageShell>
   );
 }
 
@@ -219,11 +210,11 @@ export function AgentsPage(props: PreviewPageProps) {
 
 export function LogsPage(props: PreviewPageProps) {
   if (!props.isAdmin) return null;
-  return <div className="pageScroll">
-    <Heading over="OBSERVABILITY" title="平台监控与日志" sub="平台日志覆盖所有群，仅平台管理员可查看。" />
+  return <PageShell className="pageScroll">
+    <Heading title="平台监控与日志" sub="平台日志覆盖所有群，仅平台管理员可查看。" />
     <PlatformReport />
     <LogsPanel isAdmin={props.isAdmin} />
-  </div>;
+  </PageShell>;
 }
 
 /* ---------------------------------------------------------------- 设置 */
@@ -241,8 +232,8 @@ export function SettingsPage(props: PreviewPageProps) {
   }, [props.isAdmin]);
 
   return (
-    <div className="pageScroll">
-      <Heading over="PREFERENCES" title="让工作台适合你" sub="外观与输入偏好，不打断正在进行的协作。" />
+    <PageShell className="pageScroll">
+      <Heading title="让工作台适合你" sub="外观与输入偏好，不打断正在进行的协作。" />
       <AccountSettings isAdmin={props.isAdmin} />
       {error && <PageError message={error} />}
       <div className="panel">
@@ -284,10 +275,6 @@ export function SettingsPage(props: PreviewPageProps) {
           {saved && <span className="small muted">已保存</span>}
         </div>
       </div>}
-      <div className="panel">
-        <h3>关于此设计</h3>
-        <p className="small muted">UI / UX Design 01 · 2026.11<br />群即工作空间 · Agent 是同事 · 人在关键节点拍板</p>
-      </div>
-    </div>
+    </PageShell>
   );
 }

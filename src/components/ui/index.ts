@@ -16,3 +16,5 @@ export {
   type PageSectionProps,
   type ResponsiveGridProps,
 } from "./PageLayout";
+export { Icon, IconButton, type IconName } from "./Icon";
+export { ProductMark, ProductName } from "./ProductMark";

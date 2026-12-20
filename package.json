@@ -12,6 +12,10 @@
     "lint": "eslint src",
     "test": "vitest run",
     "test:gate": "node scripts/run-bash.mjs scripts/test-gate.sh",
+    "ux:check": "node scripts/ci/ux/run.mjs",
+    "ux:review": "node scripts/ci/ux/accept.mjs review",
+    "ux:baseline": "node scripts/ci/ux/accept.mjs baseline",
+    "ux:selftest": "node --test scripts/ci/ux/selftest.mjs",
     "check:colors": "node scripts/check-color-purity.mjs",
     "check:ai": "node scripts/run-bash.mjs scripts/ai-harness.sh check",
     "submit:ai": "node scripts/run-bash.mjs scripts/ai-harness.sh submit"

@@ -1,3 +1,4 @@
+import { parseMessageContent } from "./messageContent";
 import type { Member, Message, TaskRun } from "../types";
 
 export function presence(person: Member, ids: ReadonlySet<string> | null) {
@@ -37,8 +38,29 @@ export function referencesIn(text: string) {
   return [...values];
 }
 
+// Tool output and reasoning never count as a final reply. Some adapters
+// produce multiple final parts, including an empty first part.
+export function finalText(content: string) {
+  const doc = parseMessageContent(content);
+  return doc ? doc.parts.filter(part => part.channel === "final").map(part => part.text).join("\n") : content;
+}
+
+export function emptyFinal(run?: TaskRun, message?: Message) {
+  return !!run && !!message && run.status === "completed" &&
+    run.groupId === message.groupId && run.outputMessageId === message.id && !finalText(message.content).trim();
+}
+
 export function resultState(message: Message, run?: TaskRun) {
   const failed = run?.status === "failed" || ["failed", "error"].includes(message.status);
   const reviewable = !failed && (run?.status === "completed" || run?.status === "awaiting_review");
   return { failed, reviewable };
+}
+
+// Keep the stored receipt intact. A failed output can arrive before the run update.
+export function displayedRun(run: TaskRun | undefined, message?: Message): TaskRun | undefined {
+  if (run && message && run.outputMessageId === message.id && run.groupId === message.groupId &&
+      run.status !== "failed" && resultState(message, run).failed) {
+    return { ...run, status: "failed" };
+  }
+  return run;
 }

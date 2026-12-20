@@ -23,12 +23,15 @@ html[data-reading="small"] { --lp-reading-size: 13px; }
 html[data-reading="large"] { --lp-reading-size: 18px; }
 
 html[data-reading] .pv-root .bubble,
-html[data-reading] .pv-root .composerWrap .composer textarea,
+html[data-reading] .pv-root .composerWrap .composer textarea {
+  font-size: var(--lp-reading-size, var(--lp-body));
+}
+
 html[data-reading] .app-shell .wp-bub,
 html[data-reading] .app-shell .wp-composer textarea {
   font-size: var(--lp-reading-size, 14px);
 }
-html[data-reading] .pv-root .group span:nth-child(2),
+html[data-reading] .pv-root .group .groupName { font-size: var(--lp-reading-size, var(--lp-control)); }
 html[data-reading] .app-shell .group-name,
 html[data-reading] .reading-controls,
 html[data-reading] .reading-controls select,
@@ -58,4 +61,8 @@ html[data-density="compact"] .reading-controls { gap: 6px; }
   html[data-density] :is(.pv-root .group, .app-shell .group-item, .settings-radio, .reading-controls select) {
     min-height: 44px;
   }
+}
+
+html[data-reading="large"] .pv-root :is(.runLine, .messageMeta time, .messageTools button, .resultActions .run-delivery > .ui-button, .memberStatus) {
+  font-size: 15px;
 }

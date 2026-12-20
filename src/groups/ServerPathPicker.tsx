@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, requiresAuth } from "../api";
+import { Icon } from "../components/ui";
 import type { DirListing } from "../types";
 
 interface Props {
@@ -183,7 +184,7 @@ export function ServerPathPicker({ value, onChange, onBrowse, onError, allowRela
             onClick={() => void load(entry.path)}
             onDoubleClick={() => void load(entry.path, true)}
           >
-            📁 {entry.name}
+            <Icon name="folder" size={16} /> {entry.name}
           </button>
         ))}
       </div>

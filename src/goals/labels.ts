@@ -16,7 +16,7 @@ export const GOAL_STOP_LABEL: Record<GoalStopReason, string> = {
   goal_met: "目标达成",
   rounds_exhausted: "轮次用尽",
   wall_time_exhausted: "超时停止",
-  tokens_exhausted: "token 用尽",
+  tokens_exhausted: "Token 预算已用尽",
   no_progress: "连续无进展",
   consecutive_failures: "连续失败",
   aborted_by_human: "人工停止",

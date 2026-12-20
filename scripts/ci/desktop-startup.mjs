@@ -1142,7 +1142,7 @@ try {
   await formButton("Claude Code").click();
   assert.equal(await admin.inputValue(), "Claude Code");
   assert.ok(await submitProject.isDisabled(), "BR-026: an empty path must not submit");
-  await dialog.getByRole("button", { name: /📁 workspace/ }).click();
+  await dialog.getByRole("button", { name: "workspace", exact: true }).click();
   await formButton("使用此目录").click();
   await formButton("Claude Code").click();
   assert.ok(await submitProject.isDisabled(), "BR-030: an empty team must not submit");
@@ -1335,7 +1335,7 @@ try {
   const sent = calls.filter(name => name === "send_message").length;
   await button("新建群聊").click();
   await dialog.getByLabel("群名称").fill("模板团队");
-  await dialog.getByRole("button", { name: /📁 workspace/ }).waitFor();
+  await dialog.getByRole("button", { name: "workspace", exact: true }).waitFor();
   await pathInput.fill("/workspace");
   await pathInput.press("Enter");
   await dialog.getByRole("status").waitFor();

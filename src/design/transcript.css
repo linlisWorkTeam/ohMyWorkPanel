@@ -1,47 +1,312 @@
 .pv-root .transcript {
-  --lp-bg-elev: var(--panel);
-  --lp-text: var(--ink);
-  --lp-border: var(--border);
-  background: var(--lp-bg-elev);
-  color: var(--lp-text);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   overflow-wrap: anywhere;
+  padding: 20px var(--lp-gutter) 0;
+  background: var(--lp-conversation);
+  color: var(--lp-text);
+  scrollbar-gutter: stable;
+  outline-offset: -2px;
+}
+.pv-root .dateLine {
+  max-width: var(--lp-content-width);
+  margin: 0 auto 18px;
+  color: var(--lp-text-secondary);
+  font-size: var(--lp-caption);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.pv-root .dateLine::before, .pv-root .dateLine::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--lp-border);
+}
+.pv-root .message {
+  margin: 0 auto 18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: var(--lp-content-width);
+}
+.pv-root .messageBody { min-width: 0; flex: 1; }
+.pv-root .messageMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 32px;
+  margin-bottom: 5px;
+  color: var(--lp-text-secondary);
+  font-size: var(--lp-caption);
+}
+.pv-root .messageMeta strong { max-width: 100%; color: var(--lp-text); font-size: var(--lp-body); font-weight: 600; }
+.pv-root .messageMeta time { font-variant-numeric: tabular-nums; }
+.pv-root .messageDetail {
+  margin-left: auto;
+  width: 32px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--lp-radius-sm);
+}
+.pv-root .messageDetail:hover { color: var(--lp-accent); background: var(--lp-bg-hover); }
+.pv-root .message .bubble {
+  border: 1px solid var(--lp-border);
+  border-radius: 4px var(--lp-radius-lg) var(--lp-radius-lg);
+  padding: 12px 16px;
+  color: var(--lp-text);
+  background: var(--lp-bg-elev);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .pv-root .message.user .bubble {
-  background: var(--surface);
-  border: 1px solid var(--lp-border);
-  padding: 15px 17px;
+  background: var(--lp-own);
+  border-color: color-mix(in srgb, var(--lp-accent) 20%, var(--lp-own));
 }
-.pv-root .bubble .md-body, .pv-root .bubble .md-body p { color: inherit; overflow-wrap: anywhere; }
-.pv-root .bubble .md-body code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pv-root .bubble :is(.md-body,.md-body p) {
+  color: inherit;
+  overflow-wrap: anywhere;
+  font-size: inherit;
+  line-height: inherit;
+}
+.pv-root .bubble .md-body > :first-child { margin-top: 0; }
+.pv-root .bubble .md-body > :last-child { margin-bottom: 0; }
+.pv-root .bubble .md-body code, .pv-root .messageRefs code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--lp-text);
+  background: var(--lp-bg-surface);
+  font-size: .94em;
+  border-radius: 4px;
+}
 .pv-root .bubble .md-body pre { max-width: 100%; overflow: auto; }
-.pv-root .bubble .md-body a { color: var(--blue); text-decoration: underline; }
+.pv-root .bubble .md-body a { color: var(--lp-link); text-decoration: underline; text-underline-offset: 3px; }
 .pv-root .bubble .md-body .fileRef { display: block; user-select: all; }
-.pv-root .longReply summary { cursor: pointer; white-space: pre-wrap; }
-.pv-root .longReply[open] summary { margin-bottom: 1em; }
-.pv-root .longReply[open] summary span:first-child,
-.pv-root .longReply:not([open]) summary span:last-child { display: none; }
+.pv-root .bubble summary { cursor: pointer; }
+.pv-root .longReply summary { list-style: none; }
+.pv-root .longReply summary::-webkit-details-marker { display: none; }
+.pv-root .replyExcerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+}
+.pv-root .replyToggle {
+  display: flex;
+  align-items: center;
+  min-height: var(--lp-control-size);
+  gap: 6px;
+  color: var(--lp-accent);
+  font-size: max(.9em, var(--lp-control));
+  font-weight: 600;
+}
+.pv-root .longReply[open] .replyToggle svg { transform: rotate(90deg); }
+.pv-root .longReply[open] summary { margin-bottom: 8px; }
+.pv-root .messageRefs {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--lp-accent);
+}
 .pv-root .messageRefs button {
-  display: block; max-width: 100%; text-align: start; min-height: 44px;
-  white-space: normal; overflow-wrap: anywhere; color: inherit;
+  display: block;
+  max-width: 100%;
+  text-align: start;
+  min-height: 44px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: inherit;
 }
-.pv-root .failureNotice { border-inline-start: 3px solid var(--red); padding-inline-start: 10px; }
-.pv-root .messageMeta, .pv-root .runLine { flex-wrap: wrap; }
-.pv-root .messageMeta strong { max-width: 100%; }
-.pv-root .messageMeta small, .pv-root .memberInfo small {
-  flex-basis: 100%; order: 1; font-size: 12px; line-height: 1.5;
-  overflow-wrap: anywhere; color: var(--dim);
+.pv-root .messageRefs button:hover { text-decoration: underline; }
+.pv-root .failureNotice {
+  border-inline-start: 3px solid var(--lp-error);
+  padding-inline-start: 12px;
+  font-size: var(--lp-control);
 }
-.pv-root .memberInfo { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
-.pv-root .memberRow:not([data-online="true"]) .avatar::after { display: none; }
-.pv-root .app.phone .membersBtn { display: flex; }
-.pv-root .app.phone .membersBtn > .tinyAv { display: none; }
-.pv-root .app.phone .membersBtn > span:last-child { display: inline; margin: 0; }
-@media (max-width: 1020px) {
-  .pv-root .membersBtn > .tinyAv { display: none; }
-  .pv-root .membersBtn > span:last-child { display: inline; margin: 0; }
+.pv-root .failureNotice strong {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--lp-error);
+  margin-bottom: 4px;
 }
-@media (max-width: 720px), (pointer: coarse) {
-  .pv-root .membersBtn, .pv-root .longReply summary, .pv-root .messageTools button {
-    min-height: 44px; min-width: 44px;
+.pv-root .failureNotice p, .pv-root .noOutput { color: var(--lp-text-secondary); margin: 4px 0 0; }
+.pv-root .runLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--lp-text-secondary);
+  font-size: var(--lp-caption);
+  margin-top: 12px;
+}
+.pv-root .runLine .dot { background: var(--lp-link); border-radius: 50%; width: 7px; height: 7px; }
+.pv-root .runLine[data-state] .dot { background: var(--lp-warn); }
+.pv-root .runLine[data-state="completed"] .dot { background: var(--lp-success); }
+.pv-root .runLine .reviewState { padding-left: 9px; border-left: 1px solid var(--lp-border); }
+.pv-root .runLine .showRun { color: var(--lp-accent); }
+.pv-root .resultActions, .pv-root .messageTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pv-root .resultActions:not(:empty) { margin-block-start: 4px; }
+.pv-root .resultActions > :not(.messageTools, .run-delivery),
+.pv-root .resultActions .run-delivery:has(section) { flex-basis: 100%; min-width: 0; }
+.pv-root .resultActions .run-delivery { margin: 0; max-width: 100%; }
+.pv-root .resultActions .run-delivery > .ui-button, .pv-root .messageTools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: var(--lp-control-size);
+  padding: 4px 8px;
+  border-radius: var(--lp-radius-sm);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--lp-text-secondary);
+}
+.pv-root .resultActions .run-delivery > .ui-button, .pv-root .messageTools .review-choice { color: var(--lp-accent); }
+.pv-root .resultActions .run-delivery > .ui-button:hover,
+.pv-root .messageTools button:hover { background: var(--lp-bg-hover); color: var(--lp-accent); }
+.pv-root .newMessages {
+  position: absolute;
+  bottom: 170px;
+  align-self: center;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 24px;
+  background: var(--lp-accent);
+  color: var(--lp-text-invert);
+  box-shadow: var(--lp-shadow);
+}
+.pv-root .composerWrap {
+  width: 100%;
+  padding: 8px var(--lp-gutter) max(12px, env(safe-area-inset-bottom));
+  max-width: calc(var(--lp-content-width) + 2 * var(--lp-gutter));
+  align-self: center;
+}
+.pv-root .composerWrap .composer {
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 6px;
+  border-radius: var(--lp-radius-lg);
+  border: 1px solid var(--lp-outline);
+  background: var(--lp-composer);
+  box-shadow: 0 3px 12px var(--lp-shadow-color);
+}
+.pv-root .composerWrap .composer:focus-within { border-color: var(--lp-accent); box-shadow: 0 0 0 2px var(--lp-accent-soft); }
+.pv-root .composerWrap .composer textarea {
+  display: block;
+  resize: none;
+  padding: 0 4px;
+  width: 100%;
+  height: 52px;
+  line-height: 1.6;
+  border: none;
+  outline: none;
+  color: var(--lp-text);
+  background: transparent;
+}
+.pv-root .composer textarea::placeholder { color: var(--lp-text-secondary); }
+.pv-root .composerTools { display: flex; align-items: center; gap: 4px; }
+.pv-root .composerTools > button {
+  min-width: var(--lp-control-size);
+  min-height: var(--lp-control-size);
+  font-size: 18px;
+  border-radius: var(--lp-radius-sm);
+  color: var(--lp-text-secondary);
+}
+.pv-root .composerTools > button:not(.send):hover { background: var(--lp-bg-hover); color: var(--lp-accent); }
+.pv-root .composerTools small {
+  font-size: var(--lp-caption);
+  color: var(--lp-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: 10px;
+}
+.pv-root .composerTools .send {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--lp-control);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 15px;
+  background: var(--lp-accent);
+  color: var(--lp-text-invert);
+  font-weight: 600;
+}
+.pv-root .composerTools .send:hover:not(:disabled) { background: var(--lp-accent-strong); }
+.pv-root .composerTools .send:disabled { background: var(--lp-selection); color: var(--lp-accent-strong); }
+.pv-root .composerFoot {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--lp-text-secondary);
+  font-size: var(--lp-caption);
+  margin-top: 8px;
+}
+@container workspace (max-width: 540px) {
+  .pv-root .transcript { padding: 10px 12px 0; scrollbar-gutter: auto; }
+  .pv-root .message { gap: 8px; margin-bottom: 12px; }
+  .pv-root .message > .avatar { width: 30px; height: 30px; font-size: 12px; }
+  .pv-root .messageMeta { min-height: 28px; margin-bottom: 2px; gap: 2px 6px; }
+  .pv-root .message .bubble { padding: 10px 12px; }
+  .pv-root .composerWrap { padding: 6px 10px max(10px, env(safe-area-inset-bottom)); }
+  .pv-root .composerWrap .composer { padding: 8px; gap: 4px; }
+  .pv-root .composerWrap .composer textarea { height: 44px; }
+  .pv-root .composerTools small, .pv-root .composerFoot { display: none; }
+  .pv-root .composerTools .send { padding: 0 12px; }
+  .pv-root .newMessages { bottom: 136px; }
+  .pv-root .messageTools button { padding: 4px 6px; }
+}
+@container workspace (max-width: 400px) {
+  .pv-root .message { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 6px; }
+  .pv-root .message > .avatar { grid-row: 1; margin-top: 7px; }
+  .pv-root .messageBody { display: contents; }
+  .pv-root .messageBody > * { grid-column: 1/-1; }
+  .pv-root .messageBody > .messageMeta { grid-column: 2; }
+}
+.pv-root .messageRefs button {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--lp-radius-sm);
+  background: var(--lp-bg-surface);
+}
+.pv-root .messageRefs button span { display: flex; align-items: center; gap: 6px; }
+.pv-root .messageRefs button code { font-size: 13px; line-height: 1.65; }
+
+/* A short landscape window needs room for messages above the keyboard.
+   Keep all composer actions reachable, without shrinking their hit areas. */
+@media (max-height: 500px) {
+  .pv-root .composerFoot, .pv-root .composerTools small { display: none; }
+  .pv-root .composerWrap { padding: 4px 10px max(6px, env(safe-area-inset-bottom)); }
+  .pv-root .composerWrap .composer { padding: 6px; gap: 4px; }
+  .pv-root .composerWrap .composer textarea { height: 44px; }
+  @container workspace (min-width: 500px) {
+    .pv-root .composerWrap .composer { flex-direction: row; align-items: center; }
+    .pv-root .composerWrap .composer textarea { flex: 1; min-width: 0; }
+    .pv-root .composerTools { flex: none; }
   }
+}
+
+.pv-root .messageTools .manualReview summary {
+  cursor: pointer;
+  color: var(--lp-accent);
+  font-size: var(--lp-control);
+  line-height: var(--lp-control-size);
 }

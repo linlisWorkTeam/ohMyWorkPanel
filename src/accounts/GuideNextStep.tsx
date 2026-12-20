@@ -28,8 +28,8 @@ export function GuideNextStep({ members, adminId, allowDraft, fill, onCreate }: 
     <span>用 @ 提及成员开始对话。{guide.access === "chat" ? "配置可用的 CLI 后即可创建项目群。" : "要在本地目录协作，请创建项目群。"}</span>
     <UiButton type="button" onClick={() => setDemo("queue")}>协作演示</UiButton>
     {guide.access === "chat"
-      ? <UiButton disabled={guide.saving} onClick={guide.resume}>继续配置</UiButton>
-      : <UiButton onClick={onCreate}>创建项目群</UiButton>}
+      ? <UiButton variant="primary" disabled={guide.saving} onClick={guide.resume}>继续配置</UiButton>
+      : <UiButton variant="primary" onClick={onCreate}>创建项目群</UiButton>}
     {guide.error && <span role="alert">{guide.error}</span>}
     {demo && createPortal(<Modal title="认识协作与委派" onClose={close}>
       <div className="guide-demo">

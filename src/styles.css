@@ -750,7 +750,7 @@
 .settings-radios { display:flex; flex-direction:column; gap:8px; }
 .settings-radio { display:flex; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--lp-border); border-radius:var(--lp-radius-sm); cursor:pointer; color:var(--lp-text); font-size:13px; }
 .settings-radio.is-active { border-color:var(--lp-accent); background:var(--lp-bg-active); }
-.settings-radio small { color:var(--lp-text-dim); font-size:11px; }
+.settings-radio small { color:var(--lp-text-dim); font-size:var(--lp-caption, 12px); }
 .theme-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:10px; }
 .theme-card { display:flex; flex-direction:column; gap:4px; align-items:flex-start; padding:10px; border:1px solid var(--lp-border); border-radius:var(--lp-radius-sm); background:var(--lp-bg-panel); color:var(--lp-text); cursor:pointer; text-align:left; }
 .theme-card:hover { background:var(--lp-bg-hover); }

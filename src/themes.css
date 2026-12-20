@@ -2219,3 +2219,71 @@ header .theme-pop { display: none; }
 @media (max-width: 720px) {
   .modal { max-height: calc(100dvh - 140px); }
 }
+
+/* One palette for the workbench, first run, sign-in and their portalled dialogs.
+   Keep legacy theme preferences and the --lp-* component contract independent. */
+html[data-theme="atlas"]:has(.pv-root, .desktop-setup, .auth-screen, .ui-catalogue) {
+  --bg: #f6f8fa;
+  --surf: #f1f5f6;
+  --elev: #ffffff;
+  --ink: #172b32;
+  --dim: #50636c;
+  --line: #dce4e6;
+  --acc: #087563;
+  --acc2: #085b51;
+  --on-accent: #ffffff;
+  --ok: #137350;
+  --warning: #884e08;
+  --critical: #b33936;
+  --shadow-color: #1233421c;
+  --lp-sidebar: #f7f9fa;
+  --lp-selection: #def1eb;
+  --lp-conversation: #ffffff;
+  --lp-own: #edf8f4;
+  --lp-link: #1b60a0;
+  --lp-purple: #644a99;
+  --lp-outline: #899da6;
+}
+html[data-theme="noir"]:has(.pv-root, .desktop-setup, .auth-screen, .ui-catalogue) {
+  --bg: #10191e;
+  --surf: #1b292f;
+  --elev: #202e35;
+  --ink: #edf5f6;
+  --dim: #afc1c9;
+  --line: #34454d;
+  --acc: #68dfbe;
+  --acc2: #a9f0da;
+  --on-accent: #082d27;
+  --ok: #72deb5;
+  --warning: #ffc273;
+  --critical: #ff9c9b;
+  --shadow-color: #00000045;
+  --lp-sidebar: #142127;
+  --lp-selection: #1b403b;
+  --lp-conversation: #132026;
+  --lp-own: #183830;
+  --lp-link: #94c8ff;
+  --lp-purple: #c8b3ff;
+  --lp-outline: #778d98;
+}
+html:has(.pv-root, .desktop-setup, .auth-screen, .ui-catalogue) {
+  --font: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "Cascadia Code", Consolas, monospace;
+  --radius-mode: 10px;
+  --grain: 0;
+  --lp-rail-bg: #143633;
+  --lp-rail-ink: #d2e6e2;
+  --lp-rail-active: #a3f3cf;
+  --lp-rail-selected: #29534d;
+  --lp-space-xs: 4px;
+  --lp-space-sm: 8px;
+  --lp-space-md: 12px;
+  --lp-space-lg: 16px;
+  --lp-space-xl: 24px;
+  --lp-caption: 12px;
+  --lp-control: 14px;
+  --lp-body: 15px;
+  --lp-text-faint: var(--dim);
+  --lp-ring: var(--acc);
+  --lp-disabled-text: var(--dim);
+}

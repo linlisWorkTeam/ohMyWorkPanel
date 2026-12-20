@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Check desktop and Web journeys, layout, usability and screenshot changes with synthetic data. Keep the [local report, component catalogue and review evidence](docs/how-to/verify-workbench-ux.md) separate from customer workspaces.
+
+### Changed
+
+- Simplify the default workbench navigation, align light and dark themes, and show host usage next to the relevant alert thresholds. Preserve reading position across tabs and provide keyboard-accessible drawers on small screens.
+
+### Fixed
+
+- Reconcile failed runs and empty final replies across the conversation, details and delivery views. Show the reason for a paused goal separately from its automatic advancement setting.
+
 ## [2.2.1-rc.1] - 2026-12-14
 
 ### Fixed

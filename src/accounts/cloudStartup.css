@@ -9,13 +9,15 @@
   margin: auto;
   min-height: max-content;
   overflow-wrap: anywhere;
-  background: var(--lp-bg-panel);
+  background: var(--lp-bg-elev);
 }
 .cloud-startup .ui-page-header {
   padding: 0 0 14px;
-  background: var(--lp-bg-panel);
+  background: transparent;
 }
 .cloud-startup .ui-page-heading p { font-size: 14px; line-height: 1.6; }
+.cloud-startup .ui-page-heading p { margin-top: 6px; }
+.cloud-startup .auth-card .ui-form-hint { font-size: 13px; line-height: 1.55; }
 .cloud-startup form { display: grid; gap: 16px; }
 .cloud-startup .ui-form-field { grid-template-columns: minmax(0, 1fr); }
 .cloud-startup .ui-form-control input { min-width: 0; padding: 10px; }

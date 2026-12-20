@@ -1,39 +1,8 @@
-# Design 1105 前台移植
+# 默认工作台
 
-参考站：https://ohmyworkpanel-design-1105.icedblkamericano.chatgpt.site/
+默认入口面向实际账号和项目。设计起点为 [Design 1105](https://ohmyworkpanel-design-1105.icedblkamericano.chatgpt.site/)。原版逐字节移植的样式和“演示数据”顶栏已移除。该参考站仅记录早期设计来源，当前界面以[体验规范](../../docs/reference/workbench-ux.md)和经过评审的本地基准图为准。
 
-## 文件
-
-- `preview.css`：参考站 `style.css` 的逐字节移植，仅加 `.pv-root` 作用域前缀；颜色/尺寸/字体未改。
-  作为 vendor 设计稿，颜色字面量在 `scripts/check-color-purity.mjs` 中列入例外。
-- `PreviewWorkbench.tsx`：主壳 + 协作页（review bar / rail / sidebar / header / tabs / transcript / composer / inspector）。
-- `PreviewPages.tsx`：交付 / 目标 / 场景 / 扩展 / Agent 环境 / 可观测 / 设置。
-- 开关：默认启用；`?legacy=1` 或 `localStorage omwp.design=legacy` 回旧壳。
-
-## 覆盖
-
-| 页面 | 数据源 | dark | light |
-|---|---|---|---|
-| 协作 | group state / version board / goal | ✅ | ✅ |
-| 交付 | VersionBoard | ✅ | ✅ |
-| 目标 | listGoals | ✅ | ✅ |
-| 场景 | members / runs | ✅ | ✅ |
-| 扩展 | 内部保留，工作台不再发现或加载 | — | — |
-| Agent 环境 | members / detectAgent | ✅ | ✅ |
-| 可观测 | listLogs / runs | ✅ | ✅ |
-| 设置 | getSettings / updateSettings | ✅ | ✅ |
-
-## 验证方法
-
-- 主壳：CDP 读取参考站与本地 computed style（字体/行高/颜色/内边距/尺寸/圆角），逐选择器 diff。
-  结果：`rail 60 / sidebar 234 / header 86 / tabs 43 / summary 44 / inspector 298`，字号 13px，无横向溢出。
-- 断点：1024（56/205/1fr/265）、720（单列）、390（单列），逐页 `scrollWidth === innerWidth`。
-- 压力：200% zoom 无溢出；`prefers-reduced-motion` 下 transition 0s；粗指针 44px 规则保留。
-- 截图：`output/final-{page}-{dark,light}.png`（18 张）、`pv-phone-*.png`、`pv-*-dialog.png`。
-
-## 已知偏差
-
-- 消息/成员行宽度与高度随真实内容变化（长群名、长角色文案、日志条数），非样式差异。
-- 参考站协作区有滚动条（10px），本地数据少时无滚动条，宽度差 10px。
-- 登录/邀请页未迁移：参考站没有登录页，仍用旧壳样式（待产品确认是否重绘）。
-- 顶栏保留参考站的「演示数据 · 操作仅在此页面生效」；真实应用操作会写入数据库（待确认文案）。
+- `PreviewWorkbench.tsx` 组装群标题、协作、输入和成员面板。`WorkspaceNavigation.tsx` 负责群导航和平台入口。`useWorkbenchPanels.ts` 管理抽屉、焦点和键盘行为。
+- `PreviewPages.tsx` 连接群页面、平台和个人设置。登录、邀请和桌面引导在 `src/accounts/`，平台监控在 `src/observability/`。未开放的扩展继续保留在内部。
+- `preview.css` 管理主布局。`navigation.css`、`transcript.css`、`inspector.css`、`pages.css` 分别负责导航、对话、侧栏及页面。新样式使用语义主题变量，纳入 `pnpm run check:colors`。
+- 使用 `?legacy=1` 或本地偏好 `omwp.design=legacy` 可检查旧入口。两套入口共享部分业务组件。自动检查和合成场景的边界见[操作说明](../../docs/how-to/verify-workbench-ux.md)。

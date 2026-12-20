@@ -1,21 +1,23 @@
-//! 参考站 ohmyworkpanel-design-1105 的 1:1 前台实现（第一阶段：主壳 + 协作）。
-//!
-//! 类名/结构/尺寸严格对齐参考站；数据来自真实 group state。
-//! 入口：`?design=1105` 或 localStorage `omwp.design=1105`。
-
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+// Shared desktop and web workspace. Keep platform pages independent of the active group.
+import { Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ProfileAvatar, ProfileName } from "../accounts/MemberProfile";
 import { createPortal } from "react-dom";
-import { Modal } from "../components/ui";
+import { Icon, IconButton, Modal } from "../components/ui";
+import { WorkspaceNavigation } from "./WorkspaceNavigation";
+import { useWorkbenchPanels } from "./useWorkbenchPanels";
+import { RunSummary } from "../chat/RunSummary";
+import { markdownExcerpt } from "../chat/markdownLite";
+import { MessageReferences } from "../chat/MessageReferences";
+import { useReadingPosition } from "../chat/useReadingPosition";
 import { versionSendError } from "../workflow/versionOwnership";
 import { ArchivedRuns } from "../groups/ArchivedRuns";
 import { GroupWorkspace } from "../groups/GroupWorkspace";
 import { GroupRulesView } from "../groups/GroupRulesView";
-import { ArchiveControl, ArchivedNotice } from "../groups/ArchiveControl";
+import { ArchivedNotice } from "../groups/ArchiveControl";
 import { GroupAvatar, GroupProfileSettings } from "../groups/GroupProfileSettings";
 import { sendKeyHint, shouldSendOnKey, type SendKeyMode } from "../chat/sendKey";
-import { Divider, type useAppFrame } from "../components/ui";
+import type { useAppFrame } from "../components/ui";
 import { useTheme } from "../theme";
 import { AgentsPage, DeliveryPage, LogsPage, ScenePage, SettingsPage } from "./PreviewPages";
 
@@ -25,7 +27,7 @@ import { LazyChannelPart, MarkdownBlock } from "../components/furniture";
 import { PHASE_LABEL } from "../components/uiShared";
 import { AppendedInstructions } from "../chat/RunControls";
 import { canRemoveWorker } from "../members/retirement";
-import { unsupportedWorker, availableMember, dispatchableMember, blockedRuntime } from "../members/memberForm";
+import { unsupportedWorker, dispatchableMember, blockedRuntime } from "../members/memberForm";
 import { WorkerRemoval, type RemoveMember } from "../members/WorkerRemoval";
 import { ProjectAdminAction } from "../members/projectAdmin";
 import { roleSummary } from "../members/workerProfile";
@@ -47,25 +49,24 @@ import { InterruptedChatRetry } from "../chat/InterruptedChatRetry";
 import { RunResult } from "../chat/RunResult";
 import { CollaborationHelp, MessageCards } from "../chat/MessageCards";
 import { quoteForMessage, type ReplyQuote } from "../chat/chatUi";
-import { parseMessageContent, partsToPlainText, projectContentForList } from "../chat/messageContent";
 import { isRetiredCard, retiredCardNotice } from "../marketing/markers";
 import type { GoalBarState } from "../hooks/useGoalBar";
 import type { Group, GroupState, Member, Message, TaskRun } from "../types";
 import "./preview.css";
-import { causalMessages, presence, referencesIn, resultState } from "../chat/transcript";
+import { causalMessages, displayedRun, emptyFinal, finalText, presence, referencesIn, resultState } from "../chat/transcript";
 import "./transcript.css";
 
 const TABS = [
-  ["chat", "◷", "协作"],
-  ["versions", "▤", "交付"],
-  ["goals", "◎", "目标"],
-  ["knowledge", "▧", "项目知识"],
-  ["scene", "▦", "场景"],
+  ["chat", "chat", "协作"],
+  ["versions", "box", "交付"],
+  ["goals", "target", "目标"],
+  ["knowledge", "book", "项目知识"],
+  ["scene", "scene", "场景"],
 ] as const;
 
 const CHAT_GROUPS_HIDE = new Set(["versions"]);
 
-const AVATAR_TONES = ["", "a", "b", "c"];
+const AVATAR_TONES = ["a", "b", "c"] as const;
 
 export type PreviewWorkbenchProps = {
   sidebar?: Pick<ReturnType<typeof useAppFrame>, "leftMode" | "toggleLeft" | "leftDivider" | "rootStyle">;
@@ -81,7 +82,8 @@ export type PreviewWorkbenchProps = {
   onArchive?: (updated: Group) => void;
   current: GroupState | null;
   onlineUserIds: ReadonlySet<string> | null;
-  connected: boolean;
+  // Desktop has no WebSocket presence feed. Do not project its empty stub as "offline".
+  connected: boolean | null;
   view: string;
   goalBar: GoalBarState | null;
   goalLabel: string | null;
@@ -121,13 +123,24 @@ export type PreviewWorkbenchProps = {
   onRefresh: () => Promise<void> | void;
 };
 
+const EMPTY_MESSAGES: Message[] = [];
+const EMPTY_RUNS: TaskRun[] = [];
+
+function runLabel(status: TaskRun["status"], empty = false) {
+  if (status === "completed" && empty) return "运行结束，待核对";
+  return ({
+    completed: "执行完成", failed: "执行失败", interrupted: "已中断", cancelled: "已停止",
+    changes_requested: "需修改", awaiting_review: "待审阅", running: "运行中", queued: "排队中",
+  })[status] ?? "状态未知";
+}
+
 function timeLabel(ts: number): string {
   return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(ts);
 }
 
 function dayLabel(ts: number): string {
   const d = new Date(ts);
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  return d.toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
 }
 
 function roleLabel(member: Member | undefined): string {
@@ -136,19 +149,39 @@ function roleLabel(member: Member | undefined): string {
   return roleSummary(member.roleDescription) || member.adapter || "";
 }
 
-function PreviewDialog({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+function PreviewDialog({ children, onClose, title, closeLabel }: {
+  children: React.ReactNode;
+  onClose: () => void;
+  title: string;
+  closeLabel: string;
+}) {
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current;
+    const opener = document.activeElement;
     if (node && !node.open) node.showModal();
-    return () => node?.close();
+    return () => {
+      node?.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
+      aria-labelledby={titleId}
       ref={ref}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
-      onClick={(event) => { if (event.target === ref.current) onClose(); }}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX >= rect.right ||
+            event.clientY < rect.top || event.clientY >= rect.bottom) onClose();
+      }}
     >
+      <div className="modalTop">
+        <h2 id={titleId}>{title}</h2>
+        <IconButton icon="close" label={closeLabel} onClick={onClose} />
+      </div>
       {children}
     </dialog>
   );
@@ -156,14 +189,11 @@ function PreviewDialog({ children, onClose }: { children: React.ReactNode; onClo
 
 export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const {
-    groups,
     current,
     onlineUserIds,
-    connected,
     goalBar,
     senderMemberId,
     isAdmin,
-    onSelectGroup,
     onCreateGroup,
     onView,
     quote,
@@ -172,26 +202,20 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     onMember,
     onReview,
     onCancelRun,
-    onOpenSettings,
     onRefresh,
   } = props;
 
   const view = !isAdmin && ["observability", "agent-config"].includes(props.view) ? "chat" : props.view;
   const accountName = props.accountName || (isAdmin ? "管理员" : "群成员");
   const guide = useContext(DesktopGuide);
-  const { light, setTheme } = useTheme();
-  const [phone, setPhone] = useState(false);
-  const [rightTab, setRightTab] = useState<"members" | "queue" | "details">("members");
-  const [search, setSearch] = useState("");
-  const [showGuide, setShowGuide] = useState(false);
+  const { light } = useTheme();
+  const platform = view === "settings" || view === "observability";
+  const collapsed = props.sidebar?.leftMode === "rail";
+  const { phone, setPhone, noRight, setNoRight, drawer, open, close, rightTab, setRightTab, reveal, root, searchFocus } =
+    useWorkbenchPanels(view, collapsed, props.sidebar?.toggleLeft);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [memberOpen, setMemberOpen] = useState(false);
-  const collapsed = props.sidebar?.leftMode === "rail";
-  const toggleGroups = props.sidebar?.toggleLeft;
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [noRight, setNoRight] = useState(false);
   const [memberViewId, setMemberViewId] = useState<string | null>(null);
   const setMemberView = (member: Member | null) => setMemberViewId(member?.id ?? null);
   const [messageId, selectMessage] = useState<string | null>(null);
@@ -199,11 +223,8 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
   const setRunView = (run: TaskRun | null) => setRunViewId(run?.id ?? null);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [nameOpen, setNameOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
-  const [showArchived, setShowArchived] = useState(!!current?.group.archived);
-  useEffect(() => {
-    if (current?.group.archived) setShowArchived(true);
-  }, [current?.group.id, current?.group.archived]);
   const [toast, setToast] = useState<{ text: string; show: boolean }>({ text: "", show: false });
   const toastTimer = useRef<number | null>(null);
   const showToast = (text: string) => {
@@ -211,17 +232,18 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast((prev) => ({ ...prev, show: false })), 3200);
   };
-  const transcriptRef = useRef<HTMLDivElement | null>(null);
-  const searchRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current); }, []);
 
   const group = current?.group ?? null;
   useEffect(() => {
     selectMessage(null);
+    setRightTab("members");
     setRunViewId(null);
-  }, [group?.id]);
+  }, [group?.id, setRightTab]);
   useEffect(() => {
     setMemberViewId(null);
     setNoticeOpen(false);
+    setNameOpen(false);
     setMentionOpen(false);
     setCommandsOpen(false);
   }, [group?.id, group?.archived]);
@@ -235,13 +257,14 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     ? members.filter(member => !member.isActive && canRemoveWorker(group, member)) : [];
   const memberView = [...activeMembers, ...inactiveWorkers].find(member => member.id === memberViewId);
   const memberBusy = memberView && (props.detectingId === memberView.id || props.configuring?.has(memberView.id));
-  const messages = current?.messages ?? [];
-  const runs = current?.runs ?? [];
+  const messages = current?.messages ?? EMPTY_MESSAGES;
+  const runs = current?.runs ?? EMPTY_RUNS;
   const isChatGroup = group?.groupKind === "chat";
   const { onRetryRun } = props;
   const isGuideGroup = guide && isChatGroup && group?.isSystem;
-  const agents = activeMembers.filter((m) => m.kind === "agent" || (isGuideGroup && m.kind === "chatbot"));
-  const people = activeMembers.filter((m) => m.kind === "user" || (!isGuideGroup && m.kind === "chatbot"));
+  const agents = activeMembers.filter(m => m.kind !== "user");
+  const tone = (id: string) => AVATAR_TONES[agents.findIndex(m => m.id === id) % AVATAR_TONES.length] ?? "you";
+  const people = activeMembers.filter(m => m.kind === "user");
 
   const executing = current?.queue?.running;
   const liveOutputId = executing && runs.find(run =>
@@ -255,45 +278,11 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     [messages, runs, senderMemberId, liveOutputId],
   );
 
-  useEffect(() => {
-    const node = transcriptRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
-  }, [current?.group.id, messages.length]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        if (collapsed && !phone && window.innerWidth > 720) toggleGroups?.();
-        setSidebarOpen(true);
-        requestAnimationFrame(() => searchRef.current?.focus());
-      }
-      if (event.key === "Escape") {
-        setSidebarOpen(false);
-        setMemberOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [collapsed, phone, toggleGroups]);
-
-  const matches = (g: Group) => g.name.toLowerCase().includes(search.toLowerCase());
-  const archivedGroups = props.archived.filter(matches);
-  const groupRow = (g: Group) => {
-    const active = g.id === group?.id;
-    return <div className="group-entry" key={g.id}>
-      <button type="button" data-group-id={g.id} className={`group${active ? " active" : ""}`}
-        onClick={() => { onSelectGroup(g); setSidebarOpen(false); }}>
-        <span className="groupIcon"><GroupAvatar group={g} fallback={g.groupKind === "chat" ? "☕" : "◈"} /></span>
-        <span>{g.name}<small>{g.groupKind === "chat" ? "人与 Agent 的轻松交流" : "多 Agent 协作工作台"}</small></span>
-        {active && <b />}
-        {(g.unreadCount ?? 0) > 0 && <em>{g.unreadCount}</em>}
-      </button>
-      <ArchiveControl group={g} onArchive={props.onArchive && (updated => {
-        if (updated.archived) setShowArchived(true);
-        props.onArchive?.(updated);
-      })} />
-    </div>;
+  const last = myMessages.at(-1);
+  const reading = useReadingPosition(view === "chat" ? group?.id : undefined, last?.id, last?.content, last?.senderMemberId === senderMemberId);
+  const openMessage = (id: string) => {
+    selectMessage(id);
+    reveal("details");
   };
 
   const send = async () => {
@@ -311,128 +300,69 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
     }
   };
 
-  const toggleRight = () => {
-    if (phone || window.innerWidth <= 1020) {
-      setMemberOpen((open) => !open);
-    } else {
-      setNoRight((open) => !open);
-    }
+  const showMembers = () => {
+    if (!phone && window.innerWidth > 1020 && rightTab === "members" && !noRight) setNoRight(true);
+    else reveal("members");
   };
 
-  const runFor = (message: Message) => runs.find((run) => run.outputMessageId === message.id);
-  const runView = runs.find(run => run.id === runViewId);
+  const byOutput = useMemo(() => new Map(runs.map(run => [run.outputMessageId, run])), [runs]);
+  const runFor = (message: Message) => displayedRun(byOutput.get(message.id), message);
+  const openedRun = runs.find(run => run.id === runViewId);
+  const openedOutput = messages.find(message => message.id === openedRun?.outputMessageId);
+  const runView = displayedRun(openedRun, openedOutput);
+  const openedEmpty = emptyFinal(runView, openedOutput);
   const selectedMessage = messages.find(message => message.id === messageId &&
     !isRetiredCard(message, members.find(member => member.id === message.senderMemberId)));
   const selectedRun = selectedMessage && runFor(selectedMessage);
-  const activeRuns = runs.filter((run) => run.status === "running" || run.status === "queued");
+  const selectedEmpty = emptyFinal(selectedRun, selectedMessage);
+  const activeRuns = runs.filter(run => (run.status === "running" || run.status === "queued") &&
+    !messages.some(m => m.id === run.outputMessageId && resultState(m, run).failed));
 
   return (
     <div className={`pv-root${light ? " light" : ""}`}>
-      <div className="review">
-        <span>
-          <b>DESIGN PREVIEW</b>
-          <i />
-          ohMyWorkPanel / UI &amp; UX 01
-        </span>
-        <div>
-          <span className="sample">演示数据 · 操作仅在此页面生效</span>
-          <button type="button" id="mobilePreview" onClick={() => setPhone((v) => !v)}>
-            {phone ? "▣" : "▯"} <span>{phone ? "桌面预览" : "手机预览"}</span>
-          </button>
-          <button type="button" id="theme" onClick={() => setTheme(light ? "dark" : "light")}>
-            ◐ <span>切换主题</span>
-          </button>
-          <button type="button" id="guideBtn" onClick={() => setShowGuide(true)}>设计说明 ↗</button>
-        </div>
-      </div>
-
-      <div className={`app${phone ? " phone" : ""}${noRight ? " noRight" : ""}`} id="app"
+      {phone && <div className="previewExit"><button type="button" onClick={() => setPhone(false)}>退出手机预览</button></div>}
+      <div ref={root} className={`app${phone ? " phone" : ""}${noRight || platform ? " noRight" : ""}`} id="app"
         data-groups={collapsed ? "collapsed" : "expanded"} style={props.sidebar?.rootStyle}>
-        <nav className="rail">
-          <div className="logo">w<span>•</span></div>
-          {toggleGroups && <button type="button" className="railItem group-toggle"
-            aria-label={collapsed ? "展开群列表" : "收起群列表"} aria-expanded={!collapsed}
-            title={collapsed ? "展开群列表" : "收起群列表"} onClick={toggleGroups}>
-            {collapsed ? "»" : "«"}
-          </button>}
-          <button type="button" className={`railItem${view === "chat" ? " selected" : ""}`} title="工作台" onClick={() => onView("chat")}>▦</button>
-          {isAdmin && <button type="button" className={`railItem${view === "agent-config" ? " selected" : ""}`} title="Agent 环境" onClick={() => onView("agent-config")}>♧</button>}
-          {isAdmin && <button type="button" className={`railItem${view === "observability" ? " selected" : ""}`} title="可观测" onClick={() => onView("observability")}>▥</button>}
-          <div className="railBottom">
-            <button type="button" className={`railItem${view === "settings" ? " selected" : ""}`} title="设置" onClick={onOpenSettings}>⚙</button>
-            <div className="avatar you">{accountName.slice(0, 1)}</div>
-          </div>
-        </nav>
-
-        <aside className={`sidebar${sidebarOpen ? " open" : ""}`}>
-          <div className="brand">ohMyWorkPanel<span>LOCAL WORKSPACE</span></div>
-          <button type="button" className="mobileOnly close-groups" aria-label="关闭群列表"
-            onClick={() => setSidebarOpen(false)}>×</button>
-          <div className="sideHeading">
-            工作空间 {isAdmin && <button type="button" title="创建群" onClick={onCreateGroup}>＋</button>}
-          </div>
-          <label className="search">
-            ⌕ <input ref={searchRef} placeholder="查找群组" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <kbd>⌘ K</kbd>
-          </label>
-          <div className="groupList">
-            {groups.filter(g => !g.archived && matches(g)).map(groupRow)}
-            {archivedGroups.length > 0 && <>
-              <button type="button" className="archived-toggle" aria-label="已归档" aria-expanded={showArchived}
-                onClick={() => setShowArchived(value => !value)}>{showArchived ? "▾" : "▸"} 已归档（{archivedGroups.length}）</button>
-              {showArchived && archivedGroups.map(groupRow)}
-            </>}
-          </div>
-          <div className="sideHeading sub">工作台</div>
-          {props.notificationCenter}
-          {isAdmin && <button type="button" className="sideLink" onClick={() => { setSidebarOpen(false); onView("agent-config"); }}>♧ Agent 环境 <em>{agents.length}</em></button>}
-          {isAdmin && <button type="button" className="sideLink" onClick={() => { setSidebarOpen(false); onView("observability"); }}>▥ 平台日志</button>}
-          <div className="sidebarFooter">
-            <div className="server"><span className="dot" /> 本地服务运行中 <small>v2.1.2</small></div>
-            <div className="profile">
-              <div className="avatar you">{accountName.slice(0, 1)}</div>
-              <div>{accountName}<small>{isAdmin ? "平台管理员" : "群成员"}</small></div>
-              <button type="button" aria-label="设置" onClick={() => {
-                setSidebarOpen(false);
-                onOpenSettings();
-              }}>设置</button>
-            </div>
-          </div>
-          {props.sidebar && !collapsed && <Divider {...props.sidebar.leftDivider} />}
-        </aside>
-
-        <main>
+        <WorkspaceNavigation {...props} view={view} account={accountName} group={group} open={drawer === "groups"}
+          blocked={drawer === "context"} close={close} searchFocus={searchFocus} preview={() => setPhone(true)} />
+        {drawer && <div className="drawerBackdrop" aria-hidden="true" onClick={close} />}
+        <main inert={!!drawer}>
           <header className="header">
-            <button type="button" className="icon mobileOnly" title="打开群列表" onClick={() => setSidebarOpen((v) => !v)}>☰</button>
-            <div className="projectIcon">{group ? <GroupAvatar group={group} fallback="◈" /> : "◈"}</div>
-            <div className="group-title">
-              <h1>{group?.name ?? "未选择群"} <span>{isChatGroup ? "聊天群" : "项目群"}</span></h1>
-              <p>{isGuideGroup ? "引导群 · 未绑定工作目录" : !isAdmin ? "使用群内已配置的 Agent" : `⌁ ${group?.workspacePath ?? "/workspace"}`}</p>
-            </div>
-            <div className="headRight">
-              <span className="connected"><span className="dot" /> {connected ? "已连接" : "连接中"}</span>
-              <button type="button" className="icon" title="群公告" aria-label="群公告" disabled={!group} onClick={() => setNoticeOpen(true)}>⚑</button>
-              <button type="button" className="membersBtn" aria-label="群成员" onClick={() => {
-                setRightTab("members");
-                if ((phone || window.innerWidth <= 1020) && rightTab !== "members") setMemberOpen(true);
-                else toggleRight();
-              }}>
-                {agents.slice(0, 3).map((a, index) => (
-                  <span key={a.id} className={`tinyAv ${AVATAR_TONES[index % 4]}`}><ProfileAvatar member={a} /></span>
-                ))}
-                <span>{activeMembers.length} 位成员</span>
-              </button>
-              {!isGuideGroup && <button type="button" className="icon" title="群设置" aria-label="群设置" disabled={!group} onClick={() => setNoticeOpen(true)}>⋯</button>}
-            </div>
+            <IconButton className="icon mobileOnly" icon="menu" label="打开群列表" onClick={() => open("groups")} />
+            {platform ? <button type="button" className="backToGroup" onClick={() => onView("chat")}>
+              <Icon name="back" />返回协作{group && <span>{group.name}</span>}
+            </button> : <>
+              <div className="projectIcon">{group
+                ? <GroupAvatar group={group} fallback={<Icon name={isChatGroup ? "chat" : "folder"} size={21} />} />
+                : <Icon name="workspace" />}</div>
+              <div className="group-title">
+                <h1 title={group?.name}>{group
+                  ? <button type="button" className="currentGroupName" aria-haspopup="dialog" aria-label={"查看完整群名 " + group.name}
+                      onClick={() => setNameOpen(true)}><span>{group.name}</span></button>
+                  : "未选择群"}</h1>
+                {group && <p title={isAdmin ? group.workspacePath : undefined}>
+                  {isGuideGroup ? "引导群 · 未绑定工作目录" : isChatGroup ? "聊天群" :
+                    isAdmin && group.workspacePath ? group.workspacePath : "项目群"}
+                </p>}
+              </div>
+              <div className="headRight">
+                <IconButton className="icon" icon="notice" label="群公告" disabled={!group} onClick={() => setNoticeOpen(true)} />
+                <button type="button" className="membersBtn" aria-label="群成员" title="群成员与任务队列" onClick={showMembers}>
+                  <Icon name="users" size={17} /><span>{activeMembers.length} 位成员</span>
+                </button>
+                {!isGuideGroup && <IconButton className="icon" icon="more" label="群设置" disabled={!group} onClick={() => setNoticeOpen(true)} />}
+              </div>
+            </>}
           </header>
 
-          <div className="tabs" id="tabs">
-            {!props.emptyHome && TABS.filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
-              <button type="button" key={id} aria-label={id === "knowledge" ? label : undefined} className={view === id ? "active" : ""} onClick={() => onView(id)}>
-                <span>{icon}</span>{id === "goals" ? props.goalLabel : label}
+          {!platform && !props.emptyHome && <nav className="tabs" id="tabs" aria-label="群工作区">
+            {TABS.filter(([id]) => id === "knowledge" ? props.knowledgePage : id === "goals" ? props.goalLabel : !(isChatGroup && CHAT_GROUPS_HIDE.has(id))).map(([id, icon, label]) => (
+              <button type="button" key={id} aria-label={id === "knowledge" ? label : undefined}
+                aria-current={view === id ? "page" : undefined} className={view === id ? "active" : ""} onClick={() => onView(id)}>
+                <Icon name={icon} size={16} />{id === "goals" ? props.goalLabel : label}
               </button>
             ))}
-          </div>
+          </nav>}
 
           <div id="content">
             {view !== "chat" && executing?.warningId && queuePanel}
@@ -441,20 +371,20 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                 {isGuideGroup && isAdmin && <GuideNextStep members={activeMembers} adminId={group?.adminMemberId}
                   allowDraft={!draft && !quote && !sending} fill={value => setDraft(prev => prev || value)}
                   onCreate={onCreateGroup} />}
-                {!isChatGroup && (
+                {!isChatGroup && goalBar && (goalBar.total > 0 || goalBar.versionName !== "暂无活动版本") && (
                   <div className="summary">
-                    <span style={{ color: "var(--accent)" }}>◉</span>
-                    <strong>{goalBar?.versionName ?? "项目交付"}</strong>
-                    <span className="tag green">{goalBar?.total ? `Wave ${goalBar.done} / ${goalBar.total} 已完成` : "尚无 Wave"}</span>
-                    <div className="progress"><i style={{ width: `${goalBar?.total ? Math.round((goalBar.done / goalBar.total) * 100) : 0}%` }} /></div>
-                    <button type="button" onClick={() => onView("versions")}>查看交付 →</button>
+                    <Icon name="box" size={16} />
+                    <strong title={goalBar.versionName}>{goalBar.versionName}</strong>
+                    <span>{goalBar.total ? `Wave ${goalBar.done} / ${goalBar.total}` : "尚无 Wave"}</span>
+                    {goalBar.total > 0 && <progress aria-label="Wave 完成进度" max={goalBar.total} value={goalBar.done} />}
+                    <button type="button" onClick={() => onView("versions")}>查看交付<Icon name="right" size={14} /></button>
                   </div>
                 )}
                 {props.pendingGoalChange && props.goalStrip}
                 {queuePanel}
-                <div className="transcript" ref={transcriptRef}>
-                  {messages.length > 0 && <div className="dateLine">今天 · {dayLabel(messages[messages.length - 1].createdAt)}</div>}
-                  {myMessages.map((message) => {
+                <div className="transcript" ref={reading.node} onScroll={reading.onScroll} aria-label="群消息" role="region" tabIndex={0}>
+                  {myMessages.map((message, index) => {
+                    const newDay = !index || new Date(myMessages[index - 1].createdAt).toDateString() !== new Date(message.createdAt).toDateString();
                     const sender = members.find((m) => m.id === message.senderMemberId);
                     if (isRetiredCard(message, sender)) {
                       return <article key={message.id} className="message">
@@ -468,31 +398,35 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     const own = message.senderMemberId === senderMemberId;
                     const { failed, reviewable } = resultState(message, run);
                     const streaming = !failed && (run ? run.status === "running" || run.status === "queued" : message.status === "streaming");
-                    const avatarTone = own ? "you" : AVATAR_TONES[(members.findIndex((m) => m.id === message.senderMemberId) % 3) + 1] || "a";
+                    const avatarTone = tone(message.senderMemberId);
                     const decision = current?.reworks?.[run?.id ?? message.parentRunId ?? ""]?.decision;
                     const reply = !group?.archived && !decision && !streaming ? quoteForMessage(message, sender) : null;
-                    const projected = projectContentForList(message.content);
-                    const displayText = parseMessageContent(projected.content)?.parts
-                      .map(part => part.text).join("\n") ?? projected.content;
+                    const displayText = finalText(message.content);
+                    const empty = run?.status === "completed" && !displayText.trim();
+                    const reviewActions = reviewable && run?.reviewStatus === "pending" && canChangeRun(run) && <>
+                      <button type="button" className="review-choice" onClick={() => onReview(run, "approved")}>✓ 通过审阅</button>
+                      <button type="button" className="review-choice" onClick={() => onReview(run, "rejected")}>↺ 要求修改</button>
+                    </>;
                     const references = streaming ? [] : referencesIn(displayText);
+                    const disclosure = !streaming && displayText.length > 1000 ? reading.reply(message.id) : null;
                     return (
-                      <article key={message.id} className={`message${own ? " user" : ""}`}>
-                        <div className={`avatar ${avatarTone}`}><ProfileAvatar member={sender} /></div>
+                      <Fragment key={message.id}>
+                      {newDay && <div className="dateLine">{dayLabel(message.createdAt)}</div>}
+                      <article className={`message${own ? " user" : ""}`}>
+                        <div className={`avatar ${avatarTone}`} aria-hidden="true"><ProfileAvatar member={sender} /></div>
                         <div className="messageBody">
                           <div className="messageMeta">
-                            <strong><ProfileName member={sender} /></strong>
-                            <small>{roleLabel(sender)}</small>
+                            <strong title={roleLabel(sender)}><ProfileName member={sender} /></strong>
                             {sender?.adapter && <span className="tag">{sender.adapter}</span>}
                             <time>{timeLabel(message.createdAt)}</time>
+                            <button type="button" className="messageDetail" aria-label="查看消息详情"
+                              onClick={() => openMessage(message.id)}><Icon name="more" size={16} /></button>
                           </div>
                           <div
                             className="bubble"
-                            style={{ cursor: "pointer" }}
-                            onClick={(event) => {
-                              if ((event.target as Element).closest("a,button,summary")) return;
-                              selectMessage(message.id);
-                              setRightTab("details");
-                              if (window.innerWidth <= 1020) setMemberOpen(true);
+                            onClick={event => {
+                              if ((event.target as Element).closest("a,button,summary,pre,code") || window.getSelection()?.toString()) return;
+                              openMessage(message.id);
                             }}
                           >
                             {message.hasThinking && group && (
@@ -503,21 +437,22 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                               <LazyChannelPart groupId={group.id} messageId={message.id}
                                 channel="artifact" label="工具日志" streaming={streaming} />
                             )}
-                            {displayText.trim() ? (!streaming && displayText.length > 1000 ?
-                              <details className="longReply">
-                                <summary><span>{Array.from(displayText.slice(0, 220)).slice(0, 160).join("")}… · 展开完整原文</span><span>收起原文</span></summary>
-                                <MarkdownBlock text={displayText} members={members} />
+                            {displayText.trim() ? (disclosure ?
+                              <details className="longReply" {...disclosure}>
+                                <summary>
+                                  {!disclosure.open && <span className="replyExcerpt">{markdownExcerpt(displayText)}</span>}
+                                  <span className="replyToggle">
+                                    <Icon name="right" size={15} />{disclosure.open ? "收起原文" : "展开完整原文"}
+                                  </span>
+                                </summary>
+                                {disclosure.open && <MarkdownBlock text={displayText} members={members} />}
                               </details> : <MarkdownBlock text={displayText} members={members} />)
-                              : streaming ? "…" : !failed && <p>未提供正文{run?.status === "completed" ? "。运行已结束，请群管理员查看下方交付结果，核对文件后再验收。" : "。"}</p>}
-                            {references.length > 0 && <details className="messageRefs">
-                              <summary>路径与校验值（{references.length}）</summary>
-                              {references.map(value => <button type="button" key={value} onClick={async () => {
-                                try { await navigator.clipboard.writeText(value); showToast("已复制"); }
-                                catch { showToast("复制失败，请手动选择原文"); }
-                              }}>复制 · <code>{value}</code></button>)}
-                            </details>}
+                              : streaming ? "正在等待输出…" : !failed && <p className="noOutput">
+                                未提供正文。{run?.status === "completed" && "请核对交付结果中的文件和测试记录。"}
+                              </p>}
+                            <MessageReferences values={references} />
                             {failed && <div className="failureNotice" role="note">
-                              <strong>执行失败</strong> · {run?.errorMessage?.trim() || "未提供失败原因"}
+                              <strong><Icon name="warning" size={16} />执行失败</strong>{run?.errorMessage?.trim() || "未提供失败原因"}
                               <p>{run?.errorMessage?.includes("工作区") && "请先检查成员工作区是否位于群目录内。"}
                                 {run && canChangeRun(run) && queuePanel ? "请在队列中查看可用的重试或更换 Agent 操作。" : "请联系任务发起人或管理员确认后续处理。"}
                               </p>
@@ -528,22 +463,21 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                                 {run?.status === "queued" ? "排队中" : "运行中"}
                                 {run?.phase && <span>· {PHASE_LABEL[run.phase] ?? run.phase}</span>}
                                 {run && (
-                                  <button type="button" style={{ color: "var(--dim)", fontSize: 9, marginLeft: "auto" }} onClick={() => setRunView(run)}>
+                                  <button type="button" className="showRun" onClick={() => setRunView(run)}>
                                     查看详情 ↗
                                   </button>
                                 )}
                               </div>
                             )}
                             {!streaming && !failed && run && (
-                              <div className="runLine">
+                              <div className="runLine" data-state={empty ? "empty" : run.status}>
                                 <span className="dot" />
-                                <span>{run.status === "interrupted" ? "已中断" : run.status === "cancelled" ? "已停止" :
-                                  run.status === "failed" ? "失败" : run.status === "changes_requested" ? "需修改" :
-                                  run.status === "awaiting_review" ? "待审阅" : "执行完成"}</span>
-                                <span>·</span> {timeLabel(run.completedAt ?? message.createdAt)}
-                                {reviewable && run.reviewStatus && (
-                                  <span style={{ marginLeft: "auto" }}>
-                                    {run.reviewStatus === "approved" ? "✓ 已审阅" : run.reviewStatus === "pending" ? "等待审阅" : "需修改"}
+                                <span>{runLabel(run.status, empty)}</span>
+                                {reviewable && run.reviewStatus && (run.reviewStatus !== "approved" || !!displayText.trim()) && (
+                                  <span className="reviewState">
+                                    {run.reviewStatus === "approved"
+                                      ? "✓ 已审阅"
+                                      : run.reviewStatus === "pending" ? "等待审阅" : "需修改"}
                                   </span>
                                 )}
                               </div>
@@ -553,30 +487,32 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                             <AppendedInstructions entries={current?.queue?.appendHistory?.[message.parentRunId]} />
                           )}
                           {!decision && <MessageCards message={message} members={members} state={current} />}
-                          {run && current && <RunResult run={run} scope={current} onOpenRun={setRunView} />}
+                          <div className="resultActions">
+                          {run && current && <RunResult run={run} scope={current} onOpenRun={setRunView} empty={empty} />}
                           {onRetryRun && isChatGroup && !decision && !own && !streaming && run?.status === "interrupted" && canChangeRun(run) && (
                             <InterruptedChatRetry key={run.id} onRetry={() => onRetryRun(run)} />
                           )}
                           {!decision && !own && !streaming && (
                             <div className="messageTools">
-                              {reviewable && run?.reviewStatus === "pending" && canChangeRun(run) && <>
-                                <button type="button" className="review-choice" onClick={() => onReview(run, "approved")}>✓ 通过审阅</button>
-                                <button type="button" className="review-choice" onClick={() => onReview(run, "rejected")}>↺ 要求修改</button>
-                              </>}
+                              {reviewActions && !displayText.trim()
+                                ? <details className="manualReview"><summary>核对交付后审阅</summary>{reviewActions}</details>
+                                : reviewActions}
                               {reply && (
                                 <button type="button" className="chat-reply" onClick={() => {
                                   onQuote(reply);
                                   composerRef.current?.focus();
-                                }}>引用回复</button>
+                                }}><Icon name="reply" size={15} />引用回复</button>
                               )}
                               {displayText.trim() && <button type="button" onClick={async () => {
                                 try { await navigator.clipboard.writeText(displayText); showToast("已复制消息内容"); }
                                 catch { showToast("复制失败，请手动选择原文"); }
-                              }}>▢ 复制原文</button>}
+                              }}><Icon name="copy" size={14} />复制原文</button>}
                             </div>
                           )}
+                          </div>
                         </div>
                       </article>
+                      </Fragment>
                     );
                   })}
                   {!group?.archived && messages.length === 0 && (
@@ -586,6 +522,9 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                     </div>
                   )}
                 </div>
+                {reading.unread && <button className="newMessages" type="button" onClick={reading.latest}>
+                  <Icon name="down" size={16} />有新消息，回到底部
+                </button>}
                 {group?.archived ? <ArchivedNotice /> : <div className="composerWrap">
                   {props.versionNotice(draft, () => setDraft(value => value === draft ? "" : value))}
                   {quote && (
@@ -611,18 +550,18 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                       }}
                     />
                     <div className="composerTools">
-                      <button type="button" title="提及成员" onClick={() => setMentionOpen(true)}>＠</button>
-                      <button type="button" title="命令菜单" onClick={() => setCommandsOpen(true)}>/</button>
+                      <button type="button" title="提及成员" aria-label="提及成员" disabled={!group} onClick={() => setMentionOpen(true)}>@</button>
+                      <button type="button" title="命令菜单" aria-label="命令菜单" onClick={() => setCommandsOpen(true)}>/</button>
                       <CollaborationHelp />
-                      {isAdmin && <button type="button" title="OCR" onClick={() => showToast("OCR 入口示意：提取图片文字后填入草稿")}>▧</button>}
-                      <span style={{ height: 12, width: 1, background: "var(--border)" }} />
-                      <small>默认响应：{members.find((a) => a.id === group?.adminMemberId && availableMember(a))?.displayName ?? "未设置"}</small>
-                      <button type="button" className="send" disabled={!group || sending} onClick={() => void send()}>发送 ↑</button>
+                      <small>默认响应：{members.find(a => a.id === group?.adminMemberId && dispatchableMember(a))?.displayName ?? "未设置"}</small>
+                      <button type="button" className="send" disabled={!group || sending || !draft.trim()} onClick={() => void send()}>
+                        {sending ? "发送中" : "发送"}<Icon name="up" size={16} />
+                      </button>
                     </div>
                   </div>
                   <div className="composerFoot">
                     <span>{sendKeyHint(props.sendKeyMode ?? "enter")}</span>
-                    <span>⌁ 草稿仅保存在本次会话</span>
+                    <span>切换群组会清空草稿</span>
                   </div>
                 </div>}
               </>
@@ -671,45 +610,49 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           </div>
         </main>
 
-        <aside className={`inspector${memberOpen ? " open" : ""}`}>
+        {!platform && <aside className={`inspector${drawer === "context" ? " open" : ""}`}
+          inert={drawer === "groups"} role={drawer === "context" ? "dialog" : undefined}
+          aria-modal={drawer === "context" || undefined} aria-label="群信息">
           <div className="rightTabs">
-            <button type="button" className={rightTab === "members" ? "active" : ""} onClick={() => setRightTab("members")}>成员 <small>{activeMembers.length}</small></button>
-            <button type="button" className={rightTab === "queue" ? "active" : ""} onClick={() => setRightTab("queue")}>{group?.archived ? "历史" : "队列"} <small>{group?.archived ? runs.length : activeRuns.length}</small></button>
-            <button type="button" className={rightTab === "details" ? "active" : ""} onClick={() => setRightTab("details")}>详情</button>
+            <button type="button" aria-pressed={rightTab === "members"} className={rightTab === "members" ? "active" : ""} onClick={() => setRightTab("members")}>成员 <small>{activeMembers.length}</small></button>
+            <button type="button" aria-pressed={rightTab === "queue"} className={rightTab === "queue" ? "active" : ""} onClick={() => setRightTab("queue")}>{group?.archived ? "历史" : "队列"} <small>{group?.archived ? runs.length : activeRuns.length}</small></button>
+            <button type="button" aria-pressed={rightTab === "details"} className={rightTab === "details" ? "active" : ""} onClick={() => setRightTab("details")}>详情</button>
+            <IconButton icon="close" label="关闭群信息" onClick={() => drawer ? close() : setNoRight(true)} />
           </div>
           <div id="rightContent">
             {rightTab === "members" && (
               <>
                 {props.leaveControl}
-                <div className="eyebrow">AGENTS <span>{agents.length} 位</span></div>
-                {agents.map((agent, index) => {
+                <div className="eyebrow">Agent <span>{agents.length} 位</span></div>
+                {agents.map(agent => {
                   const active = activeRuns.find((run) => run.agentMemberId === agent.id);
                   return (
                     <button type="button" key={agent.id} className="memberRow" onClick={() => { setMemberView(agent); onMember(agent); }}>
-                      <div className={`avatar ${AVATAR_TONES[(index % 3) + 1]}`}><ProfileAvatar member={agent} /></div>
+                      <div className={`avatar ${tone(agent.id)}`}><ProfileAvatar member={agent} /></div>
                       <div className="memberInfo">
-                        {agent.displayName}
+                        <strong>{agent.displayName}</strong>
                         {agent.id === group?.adminMemberId && <span className="tag">管理员</span>}
-                        <small>{roleLabel(agent)}</small>
+                        <small title={agent.roleDescription}>{roleLabel(agent)}</small>
                         <div className={`memberStatus${active ? "" : " idle"}`}>
                           {agent.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
                             unsupportedWorker(agent) ? "接入已停用" : blockedRuntime(agent) ? blockedRuntime(agent)?.label :
-                            active ? (active.status === "queued" ? "排队中" : "正在执行任务") : "空闲 · 随时待命"}
+                            active ? (active.status === "queued" ? "排队中" : "正在执行任务") :
+                              agent.runtimeStatus === "ready" ? "空闲" : "待检测"}
                         </div>
+                        <span className="memberMore">详情<Icon name="right" size={14} /></span>
                       </div>
                     </button>
                   );
                 })}
-                {!isGuideGroup && isAdmin && <button type="button" className="addMember" onClick={onCreateGroup}>＋ 新建群组</button>}
                 {props.invitationControl}
-                <div className="eyebrow">PEOPLE <span>{people.length} 位</span></div>
+                <div className="eyebrow">群成员 <span>{people.length} 位</span></div>
                 {people.map((person, index) => {
                   const state = presence(person, onlineUserIds);
                   return (
                     <button type="button" key={person.id} className="memberRow" data-online={state === "在线" && !blockedRuntime(person) && person.runtimeStatus !== "retiring"} onClick={() => { setMemberView(person); onMember(person); }}>
                       <div className={`avatar ${index === 0 ? "you" : ""}`}><ProfileAvatar member={person} /></div>
                       <div className="memberInfo">
-                        <ProfileName member={person} />
+                        <strong><ProfileName member={person} /></strong>
                         <small>{person.runtimeStatus === "retiring" ? "待移除 · 当前任务继续执行" :
                           blockedRuntime(person) ? blockedRuntime(person)?.label :
                           [roleLabel(person), state].filter(Boolean).join(" · ")}</small>
@@ -732,7 +675,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
               <ArchivedRuns state={current} onOpen={setRunView} />
             ) : (
               <>
-                <div className="eyebrow">CURRENT RUNS <span>当前群</span></div>
+                <div className="eyebrow">当前群任务</div>
                 {activeRuns.length === 0 && <div className="empty">当前没有排队或运行中的任务</div>}
                 {activeRuns.map((run) => {
                   const agent = members.find((m) => m.id === run.agentMemberId);
@@ -742,7 +685,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                         <h4>{agent?.displayName ?? "Agent"}</h4>
                         <span className={`tag ${run.status === "running" ? "blue" : ""}`}>{run.status === "running" ? "运行中" : "排队中"}</span>
                       </div>
-                      <p>{run.phase || "等待执行"}</p>
+                      {run.phase && <p>{PHASE_LABEL[run.phase] ?? run.phase}</p>}
                       <button type="button" className="secondary" style={{ marginTop: 13 }} onClick={() => setRunView(run)}>执行详情 ↗</button>
                     </div>
                   );
@@ -751,7 +694,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
             ))}
             {rightTab === "details" && (
               <>
-                <div className="eyebrow">CONTEXT / DETAILS</div>
+                <div className="eyebrow">消息详情</div>
                 {selectedMessage ? (
                   <>
                     <div className="rightCard">
@@ -759,17 +702,18 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
                         <h4>{members.find((m) => m.id === selectedMessage.senderMemberId)?.displayName ?? "已移除成员"}</h4>
                         <small className="muted">{timeLabel(selectedMessage.createdAt)}</small>
                       </div>
-                      <p>{partsToPlainText(projectContentForList(selectedMessage.content).content).slice(0, 160) || "（空消息）"}</p>
+                      <p>{finalText(selectedMessage.content).trim().slice(0, 160)
+                          || selectedRun?.errorMessage || "未提供正文"}</p>
                       <footer>
-                        <span>{selectedMessage.status}</span>
-                        <button type="button" style={{ fontSize: 9, color: "var(--accent)", padding: 0 }} onClick={() => { selectMessage(null); }}>清除选择</button>
+                        <span>{selectedRun ? runLabel(selectedRun.status, selectedEmpty) : resultState(selectedMessage).failed ? "发送失败" : "消息记录"}</span>
+                        <button type="button" className="clearSelection" onClick={() => { selectMessage(null); }}>清除选择</button>
                       </footer>
                     </div>
                     {selectedRun && (
                       <div className="rightCard">
                         <h4>关联运行</h4>
-                        <p>状态：{selectedRun.status}<br />阶段：{selectedRun.phase || "—"}</p>
-                        {current && <RunResult run={selectedRun} scope={current} onOpenRun={setRunView} detail />}
+                        <p>状态：{runLabel(selectedRun.status, selectedEmpty)}<br />阶段：{selectedRun.phase ? PHASE_LABEL[selectedRun.phase] ?? selectedRun.phase : "未上报"}</p>
+                        {current && <RunResult run={selectedRun} empty={selectedEmpty} scope={current} onOpenRun={setRunView} detail />}
                         <button type="button" className="secondary" onClick={() => setRunView(selectedRun)}>执行详情 ↗</button>
                       </div>
                     )}
@@ -787,25 +731,22 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
               </>
             )}
           </div>
-          <div className="rightFoot"><span className="dot" /> 所有 Agent 状态已同步 <span>v2.1.2</span></div>
-        </aside>
+        </aside>}
       </div>
 
       {mentionOpen && (
-        <PreviewDialog onClose={() => setMentionOpen(false)}>
-          <div className="modalTop"><h2>提及成员</h2><button type="button" onClick={() => setMentionOpen(false)}>×</button></div>
-          <p>选择一位 Agent 加入当前任务。</p>
+        <PreviewDialog title="提及成员" closeLabel="关闭提及成员" onClose={() => setMentionOpen(false)}>
+          <p>{activeMembers.some(m => m.kind !== "user" && dispatchableMember(m)) ? "选择一位 Agent 加入当前任务。" : "当前没有可用的 Agent，请联系管理员检查环境。"}</p>
           <div className="buttonRow">
-            {activeMembers.filter(dispatchableMember).map((agent) => (
-              <button type="button" key={agent.id} className="secondary" onClick={() => { setDraft((prev) => `${prev}${/\S$/.test(prev) ? " " : ""}@${agent.displayName} `); setMentionOpen(false); }}>@{agent.displayName}</button>
+            {activeMembers.filter(m => m.kind !== "user" && dispatchableMember(m)).map((agent) => (
+              <button type="button" key={agent.id} className="secondary" onClick={() => { setDraft((prev) => `${prev}${/\S$/.test(prev) ? " " : ""}@${agent.displayName} `); setMentionOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); }}>@{agent.displayName}</button>
             ))}
           </div>
         </PreviewDialog>
       )}
       {commandsOpen && (
-        <PreviewDialog onClose={() => setCommandsOpen(false)}>
-          <div className="modalTop"><h2>命令入口</h2><button type="button" onClick={() => setCommandsOpen(false)}>×</button></div>
-          <p>导航示例；命令清单以现有 contrib 注册表为准。</p>
+        <PreviewDialog title="命令入口" closeLabel="关闭命令入口" onClose={() => setCommandsOpen(false)}>
+          <p>选择要打开的页面。</p>
           <div className="buttonRow">
             {!isChatGroup && <button type="button" className="secondary" onClick={() => { onView("versions"); setCommandsOpen(false); }}>/ 交付</button>}
             {props.goalLabel && <button type="button" className="secondary" onClick={() => { onView("goals"); setCommandsOpen(false); }}>/ {props.goalLabel}</button>}
@@ -814,19 +755,19 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         </PreviewDialog>
       )}
       {runView && (
-        <PreviewDialog onClose={() => setRunView(null)}>
-          <div className="modalTop"><h2>RUN-{runView.id.slice(0, 6).toUpperCase()} · 执行详情</h2><button type="button" onClick={() => setRunView(null)}>×</button></div>
-          <span className={`tag ${runView.status === "running" ? "blue" : runView.status === "failed" ? "amber" : "green"}`}>{runView.status}</span>
-          <p>
-            执行者：{members.find((m) => m.id === runView.agentMemberId)?.displayName ?? "Agent"}<br />
-            阶段：{runView.phase || "—"}<br />
-            深度：{runView.depth} · 父任务：{runView.parentRunId?.slice(0, 6) ?? "无"}<br />
-            开始：{runView.startedAt ? timeLabel(runView.startedAt) : "—"} · 完成：{runView.completedAt ? timeLabel(runView.completedAt) : "—"}
-          </p>
-          {current && <RunResult run={runView} scope={current} onOpenRun={setRunView} detail />}
+        <PreviewDialog title={`${members.find(m => m.id === runView.agentMemberId)?.displayName ?? "Agent"} · 执行详情`} closeLabel="关闭执行详情" onClose={() => setRunView(null)}>
+          <span className={`tag ${runView.status === "running" ? "blue" : runView.status === "completed" && !openedEmpty ? "green" : "amber"}`}>{runLabel(runView.status, openedEmpty)}</span>
+          <RunSummary run={runView} messages={myMessages} phase={runView.phase ? PHASE_LABEL[runView.phase] ?? runView.phase : undefined} />
+          {current && <RunResult run={runView} empty={openedEmpty} scope={current} onOpenRun={setRunView} detail />}
           {["running", "queued"].includes(runView.status) && canChangeRun(runView) && (
             <button type="button" className="secondary" onClick={() => { onCancelRun(runView); setRunView(null); }}>取消运行</button>
           )}
+        </PreviewDialog>
+      )}
+      {nameOpen && group && (
+        <PreviewDialog title="当前群组" closeLabel="关闭群名" onClose={() => setNameOpen(false)}>
+          <strong className="fullGroupName">{group.name}</strong>
+          <p>{isGuideGroup ? "引导群" : isChatGroup ? "聊天群" : "项目群"} · {activeMembers.length} 位成员</p>
         </PreviewDialog>
       )}
       {noticeOpen && group && createPortal(
@@ -841,21 +782,22 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
         </Modal>, document.body,
       )}
       {memberView && (
-        <PreviewDialog onClose={() => setMemberView(null)}>
-          <div className="modalTop"><h2>{memberView.displayName} · 成员详情</h2><button type="button" onClick={() => setMemberView(null)}>×</button></div>
+        <PreviewDialog title={`${memberView.displayName} · 成员详情`} closeLabel="关闭成员详情" onClose={() => setMemberView(null)}>
           <div className="buttonRow">
-            <span className="avatar"><ProfileAvatar member={memberView} /></span>
+            <span className={`avatar ${tone(memberView.id)}`}><ProfileAvatar member={memberView} /></span>
             {memberView.runtimeStatus === "retiring"
               ? <span role="status" className="tag amber">待移除 · 当前任务继续执行</span>
               : unsupportedWorker(memberView) ? <span className="tag">接入已停用</span>
               : blockedRuntime(memberView) ? <span className="tag amber">{blockedRuntime(memberView)?.label}</span>
               : !memberView.isActive ? <span className="tag">已停用</span>
-              : <span className="tag green">● {memberView.kind === "agent" ? (memberView.runtimeStatus === "ready" ? "就绪" : "待检测") : "成员"}</span>}
+              : memberView.kind === "user" ? <span className="tag">{presence(memberView, onlineUserIds)}</span>
+              : memberView.runtimeStatus === "ready" ? <span className="tag green">就绪</span>
+              : <span className="tag amber">待检测</span>}
             <span className="tag">{memberView.kind === "agent" ? "Agent 同事" : memberView.kind === "chatbot" ? "ChatBot" : "人类成员"}</span>
           </div>
-          <p className="worker-role">角色：{memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
+          <p className="worker-role">角色：{roleLabel(memberView) === "群主" ? "群主" : memberView.roleDescription || "—"}{memberView.id === group?.adminMemberId ? " · 群管理员 Agent" : ""}</p>
           {isAdmin && <label className="formLabel">工作区<input value={memberView.workspacePath || group?.workspacePath || ""} readOnly /></label>}
-          <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${displayedModel(memberView.model) || "默认模型"}`} readOnly /></label>
+          {memberView.kind !== "user" && <label className="formLabel">适配器 / 模型<input value={`${memberView.adapter ?? "—"} · ${displayedModel(memberView.model) || "默认模型"}`} readOnly /></label>}
           <CliSessionHint member={memberView} />
           {group && <MemberDetection member={memberView} group={group} isAdmin={isAdmin}
             detecting={props.detectingId === memberView.id} busy={memberBusy}
@@ -880,21 +822,7 @@ export function PreviewWorkbench(props: PreviewWorkbenchProps) {
           <button type="button" className="primary" onClick={() => setMemberView(null)}>关闭</button>
         </PreviewDialog>
       )}
-      <div id="toast" className={toast.show ? "show" : ""}>{toast.text}</div>
-      {showGuide && (
-        <PreviewDialog onClose={() => setShowGuide(false)}>
-          <div className="modalTop"><h2>设计说明 / Workbench 01</h2><button type="button" onClick={() => setShowGuide(false)}>×</button></div>
-          <div className="overline">CALM SPACE. CLEAR PROGRESS.</div>
-          <p>群是稳定的协作空间；中心区域服务当前任务，上下文在右侧渐进展开。</p>
-          <div className="designList">
-            <div><strong>01 · 群是稳定的协作空间</strong><small>项目、成员、版本和目标共用同一上下文。</small></div>
-            <div><strong>02 · 看得见谁在做什么</strong><small>运行状态、角色与队列直接可见。</small></div>
-            <div><strong>03 · 人在关键节点拍板</strong><small>管理员提交达成证据，由用户终验。</small></div>
-            <div><strong>04 · 渐进迁移</strong><small>保留 React、语义 token、双端 API 与插件边界。</small></div>
-          </div>
-          <button type="button" className="primary" onClick={() => setShowGuide(false)}>知道了</button>
-        </PreviewDialog>
-      )}
+      <div id="toast" role="status" className={toast.show ? "show" : ""}>{toast.show && toast.text}</div>
     </div>
   );
 }

@@ -17,7 +17,11 @@
 }
 
 .ui-modal-close {
+  flex: none;
   color: var(--lp-text-secondary);
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .ui-modal .ui-modal-close { min-width: 44px; min-height: 44px; }
 }
 
 .ui-modal-close:hover {
@@ -53,7 +57,7 @@
 .ui-form-hint {
   margin: 0;
   color: var(--lp-text-tertiary);
-  font-size: 11px;
+  font-size: var(--lp-caption, 12px);
   line-height: 1.5;
 }
 
@@ -76,7 +80,7 @@
   font-weight: 600;
 }
 
-.ui-button.is-sm { padding: 4px 8px; font-size: 11px; }
+.ui-button.is-sm { padding: 4px 8px; font-size: var(--lp-caption, 12px); }
 .ui-button.is-primary { background: var(--lp-accent); border-color: var(--lp-accent); color: var(--lp-text-invert); }
 .ui-button.is-danger { background: var(--lp-error); border-color: var(--lp-error); color: var(--lp-text-invert); }
 .ui-button:hover:not(:disabled) { filter: brightness(1.06); }
@@ -92,7 +96,7 @@
   padding: 1px 5px;
   color: var(--lp-text-secondary);
   background: var(--lp-bg-panel);
-  font-size: 10px;
+  font-size: var(--lp-caption, 12px);
   font-weight: 700;
   line-height: 1.4;
   white-space: nowrap;
@@ -243,4 +247,40 @@
   .ui-form-control > :is(input, select, textarea) {
     min-height: 44px;
   }
+}
+
+.ui-icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lp-radius-sm);
+  background: transparent;
+  color: var(--lp-text-secondary);
+  cursor: pointer;
+}
+.ui-icon-button:focus-visible { outline: 2px solid var(--lp-ring); outline-offset: 1px; }
+.ui-icon-button:hover:not(:disabled) { background: var(--lp-bg-hover); color: var(--lp-accent); }
+.ui-icon-button:disabled { color: var(--lp-disabled-text); cursor: default; }
+@media (max-width: 720px), (pointer: coarse) {
+  .ui-icon-button { min-width: 44px; min-height: 44px; }
+}
+
+.ui-product-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: 650 18px/24px var(--font);
+  letter-spacing: -.03em;
+  color: var(--lp-text-primary);
+}
+.ui-product-name svg {
+  flex: none;
+  background: var(--lp-rail-bg);
+  color: var(--lp-rail-active);
+  border-radius: var(--lp-radius-md);
+  padding: 4px;
 }

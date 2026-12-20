@@ -98,7 +98,7 @@ function GoalHistory({ group, members, feed, canManage }: Props) {
               <button type="button" disabled={busy} key={goal.id} aria-current={!creating && selected?.id === goal.id}
                 onClick={() => { setCreating(false); setError(""); select(goal.id); }}>
                 <span>{goal.objective}</span>
-                <small>{open && pendingChange(goal) && "待确认调整 · "}{GOAL_STATUS_LABEL[goal.status]} · {goal.rounds.length} 轮 · {formatTime(goal.createdAt)}</small>
+                <small>{open && pendingChange(goal) && "待确认调整 · "}{GOAL_STATUS_LABEL[goal.status]} · {goal.rounds.length} 轮 · 创建于 {formatTime(goal.createdAt)}</small>
               </button>
             ))}
           </aside>

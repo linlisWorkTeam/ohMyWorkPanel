@@ -16,12 +16,28 @@ function plain(text: string, members: Member[]) {
   return html + escapeHtml(text.slice(cursor));
 }
 
+const inlineTokens = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(?<!\S)\*([^*\n]+)\*(?!\w)|\[([^[\]\n]+)\]\(([^)\n]+)\)|(?<!\S)(https?:\/\/[^\s<>"）。，]+[^\s<>"）。，.!?])/g;
+
+// A disclosure label must stay plain text. Use the same inline tokens as the
+// expanded message, without nesting a clickable link inside the summary.
+export function markdownExcerpt(text: string, limit = 160, lines = 3): string {
+  const sample = text.slice(0, Math.max(1024, limit * 4));
+  const parts = sample.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const excerpt = parts.slice(0, lines).map(line => {
+    if (line.startsWith("```")) return "代码片段";
+    return line.replace(/^#{1,4}\s+/, "").replace(/^[-*]\s+/, "• ")
+      .replace(inlineTokens, (token, code, strong, emphasis, label) => code ?? strong ?? emphasis ?? label ?? token);
+  }).join("\n");
+  const chars = Array.from(excerpt);
+  const truncated = chars.length > limit || parts.length > lines || sample.length < text.length;
+  return chars.slice(0, limit).join("") + (truncated ? "…" : "");
+}
+
 // Match only original text. No replacement runs over previously emitted tags.
 function inlineFormat(raw: string, members: Member[]): string {
-  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(?<!\S)\*([^*\n]+)\*(?!\w)|\[([^[\]\n]+)\]\(([^)\n]+)\)|(?<!\S)(https?:\/\/[^\s<>"）。，]+[^\s<>"）。，.!?])/g;
   let html = "";
   let cursor = 0;
-  for (const match of raw.matchAll(pattern)) {
+  for (const match of raw.matchAll(inlineTokens)) {
     const [token, code, strong, emphasis, label, target, bare] = match;
     const url = target ?? bare;
     html += plain(raw.slice(cursor, match.index), members);

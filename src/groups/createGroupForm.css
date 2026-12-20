@@ -1,6 +1,18 @@
+.ui-modal:has(.group-create) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ui-modal-body:has(.group-create) {
+  overflow-y: auto;
+  min-height: 0;
+  margin: -4px;
+  padding: 4px;
+  overscroll-behavior: contain;
+}
 .group-create {
   container-type: inline-size;
-  font-size: 13px;
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
 .group-create fieldset, .group-create section {
@@ -18,7 +30,7 @@
 }
 .group-create p, .group-create small {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   font-weight: 400;
   color: var(--lp-text-secondary);
@@ -51,6 +63,18 @@
   border-radius: var(--lp-radius-sm);
 }
 .group-create .path-input input { flex: 1; }
+.group-create .server-path-picker .path-entry {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: 8px;
+  font-size: 14px;
+}
+.group-create .path-entry svg { color: var(--lp-accent); flex: none; }
+.group-create .path-input button { min-height: 40px; }
+.group-create .path-confirm code { overflow-wrap: anywhere; }
+.group-create .ui-form-field > label { font-size: 13px; }
+.group-create :is(input, select, button[type="submit"]) { font-size: 14px; }
 .group-create .path-input button, .group-create .path-mkdir button {
   flex: none;
   white-space: nowrap;
@@ -58,7 +82,12 @@
 @container (max-width: 370px) {
   .group-create .path-input { flex-wrap: wrap; }
   .group-create .path-input input { flex: 1 0 100%; }
+  .group-create .path-input button { flex: 1; }
 }
 @media (max-width: 720px), (pointer: coarse) {
-  .group-create :is(input, select, button) { min-height: 44px; min-width: 44px; }
+  .group-create :is(input, select, button), .group-create .server-path-picker button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .group-create :is(input, select) { font-size: 16px; }
 }
