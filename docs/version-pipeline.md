@@ -9,7 +9,7 @@ status: active
 > **本文是产品/平台演进的单一事实源（SSOT）。**  
 > 新功能先在本文件占位（轨道 + 阶段），再开 Feature / 写 epitaph；禁止「东改西改」无版本归属的散弹改动。  
 > 细节仍以 `docs/epitaph/*` 与 `docs/superpowers/{specs,plans}/*` 为准；本文件只看**流水线与方向**。  
-> 上一正式版为 [v2.1.2](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.1.2)。新版本按独立标签交付，保留原安装包和记录。
+> 当前正式版为 [v2.2.0](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0)，[v2.2.1-rc.1](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1) 仅供候选验证。新版本按独立标签交付，保留原安装包和记录。
 
 ## 轨道 E · Goal 执行环境
 

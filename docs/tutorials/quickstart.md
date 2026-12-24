@@ -2,9 +2,9 @@
 
 [简体中文](quickstart.md) | [English](quickstart.en.md)
 
-本教程带你完成：启动服务、注册或登录、进入工作区、创建群组、发送消息，以及使用 `@` 提及成员。
+本教程带你完成：启动服务、受邀注册或登录、进入工作区、创建群组、发送消息，以及使用 `@` 提及成员。
 
-文中的截图来自当前版本的真实本地 Web 页面。页面文案和布局可能随版本调整；截图用于定位操作区域，不代表所有部署环境都会显示相同的群组和 Agent。
+文中的截图来自早期版本的真实本地 Web 页面。页面文案和布局可能随版本调整；截图用于定位操作区域，不代表所有部署环境都会显示相同的群组和 Agent。
 
 ## 你将完成什么
 
@@ -19,24 +19,32 @@
 浏览器开发预览和完整 Web 服务需要：
 
 - Git；
-- Node.js 20 或更高版本；
+- Node.js 22.23.5；
 - pnpm。
 
-完整 Web 服务还需要 Rust stable。Tauri 桌面模式另需 Tauri 对应的平台依赖；Windows 还需要 WebView2。
+完整 Web 服务还需要 Rust 1.100.1。Tauri 桌面模式另需 Tauri 对应的平台依赖；Windows 还需要 WebView2。
 
 真实 Agent 是可选依赖。没有外部 CLI 时，可以先使用 Mock 适配器验证界面和任务流程。
 
 ## 2. 启动 ohMyWorkPanel
 
-### 方式 0：Windows 安装包（推荐）
+### Windows x64 安装包
 
-普通 Windows 用户无需安装 Node.js、Rust 或 pnpm。打开 [v2.1.1 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.1.1)，下载并运行 `ohMyWorkPanel_2.1.1_x64-setup.exe`。
+升级前备份数据并退出旧版。先对照 `SHA256SUMS.txt` 校验文件。Windows 安装包未做 Authenticode 签名。
+
+普通 Windows 用户无需安装 Node.js、Rust 或 pnpm。打开 [v2.2.0 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0)，下载并在校验后运行 `ohMyWorkPanel_2.2.0_x64-setup.exe`。
 
 该安装包包含桌面应用、前端资源、Rust 运行依赖和 WebView2 离线安装器。外部 Agent CLI 不会被打包，使用 Codex、Claude Code、OpenCode、OpenClaw 或 Cursor 前，请在执行任务的机器上单独安装并登录对应 CLI。
+
+### Linux x64
+
+Linux x64 桌面需要 GTK 3、WebKitGTK 4.1 和托盘运行库。解压 `ohmyworkpanel-desktop-linux-x64.tar.gz` 后运行 `./ohmyworkpanel`。自托管选 `ohmyworkpanel-web-server-linux-x64.tar.gz`，web-dist 只含静态资源。
 
 ### 方式 A：完整 Web 服务（推荐）
 
 此方式包含 Rust 后端、SQLite、登录、群组和 WebSocket，是本教程后续截图对应的运行方式。
+
+新库可用服务端的 `web-setup-code` 完成首次设置，也可在启动前设置 `OHMYWORKPANEL_ADMIN_PASSWORD_FILE` 指向仅服务用户可读、含至少 16 字节强密码的文件。确认登录后移除配置与文件。Web 本地 CLI 需[按群授权 Linux Runner 并配置凭据](../how-to/web-runner-isolation.md)。
 
 ```bash
 git clone https://github.com/linlisWorkTeam/ohMyWorkPanel.git
@@ -44,10 +52,10 @@ cd ohMyWorkPanel
 pnpm install
 pnpm run build:web
 cd src-tauri
-cargo run --no-default-features --bin ohmyworkpanel-server
+OHMYWORKPANEL_LOOPBACK_ONLY=1 cargo run --no-default-features --bin ohmyworkpanel-server
 ```
 
-服务默认监听 `http://127.0.0.1:8080`。打开浏览器访问：
+上例限制服务仅监听本机（未设置时绑定 `0.0.0.0`），访问 `http://127.0.0.1:8080`。打开浏览器访问：
 
 <http://127.0.0.1:8080>
 
@@ -81,36 +89,21 @@ pnpm install
 pnpm tauri dev
 ```
 
-桌面模式会启动 Tauri 开发窗口。首次运行前，请确认已安装 Rust stable、Tauri 系统依赖和 Windows WebView2（Windows 环境）。
+桌面模式会启动 Tauri 开发窗口。首次运行前，请确认已安装 Rust 1.100.1、Tauri 系统依赖和 Windows WebView2（Windows 环境）。
 
-## 3. 注册或登录
+## 3. 受邀注册或登录
 
 打开 Web 地址后会看到登录页：
 
 ![ohMyWorkPanel 登录页](assets/quickstart-login.png)
 
-### 本地演示账号
+### 首次设置 Web 管理员
 
-新数据目录会初始化一个本地演示管理员账号：
+仅全新 Web 数据库在未配置管理员凭据时支持首次设置。通过可信连接打开页面，从服务端独立数据目录读取本次启动的 `web-setup-code`，输入设置码并为 `root` 设置至少 16 字节的强密码。重启后需重新读取。旧库升级不开放此入口。
 
-```text
-用户名：root
-密码：root
-```
+### 受邀加入群组
 
-这组账号只适合本机开发和截图演示。部署到共享环境或生产环境后，请立即修改、禁用或移除默认账号，并使用强密码。
-
-### 注册普通用户
-
-点击“没有账号？注册”，填写用户名和密码：
-
-![ohMyWorkPanel 注册页](assets/quickstart-register.png)
-
-注册成功后，普通用户只能看到自己被授权的群组。注册不会自动授予管理员权限，也不会自动创建项目群：
-
-![普通用户的空工作区](assets/quickstart-workspace-empty.png)
-
-如果页面显示“这里还没有群聊”，请联系管理员加入群组；需要创建群组时，请使用管理员账号。
+打开管理员发来的邀请链接或输入有效邀请码。核对群名与显示名称，选择“注册后加入”或“登录后加入”。加入群组不会授予管理员权限。
 
 ## 4. 登录后认识主界面
 
@@ -241,7 +234,7 @@ D:\AI\ohMyWorkPanel
 ```bash
 pnpm run build:web
 cd src-tauri
-cargo run --no-default-features --bin ohmyworkpanel-server
+OHMYWORKPANEL_LOOPBACK_ONLY=1 cargo run --no-default-features --bin ohmyworkpanel-server
 ```
 
 ### 注册后看不到“新建群聊”按钮

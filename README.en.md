@@ -7,6 +7,12 @@ Local-first multi-agent collaboration panel: bring group chat, workspaces, and A
 [![Build](https://img.shields.io/badge/build-not_configured-lightgrey)](#developer-guide)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+## Choose a build
+
+- [v2.2.0 stable](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) adds desktop setup, ordered mentions and task handoffs. [Build](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49313235320) · [Windows install and upgrade checks, Linux smoke tests](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49321253461).
+- [v2.2.1-rc.1 preview](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1) fixes Windows workspace checks, warns before unsupported Web CLI dispatch and improves chat. The fallback timeout is 24 hours only when unset. [Build](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49548017533).
+- [Workbench PR #121](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121) remains open pending independent acceptance. Source instructions below follow main. [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md).
+
 ## Overview
 
 ohMyWorkPanel provides both Web and Tauri desktop modes. Use groups to manage members, workspaces, and task execution status. Send messages in a group, or use `@member` to assign work to a configured Agent.
@@ -14,6 +20,7 @@ ohMyWorkPanel provides both Web and Tauri desktop modes. Use groups to manage me
 The project stores local application data in SQLite. Agents run through locally installed and authenticated CLI tools or the built-in Mock adapter. Built-in adapters currently include:
 
 - Mock;
+- DeepSeek Harness (`dsh`);
 - Codex CLI;
 - Claude Code;
 - OpenCode;
@@ -42,19 +49,25 @@ For complete commands, configuration, and Web API details, see the [`docs/`](doc
 
 ### Windows installer (recommended for end users)
 
-If you do not want to install Node.js, Rust, or pnpm, download `ohMyWorkPanel_2.1.1_x64-setup.exe` from the [v2.1.1 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.1.1) and run it.
+Back up data and exit the previous version. Check the file against `SHA256SUMS.txt`. The Windows installer has no Authenticode signature.
+
+If you do not want to install Node.js, Rust, or pnpm, download `ohMyWorkPanel_2.2.0_x64-setup.exe` from the [v2.2.0 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) and verify it before running.
 
 The installer includes the desktop app, frontend assets, Rust runtime dependencies, and the WebView2 offline installer. External Agent CLIs such as Codex, Claude Code, OpenCode, OpenClaw, and Cursor, along with their login credentials, are not bundled; install and authenticate them separately on the machine that executes tasks.
+
+### Linux x64
+
+Linux x64 requires GTK 3, WebKitGTK 4.1 and tray libraries for the desktop archive (`ohmyworkpanel-desktop-linux-x64.tar.gz`, run `./ohmyworkpanel` after extraction). For self-hosting use `ohmyworkpanel-web-server-linux-x64.tar.gz`. The web-dist archive contains static files only.
 
 ### Prerequisites
 
 Browser development and the Web service build require:
 
 - Git;
-- Node.js 20 or newer;
+- Node.js 22.23.5;
 - pnpm.
 
-Tauri desktop mode and the Rust server additionally require stable Rust. Windows desktop mode also requires WebView2. Real Agent adapters require the corresponding CLI to be installed and authenticated; use Mock if you only want to verify the UI or workflow.
+Tauri desktop mode and the Rust server additionally require Rust 1.100.1. Windows desktop mode also requires WebView2. Real Agent adapters require the corresponding CLI to be installed and authenticated; use Mock if you only want to verify the UI or workflow.
 
 ### Option 1: Browser development preview
 
@@ -73,16 +86,18 @@ Open <http://127.0.0.1:1420>.
 
 This is the minimum complete browser setup for registration, login, groups, and messages:
 
+For a fresh Web database, use the server’s `web-setup-code` or set `OHMYWORKPANEL_ADMIN_PASSWORD_FILE` before startup to a private file containing a strong password of at least 16 bytes. Remove the setting and file after confirming login. Local CLI execution on Web requires a [Linux Runner with per-group permissions and credentials](docs/how-to/web-runner-isolation.md) (Chinese).
+
 ```bash
 git clone https://github.com/linlisWorkTeam/ohMyWorkPanel.git
 cd ohMyWorkPanel
 pnpm install
 pnpm run build:web
 cd src-tauri
-cargo run --no-default-features --bin ohmyworkpanel-server
+OHMYWORKPANEL_LOOPBACK_ONLY=1 cargo run --no-default-features --bin ohmyworkpanel-server
 ```
 
-The service listens on <http://127.0.0.1:8080> by default. Check its health endpoint:
+With this setting the service listens on <http://127.0.0.1:8080> (default binding without this setting is `0.0.0.0`). Check its health endpoint:
 
 ```bash
 curl http://127.0.0.1:8080/api/health
@@ -94,7 +109,7 @@ Expected response:
 {"ok":true,"service":"ohmyworkpanel"}
 ```
 
-Open <http://127.0.0.1:8080> and register or sign in.
+Open <http://127.0.0.1:8080> and register by invitation or sign in.
 
 ### Option 3: Tauri desktop app
 
@@ -107,7 +122,7 @@ pnpm tauri dev
 
 ## Basic Usage
 
-1. Register or sign in.
+1. Register by invitation or sign in.
 2. Create a project group with an absolute workspace path on the server, or create a chat group without a workspace.
 3. Add users or Agent members.
 4. Send a normal message, or use `@member name` to trigger an Agent task.
@@ -118,7 +133,7 @@ The complete visual walkthrough is available in the [Quick Start tutorial](docs/
 ### Agent Integration
 
 - **Mock**: no external CLI required; useful for verifying the UI and task flow.
-- **Local CLI**: install and authenticate Codex, Claude Code, OpenCode, OpenClaw, or Cursor CLI on the machine running the service, then select the matching adapter.
+- **Local CLI**: Desktop uses local credentials. Web requires an isolated Linux Runner with credentials configured for the group.
 - **Configuration files**: use the Agent configuration feature for batch import/export. See [`docs/reference/configuration.md`](docs/reference/configuration.md) for fields and environment variables.
 
 Never commit API keys, CLI login files, or production databases. See [`docs/reference/cli.md`](docs/reference/cli.md) for adapter parameters and known limitations.

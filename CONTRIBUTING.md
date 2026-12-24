@@ -6,9 +6,9 @@
 
 要求：
 
-- Node.js 20+
-- pnpm
-- Rust stable（仅桌面模式、Rust 后端或 Rust 测试需要）
+- Node.js 22.23.5
+- pnpm 10.34.9
+- Rust 1.100.1（仅桌面模式、Rust 后端或 Rust 测试需要）
 - Windows 桌面开发需要 WebView2
 
 安装依赖并启动浏览器开发模式：
@@ -61,4 +61,4 @@ test: cover message parsing
 chore: update dependencies
 ```
 
-<!-- TODO: 根据项目实际补充默认分支、代码所有者、PR 模板和必需检查。 -->
+从 `main` 创建分支。纯文档提交也须先通过 `pnpm run test:gate`，并注明无行为变更。提交后检查 [PR 工作流](.github/workflows/pr-stability.yml)。
