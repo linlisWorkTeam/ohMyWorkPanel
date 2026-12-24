@@ -20,7 +20,7 @@ Browser preview and the complete Web service require:
 
 - Git;
 - Node.js 22.23.5;
-- pnpm.
+- pnpm 10.34.9.
 
 The complete Web service also requires Rust 1.100.1. Tauri desktop mode requires the platform dependencies for Tauri; Windows also requires WebView2.
 

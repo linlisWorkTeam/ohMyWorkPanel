@@ -20,7 +20,7 @@
 
 - Git；
 - Node.js 22.23.5；
-- pnpm。
+- pnpm 10.34.9。
 
 完整 Web 服务还需要 Rust 1.100.1。Tauri 桌面模式另需 Tauri 对应的平台依赖；Windows 还需要 WebView2。
 

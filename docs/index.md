@@ -11,6 +11,8 @@
 
 ## 常用入口
 
+[正式版安装包](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) · [候选版](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1) · [Web 首次设置与 Runner 隔离](how-to/web-runner-isolation.md) · [CLI 适配器](reference/cli.md)
+
 - [项目 README](../README.md)
 - [贡献指南](../CONTRIBUTING.md)
 - [代码目录组织](reference/code-organization.md)

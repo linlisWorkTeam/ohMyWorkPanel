@@ -53,7 +53,7 @@ ohMyWorkPanel 提供 Web 和 Tauri 桌面两种使用方式，用群组管理成
 
 升级前备份数据并退出旧版。先对照 `SHA256SUMS.txt` 校验文件。Windows 安装包未做 Authenticode 签名。
 
-不想安装 Node.js、Rust 或 pnpm 时，直接从 [v2.2.0 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) 下载 `ohMyWorkPanel_2.2.0_x64-setup.exe` ，校验后运行。
+不想安装 Node.js、Rust 或 pnpm 时，直接从 [v2.2.0 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) 下载 `ohMyWorkPanel_2.2.0_x64-setup.exe`，校验后运行。
 
 安装包包含桌面应用、前端资源、Rust 运行依赖和 WebView2 离线安装器。Codex、Claude Code、OpenCode、OpenClaw、Cursor 等外部 Agent CLI 以及登录凭据不会随包提供，需要在执行任务的机器上单独安装和登录。
 
@@ -61,13 +61,22 @@ ohMyWorkPanel 提供 Web 和 Tauri 桌面两种使用方式，用群组管理成
 
 Linux x64 桌面需要 GTK 3、WebKitGTK 4.1 和托盘运行库。解压 `ohmyworkpanel-desktop-linux-x64.tar.gz` 后运行 `./ohmyworkpanel`。自托管选 `ohmyworkpanel-web-server-linux-x64.tar.gz`，web-dist 只含静态资源。
 
+本机试用时，将同一发行页的服务归档和 `SHA256SUMS.txt` 下载到空目录。在该目录校验并启动服务，然后打开 <http://127.0.0.1:8080>，按下方 Web 引导设置管理员。
+
+```bash
+grep -F " ohmyworkpanel-web-server-linux-x64.tar.gz" SHA256SUMS.txt | sha256sum -c - &&
+tar -xzf ohmyworkpanel-web-server-linux-x64.tar.gz &&
+cd ohMyWorkPanel-linux-x64 &&
+OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scripts/start.sh
+```
+
 ### 环境依赖
 
 浏览器开发模式和 Web 服务构建需要：
 
 - Git；
 - Node.js 22.23.5；
-- pnpm。
+- pnpm 10.34.9。
 
 Tauri 桌面模式和 Rust 服务端还需要 Rust 1.100.1。Windows 桌面模式还需要 WebView2。真实 Agent 适配器另需安装并登录相应 CLI；只想验证界面或流程时可以使用 Mock 适配器。
 

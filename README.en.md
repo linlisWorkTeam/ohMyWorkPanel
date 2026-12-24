@@ -59,13 +59,22 @@ The installer includes the desktop app, frontend assets, Rust runtime dependenci
 
 Linux x64 requires GTK 3, WebKitGTK 4.1 and tray libraries for the desktop archive (`ohmyworkpanel-desktop-linux-x64.tar.gz`, run `./ohmyworkpanel` after extraction). For self-hosting use `ohmyworkpanel-web-server-linux-x64.tar.gz`. The web-dist archive contains static files only.
 
+For a local trial, download the server archive and `SHA256SUMS.txt` from the same release into a new directory. The following commands verify the archive and bind the service to loopback. Open <http://127.0.0.1:8080> and follow the Web setup instructions below.
+
+```bash
+grep -F " ohmyworkpanel-web-server-linux-x64.tar.gz" SHA256SUMS.txt | sha256sum -c - &&
+tar -xzf ohmyworkpanel-web-server-linux-x64.tar.gz &&
+cd ohMyWorkPanel-linux-x64 &&
+OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scripts/start.sh
+```
+
 ### Prerequisites
 
 Browser development and the Web service build require:
 
 - Git;
 - Node.js 22.23.5;
-- pnpm.
+- pnpm 10.34.9.
 
 Tauri desktop mode and the Rust server additionally require Rust 1.100.1. Windows desktop mode also requires WebView2. Real Agent adapters require the corresponding CLI to be installed and authenticated; use Mock if you only want to verify the UI or workflow.
 
