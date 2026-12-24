@@ -2,9 +2,9 @@
 
 [简体中文](quickstart.md) | **English**
 
-This tutorial walks through starting the service, registering or signing in, entering a workspace, creating a group, sending a message, and mentioning a member with `@`.
+This tutorial walks through starting the service, registering by invitation or signing in, entering a workspace, creating a group, sending a message, and mentioning a member with `@`.
 
-The screenshots come from real local Web pages running the current version. Labels and layout may change between releases; use the screenshots to locate controls, not as a guarantee that every deployment has the same groups or Agents.
+The screenshots come from real local Web pages running an earlier version. Labels and layout may change between releases; use the screenshots to locate controls, not as a guarantee that every deployment has the same groups or Agents.
 
 ## What You Will Complete
 
@@ -12,31 +12,39 @@ The screenshots come from real local Web pages running the current version. Labe
 Install dependencies → Start the Web service → Sign in → Choose a workspace → Create or enter a group → Send a message → @Agent
 ```
 
-If you only want to confirm that the frontend opens, use the browser preview. To register, sign in, create groups, and send messages, use the complete Web service.
+If you only want to confirm that the frontend opens, use the browser preview. To register by invitation, sign in, create groups, and send messages, use the complete Web service.
 
 ## 1. Prepare the Environment
 
 Browser preview and the complete Web service require:
 
 - Git;
-- Node.js 20 or newer;
-- pnpm.
+- Node.js 22.23.5;
+- pnpm 10.34.9.
 
-The complete Web service also requires stable Rust. Tauri desktop mode requires the platform dependencies for Tauri; Windows also requires WebView2.
+The complete Web service also requires Rust 1.100.1. Tauri desktop mode requires the platform dependencies for Tauri; Windows also requires WebView2.
 
 Real Agents are optional. Without an external CLI, use the Mock adapter to verify the UI and task flow first.
 
 ## 2. Start ohMyWorkPanel
 
-### Option 0: Windows installer (recommended)
+### Windows x64 installer
 
-Windows users do not need to install Node.js, Rust, or pnpm. Open the [v2.1.1 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.1.1), download `ohMyWorkPanel_2.1.1_x64-setup.exe`, and run it.
+Back up data and exit the previous version. Check the file against `SHA256SUMS.txt`. The Windows installer has no Authenticode signature.
+
+Windows users do not need to install Node.js, Rust, or pnpm. Open the [v2.2.0 Release](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0), download `ohMyWorkPanel_2.2.0_x64-setup.exe`, and verify it before running.
 
 The installer includes the desktop app, frontend assets, Rust runtime dependencies, and the WebView2 offline installer. External Agent CLIs are not bundled. Install and authenticate Codex, Claude Code, OpenCode, OpenClaw, or Cursor separately on the machine that executes tasks.
+
+### Linux x64
+
+Linux x64 requires GTK 3, WebKitGTK 4.1 and tray libraries for the desktop archive (`ohmyworkpanel-desktop-linux-x64.tar.gz`, run `./ohmyworkpanel` after extraction). For self-hosting use `ohmyworkpanel-web-server-linux-x64.tar.gz`. The web-dist archive contains static files only.
 
 ### Option A: Complete Web service (recommended)
 
 This option includes the Rust backend, SQLite, authentication, groups, and WebSocket. It is the mode used for the screenshots in the rest of this tutorial.
+
+For a fresh Web database, use the server’s `web-setup-code` or set `OHMYWORKPANEL_ADMIN_PASSWORD_FILE` before startup to a private file containing a strong password of at least 16 bytes. Remove the setting and file after confirming login. Local CLI execution on Web requires a [Linux Runner with per-group permissions and credentials](../how-to/web-runner-isolation.md) (Chinese).
 
 ```bash
 git clone https://github.com/linlisWorkTeam/ohMyWorkPanel.git
@@ -44,10 +52,10 @@ cd ohMyWorkPanel
 pnpm install
 pnpm run build:web
 cd src-tauri
-cargo run --no-default-features --bin ohmyworkpanel-server
+OHMYWORKPANEL_LOOPBACK_ONLY=1 cargo run --no-default-features --bin ohmyworkpanel-server
 ```
 
-The service listens on `http://127.0.0.1:8080` by default. Open:
+With this setting the service listens on `http://127.0.0.1:8080` (otherwise it binds to `0.0.0.0`). Open:
 
 <http://127.0.0.1:8080>
 
@@ -81,7 +89,7 @@ pnpm install
 pnpm tauri dev
 ```
 
-The command opens a Tauri development window. Before the first run, install stable Rust, the Tauri system dependencies, and WebView2 on Windows.
+The command opens a Tauri development window. Before the first run, install Rust 1.100.1, the Tauri system dependencies, and WebView2 on Windows.
 
 ## 3. Register or Sign In
 
@@ -89,28 +97,13 @@ Open the Web address to see the login page:
 
 ![ohMyWorkPanel login page](assets/quickstart-login.png)
 
-### Local demo account
+### First Web administrator
 
-A new data directory initializes a local demo administrator:
+Only a fresh Web database without configured credentials offers initial setup. Over a trusted connection, enter the code from `web-setup-code` in the separate server data directory and set a strong password of at least 16 bytes for `root`. Read the new code after a restart. Upgrades cannot use this path.
 
-```text
-Username: root
-Password: root
-```
+### Join by invitation
 
-Use this account only for local development and screenshots. In a shared or production environment, immediately change, disable, or remove it and use a strong password.
-
-### Register a regular user
-
-Click “Register” and enter a username and password:
-
-![ohMyWorkPanel registration page](assets/quickstart-register.png)
-
-After registration, a regular user sees only groups they are authorized to access. Registration does not grant administrator privileges and does not create a project group automatically:
-
-![Empty workspace for a regular user](assets/quickstart-workspace-empty.png)
-
-If the page says that there are no chats yet, ask an administrator to add you to a group. Use an administrator account when you need to create a group.
+Open an invitation link or enter a valid code from the administrator. Check the group and display name. Register to join or sign in with an existing account. Joining a group does not grant administrator privileges.
 
 ## 4. Understand the Main Interface
 
@@ -239,7 +232,7 @@ This is expected: `pnpm dev` starts only the frontend development server. Use th
 ```bash
 pnpm run build:web
 cd src-tauri
-cargo run --no-default-features --bin ohmyworkpanel-server
+OHMYWORKPANEL_LOOPBACK_ONLY=1 cargo run --no-default-features --bin ohmyworkpanel-server
 ```
 
 ### The “Create group” button is missing after registration

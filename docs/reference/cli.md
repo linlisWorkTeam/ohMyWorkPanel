@@ -19,7 +19,7 @@
 | `codex` | `codex` | 需要本机已安装并登录 Codex CLI。 |
 | `claude-code` | `claude` | 需要本机已安装并登录 Claude Code CLI。 |
 | `opencode` | `opencode` | 需要本机已安装并配置 OpenCode CLI。 |
-| `openclaw` | HTTP/配置 | 以项目当前适配器实现和运行环境为准。 |
+| `openclaw` | `openclaw` | 调用 `openclaw agent --message`，需配置 Agent 或会话。 |
 | `cursor` | `agent`，回退 `cursor-agent` | 需要本机具备可用 Cursor CLI。 |
 | `dsh` | `dsh` | 需要安装并配置 DeepSeek Harness。 |
 

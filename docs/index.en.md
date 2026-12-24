@@ -11,6 +11,8 @@ This documentation is for project users and contributors. It follows the four Di
 
 ## Common Entry Points
 
+[Stable installer](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) · [Preview](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1) · [Web setup and Runner isolation](how-to/web-runner-isolation.md) · [CLI adapters](reference/cli.md)
+
 - [Project README](../README.en.md)
 - [Contribution guide](../CONTRIBUTING.md)
 - [Security policy](../SECURITY.md)
