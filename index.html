@@ -150,7 +150,11 @@
     .mock .body{grid-template-columns:110px 1fr}
     .col.tasks{display:none}
   }
+  #start a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+  #start .split{margin-bottom:24px}
   @media (max-width:640px){
+    .layer{flex-wrap:wrap;gap:8px}
+    .layer .lr{margin-left:0;width:100%}
     .grid{grid-template-columns:1fr}
     h2{font-size:25px}
     nav a.link{display:none}
@@ -194,18 +198,18 @@
         <h1>把多个 Agent<br /><span class="grad">收进一个协作工作台</span></h1>
         <p class="lead">
           本地优先的多 Agent 协作平台：以「项目群」组织成员、工作区与任务状态，
-          在群聊里 @ 一下就把任务派给本机已登录的 Agent CLI。
-          统一任务派发、状态回流与人工介入，数据全部落在本地。
+          按 @ 提及顺序派发任务，在聊天中查看执行记录。
+          先用 Mock 试跑，再为真实任务配置执行器。
         </p>
         <div class="cta">
-          <a class="btn primary" href="https://github.com/linlisWorkTeam/ohMyWorkPanel" target="_blank" rel="noopener">查看源码</a>
+          <a class="btn primary" href="https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0">下载 v2.2.0</a>
           <a class="btn" href="#start">快速开始</a>
         </div>
       </div>
 
       <div class="mock">
         <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i>
-          <span class="title">ohMyWorkPanel · 研发协作群</span></div>
+          <span class="title">ohMyWorkPanel · 研发协作群 · 示意</span></div>
         <div class="body">
           <div class="col side">
             <div class="gh">项目群</div>
@@ -247,44 +251,44 @@
   <section id="features">
     <div class="wrap">
       <div class="eyebrow">CAPABILITIES</div>
-      <h2>五项核心机制</h2>
-      <p class="sub">不是把几个 CLI 拼在一起，而是把「谁来做、做到什么程度、出错怎么办、谁能动什么」这些工程问题在平台层解决。</p>
+      <h2>从群聊到交付</h2>
+      <p class="sub">以修复一个缺陷为例，先约定复现步骤和通过条件，再分配任务。</p>
 
       <div class="grid">
         <div class="card">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg></div>
-          <h3>多 Agent 协作机制</h3>
-          <p>按研发阶段拆分专职 Agent，以 Orchestrator + 状态机统一任务派发与状态流转，支持并行分支、失败重试与补偿。</p>
-          <span class="tag">Orchestrator · 状态机</span>
+          <h3>按顺序派单</h3>
+          <p>在项目群中依次提及开发和审查成员。任务按提及顺序执行，跨群协作可用结构化交接传递结果。</p>
+          <span class="tag">@成员 · 交接</span>
         </div>
         <div class="card">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17.5" cy="9.5" r="2.3"/><path d="M15.6 20a5 5 0 0 1 5.4-4.6"/></svg></div>
-          <h3>人机协作边界</h3>
-          <p>编译、文件操作等常规动作由 Agent 自动执行，仅在需求冲突、编译失败超阈值等关键场景请求人工介入。</p>
-          <span class="tag">Human-in-the-loop</span>
+          <h3>处理失败</h3>
+          <p>从消息流检查失败记录，判断是否需要补充上下文、调整工作区或重试。</p>
+          <span class="tag">任务 · 重试</span>
         </div>
         <div class="card">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 3v18M5 7h14"/><path d="M5 7l-3 6a3 3 0 0 0 6 0L5 7zM19 7l-3 6a3 3 0 0 0 6 0l-3-6z"/></svg></div>
-          <h3>双 Agent 结对评审</h3>
-          <p>稳健派负责方案边界与风险，创新派负责替代路径，产出对比后进入设计定稿，降低单点盲区。</p>
-          <span class="tag">Adversarial Review</span>
+          <h3>核对交付</h3>
+          <p>查看变更和测试结果，再决定是否通过验收。任务运行结束本身无法证明缺陷已修复。</p>
+          <span class="tag">版本 · Wave · 审批</span>
         </div>
         <div class="card">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg></div>
-          <h3>权限预检与确认</h3>
-          <p>Agent 执行敏感操作前自动校验权限，破坏性动作强制二次确认，工具调用全程可审计。</p>
-          <span class="tag">Guardrail + RBAC</span>
+          <h3>管理群访问</h3>
+          <p>Web 管理员可邀请用户、撤销访问权限。给 Runner 授权时只开放该群需要的项目目录。</p>
+          <span class="tag">邀请 · 授权</span>
         </div>
         <div class="card">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8.4 6h7.2M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg></div>
-          <h3>Agent 能力接入</h3>
-          <p>把 MCP 工具与 Skill 注册为标准化能力，通过 Adapter 适配多执行器，新增执行器无需改动核心链路。</p>
-          <span class="tag">Tool Gateway · Adapter</span>
+          <h3>接入执行器</h3>
+          <p>桌面端使用本机 CLI。Linux Web 需要独立的非 root Runner，按群配置工作区与凭据。</p>
+          <span class="tag">CLI · Runner</span>
         </div>
         <div class="card">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><ellipse cx="12" cy="5.6" rx="7" ry="2.8"/><path d="M5 5.6v12.8c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8V5.6"/><path d="M5 12c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8"/></svg></div>
-          <h3>本地优先架构</h3>
-          <p>SQLite 落本地、Tauri 桌面与 Web 服务复用同一套数据模型与 API，进程内零云依赖，密钥不出本机。</p>
+          <h3>保存历史</h3>
+          <p>SQLite 保存本地应用数据。备份时请保护数据库和凭据，外部模型可能接收任务内容。</p>
           <span class="tag">Tauri 2 · SQLite</span>
         </div>
       </div>
@@ -294,8 +298,8 @@
   <section id="flow">
     <div class="wrap">
       <div class="eyebrow">WORKFLOW</div>
-      <h2>覆盖软件全生命周期的 6 个阶段</h2>
-      <p class="sub">每个阶段都是一个可独立派发、可回看轨迹的任务，由对应专职 Agent 承接，人只在关键节点介入。</p>
+      <h2>示例流程 · 一次开发任务</h2>
+      <p class="sub">可按项目需要拆分任务，为每一步指定负责人和验收条件。</p>
       <div class="flow">
         <div class="step"><div class="n">01</div><div class="h">需求确认</div><div class="d">澄清边界与验收标准</div></div>
         <div class="step"><div class="n">02</div><div class="h">设计生成</div><div class="d">方案与替代路径对比</div></div>
@@ -313,14 +317,14 @@
       <h2>四层架构，职责清晰</h2>
       <p class="sub">接入层只负责「怎么进来」，编排层负责「谁来做」，能力层负责「能做什么」，存储层负责「记在哪里」。</p>
       <div class="arch">
-        <div class="layer"><span class="ln">接入层</span><span class="lc">CLI · HTTP API · GUI</span>
+        <div class="layer"><span class="ln">接入层</span><span class="lc">React · Tauri IPC · Web API</span>
           <span class="lr"><span class="chip">Web</span><span class="chip">Tauri 桌面</span></span></div>
-        <div class="layer"><span class="ln">编排层</span><span class="lc">LangGraph 状态机，统一调度专职 Agent</span>
-          <span class="lr"><span class="chip">并行分支</span><span class="chip">重试</span><span class="chip">补偿</span></span></div>
-        <div class="layer"><span class="ln">能力层</span><span class="lc">知识抽取 · 检索 · 评审 · Gate · 评测</span>
-          <span class="lr"><span class="chip">MCP</span><span class="chip">Skill</span><span class="chip">Adapter</span></span></div>
-        <div class="layer"><span class="ln">存储层</span><span class="lc">SQLite Registry + 内容寻址 CAS</span>
-          <span class="lr"><span class="chip">版本</span><span class="chip">回滚</span><span class="chip">追溯</span></span></div>
+        <div class="layer"><span class="ln">编排层</span><span class="lc">Rust 调度器与任务队列</span>
+          <span class="lr"><span class="chip">派单</span><span class="chip">重试</span><span class="chip">委派</span></span></div>
+        <div class="layer"><span class="ln">能力层</span><span class="lc">适配器调用外部工具或模拟回复</span>
+          <span class="lr"><span class="chip">CLI</span><span class="chip">Mock</span><span class="chip">Adapter</span></span></div>
+        <div class="layer"><span class="ln">存储层</span><span class="lc">SQLite 应用数据库</span>
+          <span class="lr"><span class="chip">版本</span><span class="chip">消息</span><span class="chip">追溯</span></span></div>
       </div>
     </div>
   </section>
@@ -334,18 +338,18 @@
             <li><b>Mock</b> — 不依赖外部 CLI，用于验证界面与任务流</li>
             <li><b>Codex CLI</b> — 任务派发与结果回流</li>
             <li><b>Claude Code</b> — 复杂重构与评审</li>
-            <li><b>OpenCode / OpenClaw</b> — 可插拔的执行器</li>
-            <li><b>Cursor CLI</b> — 编辑器内工作流衔接</li>
+            <li><b>OpenCode / OpenClaw / DSH</b> — 可插拔的执行器</li>
+            <li><b>Cursor CLI</b> — agent 或 cursor-agent</li>
           </ul>
         </div>
         <div class="panelbox">
           <h3>安全与边界</h3>
           <ul>
-            <li>Agent 继承本机 CLI 的登录态与系统权限</li>
-            <li>破坏性操作执行前强制人工确认</li>
-            <li>API 密钥与登录文件不出本机</li>
+            <li>桌面 CLI 使用本机账户权限。Web 请先配置 Linux Runner</li>
+            <li>执行破坏性操作前请人工审查并备份</li>
+            <li>请勿在群聊中粘贴密钥或登录文件</li>
             <li>工作区路径绑定服务端绝对路径，避免误操作</li>
-            <li>敏感动作全程留痕，可回看、可审计</li>
+            <li>使用外部模型前先核对数据发送范围</li>
           </ul>
         </div>
       </div>
@@ -355,8 +359,28 @@
   <section id="start">
     <div class="wrap">
       <div class="eyebrow">QUICK START</div>
-      <h2>三条命令跑起来</h2>
-      <p class="sub">需要 Node.js 20+、pnpm；桌面模式另需 Rust stable 与 WebView2。</p>
+      <h2>安装与首次试用</h2>
+      <p class="sub">升级前备份并退出旧版，按 SHA256SUMS.txt 校验所选文件。</p>
+      <div class="split">
+        <div class="panelbox">
+          <h3><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0">v2.2.0 正式版 ↗</a></h3>
+          <ul>
+            <li>Windows x64 选 setup.exe，安装包未做 Authenticode 签名。</li>
+            <li>Linux x64 桌面选 desktop 归档，需要 GTK 3、WebKitGTK 4.1 和托盘库。</li>
+            <li>自托管选 web-server，web-dist 仅含静态文件。<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49321253461">查看安装与升级验收 ↗</a></li>
+          </ul>
+        </div>
+        <div class="panelbox">
+          <h3><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1">v2.2.1-rc.1 候选版 ↗</a></h3>
+          <ul>
+            <li>改进 Windows 路径校验、Web 派单提示与长消息阅读。仅在缺少配置时使用 24 小时兜底超时。</li>
+            <li><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49548017533">候选构建 ↗</a> 建议使用独立数据目录试用。</li>
+            <li><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121">工作台 #121 ↗</a> 尚未合入，待独立验收。</li>
+          </ul>
+        </div>
+      </div>
+      <p class="sub">桌面首次启动可创建管理员。进入项目群，添加 Mock 成员并 @ 它，查看回复与任务状态。</p>
+      <p class="sub">从 main 构建需要 Node.js 22.23.5、pnpm 与 Rust 1.100.1。Windows 桌面需要 WebView2。Web 首次登录请先阅读<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/how-to/web-runner-isolation.md">管理员与 Runner 配置</a>。</p>
       <div class="codebox">
         <div class="tbar">bash</div>
 <pre><span class="c"># 1. 克隆</span>
@@ -369,9 +393,9 @@
 <span class="c"># 3-A. 完整 Web 服务（浏览器访问 http://127.0.0.1:8080）</span>
 <span class="k">pnpm</span> run build:web
 <span class="k">cd</span> src-tauri
-<span class="k">cargo</span> run --no-default-features --bin ohmyworkpanel-server
+OHMYWORKPANEL_LOOPBACK_ONLY=1 <span class="k">cargo</span> run --no-default-features --bin ohmyworkpanel-server
 
-<span class="c"># 3-B. 或直接启动 Tauri 桌面应用</span>
+<span class="c"># 3-B. 或在仓库根目录启动 Tauri 桌面应用</span>
 <span class="k">pnpm</span> tauri dev</pre>
       </div>
     </div>
@@ -385,8 +409,11 @@
         <a href="https://github.com/linlisWorkTeam/ohMyWorkPanel" target="_blank" rel="noopener">GitHub</a>
         <span>·</span>
         <a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+        <a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/index.md">文档</a>
+        <a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/CONTRIBUTING.md">参与贡献</a>
+        <a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/SECURITY.md">安全</a>
         <span>·</span>
-        <span>数据本地优先，无云端依赖</span>
+        <span><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/README.en.md">English</a></span>
       </div>
     </div>
   </footer>
