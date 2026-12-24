@@ -8,6 +8,7 @@
 
 | Capability | 覆盖范围 | 代码入口 | 状态 |
 |---|---|---|---|
+| [pages-workbench](pages-workbench/spec.md) | 官网示例派工、验收、交付与回放 | `site/prototype/` | seeded |
 | [kernel](kernel/spec.md) | 服务注册表、依赖声明、可撤销副作用 | `src-tauri/src/kernel/` | seeded（v0） |
 | goals | 群组级目标、预算护栏、人类闸门 | `src-tauri/src/goals/` | partial（delta 见 `changes/0001-agent-playground/specs/goals/`） || [extensions](extensions/spec.md) | 扩展发现、清单契约、同源反代、页签可见性 | `src-tauri/src/extensions.rs`、`src/extensions/` | seeded |
 | accounts | 注册、登录、邀请、会话、在线状态 | `src-tauri/src/accounts/`、`src/accounts/` | todo |

@@ -1,0 +1,95 @@
+body { margin: 0; }
+.demo {
+  --lp-text-primary: var(--ink);
+  --lp-text-secondary: var(--dim);
+  --lp-bg-app: var(--bg);
+  --lp-bg-panel: var(--surface);
+  --lp-bg-elev: var(--panel);
+  --lp-bg-overlay: var(--shadow);
+  --lp-border-l1: var(--border);
+  --lp-accent: var(--accent);
+  --lp-ring: var(--accent);
+  --lp-radius-sm: 6px;
+  --lp-radius-md: 10px;
+  --lp-radius-lg: 14px;
+  --pad: clamp(12px, 2vw, 25px);
+  overflow-wrap: anywhere;
+}
+.demo .review { min-height: 44px; padding: 0 var(--pad); gap: 8px; letter-spacing: 0; }
+.demo .review strong, .demo .review a { color: var(--lp-accent); font-size: 12px; }
+.demo .review a { display: flex; align-items: center; min-height: 44px; }
+.demo .review > div { margin-left: auto; gap: 6px; }
+.demo .app { height: calc(100dvh - 44px); min-height: 0; }
+.demo .app > * { min-height: 0; }
+.demo .rail, .demo .sidebar { overflow: auto; }
+.demo .railItem { width: 44px; height: 44px; }
+.demo .header { height: 68px; min-height: 68px; }
+.demo .tabs { min-height: 46px; gap: clamp(12px, 2vw, 24px); }
+.demo .tabs button { padding: 0; font-size: 13px; }
+.demo .transcript { scroll-behavior: auto; }
+.demo .message { margin-bottom: 14px; }
+.demo .message p, .demo .messageMeta, .demo .memberInfo, .demo .group span:nth-child(2) { font-size: 13px; }
+.demo .message p, .demo .ui-page-section p { white-space: pre-wrap; }
+.demo .messageMeta small, .demo .group small, .demo .memberInfo small, .demo .composerFoot,
+.demo .rightFoot, .demo .server, .demo .eyebrow { font-size: 11px; color: var(--lp-text-secondary); }
+.demo .memberRow { padding-block: 8px 16px; align-items: center; }
+.demo .memberRow:disabled { opacity: 1; }
+.demo .rightCard h4, .demo .rightCard p { font-size: 13px; line-height: 2; }
+.demo .passed, .demo .composerTools button[aria-pressed=true] { color: var(--lp-accent); }
+.demo .hint { color: var(--lp-text-secondary); font-size: 12px; line-height: 1.8; }
+.demo .stage {
+  border: 1px solid var(--lp-border-l1); background: var(--lp-bg-panel);
+  padding: 10px 13px; border-radius: var(--lp-radius-md);
+  display: flex; gap: 10px; justify-content: space-between; align-items: center;
+  margin: 0 var(--pad) 10px;
+}
+.demo .stage b { color: var(--lp-accent); }
+.demo .stage small { display: block; color: var(--lp-text-secondary); font-size: 12px; }
+.demo .composerWrap { padding: 0 var(--pad) 12px; }
+.demo .composerTools { gap: 10px; padding: 0 10px 6px; }
+.demo .composerTools button, .demo .ui-button, .demo .review button { font-size: 12px; }
+.demo .composerWrap .composer textarea { font-size: 14px; padding: 10px 12px; min-height: 56px; }
+.demo .composer:focus-within { border-color: var(--lp-accent); }
+.demo .pageScroll { padding: var(--pad); min-height: 0; }
+.demo .pageScroll .stage, .demo .ui-page-section { margin: 0 0 12px; }
+.demo .ui-button-group { margin-top: 14px; }
+.demo .item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--lp-border-l1); }
+.demo .item input { flex: none; width: 20px; height: 20px; }
+.demo input { accent-color: var(--lp-accent); }
+.demo .playback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: var(--pad); background: var(--lp-bg-panel); }
+.demo .playback select { margin-right: auto; width: auto; }
+.demo .playback input { width: 100%; padding: 0; }
+.demo .playback small { color: var(--lp-accent); }
+.demo .ui-modal-backdrop { position: fixed; inset: 0; display: grid; place-items: center; z-index: 5; }
+.demo .ui-modal { padding: 20px; width: min(90vw,400px); border: 1px solid var(--lp-border-l1); }
+.demo .ui-modal-header { display: flex; align-items: center; justify-content: space-between; }
+.demo .ui-modal-header h2 { margin: 0; font-size: 16px; }
+.demo .ui-modal-close { font-size: 22px; }
+@media (max-width: 720px), (pointer: coarse) {
+  .demo button, .demo .review button, .demo .composerTools .send, .demo select { min-height: 44px; min-width: 44px; }
+  .demo .app .header select { width: auto; padding: 6px; }
+  .demo .composerWrap .composer textarea, .demo .ui-page-section input { font-size: 16px; }
+}
+@media (max-width: 720px) {
+  .demo .header h1 { display: none; }
+  .demo .header { min-height: 54px; height: 54px; }
+  .demo .transcript { padding: 10px 12px 0; }
+  .demo .message { margin-bottom: 10px; }
+  .demo .bubble { padding: 8px 10px; }
+  .demo .stage { padding: 7px 9px; }
+  .demo .composerTools { gap: 4px; }
+  .demo .composerFoot { margin-top: 4px; }
+  .demo .tabs { justify-content: space-between; }
+  .demo .playback button { padding-inline: 4px; }
+}
+@media (max-height: 520px) {
+  .demo .app { min-height: 500px; }
+}
+.demo .memberRow[aria-pressed=true] b { color: var(--lp-accent); }
+.demo .guide {
+  margin: 20px var(--pad) 0; padding: 12px; font-size: 12px;
+  display: flex; gap: 16px; flex-wrap: wrap; color: var(--lp-text-secondary);
+  border-radius: var(--lp-radius-md); background: var(--lp-bg-panel);
+}
+.demo .guide b { color: var(--lp-accent); }
+@media (max-height: 700px), (max-width: 1020px) { .demo .guide { display: none; } }

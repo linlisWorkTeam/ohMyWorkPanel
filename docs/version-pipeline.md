@@ -11,6 +11,10 @@ status: active
 > 细节仍以 `docs/epitaph/*` 与 `docs/superpowers/{specs,plans}/*` 为准；本文件只看**流水线与方向**。  
 > 当前正式版为 [v2.2.0](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0)，[v2.2.1-rc.1](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1) 仅供候选验证。新版本按独立标签交付，保留原安装包和记录。
 
+## 轨道 E · 官网工作台体验
+
+[Pages 交互原型](../site/README.md)沿用 v2.2.0 协作界面，在浏览器内演练顺序派工、人工验收、交付与回放。独立于产品版本与生产发布。
+
 ## 轨道 E · Goal 执行环境
 
 非 Linux 网页在启动和实际派单前检查本地 CLI 可用性。桌面仍需本机确认，网页不得切换成本机权限。

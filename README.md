@@ -2,7 +2,9 @@
 
 本地优先的多 Agent 协作面板：把群聊、工作区和 Agent 任务放在同一个界面中。
 
-🌐 在线主页：<https://linlisworkteam.github.io/ohMyWorkPanel/>
+[在线主页](https://linlisworkteam.github.io/ohMyWorkPanel/) · [体验真实交互原型](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype)
+
+在示例群中派工、验收工作单、确认交付并回放版本。仅在浏览器内模拟，刷新清空，不连接账号或模型。
 
 [简体中文](README.md) | [English](README.en.md)
 
@@ -13,7 +15,7 @@
 
 - [v2.2.0 正式版](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) 支持桌面首次引导、按提及顺序派单和任务交接。[主线构建](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49313235320) · [Windows 安装升级与 Linux 冒烟](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49321253461)。
 - [v2.2.1-rc.1 候选版](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1) 修正 Windows 工作区检查，增加不支持 Web CLI 时的派单提示，改进聊天阅读。仅未设置时采用 24 小时兜底超时。[候选构建](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49548017533)。
-- [工作台 PR #121](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121) 尚未合入，待独立验收。下方源码步骤跟随 main。[安全说明](SECURITY.md) · [参与贡献](CONTRIBUTING.md)。
+- [工作台 PR #121](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121) 已关闭，未合入发行版本。下方源码步骤跟随 main。[安全说明](SECURITY.md) · [参与贡献](CONTRIBUTING.md)。
 
 ## 项目介绍
 
