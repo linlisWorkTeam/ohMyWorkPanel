@@ -4,14 +4,16 @@ Local-first multi-agent collaboration panel: bring group chat, workspaces, and A
 
 [简体中文](README.md) | **English**
 
-[![Build](https://img.shields.io/badge/build-not_configured-lightgrey)](#developer-guide)
+[Try the interactive workbench](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype) · Assign a simulated task, review the work order, deliver it and replay a version. Sample data stays in memory until refresh. No account or model is connected.
+
+[![Build](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/workflows/pr-stability.yml/badge.svg)](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/workflows/pr-stability.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ## Choose a build
 
 - [v2.2.0 stable](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0) adds desktop setup, ordered mentions and task handoffs. [Build](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49313235320) · [Windows install and upgrade checks, Linux smoke tests](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49321253461).
 - [v2.2.1-rc.1 preview](https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.1-rc.1) fixes Windows workspace checks, warns before unsupported Web CLI dispatch and improves chat. The fallback timeout is 24 hours only when unset. [Build](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49548017533).
-- [Workbench PR #121](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121) remains open pending independent acceptance. Source instructions below follow main. [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md).
+- [Workbench PR #121](https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121) was closed without merging. Its changes are outside these releases. Source instructions below follow main. [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md).
 
 ## Overview
 

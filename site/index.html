@@ -57,37 +57,21 @@
   .lead{color:var(--muted);font-size:17px;max-width:33em}
   .cta{display:flex;gap:12px;margin-top:28px;flex-wrap:wrap}
 
-  .mock{border:1px solid var(--line2);border-radius:18px;overflow:hidden;
-    background:linear-gradient(180deg,#0E1729,#0A1220);
-    box-shadow:0 30px 80px -30px rgba(0,0,0,.9), 0 0 0 1px rgba(79,140,255,.08)}
-  .mock .bar{display:flex;align-items:center;gap:7px;padding:11px 14px;border-bottom:1px solid var(--line);
-    background:#0B1424}
-  .dot{width:10px;height:10px;border-radius:50%;background:#2C3B55}
-  .dot.r{background:#F2606A}.dot.y{background:#F5BE4F}.dot.g{background:#3ED598}
-  .bar .title{margin-left:10px;font-size:12px;color:var(--dim);font-family:var(--mono)}
-  .mock{max-width:100%}
-  .mock .body{display:grid;grid-template-columns:minmax(0,132px) minmax(0,1fr) minmax(0,122px);min-height:322px}
-  .col{padding:12px 10px;font-size:12px}
-  .col.side{border-right:1px solid var(--line);background:#0A1322}
-  .col.tasks{border-left:1px solid var(--line);background:#0A1322}
-  .gh{font-size:10.5px;color:var(--dim);letter-spacing:.8px;margin:4px 0 8px;font-weight:700}
-  .gitem{display:flex;align-items:center;gap:7px;color:var(--muted);padding:5px 6px;border-radius:7px}
-  .gitem.on{background:rgba(79,140,255,.13);color:#CDE0FF}
-  .gitem i{width:6px;height:6px;border-radius:2px;background:#31425E;font-style:normal}
-  .gitem.on i{background:var(--accent)}
-  .msg{display:flex;gap:8px;margin-bottom:11px}
-  .av{width:22px;height:22px;border-radius:7px;flex:none;display:grid;place-items:center;
-    font-size:10px;font-weight:700;color:#08101F;background:#5B7BA8}
-  .av.u{background:#8B5CF6}.av.a{background:#31D08A}.av.b{background:#4F8CFF}
-  .bubble{background:#111D33;border:1px solid var(--line);border-radius:10px;
-    padding:7px 10px;color:#C6D5EA;font-size:11.8px;max-width:100%;overflow-wrap:anywhere}
-  .bubble b{color:#8FB6FF;font-weight:700}
-  .who{font-size:10.5px;color:var(--dim);margin-bottom:3px}
-  .task{border:1px solid var(--line);border-radius:8px;padding:6px 7px;margin-bottom:7px;background:#0F1A2D}
-  .task .t{font-size:11px;color:#C6D5EA}
-  .task .s{font-size:10px;margin-top:3px;display:flex;align-items:center;gap:5px}
-  .s.ok{color:var(--ok)}.s.run{color:var(--warn)}.s.wait{color:var(--dim)}
-  .s i{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block}
+  .demoFrame{overflow:hidden;border-radius:16px;border:1px solid var(--line2);
+    background:var(--bg);box-shadow:0 24px 80px -28px var(--accent)}
+  .demoFrame iframe{display:block;width:100%;border:0;height:565px}
+  .demoBar{display:flex;align-items:center;justify-content:space-between;padding:0 14px;
+    border-bottom:1px solid var(--line2);font-size:13px;color:var(--muted)}
+  .demoBar a{min-height:44px;display:flex;align-items:center;color:var(--text)}
+  .demoFrame:not(:target) .collapse,.demoFrame:target .expand{display:none}
+  .demoFrame:target{position:fixed;inset:0;z-index:60;border:0;border-radius:0}
+  .demoFrame:target iframe{height:calc(100dvh - 45px)}
+  body:has(.demoFrame:target){overflow:hidden}
+  html:has(.demoFrame:target){overflow:hidden}
+  body:has(.demoFrame:target) :is(header,section,footer,.hero > div:first-child){visibility:hidden}
+  .demoNote{color:var(--muted);font-size:13px;margin-top:14px}
+  .demoNote a{text-decoration:underline;text-underline-offset:4px}
+  .hero{padding-top:42px;gap:36px;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr)}
 
   section{padding:66px 0}
   .eyebrow{color:var(--accent);font-size:13px;font-weight:700;letter-spacing:1.4px;margin-bottom:10px}
@@ -147,8 +131,6 @@
     h1{font-size:38px}
     .grid{grid-template-columns:1fr 1fr}
     .split{grid-template-columns:1fr}
-    .mock .body{grid-template-columns:110px 1fr}
-    .col.tasks{display:none}
   }
   #start a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
   #start .split{margin-bottom:24px}
@@ -161,8 +143,6 @@
     .wrap{padding:0 16px}
     h1{font-size:31px}
     .lead{font-size:15px}
-    .mock .body{grid-template-columns:minmax(0,96px) minmax(0,1fr)}
-    .col{padding:10px 7px}
     nav a.btn{padding:7px 11px;font-size:13px}
     .hero{padding-top:38px}
   }
@@ -202,48 +182,20 @@
           先用 Mock 试跑，再为真实任务配置执行器。
         </p>
         <div class="cta">
-          <a class="btn primary" href="https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0">下载 v2.2.0</a>
+          <a class="btn primary" href="#prototype">体验真实交互原型 ↗</a>
+          <a class="btn" href="https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0">下载 v2.2.0</a>
           <a class="btn" href="#start">快速开始</a>
         </div>
+        <p class="demoNote">本地模拟，不连接账号或模型。<a href="./prototype/">单独打开工作台</a></p>
       </div>
 
-      <div class="mock">
-        <div class="bar"><i class="dot r"></i><i class="dot y"></i><i class="dot g"></i>
-          <span class="title">ohMyWorkPanel · 研发协作群 · 示意</span></div>
-        <div class="body">
-          <div class="col side">
-            <div class="gh">项目群</div>
-            <div class="gitem on"><i></i>研发协作群</div>
-            <div class="gitem"><i></i>知识库建设</div>
-            <div class="gitem"><i></i>测试收敛</div>
-            <div class="gitem"><i></i>文档收尾</div>
-            <div class="gh" style="margin-top:14px">成员</div>
-            <div class="gitem"><i></i>你</div>
-            <div class="gitem"><i></i>Codex</div>
-            <div class="gitem"><i></i>Claude Code</div>
-            <div class="gitem"><i></i>Cursor</div>
-          </div>
-          <div class="col">
-            <div class="msg"><div class="av u">你</div><div>
-              <div class="who">你 · 10:24</div>
-              <div class="bubble">@Codex 按 spec 重构 <b>计划模块</b> 的校验链路，跑通单测后 @Claude 复核</div></div></div>
-            <div class="msg"><div class="av a">C</div><div>
-              <div class="who">Codex · 10:25</div>
-              <div class="bubble">已定位 3 处重复校验，改动 6 个文件，单测 <b>42/42 通过</b>。</div></div></div>
-            <div class="msg"><div class="av b">Cl</div><div>
-              <div class="who">Claude Code · 10:31</div>
-              <div class="bubble">评审发现边界条件缺失：空集合入参会抛异常，建议补 <b>幂等校验</b>。</div></div></div>
-            <div class="msg"><div class="av a">C</div><div>
-              <div class="who">Codex · 10:34</div>
-              <div class="bubble">已补充幂等键并回归，等待人工确认后合并。</div></div></div>
-          </div>
-          <div class="col tasks">
-            <div class="gh">任务</div>
-            <div class="task"><div class="t">重构校验链路</div><div class="s ok"><i></i>已完成</div></div>
-            <div class="task"><div class="t">用例设计</div><div class="s run"><i></i>运行中</div></div>
-            <div class="task"><div class="t">权限预检</div><div class="s wait"><i></i>待人工确认</div></div>
-          </div>
+      <div class="demoFrame" id="prototype">
+        <div class="demoBar">
+          <span>ohMyWorkPanel · 交互原型</span>
+          <a class="expand" href="#prototype">展开工作台 ↗</a>
+          <a class="collapse" href="#top">收起并返回官网 ×</a>
         </div>
+        <iframe src="./prototype/" title="交互工作台" referrerpolicy="no-referrer"></iframe>
       </div>
     </div>
   </div>
@@ -375,7 +327,7 @@
           <ul>
             <li>改进 Windows 路径校验、Web 派单提示与长消息阅读。仅在缺少配置时使用 24 小时兜底超时。</li>
             <li><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/runs/49548017533">候选构建 ↗</a> 建议使用独立数据目录试用。</li>
-            <li><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121">工作台 #121 ↗</a> 尚未合入，待独立验收。</li>
+            <li><a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/pull/121">工作台 #121 ↗</a> 已关闭，未合入发行版本。</li>
           </ul>
         </div>
       </div>
