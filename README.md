@@ -4,7 +4,7 @@
 
 [在线主页](https://linlisworkteam.github.io/ohMyWorkPanel/) · [体验真实交互原型](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype)
 
-在示例群中派工、验收工作单、确认交付并回放版本。仅在浏览器内模拟，刷新清空，不连接账号或模型。
+先试一次派工。在示例群输入 `@阿码 @小验 核对报名人数`，查看顺序并发送，点两次「完成本步」。逐项核对，验收后再确认交付。新建下一版后仍能[回放并下载第一版工作单](site/README.md)。仅在浏览器中模拟，刷新清空，不连接账号或模型。
 
 [简体中文](README.md) | [English](README.en.md)
 
@@ -71,6 +71,8 @@ tar -xzf ohmyworkpanel-web-server-linux-x64.tar.gz &&
 cd ohMyWorkPanel-linux-x64 &&
 OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scripts/start.sh
 ```
+
+若 8080 已占用，可先在同一终端执行 `export OHMYWORKPANEL_PORT=18080`，再启动服务。浏览器和健康检查地址也改用 18080。
 
 ### 环境依赖
 
@@ -181,6 +183,10 @@ pnpm tauri dev
 从 [`docs/index.md`](docs/index.md) 进入文档目录。README 不包含完整 API、配置表或内部架构说明。
 
 ---
+
+## 问题反馈
+
+先[搜索已有问题](https://github.com/linlisWorkTeam/ohMyWorkPanel/issues)。请注明使用的是官网模拟、桌面还是自托管，附上版本、系统或浏览器、最短复现步骤、预期与实际结果。删除凭据、会话、数据库和私有路径。漏洞请按[安全指引](SECURITY.md)私下报告。
 
 ## 开发者指南
 

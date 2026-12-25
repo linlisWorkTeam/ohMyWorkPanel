@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- GitHub Pages demo only. Preview the assignment order, correct unknown mentions before sending, resolve return notes before acceptance and download a delivered work order from replay. The homepage includes a loopback-only trial for the stable Linux Web package.
+
 ## [2.2.1-rc.1] - 2026-12-14
 
 ### Fixed

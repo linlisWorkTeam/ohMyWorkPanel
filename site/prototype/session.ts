@@ -21,9 +21,24 @@ export const projects = [
 ];
 export type Project = typeof projects[number];
 type Role = typeof roles[number]["id"];
-export function mentions(text: string) {
+export const draftLimit = 500;
+export function parseDraft(text: string) {
   const matches = findMentions(text, [...roles]);
-  return [...new Set(matches.map(m => m.id as Role))];
+  const order = [...new Set(matches.map(m => m.id as Role))];
+  // Mirror the app's leading boundary. An address like dev@example.org is prose.
+  const starts = new Set(matches.map(m => m.start));
+  const unknown = [...text.matchAll(/(?:^|[\s，、。,.!?！？:：;；()（）])@/gu)]
+    .some(m => !starts.has(m.index + m[0].length - 1));
+  const error = text.length > draftLimit ? `请将草稿缩短至 ${draftLimit} 字以内（当前 ${text.length}）`
+    : unknown ? "有未识别的 @ 提及，请删除或改用示例成员名，并用空格分隔。" : "";
+  return { order, error };
+}
+
+export function toggleMember(text: string, name: string) {
+  const matches = findMentions(text, [...roles]).filter(m => text.slice(m.start + 1, m.end) === name);
+  if (!matches.length) return (text && !/\s$/u.test(text) ? text + " " : text) + "@" + name + " ";
+  for (const { start, end } of matches.reverse()) text = text.slice(0, start) + text.slice(end);
+  return text;
 }
 
 export type Action =
@@ -59,7 +74,8 @@ export function advance(s: Session, action: Action, project: Project): Session {
     case "send": {
       const text = action.text.trim();
       if (!text || s.phase === "delivered") return s;
-      const order = mentions(text);
+      const { order, error } = parseDraft(action.text);
+      if (error) return s;
       if (!order.length) return record("me", text, {});
       if (s.phase !== "draft" && s.phase !== "returned") return s;
       return record("me", text, {
