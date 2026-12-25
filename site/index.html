@@ -134,6 +134,13 @@
   }
   #start a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
   #start .split{margin-bottom:24px}
+  #start .trial{border-top:1px solid var(--line2);padding:8px 0;overflow-wrap:anywhere}
+  #start summary{cursor:pointer;font-weight:650;padding:14px 0;line-height:1.6}
+  #start summary::marker{color:var(--accent)}
+  #start .trial p,#start .feedback{margin:10px 0 18px;max-width:54em;font-size:15px;color:var(--muted)}
+  #start code{font:0.9em var(--mono);color:var(--text)}
+  #start .feedback{border-top:1px solid var(--line2);padding-top:24px}
+  #trial-command{white-space:pre-wrap;overflow-wrap:anywhere}
   @media (max-width:640px){
     .layer{flex-wrap:wrap;gap:8px}
     .layer .lr{margin-left:0;width:100%}
@@ -332,6 +339,23 @@
         </div>
       </div>
       <p class="sub">桌面首次启动可创建管理员。进入项目群，添加 Mock 成员并 @ 它，查看回复与任务状态。</p>
+      <details class="trial">
+        <summary>用 v2.2.0 在 Linux x64 本机试用 Web 版</summary>
+        <p>新建空目录，从<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0">正式版下载页</a>保存 <code>ohmyworkpanel-web-server-linux-x64.tar.gz</code> 和 <code>SHA256SUMS.txt</code>。桌面用户请另选 <code>ohmyworkpanel-desktop-linux-x64.tar.gz</code>。</p>
+        <p>在下载目录执行以下命令。校验失败时请停止，核对版本和文件名。</p>
+        <div class="codebox">
+          <div class="tbar">Bash · 仅监听本机</div>
+          <pre tabindex="0" id="trial-command">grep -F " ohmyworkpanel-web-server-linux-x64.tar.gz" SHA256SUMS.txt | sha256sum -c - &amp;&amp;
+tar -xzf ohmyworkpanel-web-server-linux-x64.tar.gz &amp;&amp;
+cd ohMyWorkPanel-linux-x64 &amp;&amp;
+OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scripts/start.sh</pre>
+        </div>
+        <p>若 8080 已占用，可先在同一终端执行 <code>export OHMYWORKPANEL_PORT=18080</code>，再启动服务。浏览器和健康检查地址也改用 18080。</p>
+        <p>另开终端用 <code>curl http://127.0.0.1:8080/api/health</code> 检查服务。浏览器打开 <code>http://127.0.0.1:8080</code>，首次设置使用解压目录中的 <code>trial-data/web-setup-code</code>。请勿分享此文件。按 Ctrl+C 停止服务，数据保留在 trial-data。</p>
+        <p>外部 CLI 需自行安装与登录。Web 派工前先<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/how-to/web-runner-isolation.md">配置非 root Runner 和群权限</a>。</p>
+      </details>
+      <details class="trial">
+        <summary>从 main 构建 Web 或桌面版</summary>
       <p class="sub">从 main 构建需要 Node.js 22.23.5、pnpm 与 Rust 1.100.1。Windows 桌面需要 WebView2。Web 首次登录请先阅读<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/how-to/web-runner-isolation.md">管理员与 Runner 配置</a>。</p>
       <div class="codebox">
         <div class="tbar">bash</div>
@@ -340,7 +364,7 @@
 <span class="k">cd</span> ohMyWorkPanel
 
 <span class="c"># 2. 安装依赖</span>
-<span class="k">pnpm</span> install
+<span class="k">pnpm</span> install --frozen-lockfile
 
 <span class="c"># 3-A. 完整 Web 服务（浏览器访问 http://127.0.0.1:8080）</span>
 <span class="k">pnpm</span> run build:web
@@ -350,6 +374,8 @@ OHMYWORKPANEL_LOOPBACK_ONLY=1 <span class="k">cargo</span> run --no-default-feat
 <span class="c"># 3-B. 或在仓库根目录启动 Tauri 桌面应用</span>
 <span class="k">pnpm</span> tauri dev</pre>
       </div>
+      </details>
+      <p class="feedback">遇到问题？先<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/issues">查看已有问题</a>。请注明演示或安装包版本、系统或浏览器、复现步骤与预期结果。移除私密内容、令牌和本机路径。涉及漏洞请按<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/SECURITY.md">安全指引</a>私下报告。也可查看<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/CONTRIBUTING.md">贡献指南</a>。</p>
     </div>
   </section>
 

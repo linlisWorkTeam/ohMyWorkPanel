@@ -4,7 +4,7 @@ Local-first multi-agent collaboration panel: bring group chat, workspaces, and A
 
 [简体中文](README.md) | **English**
 
-[Try the interactive workbench](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype) · Assign a simulated task, review the work order, deliver it and replay a version. Sample data stays in memory until refresh. No account or model is connected.
+[Try the interactive workbench](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype) · Try `@阿码 @小验 核对报名人数` in the sample group. Check the order, send it and click “完成本步” twice. Review each item, accept the work order and confirm delivery. After starting a new version, replay v1 to the end to download the original order. Sample data stays in memory until refresh. No account or model is connected.
 
 [![Build](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/workflows/pr-stability.yml/badge.svg)](https://github.com/linlisWorkTeam/ohMyWorkPanel/actions/workflows/pr-stability.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -69,6 +69,8 @@ tar -xzf ohmyworkpanel-web-server-linux-x64.tar.gz &&
 cd ohMyWorkPanel-linux-x64 &&
 OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scripts/start.sh
 ```
+
+If port 8080 is busy, run `export OHMYWORKPANEL_PORT=18080` in the same terminal before starting the service. Use port 18080 in both the browser and the health check.
 
 ### Prerequisites
 
@@ -206,6 +208,10 @@ Before opening a PR:
 3. Run relevant tests and record the commands and results in the PR description;
 4. Do not commit secrets, login sessions, SQLite databases, build output, or local runtime directories;
 5. Update user documentation and [`CHANGELOG.md`](CHANGELOG.md) when behavior changes.
+
+## Reporting a problem
+
+[Search existing issues](https://github.com/linlisWorkTeam/ohMyWorkPanel/issues) first. Specify the Pages demo, desktop or self-hosted edition. Include the version, OS or browser, minimal steps, expected outcome and actual result. Omit credentials, conversations, databases and private paths. Report vulnerabilities privately following the [security policy](SECURITY.md).
 
 ## License
 

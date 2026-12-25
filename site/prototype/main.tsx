@@ -5,7 +5,7 @@ import { PageShell, PageSection } from "../../src/components/ui/PageLayout";
 import { ButtonGroup, UiButton } from "../../src/components/ui/ButtonGroup";
 import { Badge } from "../../src/components/ui/Badge";
 import { Modal } from "../../src/components/ui/Modal";
-import { advance, labels, mentions, projects, ready, roles, start, type Action, type Project, type Session } from "./session";
+import { advance, draftLimit, labels, parseDraft, projects, ready, roles, start, toggleMember, type Action, type Project, type Session } from "./session";
 import "../../src/components/ui/ui.css";
 import "../../src/design/preview.css";
 import "./demo.css";
@@ -14,7 +14,7 @@ const tabs = ["群聊", "验收交付", "版本回放", "成员"] as const;
 type Tab = typeof tabs[number];
 const template = (p: Project) => "@阿码 @小验 " + p.goal;
 const newRoom = (p: Project) => ({
-  draft: template(p), reason: "", versions: [[] as Action[]],
+  draft: template(p), message: "", reason: "", versions: [[] as Action[]],
 });
 function read(p: Project, events: Action[]) {
   return events.reduce((s, action) => advance(s, action, p), start(p));
@@ -107,7 +107,12 @@ function App() {
   const reviewing = tab === "版本回放";
   const shown = reviewing ? snapshot : s;
   const canAssign = s.phase === "draft" || s.phase === "returned";
-  const targets = mentions(room.draft);
+  const draftKey = canAssign ? "draft" : "message";
+  const draft = room[draftKey];
+  const { order: targets, error } = parseDraft(draft);
+  const warning = error || (targets.length && !canAssign ? "当前工作单尚未处理完，请移除提及或先交付。" : "");
+  const preview = targets.length ? "派工顺序 · " + targets.map(id => person(id).displayName).join(" → ")
+    : draft.trim() ? "普通群消息 · 不会派工" : "点击成员派工，或直接输入普通消息";
 
   useEffect(() => {
     if (!playing) return;
@@ -140,7 +145,7 @@ function App() {
     const patch: Partial<typeof room> = {
       versions: [...room.versions.slice(0, -1), [...events, action]],
     };
-    if (action.type === "send") patch.draft = "";
+    if (action.type === "send") patch[draftKey] = "";
     if (action.type === "reject") {
       patch.draft = s.task + "\n修改意见：" + action.reason.trim();
       patch.reason = "";
@@ -150,19 +155,13 @@ function App() {
   }
   function pick(name: string) {
     if (!canAssign || reviewing) return;
-    const tag = "@" + name;
-    const text = room.draft.trim();
-    const selected = roles.find(r => r.displayName === name)!;
-    const draft = targets.includes(selected.id)
-      ? text.replaceAll(tag, "").trimStart()
-      : (text ? text + " " : "") + tag + " ";
-    update({ draft });
+    update({ draft: toggleMember(draft, name) });
     show("群聊");
     requestAnimationFrame(() => input.current?.focus());
   }
   function nextVersion() {
     if (s.phase !== "delivered") return;
-    update({ ...newRoom(project), versions: [...room.versions, []] });
+    update({ ...newRoom(project), draft: room.message.trim() ? room.message : template(project), versions: [...room.versions, []] });
     show("群聊");
   }
   const roster = <Members session={s} pick={pick} targets={targets} />;
@@ -170,13 +169,15 @@ function App() {
     <div><b>{labels[s.phase]}</b>
       <small>{s.phase === "running" ? s.order.map((id, i) =>
         person(id).displayName + (i < s.completed ? " ✓" : i === s.completed ? " 运行中" : " 排队中")).join(" → ")
-        : canAssign ? "提及成员派工，无提及只发群消息" : "完成 ≠ 验收 ≠ 交付"}</small>
+        : canAssign ? (error ? "请先修正草稿" : preview) : "完成 ≠ 验收 ≠ 交付"}</small>
     </div>
     {s.phase === "running"
       ? <UiButton className="primary" onClick={() => act({ type: "step" })}>完成本步 →</UiButton>
       : canAssign
         ? tab === "群聊"
-          ? <UiButton className="secondary" onClick={() => show("成员")}>选成员</UiButton>
+          ? draft.trim()
+            ? <UiButton className="secondary" onClick={() => show("成员")}>选成员</UiButton>
+            : <UiButton className="secondary" onClick={() => update({ draft: template(project) })}>恢复示例</UiButton>
           : <UiButton className="secondary" onClick={() => show("群聊")}>去派工</UiButton>
         : tab === "群聊" && <UiButton className="primary" onClick={() => show("验收交付")}>
           {s.phase === "done" ? "去验收" : s.phase === "accepted" ? "去交付" : "查看工作单"}</UiButton>}
@@ -234,22 +235,25 @@ function App() {
             {stage}
             {s.phase !== "delivered" && <div className="composerWrap">
               <div className="composer">
-                <textarea rows={2} ref={input} aria-label="群消息" value={room.draft} maxLength={500}
+                <textarea rows={2} ref={input} aria-label="群消息" value={draft} maxLength={draftLimit}
+                  aria-invalid={!!warning} aria-describedby="draft-note"
                   placeholder={canAssign ? "@ 提及成员派工，或发送普通消息" : "发送普通消息"}
-                  onChange={e => update({ draft: e.target.value })}
+                  onChange={e => update({ [draftKey]: e.target.value })}
                   onKeyDown={e => {
                     if (!e.nativeEvent.isComposing && shouldSendOnKey("enter", e.key, e.shiftKey, e.ctrlKey, e.metaKey)) {
                       e.preventDefault();
-                      act({ type: "send", text: room.draft });
+                      act({ type: "send", text: draft });
                     }
                   }} />
                 <div className="composerTools">
                   {canAssign && roles.map(r => <button key={r.id} aria-pressed={targets.includes(r.id)} onClick={() => pick(r.displayName)}>@{r.displayName}</button>)}
-                  <UiButton className="send" disabled={!room.draft.trim() || (!!targets.length && !canAssign)}
-                    onClick={() => act({ type: "send", text: room.draft })}>{targets.length ? "发送派工" : "发送消息"}</UiButton>
+                  <UiButton className="send" disabled={!draft.trim() || !!warning}
+                    onClick={() => act({ type: "send", text: draft })}>{targets.length ? "发送派工" : "发送消息"}</UiButton>
                 </div>
               </div>
-              <div className="composerFoot">{targets.length && !canAssign ? "当前工作单尚未处理完，请移除提及或先交付。" : "固定示例回复 · 请勿输入敏感信息 · 刷新清空"}</div>
+              <div id="draft-note" className="composerFoot" aria-live="polite">
+                {warning ? <strong>{warning}</strong> : "固定示例回复 · 请勿输入敏感信息 · 刷新清空"}
+              </div>
             </div>}
           </>}
           {tab === "成员" && <div className="pageScroll">{roster}</div>}
@@ -264,9 +268,10 @@ function App() {
               </label>)}
               {s.phase === "done" && <>
                 <input aria-label="退回原因" maxLength={120} value={room.reason} onChange={e => update({ reason: e.target.value })} placeholder="需要修改？填写退回原因" />
+                {room.reason.trim() && <p className="hint">已填写退回原因。如需通过验收，请先清空原因。</p>}
                 <ButtonGroup>
                   <UiButton className="secondary" disabled={!room.reason.trim()} onClick={() => act({ type: "reject", reason: room.reason })}>退回修改</UiButton>
-                  <UiButton className="primary" disabled={!ready(s)} onClick={() => act({ type: "accept" })}>通过验收</UiButton>
+                  <UiButton className="primary" disabled={!ready(s) || !!room.reason.trim()} onClick={() => act({ type: "accept" })}>通过验收</UiButton>
                 </ButtonGroup>
               </>}
               {s.phase === "accepted" && <ButtonGroup>
@@ -295,6 +300,8 @@ function App() {
               <input type="range" aria-label="回放进度" min={0} max={replay.length} value={cursor}
                 onChange={e => { setPlaying(false); setCursor(+e.target.value); }} />
               <small>只读回放 · {cursor} / {replay.length} · {labels[snapshot.phase]}</small>
+              {snapshot.phase === "delivered" && <UiButton className="secondary"
+                onClick={() => download(project, snapshot, version + 1)}>下载 v{version + 1} 工作单</UiButton>}
             </div>
             <Transcript session={snapshot} />
           </>}

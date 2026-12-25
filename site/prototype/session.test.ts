@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { advance, projects, start, type Action, type Session } from "./session";
+import { advance, draftLimit, parseDraft, projects, start, toggleMember, type Action, type Session } from "./session";
 
 const project = projects[0];
 const act = (s: Session, a: Action) => advance(s, a, project);
@@ -37,4 +37,18 @@ it("clears approval evidence on return and retains prior feedback", () => {
   expect(next.checked).toEqual([]);
   expect(next.attempt).toBe(2);
   expect(next.log.at(-2)?.text).toContain("补边界");
+});
+
+it("never dispatches a subset or silently posts invalid mentions", () => {
+  for (const text of ["@小检", "@小验 @阿码哥", "通知：@小策，@小检", " @ ", "@小验" + " ".repeat(draftLimit)]) {
+    expect(parseDraft(text).error).not.toBe("");
+    expect(act(draft, { type: "send", text })).toBe(draft);
+  }
+  expect(parseDraft("dev@example.org，@小验。@小策 @小验")).toEqual({ order: ["qa", "plan"], error: "" });
+});
+
+it("toggles only matching tokens without rewriting similar names or addresses", () => {
+  const text = "@阿码，@阿码哥 abc@阿码.test\n第 2 行 @阿码";
+  expect(toggleMember(text, "阿码")).toBe("，@阿码哥 abc@阿码.test\n第 2 行 ");
+  expect(parseDraft(toggleMember("@小验 试一试", "小策")).order).toEqual(["qa", "plan"]);
 });

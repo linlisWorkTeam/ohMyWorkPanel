@@ -43,6 +43,8 @@ body { margin: 0; }
   display: flex; gap: 10px; justify-content: space-between; align-items: center;
   margin: 0 var(--pad) 10px;
 }
+.demo .stage button { flex-shrink: 0; }
+.demo .composerFoot strong { color: var(--lp-accent); }
 .demo .stage b { color: var(--lp-accent); }
 .demo .stage small { display: block; color: var(--lp-text-secondary); font-size: 12px; }
 .demo .composerWrap { padding: 0 var(--pad) 12px; }
