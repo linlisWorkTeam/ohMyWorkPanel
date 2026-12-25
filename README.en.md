@@ -72,6 +72,8 @@ OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scri
 
 If port 8080 is busy, run `export OHMYWORKPANEL_PORT=18080` in the same terminal before starting the service. Use port 18080 in both the browser and the health check.
 
+After a port conflict or Ctrl+C, rerun only the last line above from the extracted `ohMyWorkPanel-linux-x64` directory. Keep both environment variables to listen on loopback and reuse the same `trial-data` directory. You can skip extraction. If first-time setup is still pending, read the new code from `trial-data/web-setup-code` after the restart and keep it private.
+
 ### Prerequisites
 
 Browser development and the Web service build require:

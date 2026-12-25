@@ -40,6 +40,8 @@ The installer includes the desktop app, frontend assets, Rust runtime dependenci
 
 Linux x64 requires GTK 3, WebKitGTK 4.1 and tray libraries for the desktop archive (`ohmyworkpanel-desktop-linux-x64.tar.gz`, run `./ohmyworkpanel` after extraction). For self-hosting use `ohmyworkpanel-web-server-linux-x64.tar.gz`. The web-dist archive contains static files only.
 
+For the prebuilt Web service, follow the [local trial and restart steps](../../README.en.md#linux-x64) and skip the source build below.
+
 ### Option A: Complete Web service (recommended)
 
 This option includes the Rust backend, SQLite, authentication, groups, and WebSocket. It is the mode used for the screenshots in the rest of this tutorial.

@@ -74,6 +74,8 @@ OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scri
 
 若 8080 已占用，可先在同一终端执行 `export OHMYWORKPANEL_PORT=18080`，再启动服务。浏览器和健康检查地址也改用 18080。
 
+端口冲突或按 Ctrl+C 停止后，在解压目录 `ohMyWorkPanel-linux-x64` 内只重跑上面的最后一行。保留两个环境变量，确保只监听本机并继续使用原来的 `trial-data`。无需重新解压。首次设置尚未完成时，重启后请重新读取 `trial-data/web-setup-code`，不要分享该文件。
+
 ### 环境依赖
 
 浏览器开发模式和 Web 服务构建需要：
