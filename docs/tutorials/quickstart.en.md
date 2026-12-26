@@ -46,7 +46,7 @@ For the prebuilt Web service, follow the [local trial and restart steps](../../R
 
 This option includes the Rust backend, SQLite, authentication, groups, and WebSocket. It is the mode used for the screenshots in the rest of this tutorial.
 
-For a fresh Web database, use the server’s `web-setup-code` or set `OHMYWORKPANEL_ADMIN_PASSWORD_FILE` before startup to a private file containing a strong password of at least 16 bytes. Remove the setting and file after confirming login. Local CLI execution on Web requires a [Linux Runner with per-group permissions and credentials](../how-to/web-runner-isolation.md) (Chinese).
+When you first open the page, follow the [administrator setup and sign-in steps](#first-web-administrator) below. Local CLI execution on Web requires a [Linux Runner with per-group permissions and credentials](../how-to/web-runner-isolation.md) (Chinese).
 
 ```bash
 git clone https://github.com/linlisWorkTeam/ohMyWorkPanel.git
@@ -95,13 +95,22 @@ The command opens a Tauri development window. Before the first run, install Rust
 
 ## 3. Register or Sign In
 
-Open the Web address to see the login page:
-
-![ohMyWorkPanel login page](assets/quickstart-login.png)
-
 ### First Web administrator
 
-Only a fresh Web database without configured credentials offers initial setup. Over a trusted connection, enter the code from `web-setup-code` in the separate server data directory and set a strong password of at least 16 bytes for `root`. Read the new code after a restart. Upgrades cannot use this path.
+`root` is the application administrator. The service does not need Linux root privileges. Open the Web address over a trusted connection and follow the screen you see.
+
+- **Administrator setup** appears for a fresh database without credentials. Read `web-setup-code` in the server data directory (`trial-data/web-setup-code` for the local trial). Enter the code and set a strong password of at least 16 bytes for `root`. Setup signs you in automatically and removes the code file. Read a new code only if you restart before finishing setup.
+- **Sign in** with your existing password. If you supplied a password file for a fresh database, use `root` and the password from the file. Upgrades preserve custom administrator passwords and disable the old default password. Existing databases do not reopen setup. See the [administrator upgrade guide](../how-to/web-runner-isolation.md#管理员首次登录或从旧版升级) (Chinese).
+
+![Sign-in screen for an existing account or a preset password](assets/quickstart-login.png)
+
+**If the service cannot read the password file**, check `OHMYWORKPANEL_ADMIN_PASSWORD_FILE`. For unattended setup, check the file path and permissions first. Only the service user should be able to read the file. Use a strong password of at least 16 bytes. Once you confirm sign-in, remove the setting from the launch configuration before moving the file. If you moved the file first, remove the stale setting and restart with the same data directory. Keep the database intact.
+
+Once you have signed in and no longer need the file, run this command in the shell where you exported the variable. An empty value still triggers a file read.
+
+```bash
+unset OHMYWORKPANEL_ADMIN_PASSWORD_FILE
+```
 
 ### Join by invitation
 

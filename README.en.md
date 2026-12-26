@@ -101,7 +101,7 @@ Open <http://127.0.0.1:1420>.
 
 This is the minimum complete browser setup for registration, login, groups, and messages:
 
-For a fresh Web database, use the server’s `web-setup-code` or set `OHMYWORKPANEL_ADMIN_PASSWORD_FILE` before startup to a private file containing a strong password of at least 16 bytes. Remove the setting and file after confirming login. Local CLI execution on Web requires a [Linux Runner with per-group permissions and credentials](docs/how-to/web-runner-isolation.md) (Chinese).
+A fresh database without credentials opens administrator setup. Enter the code from `web-setup-code` in the server data directory and set a strong password of at least 16 bytes for the application account `root`. Setup signs you in automatically. With an existing account or a preconfigured password file, sign in directly. See [first sign-in and password file recovery](docs/tutorials/quickstart.en.md#first-web-administrator). Local CLI execution on Web requires a [Linux Runner with per-group permissions and credentials](docs/how-to/web-runner-isolation.md) (Chinese).
 
 ```bash
 git clone https://github.com/linlisWorkTeam/ohMyWorkPanel.git
