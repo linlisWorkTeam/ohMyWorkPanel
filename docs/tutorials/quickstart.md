@@ -46,7 +46,7 @@ Linux x64 桌面需要 GTK 3、WebKitGTK 4.1 和托盘运行库。解压 `ohmywo
 
 此方式包含 Rust 后端、SQLite、登录、群组和 WebSocket，是本教程后续截图对应的运行方式。
 
-新库可用服务端的 `web-setup-code` 完成首次设置，也可在启动前设置 `OHMYWORKPANEL_ADMIN_PASSWORD_FILE` 指向仅服务用户可读、含至少 16 字节强密码的文件。确认登录后移除配置与文件。Web 本地 CLI 需[按群授权 Linux Runner 并配置凭据](../how-to/web-runner-isolation.md)。
+首次打开网页时，请按下方的[管理员设置与登录步骤](#首次设置-web-管理员)操作。Web 本地 CLI 需[按群授权 Linux Runner 并配置凭据](../how-to/web-runner-isolation.md)。
 
 ```bash
 git clone https://github.com/linlisWorkTeam/ohMyWorkPanel.git
@@ -95,13 +95,22 @@ pnpm tauri dev
 
 ## 3. 受邀注册或登录
 
-打开 Web 地址后会看到登录页：
-
-![ohMyWorkPanel 登录页](assets/quickstart-login.png)
-
 ### 首次设置 Web 管理员
 
-仅全新 Web 数据库在未配置管理员凭据时支持首次设置。通过可信连接打开页面，从服务端独立数据目录读取本次启动的 `web-setup-code`，输入设置码并为 `root` 设置至少 16 字节的强密码。重启后需重新读取。旧库升级不开放此入口。
+`root` 是应用内的管理员账号，无需以 Linux root 身份运行服务。通过可信连接打开 Web 地址，根据首屏选择下一步。
+
+- **设置云端管理员**。空库且未预设凭据时，从服务端数据目录读取 `web-setup-code`（按本机试用命令启动时为 `trial-data/web-setup-code`）。输入设置码，为 `root` 设置至少 16 字节的强密码。设置成功会自动登录，设置码文件随即移除。仅在设置完成前重启时，才需重新读取该文件。
+- **登录**。已有账号请用自己的密码登录。若为新库预设了密码文件，直接用 `root` 和文件中的密码登录。升级保留自定义管理员密码，旧版默认密码已停用。旧库不会重新开放首次设置，详见[管理员升级指南](../how-to/web-runner-isolation.md#管理员首次登录或从旧版升级)。
+
+![已有账号或预设密码时的登录页](assets/quickstart-login.png)
+
+**密码文件启动失败时**，请检查 `OHMYWORKPANEL_ADMIN_PASSWORD_FILE`。若尚未完成首次登录并打算使用密码文件，请先核对路径和服务用户的读取权限。文件应仅服务用户可读，包含至少 16 字节的强密码。首次登录确认成功后，先从启动配置移除该变量，再移走文件。如果已移走文件却仍提示“无法读取管理员密码文件”，请清除失效配置，沿用原数据目录重启。无需删除数据库。
+
+确认登录且不再需要密码文件后，如果曾在当前终端导出该变量，请在该终端执行以下命令。赋空值仍会触发文件读取。
+
+```bash
+unset OHMYWORKPANEL_ADMIN_PASSWORD_FILE
+```
 
 ### 受邀加入群组
 

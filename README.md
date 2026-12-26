@@ -103,7 +103,7 @@ pnpm dev
 
 这是可在浏览器中完成注册、登录、创建群组和发送消息的最小完整启动方式：
 
-新库可用服务端的 `web-setup-code` 完成首次设置，也可在启动前设置 `OHMYWORKPANEL_ADMIN_PASSWORD_FILE` 指向仅服务用户可读、含至少 16 字节强密码的文件。确认登录后移除配置与文件。Web 本地 CLI 需[按群授权 Linux Runner 并配置凭据](docs/how-to/web-runner-isolation.md)。
+空库未预设凭据时，先在「设置云端管理员」中输入服务端数据目录下的 `web-setup-code`，为应用账号 `root` 设置至少 16 字节的强密码。设置成功会自动登录。已有账号或预设了密码文件时，请直接登录。参见[首次设置与密码文件故障恢复](docs/tutorials/quickstart.md#首次设置-web-管理员)。Web 本地 CLI 需[按群授权 Linux Runner 并配置凭据](docs/how-to/web-runner-isolation.md)。
 
 ```bash
 git clone https://github.com/linlisWorkTeam/ohMyWorkPanel.git

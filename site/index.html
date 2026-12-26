@@ -351,8 +351,8 @@ cd ohMyWorkPanel-linux-x64 &amp;&amp;
 OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scripts/start.sh</pre>
         </div>
         <p>若 8080 已占用，可先在同一终端执行 <code>export OHMYWORKPANEL_PORT=18080</code>，再启动服务。浏览器和健康检查地址也改用 18080。</p>
-        <p>另开终端用 <code>curl http://127.0.0.1:8080/api/health</code> 检查服务。浏览器打开 <code>http://127.0.0.1:8080</code>，首次设置使用解压目录中的 <code>trial-data/web-setup-code</code>。请勿分享此文件。按 Ctrl+C 停止服务，数据保留在 trial-data。</p>
-        <p>端口冲突或按 Ctrl+C 停止后，在解压目录 <code>ohMyWorkPanel-linux-x64</code> 内只重跑上面的最后一行。保留两个环境变量，确保只监听本机并继续使用原来的 <code>trial-data</code>。无需重新解压。若尚未完成首次设置，请在重启后重新读取设置码。</p>
+        <p>另开终端用 <code>curl http://127.0.0.1:8080/api/health</code> 检查服务。浏览器打开 <code>http://127.0.0.1:8080</code>。若出现「设置云端管理员」，请从解压目录中的 <code>trial-data/web-setup-code</code> 读取设置码，为应用账号 <code>root</code> 设置至少 16 字节的强密码。请勿分享设置码。设置成功会自动登录，设置码文件随即移除。按 Ctrl+C 停止服务，数据保留在 trial-data。</p>
+        <p>端口冲突或按 Ctrl+C 停止后，在解压目录 <code>ohMyWorkPanel-linux-x64</code> 内只重跑上面的最后一行。保留两个环境变量，确保只监听本机并继续使用原来的 <code>trial-data</code>。无需重新解压。若尚未完成首次设置，请在重启后重新读取设置码。已设置密码时，使用原密码登录。<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/tutorials/quickstart.md#首次设置-web-管理员">首次登录与密码文件故障恢复 ↗</a></p>
         <p>外部 CLI 需自行安装与登录。Web 派工前先<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/how-to/web-runner-isolation.md">配置非 root Runner 和群权限</a>。</p>
       </details>
       <details class="trial">
