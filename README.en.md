@@ -82,7 +82,9 @@ Browser development and the Web service build require:
 - Node.js 22.23.5;
 - pnpm 10.34.9.
 
-Tauri desktop mode and the Rust server additionally require Rust 1.100.1. Windows desktop mode also requires WebView2. Real Agent adapters require the corresponding CLI to be installed and authenticated; use Mock if you only want to verify the UI or workflow.
+Tauri desktop mode and the Rust server additionally require Rust 1.100.1. Windows desktop mode also requires WebView2. Install and sign in to the corresponding CLI on the machine that will run the tasks.
+
+Without a usable CLI or ChatBot, [try the browser prototype](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype). If the desktop app reports no available members (工作台暂无可用成员), select 继续配置 to [resume setup](docs/tutorials/quickstart.en.md#first-desktop-launch). A project group requires a workspace and at least one available CLI Agent.
 
 ### Option 1: Browser development preview
 
@@ -147,7 +149,7 @@ The complete visual walkthrough is available in the [Quick Start tutorial](docs/
 
 ### Agent Integration
 
-- **Mock**: no external CLI required; useful for verifying the UI and task flow.
+- **Mock** can [simulate replies in a Web chat group](docs/tutorials/quickstart.en.md#try-mock-on-web) without a CLI. It cannot unlock desktop onboarding or satisfy the CLI requirement for a project group.
 - **Local CLI**: Desktop uses local credentials. Web requires an isolated Linux Runner with credentials configured for the group.
 - **Configuration files**: use the Agent configuration feature for batch import/export. See [`docs/reference/configuration.md`](docs/reference/configuration.md) for fields and environment variables.
 
