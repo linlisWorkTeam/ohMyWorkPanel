@@ -84,7 +84,9 @@ OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scri
 - Node.js 22.23.5；
 - pnpm 10.34.9。
 
-Tauri 桌面模式和 Rust 服务端还需要 Rust 1.100.1。Windows 桌面模式还需要 WebView2。真实 Agent 适配器另需安装并登录相应 CLI；只想验证界面或流程时可以使用 Mock 适配器。
+Tauri 桌面模式和 Rust 服务端还需要 Rust 1.100.1。Windows 桌面模式还需要 WebView2。使用 CLI Agent 前，请在执行任务的机器上安装并登录对应 CLI。
+
+没有可用的 CLI 或 ChatBot 时，可以直接[体验浏览器原型](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype)。桌面首次启动若看到「工作台暂无可用成员」，点「继续配置」返回[环境检查](docs/tutorials/quickstart.md#桌面首次启动)。创建项目群需要工作目录和至少一位可用的 CLI Agent。
 
 ### 方式一：启动浏览器开发界面
 
@@ -151,7 +153,7 @@ pnpm tauri dev
 
 ### Agent 集成方式
 
-- **Mock**：不依赖外部 CLI，适合验证界面和任务流。
+- **Mock** 可在[Web 聊天群模拟回复](docs/tutorials/quickstart.md#web-版试用-mock)，无需外部 CLI。它不能代替桌面配置或项目群所需的 CLI Agent。
 - **本地 CLI**：Tauri 使用本机 CLI 和登录态。Linux Web 需要为群配置非 root Runner、工作区授权与适配器凭据，详见 [Web 管理员引导与本地 CLI Runner](docs/how-to/web-runner-isolation.md)。
 - **配置文件**：需要批量导入或导出 Agent 配置时，使用面板中的 Agent 配置功能；字段和环境变量见 [`docs/reference/configuration.md`](docs/reference/configuration.md)。
 

@@ -24,7 +24,7 @@ Browser preview and the complete Web service require:
 
 The complete Web service also requires Rust 1.100.1. Tauri desktop mode requires the platform dependencies for Tauri; Windows also requires WebView2.
 
-Real Agents are optional. Without an external CLI, use the Mock adapter to verify the UI and task flow first.
+[Try the browser prototype](https://linlisworkteam.github.io/ohMyWorkPanel/#prototype) to assign, review and deliver sample work without an account, CLI or API key.
 
 ## 2. Start ohMyWorkPanel
 
@@ -41,6 +41,12 @@ The installer includes the desktop app, frontend assets, Rust runtime dependenci
 Linux x64 requires GTK 3, WebKitGTK 4.1 and tray libraries for the desktop archive (`ohmyworkpanel-desktop-linux-x64.tar.gz`, run `./ohmyworkpanel` after extraction). For self-hosting use `ohmyworkpanel-web-server-linux-x64.tar.gz`. The web-dist archive contains static files only.
 
 For the prebuilt Web service, follow the [local trial and restart steps](../../README.en.md#linux-x64) and skip the source build below.
+
+### First desktop launch
+
+1. On 创建本地管理员, enter a username and a password of at least 16 bytes, then confirm it. The account stays on this computer. Restarting the app resumes unfinished setup.
+2. Review available tools under 检查运行环境. Detecting a CLI does not verify sign-in. Follow 登录指引 to sign in to your tool before selecting 确认已登录. A configured ChatBot alone gives access to the guide and chat groups. Project groups also require an available CLI Agent.
+3. If you skip setup (跳过初始化) without a usable CLI or ChatBot, the app reports no available members (工作台暂无可用成员). Select 继续配置 to return to the environment check. Keep your existing administrator account. Mock cannot unlock this step.
 
 ### Option A: Complete Web service (recommended)
 
@@ -131,7 +137,7 @@ The Members tab on the right shows users and Agents in the current group. An Age
 
 ## 5. Create a Group
 
-Only administrators can create groups. Click the `+` beside “Workspace · Groups” to open the new-group form:
+As an administrator, click `＋` (创建群) next to 工作空间 in the default workspace. The screenshot shows an older layout.
 
 ![New group form](assets/quickstart-create-group.png)
 
@@ -142,18 +148,13 @@ Fill it in as follows:
    - **Chat group**: has no workspace and is suitable for people and chatbots.
 2. Enter a group name.
 3. Enter the group owner name.
-4. For a project group, choose a server workspace directory.
-5. Optional: click `+` beside a preset Agent role to add it to the new group.
+4. Choose an existing workspace directory for a project group. Skip steps 4 and 5 for a chat group.
+5. Select at least one available CLI Agent for the project team. The first selection becomes the group administrator by default. You can change it before creating the group.
 6. Click “Create project group” or “Create chat group”.
 
 ### Workspace path rules
 
-A project workspace must:
-
-- be an absolute path on the server running ohMyWorkPanel;
-- already exist and be readable and writable by the service process;
-- not be a local path on the browser computer;
-- not copy the example screenshot path without checking the real server.
+Choose an absolute path on the local computer for desktop or on the server for Web. A remote server may have no access to files on your browser computer. The directory must already exist and the application account needs read and write access.
 
 For example, a Linux server may use:
 
@@ -204,23 +205,22 @@ Before running a real Agent, confirm that its CLI is installed and authenticated
 
 ## 8. Add and Check an Agent
 
-The Members panel can:
+### Try Mock on Web
 
-- show users and Agent members;
-- invite members;
-- open member configuration;
-- check an Agent environment;
-- show Agent runtime status.
+This walkthrough uses the local v2.2.0 Web service and a fresh chat group. It requires no CLI, model key or Linux Runner. The system guide group has a fixed membership.
 
-Recommended order for connecting a real CLI:
+1. As an administrator, create a chat group as shown in section 5. The default workspace uses 管理邀请 for user invitations.
+2. Open the compatibility view in the same browser, on the same host and port. If your home page is `http://127.0.0.1:8080/`, visit `http://127.0.0.1:8080/?design=legacy`.
+3. Select the new chat group. In 成员 / Agent 面板, choose ＋ 邀请成员. Select Agent, enter `模拟助手` as the display name, select 模拟 Agent（离线演示） as the adapter, then click 添加.
+4. Stay in the compatibility view or return to the original home page and select the same chat group. Send `@模拟助手 请确认报到`. Expect a local simulated reply. This checks the message and task flow only.
+
+### Connect a real CLI
 
 1. Confirm that the CLI is executable on the server;
 2. Complete its login or API-key setup according to the CLI's official documentation;
 3. Add the matching Agent adapter in the panel;
 4. Run the Agent check;
 5. Start with a read-only task, such as listing the current directory, before allowing changes.
-
-Use Mock if you do not want to connect an external service.
 
 ## 9. Task Status, Cancel, and Retry
 

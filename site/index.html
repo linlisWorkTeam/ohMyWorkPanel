@@ -186,7 +186,7 @@
         <p class="lead">
           本地优先的多 Agent 协作平台：以「项目群」组织成员、工作区与任务状态，
           按 @ 提及顺序派发任务，在聊天中查看执行记录。
-          先用 Mock 试跑，再为真实任务配置执行器。
+          下方原型使用示例数据，无需登录或安装 CLI。
         </p>
         <div class="cta">
           <a class="btn primary" href="#prototype">体验真实交互原型 ↗</a>
@@ -241,7 +241,7 @@
         <div class="card">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8.4 6h7.2M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg></div>
           <h3>接入执行器</h3>
-          <p>桌面端使用本机 CLI。Linux Web 需要独立的非 root Runner，按群配置工作区与凭据。</p>
+          <p>桌面端使用本机 CLI。Linux Web 执行本地 CLI 需要独立的非 root Runner，按群配置工作区与凭据。</p>
           <span class="tag">CLI · Runner</span>
         </div>
         <div class="card">
@@ -294,7 +294,7 @@
         <div class="panelbox">
           <h3>支持的 Agent 执行器</h3>
           <ul>
-            <li><b>Mock</b> — 不依赖外部 CLI，用于验证界面与任务流</li>
+            <li><b>Mock</b> — 在 <a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/tutorials/quickstart.md#web-版试用-mock">Web 聊天群试用模拟回复 ↗</a>，无需外部 CLI</li>
             <li><b>Codex CLI</b> — 任务派发与结果回流</li>
             <li><b>Claude Code</b> — 复杂重构与评审</li>
             <li><b>OpenCode / OpenClaw / DSH</b> — 可插拔的执行器</li>
@@ -304,7 +304,7 @@
         <div class="panelbox">
           <h3>安全与边界</h3>
           <ul>
-            <li>桌面 CLI 使用本机账户权限。Web 请先配置 Linux Runner</li>
+            <li>桌面 CLI 使用本机账户权限。Web 执行本地 CLI 前请配置 Linux Runner</li>
             <li>执行破坏性操作前请人工审查并备份</li>
             <li>请勿在群聊中粘贴密钥或登录文件</li>
             <li>工作区路径绑定服务端绝对路径，避免误操作</li>
@@ -338,7 +338,7 @@
           </ul>
         </div>
       </div>
-      <p class="sub">桌面首次启动可创建管理员。进入项目群，添加 Mock 成员并 @ 它，查看回复与任务状态。</p>
+      <p class="sub">桌面创建本地管理员后，若提示「工作台暂无可用成员」，点「继续配置」返回<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/tutorials/quickstart.md#桌面首次启动">环境检查 ↗</a>。创建项目群需要工作目录和至少一位可用的 CLI Agent。</p>
       <details class="trial">
         <summary>用 v2.2.0 在 Linux x64 本机试用 Web 版</summary>
         <p>新建空目录，从<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/releases/tag/v2.2.0">正式版下载页</a>保存 <code>ohmyworkpanel-web-server-linux-x64.tar.gz</code> 和 <code>SHA256SUMS.txt</code>。桌面用户请另选 <code>ohmyworkpanel-desktop-linux-x64.tar.gz</code>。</p>
@@ -353,7 +353,7 @@ OHMYWORKPANEL_LOOPBACK_ONLY=1 OHMYWORKPANEL_DATA_DIR="$PWD/trial-data" bash scri
         <p>若 8080 已占用，可先在同一终端执行 <code>export OHMYWORKPANEL_PORT=18080</code>，再启动服务。浏览器和健康检查地址也改用 18080。</p>
         <p>另开终端用 <code>curl http://127.0.0.1:8080/api/health</code> 检查服务。浏览器打开 <code>http://127.0.0.1:8080</code>。若出现「设置云端管理员」，请从解压目录中的 <code>trial-data/web-setup-code</code> 读取设置码，为应用账号 <code>root</code> 设置至少 16 字节的强密码。请勿分享设置码。设置成功会自动登录，设置码文件随即移除。按 Ctrl+C 停止服务，数据保留在 trial-data。</p>
         <p>端口冲突或按 Ctrl+C 停止后，在解压目录 <code>ohMyWorkPanel-linux-x64</code> 内只重跑上面的最后一行。保留两个环境变量，确保只监听本机并继续使用原来的 <code>trial-data</code>。无需重新解压。若尚未完成首次设置，请在重启后重新读取设置码。已设置密码时，使用原密码登录。<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/tutorials/quickstart.md#首次设置-web-管理员">首次登录与密码文件故障恢复 ↗</a></p>
-        <p>外部 CLI 需自行安装与登录。Web 派工前先<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/how-to/web-runner-isolation.md">配置非 root Runner 和群权限</a>。</p>
+        <p>外部 CLI 需自行安装与登录。Web 调用本地 CLI 前先<a href="https://github.com/linlisWorkTeam/ohMyWorkPanel/blob/main/docs/how-to/web-runner-isolation.md">配置非 root Runner 和群权限</a>。</p>
       </details>
       <details class="trial">
         <summary>从 main 构建 Web 或桌面版</summary>
