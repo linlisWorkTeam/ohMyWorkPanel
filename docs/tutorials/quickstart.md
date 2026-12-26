@@ -40,6 +40,8 @@
 
 Linux x64 桌面需要 GTK 3、WebKitGTK 4.1 和托盘运行库。解压 `ohmyworkpanel-desktop-linux-x64.tar.gz` 后运行 `./ohmyworkpanel`。自托管选 `ohmyworkpanel-web-server-linux-x64.tar.gz`，web-dist 只含静态资源。
 
+使用预编译的 Web 服务时，可直接按[本机试用与重启步骤](../../README.md#linux-x64-桌面与服务端)操作，跳过下方的源码构建。
+
 ### 方式 A：完整 Web 服务（推荐）
 
 此方式包含 Rust 后端、SQLite、登录、群组和 WebSocket，是本教程后续截图对应的运行方式。
